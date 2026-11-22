@@ -8,8 +8,9 @@ export function slug(name) {
 }
 
 // Every build stamps the commit it was built from; the agent polls /sq-build.txt to know a preview or deploy is up.
-// WORKERS_CI_COMMIT_SHA is injected by Workers Builds; a local deploy writes "local".
-export const BUILD_COMMAND = 'npm run build && node -e "require(\'node:fs\').writeFileSync(\'dist/sq-build.txt\', process.env.WORKERS_CI_COMMIT_SHA || \'local\')"';
+// `git rev-parse HEAD` first: for Artifacts-connected builds WORKERS_CI_COMMIT_SHA holds the branch name ("main",
+// seen live 2026-11-22), not a sha. A deploy with neither (no git) writes "local".
+export const BUILD_COMMAND = 'npm run build && node -e "let s=\'\';try{s=require(\'node:child_process\').execSync(\'git rev-parse HEAD\').toString().trim()}catch{}require(\'node:fs\').writeFileSync(\'dist/sq-build.txt\',s||process.env.WORKERS_CI_COMMIT_SHA||\'local\')"';
 
 /** The site's wrangler.jsonc: an assets-only Worker (as Starquix's own Cloudflare publish), built by Workers Builds. */
 export function siteWrangler(worker) {
