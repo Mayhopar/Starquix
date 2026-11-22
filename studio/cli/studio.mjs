@@ -93,6 +93,7 @@ async function add(dirArg = '.') {
   if (wrote.length) { git(dir, ['add', ...wrote]); git(dir, ['commit', '-q', '-m', `studio: ${wrote.join(' + ')}`]); console.log(`Committed ${wrote.join(', ')} (edit AGENTS.md so the bot knows the site).`); }
   const workerName = (() => { try { return JSON.parse(readFileSync(path.join(dir, 'wrangler.jsonc'), 'utf8')).name; } catch { return worker; } })();
   const config = ['wrangler.jsonc', 'wrangler.json', 'wrangler.toml'].map(f => path.join(dir, f)).find(existsSync);
+  if (!readFileSync(config, 'utf8').includes('"previews"')) console.warn(`⚠ ${path.basename(config)} has no "previews" block: preview builds will fail. Add "previews": {}`);
   if (!readFileSync(config, 'utf8').includes('sq-build.txt')) {
     console.warn(`⚠ ${path.basename(config)} does not write dist/sq-build.txt, so the bot will never see a preview finish.\n  Set its build command to: ${BUILD_COMMAND}`);
   }

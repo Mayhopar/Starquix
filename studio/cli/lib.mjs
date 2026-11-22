@@ -21,6 +21,7 @@ export function siteWrangler(worker) {
     build: { command: BUILD_COMMAND },
     workers_dev: true,
     preview_urls: true,
+    previews: {}, // `wrangler preview` (Builds' preview command) refuses a config without it — live 2026-11-22
   }, null, 2)}\n`;
 }
 

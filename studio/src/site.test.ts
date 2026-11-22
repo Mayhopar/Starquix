@@ -136,13 +136,21 @@ describe('Site', () => {
   it('messages during work are queued and run after the preview as a follow-up', async () => {
     await site.update(msg('Change the title'), false);
     await site.update(msg('Also the footer'), false);
-    expect(w.last()).toContain("right after the current change");
+    expect(w.last()).toBe("I'm still editing the site for \"Change the title\". I'll do this right after.");
     await site.alarm();
     const { branch, commit } = (await state() as any).change;
     w.markers[previewUrl(branch, CFG)] = commit;
     await site.alarm();
     expect(await state()).toMatchObject({ kind: 'working', change: { requests: ['Change the title', 'Also the footer'] } });
     expect(await store.get('queue')).toEqual([]);
+  });
+
+  it('a message during a build says what is being built and for how long', async () => {
+    await site.update(msg('Make the background grey'), false);
+    await site.alarm();
+    w.tick(3 * 60_000);
+    await site.update(msg('status?'), false);
+    expect(w.last()).toBe('I\'m building the preview of "Make the background grey" (3 min so far). I\'ll do this right after.');
   });
 
   it('no change made → the agent\'s answer is sent and nothing is built', async () => {

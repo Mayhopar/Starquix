@@ -43,12 +43,11 @@ export interface Env {
 }
 
 export const POLL_MS = 15_000;
-export const BUILD_MS = 10 * 60_000; // past this a build is treated as failed (Builds' own limit is 20 min)
+export const BUILD_MS = 6 * 60_000; // past this a build is treated as failed (live builds took ~40 s; Builds' own limit is 20 min)
 const TEXT = {
   hello: (name: string) => `Hi! I look after ${name}. Tell me what to change: a title, a new blog post, a photo. I'll send you a preview first, nothing goes live until you tap Publish.`,
   onIt: 'On it…',
   again: 'Updating the draft…',
-  queued: "Got it. I'll do this right after the current change.",
   building: 'Building a preview… usually 1–2 minutes.',
   noBuild: "The preview didn't build. I've passed it to the studio. Nothing on your live site changed.",
   publishing: 'Publishing… live in about a minute.',
@@ -72,6 +71,15 @@ const TEXT = {
 export const previewUrl = (branch: string, cfg: SiteConfig) => `https://${branch}-${cfg.previewHost}`;
 const sameCommit = (marker: string | null, commit: string) => !!marker && marker.length >= 7 && commit.startsWith(marker);
 const short = (commit: string) => commit.slice(0, 12);
+/** What the bot is doing right now, for messages that arrive meanwhile ("status?" included). */
+function busyWith(s: State, now: number) {
+  const mins = 'since' in s ? ` (${Math.max(1, Math.round((now - s.since) / 60_000))} min so far)` : '';
+  const ask = 'change' in s ? `"${s.change.requests.at(-1)!.slice(0, 80)}"` : 'your last change';
+  return s.kind === 'working' ? `I'm still editing the site for ${ask}.`
+    : s.kind === 'building' ? `I'm building the preview of ${ask}${mins}.`
+    : s.kind === 'publishing' ? `I'm publishing ${ask}${mins}.`
+    : `I'm undoing the last change${mins}.`;
+}
 
 export class Site {
   private store: Store & { setAlarm(at: number): Promise<void> };
@@ -124,7 +132,7 @@ export class Site {
       await this.soon(); await tg.send(msg.chat, TEXT.again); return;
     }
     await this.store.put('queue', [...((await this.store.get<Msg[]>('queue')) ?? []), msg]);
-    await tg.send(msg.chat, TEXT.queued);
+    await tg.send(msg.chat, `${busyWith(s, this.deps.now())} I'll do this right after.`);
   }
 
   private async cancel(chat: number) {

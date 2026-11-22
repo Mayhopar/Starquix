@@ -10,7 +10,7 @@ describe('studio CLI helpers', () => {
 
   it('siteWrangler: assets-only Worker from dist, built with the commit marker, previews on', () => {
     const c = JSON.parse(siteWrangler('sq-acme'));
-    expect(c).toMatchObject({ name: 'sq-acme', assets: { directory: './dist', not_found_handling: '404-page' }, workers_dev: true, preview_urls: true });
+    expect(c).toMatchObject({ name: 'sq-acme', assets: { directory: './dist', not_found_handling: '404-page' }, workers_dev: true, preview_urls: true, previews: {} });
     expect(c.build.command).toBe(BUILD_COMMAND);
     expect(BUILD_COMMAND).toContain("execSync('git rev-parse HEAD')");
     expect(BUILD_COMMAND).toContain("writeFileSync('dist/sq-build.txt',s||process.env.WORKERS_CI_COMMIT_SHA||'local')");
