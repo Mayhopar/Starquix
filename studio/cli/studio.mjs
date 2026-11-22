@@ -19,11 +19,12 @@ const NAMESPACE = 'starquix';
 const die = msg => { console.error(`\n✗ ${msg}`); process.exit(1); };
 const step = msg => console.log(`\n→ ${msg}`);
 
-/** wrangler from this package; stdout captured (and echoed unless quiet), stderr shown. */
-function wrangler(args, { cwd = PKG, input, quiet = false } = {}) {
+/** wrangler from this package; stdout captured (and echoed unless quiet), stderr shown (hidden when silent).
+ *  `interactive` hands it the terminal (login): with stdout piped, wrangler treats the session as non-interactive. */
+function wrangler(args, { cwd = PKG, input, quiet = false, silent = false, interactive = false } = {}) {
   const bin = path.join(PKG, 'node_modules', '.bin', 'wrangler');
-  const r = spawnSync(existsSync(bin) ? bin : 'npx', existsSync(bin) ? args : ['--yes', 'wrangler', ...args],
-    { cwd, input, encoding: 'utf8', stdio: [input == null ? 'inherit' : 'pipe', 'pipe', 'inherit'] });
+  const stdio = interactive ? 'inherit' : [input == null ? 'inherit' : 'pipe', 'pipe', silent ? 'pipe' : 'inherit'];
+  const r = spawnSync(existsSync(bin) ? bin : 'npx', existsSync(bin) ? args : ['--yes', 'wrangler', ...args], { cwd, input, encoding: 'utf8', stdio });
   if (!quiet && r.stdout) process.stdout.write(r.stdout);
   return { ok: r.status === 0, out: r.stdout ?? '' };
 }
@@ -48,15 +49,17 @@ async function tg(token, method, body) {
 
 async function init() {
   step('Cloudflare sign-in (wrangler)');
-  if (!wrangler(['whoami'], { quiet: true }).out.includes('You are logged in')) {
-    if (!wrangler(['login']).ok) die('wrangler login failed');
+  if (!wrangler(['whoami'], { quiet: true, silent: true }).out.includes('You are logged in')) {
+    if (!wrangler(['login'], { interactive: true }).ok) die('wrangler login failed');
   }
   console.log('Needs the Workers Paid plan ($5/mo): Artifacts and the model require it.');
 
   step('Telegram bot');
   console.log('In Telegram, open @BotFather, send /newbot, pick a name (e.g. "Jane Studio"), copy the token.');
-  const rl = createInterface({ input: process.stdin, output: process.stdout });
-  const token = (await rl.question('Bot token: ')).trim(); rl.close();
+  process.stdout.write('Bot token (hidden): ');
+  const rl = createInterface({ input: process.stdin, output: process.stdout, terminal: true });
+  rl._writeToOutput = () => {}; // don't echo the secret (readline has no public mute)
+  const token = (await rl.question('')).trim(); rl.close(); process.stdout.write('\n');
   const me = await tg(token, 'getMe');
 
   step('Deploying the studio agent');
