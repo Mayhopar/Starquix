@@ -153,6 +153,14 @@ describe('Site', () => {
     expect(w.last()).toBe('I\'m building the preview of "Make the background grey" (3 min so far). I\'ll do this right after.');
   });
 
+  it('a lost alarm is re-armed by the next message (never stuck)', async () => {
+    await site.update(msg('Make the background grey'), false);
+    await site.alarm();
+    store.clearAlarm(); // e.g. evicted mid-poll
+    await site.update(msg('status?'), false);
+    expect(store.alarm()).not.toBeNull();
+  });
+
   it('no change made → the agent\'s answer is sent and nothing is built', async () => {
     w.setAgent(async () => ({ summary: 'Which page?', tokens: 5 }));
     await site.update(msg('change it'), false);

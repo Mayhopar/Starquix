@@ -42,6 +42,7 @@ export interface Env {
   DIRECTORY: DurableObjectNamespace;
 }
 
+type AlarmStore = Store & { setAlarm(at: number): Promise<void>; getAlarm(): Promise<number | null> };
 export const POLL_MS = 15_000;
 export const BUILD_MS = 6 * 60_000; // past this a build is treated as failed (live builds took ~40 s; Builds' own limit is 20 min)
 const TEXT = {
@@ -82,9 +83,9 @@ function busyWith(s: State, now: number) {
 }
 
 export class Site {
-  private store: Store & { setAlarm(at: number): Promise<void> };
+  private store: AlarmStore;
   private deps: SiteDeps;
-  constructor(ctx: { storage: Store & { setAlarm(at: number): Promise<void> } }, private env: Env, deps?: SiteDeps) {
+  constructor(ctx: { storage: AlarmStore }, private env: Env, deps?: SiteDeps) {
     this.store = ctx.storage;
     this.deps = deps ?? realDeps(env);
   }
@@ -94,6 +95,7 @@ export class Site {
     const body: any = await req.json().catch(() => ({}));
     if (path === '/config') { await this.store.put('config', body); return json({ ok: true }); }
     if (path === '/update') { await this.update(body.update, !!body.paired); return json({ ok: true }); }
+    if (path === '/state') return json({ state: await this.state(), queue: (await this.store.get('queue')) ?? [], alarm: await this.store.getAlarm() });
     return json({ error: 'not found' }, 404);
   }
 
@@ -132,6 +134,7 @@ export class Site {
       await this.soon(); await tg.send(msg.chat, TEXT.again); return;
     }
     await this.store.put('queue', [...((await this.store.get<Msg[]>('queue')) ?? []), msg]);
+    if ((await this.store.getAlarm()) == null) await this.soon(); // never stuck: a busy state always has its alarm
     await tg.send(msg.chat, `${busyWith(s, this.deps.now())} I'll do this right after.`);
   }
 
@@ -313,9 +316,9 @@ export function realDeps(env: Env): SiteDeps {
     clone: (remote, ref, depth) => Repo.clone(remote, ref, depth),
     remoteHead, revert,
     agent: o => runAgent({ ai: env.AI, model: env.MODEL, ...o, repo: o.repo as Repo }),
-    marker: url => fetch(`${url}/sq-build.txt?t=${Date.now()}`, { headers: { 'cache-control': 'no-cache' } })
+    marker: url => fetch(`${url}/sq-build.txt?t=${Date.now()}`, { headers: { 'cache-control': 'no-cache' }, signal: AbortSignal.timeout(10_000) })
       .then(async r => (r.ok ? (await r.text()).trim() : null), () => null),
-    screenshot: url => env.BROWSER.quickAction('screenshot', { url })
+    screenshot: url => Promise.race([env.BROWSER.quickAction('screenshot', { url }), new Promise<Response>((_, no) => setTimeout(() => no(new Error('screenshot timeout')), 60_000))])
       .then(async r => (r.ok ? new Uint8Array(await r.arrayBuffer()) : null), () => null),
     builderChat: async () => ((await (await env.DIRECTORY.get(env.DIRECTORY.idFromName('directory')).fetch('https://do/builder', { method: 'POST', body: '{}' })).json()) as any).chat ?? null,
     now: () => Date.now(),

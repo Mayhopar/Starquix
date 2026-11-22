@@ -9,6 +9,8 @@ export function memStore() {
     put: async (k: string, v: unknown) => { m.set(k, structuredClone(v)); },
     delete: async (k: string) => m.delete(k),
     setAlarm: async (t: number) => { alarm = t; },
+    getAlarm: async () => alarm,
+    clearAlarm: () => { alarm = null; },
   };
 }
 

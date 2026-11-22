@@ -51,6 +51,8 @@ export default {
         await post(site(env, cfg.id), '/config', cfg);
         return json(await post(directory(env), '/code', { site: cfg.id }));
       }
+      const state = /^\/admin\/sites\/([a-z0-9-]+)\/state$/.exec(url.pathname);
+      if (state) return json(await post(site(env, state[1]), '/state', {}));
       const link = /^\/admin\/sites\/([a-z0-9-]+)\/link$/.exec(url.pathname);
       if (req.method === 'POST' && link) return json(await post(directory(env), '/code', { site: link[1] }));
       if (req.method === 'POST' && url.pathname === '/admin/builder-code') return json(await post(directory(env), '/code', { site: BUILDER }));
