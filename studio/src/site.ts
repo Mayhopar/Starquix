@@ -196,7 +196,8 @@ export class Site {
     const result = await d.agent({ repo, rules: rulesBytes && new TextDecoder().decode(rulesBytes), requests: change.requests, photos, spend: n => this.spend(n) });
     const commit = await repo.commit(`Telegram: ${change.requests.at(-1)!.slice(0, 72)}`);
     if (!commit) { // nothing changed: the agent answered or asked something
-      await d.tg.send(change.chat, result.summary);
+      // The model can't send links: attach the draft preview, else the live site ("show me the site" asks for exactly this).
+      await d.tg.send(change.chat, `${result.summary}\n\n${change.url ? `Draft preview: ${change.url}` : `Your site: ${cfg.liveUrl}`}`);
       await this.set(change.commit ? { kind: 'preview', change: { ...change, photos: [], requests: change.requests.slice(0, -1) } } : { kind: 'idle' });
       return this.next();
     }

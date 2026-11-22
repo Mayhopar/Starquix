@@ -7,6 +7,8 @@ export interface Store {
 }
 export type Route = { kind: 'ignore' } | { kind: 'reply'; chat: number; text: string } | { kind: 'site'; site: string; paired?: boolean };
 export const BUILDER = '__builder';
+// Searching the bot and pressing Start sends a bare /start: point people at the link that carries their code.
+export const PRIVATE = 'This bot is private. Open the link your web studio sent you.';
 const CODE_MS = 7 * 24 * 3600_000;
 
 export const json = (v: unknown, status = 200) => new Response(JSON.stringify(v), { status, headers: { 'content-type': 'application/json' } });
@@ -60,6 +62,6 @@ export class Directory {
     if (site) return { kind: 'site', site };
     if (cb) return { kind: 'ignore' };
     if (chat === (await this.store.get<number>('builderChat'))) return { kind: 'reply', chat, text: "You're the builder. Clients talk to me; I forward you what I can't finish." };
-    return { kind: 'reply', chat, text: 'This bot is private.' };
+    return { kind: 'reply', chat, text: PRIVATE };
   }
 }

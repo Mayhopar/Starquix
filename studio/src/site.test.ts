@@ -149,7 +149,7 @@ describe('Site', () => {
     w.setAgent(async () => ({ summary: 'Which page?', tokens: 5 }));
     await site.update(msg('change it'), false);
     await site.alarm();
-    expect(w.last()).toBe('Which page?');
+    expect(w.last()).toBe('Which page?\n\nYour site: https://acme.com'); // the link is always attached
     expect(await state()).toEqual({ kind: 'idle' });
     expect(Object.keys(w.refs)).toEqual(['main']);
   });

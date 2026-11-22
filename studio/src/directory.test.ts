@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it } from 'vitest';
-import { BUILDER, Directory } from './directory';
+import { BUILDER, Directory, PRIVATE } from './directory';
 import { memStore } from './test/fakes';
 
 let store: ReturnType<typeof memStore>; let dir: Directory; let now = 0; let id = 0;
@@ -30,7 +30,8 @@ describe('Directory', () => {
   });
 
   it('strangers get "private"; stranger button taps are ignored', async () => {
-    expect(await dir.route(msg(5, 'hi'))).toEqual({ kind: 'reply', chat: 5, text: 'This bot is private.' });
+    expect(await dir.route(msg(5, 'hi'))).toEqual({ kind: 'reply', chat: 5, text: PRIVATE });
+    expect(await dir.route(msg(5, '/start'))).toEqual({ kind: 'reply', chat: 5, text: PRIVATE }); // found by search: no code
     expect(await dir.route({ update_id: ++id, callback_query: { id: 'x', data: 'p:1', from: { id: 5 }, message: { chat: { id: 5 } } } })).toEqual({ kind: 'ignore' });
   });
 
