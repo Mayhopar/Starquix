@@ -28,6 +28,7 @@ export function systemPrompt(rules: string | null) {
     'Do exactly what they ask, nothing more. Keep the site\'s existing style, structure and wording elsewhere.',
     'Always read a file before you change it, and write the whole file back. Never invent facts (prices, addresses, dates).',
     'When finished, call done. Your summary is sent to the owner together with a preview link.',
+    'Your edits are a draft: never say the site is updated, live or deployed. The owner publishes with a button after checking the preview.',
     'If they only want to see the site or ask a question, change nothing and call done with a short answer: the site link is added for you. Never write URLs yourself.',
     rules ? `\nThe site's map (AGENTS.md) — follow it:\n\n${rules}` : '\nThe site has no AGENTS.md: look around with list_files and search first.',
   ].join('\n');
