@@ -2,12 +2,14 @@
 // "Import project": copy an Astro folder in as a files-truth project.
 // A name field + confirm (like the old theme upload window), but a folder pick
 // needs a webkitdirectory input, which ui/Dropzone does not expose.
+// Desktop only (experiment): a website URL instead of a folder — captured by the desktop app (services/wpImport).
 import React, { useCallback, useRef, useState } from 'react';
 import { Button, Field, Modal, OperationNotice, Row } from '@/components/ui';
 import { CloseIcon } from '@/assets/icons';
 import { entriesFromFileList } from '@/services/projectImport/processFolder';
 import { importFilesTruthProject } from '@/services/projectImport/createFilesTruthProject';
 import { importFeedback } from '@/services/projectImport/importFeedback';
+import { desktopWpImport, importFromUrl, normalizeSiteUrl } from '@/services/wpImport/importFromUrl';
 import type { IssueCopy } from '@/utils/operationIssue';
 
 interface ImportProjectModalProps {
@@ -16,16 +18,22 @@ interface ImportProjectModalProps {
   onImported: (projectId: string) => void;
 }
 
-type State = 'idle' | 'reading' | 'importing' | 'error';
+type State = 'idle' | 'reading' | 'importing' | 'capturing' | 'error';
 
 export const ImportProjectModal: React.FC<ImportProjectModalProps> = ({ isOpen, onClose, onImported }) => {
   const inputRef = useRef<HTMLInputElement>(null);
   const [files, setFiles] = useState<File[]>([]);
   const [name, setName] = useState('');
+  const [url, setUrl] = useState('');
+  const [progress, setProgress] = useState<[number, number] | null>(null);
+  const autoName = useRef('');
   const [state, setState] = useState<State>('idle');
   const [error, setError] = useState<IssueCopy | null>(null);
+  const canImportUrl = desktopWpImport() !== null;
 
-  const reset = useCallback(() => { setFiles([]); setName(''); setState('idle'); setError(null); }, []);
+  const reset = useCallback(() => {
+    setFiles([]); setName(''); setUrl(''); setProgress(null); autoName.current = ''; setState('idle'); setError(null);
+  }, []);
   const handleClose = useCallback(() => { reset(); onClose(); }, [reset, onClose]);
 
   const handlePick = useCallback((e: React.ChangeEvent<HTMLInputElement>) => {
@@ -37,7 +45,32 @@ export const ImportProjectModal: React.FC<ImportProjectModalProps> = ({ isOpen, 
     setError(null);
   }, []);
 
+  // The project is named after the site's host until the user types a name of their own.
+  const handleUrl = useCallback((value: string) => {
+    setUrl(value);
+    setError(null);
+    try {
+      const host = new URL(normalizeSiteUrl(value)).hostname;
+      setName((prev) => { if (prev && prev !== autoName.current) return prev; autoName.current = host; return host; });
+    } catch { /* still typing */ }
+  }, []);
+
   const handleImport = useCallback(async () => {
+    if (url.trim()) {
+      if (!name.trim()) return;
+      setState('capturing');
+      setError(null);
+      try {
+        const r = await importFromUrl(normalizeSiteUrl(url), name.trim(), (done, total) => setProgress([done, total]));
+        reset();
+        onImported(r.projectId);
+      } catch (err) {
+        console.error('[Import] Website failed', err);
+        setError({ title: 'Could not import this website', detail: err instanceof Error ? err.message : String(err) });
+        setState('error');
+      }
+      return;
+    }
     if (files.length === 0 || !name.trim()) return;
     setState('reading');
     setError(null);
@@ -58,9 +91,9 @@ export const ImportProjectModal: React.FC<ImportProjectModalProps> = ({ isOpen, 
       setError(importFeedback(err, phase));
       setState('error');
     }
-  }, [files, name, reset, onImported]);
+  }, [files, name, url, reset, onImported]);
 
-  const busy = state === 'reading' || state === 'importing';
+  const busy = state === 'reading' || state === 'importing' || state === 'capturing';
 
   return (
     <Modal isOpen={isOpen} onClose={handleClose} size="sm" className="flex flex-col">
@@ -90,6 +123,13 @@ export const ImportProjectModal: React.FC<ImportProjectModalProps> = ({ isOpen, 
             />
           ) }]} />
 
+        {canImportUrl && (
+          <div>
+            <Row title="Website URL" size="sm" className="px-0" hover={false} />
+            <Field type="text" value={url} onChange={handleUrl} aria-label="Website URL" disabled={busy} placeholder="https://example.com" />
+          </div>
+        )}
+
         <div>
           <Row title="Project name" size="sm" className="px-0" hover={false} />
           <Field
@@ -114,9 +154,10 @@ export const ImportProjectModal: React.FC<ImportProjectModalProps> = ({ isOpen, 
           variant="primary"
           size="md"
           onClick={handleImport}
-          disabled={files.length === 0 || !name.trim()}
+          disabled={(files.length === 0 && !url.trim()) || !name.trim()}
           loading={busy}
-          label={state === 'reading' ? 'Reading…' : state === 'importing' ? 'Importing…' : 'Import'}
+          label={state === 'reading' ? 'Reading…' : state === 'importing' ? 'Importing…'
+            : state === 'capturing' ? `Capturing ${progress?.[0] ?? 0}/${progress?.[1] ?? '…'}…` : 'Import'}
         />
       </div>
     </Modal>
