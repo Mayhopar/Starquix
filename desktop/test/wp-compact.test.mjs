@@ -25,3 +25,12 @@ it('keeps what differs from UA defaults or the parent, drops hidden subtrees', (
   expect(out[1].box).toEqual([[375, 10], [767, 10]]);
   expect(out[1].pcw).toEqual([375, 767]);
 });
+
+it('keeps an inherited prop the UA sets on that element even when it equals the parent (a[href] colour)', () => {
+  const link = [{ tag: 'body', parent: -1, attrs: {}, children: [1] }, { tag: 'a', ua: 'a[href]', parent: 0, attrs: { href: '/' }, children: ['x'] }];
+  const t = color => ({ v: ['block', color, '0px', 'border-box'], w: 10, h: 10, cw: 10 });
+  const out = compact({ nodes: link, defaults: { body: UA, 'a[href]': { ...UA, color: 'rgb(0, 0, 238)' } }, uaSets: { 'a[href]': ['color'] },
+    perWidth: [[t('rgb(1, 1, 1)'), t('rgb(1, 1, 1)')]], props: PROPS, inherited: ['color'] });
+  expect(out[1].ua).toBe('a[href]');
+  expect(out[1].style.color).toEqual(['rgb(1, 1, 1)']);
+});

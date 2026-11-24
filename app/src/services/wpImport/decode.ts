@@ -4,7 +4,7 @@
  */
 import { classFor } from './classes';
 import { heightClass, widthClass } from './size';
-import { INHERITED, valueAt, type IrNode, type WpIr } from './types';
+import { INHERITED, defaultsOf, valueAt, type IrNode, type WpIr } from './types';
 import { sanitizeUrl } from '@/utils/sanitizeUrl';
 
 export interface OutNode { tag: string; attrs: Record<string, string>; classes: string[]; children: Array<OutNode | string>; raw?: string }
@@ -31,9 +31,10 @@ function decls(ir: WpIr, i: number, r: number, ctx: DecodeContext): Map<string, 
   const out = new Map<string, Decl>();
   for (const prop of Object.keys(n.style)) {
     let value = valueAt(ir, i, prop, r);
+    // An inherited prop the UA sets on this element (uaSets) never just follows the parent: always emitted.
     let isDefault = INHERITED.has(prop) && n.parent >= 0
-      ? value === valueAt(ir, n.parent, prop, r)
-      : value === (ctx.defaults[n.tag]?.[prop] ?? '');
+      ? !ir.uaSets?.[n.ua ?? n.tag]?.includes(prop) && value === valueAt(ir, n.parent, prop, r)
+      : value === (defaultsOf(ctx.defaults, n)[prop] ?? '');
     const side = SIDES.find((s) => prop === `border-${s}-color` || prop === `border-${s}-style`);
     if (side && valueAt(ir, i, `border-${side}-width`, r) === '0px') isDefault = true;
     if (OFFSETS.includes(prop) && position === 'static') isDefault = true;

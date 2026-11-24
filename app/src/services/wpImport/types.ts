@@ -7,6 +7,8 @@ import { BREAKPOINT_ORDER, type Breakpoint } from '@/store/types';
 export interface IrRange { bp: Breakpoint; samples: [number, number] }
 export interface IrNode {
   tag: string;
+  /** Defaults key when the UA styles this element apart from its bare tag: `a[href]`, `input[type=checkbox]`. */
+  ua?: string;
   parent: number;
   attrs: Record<string, string>;
   raw?: string;
@@ -22,6 +24,8 @@ export interface WpIr {
   head: { title: string; description: string; lang: string; meta: Array<{ property: string; content: string }> };
   ranges: IrRange[];
   defaults: Record<string, Record<string, string>>;
+  /** Per defaults key: the inherited props the UA sets on the element itself (a[href] colour, h1 font-size). */
+  uaSets?: Record<string, string[]>;
   nodes: Array<IrNode | null>;
   assets: string[];
   fontSources: { pageUrl: string; sheets: string[]; inlineCss: string; families: string[] };
@@ -46,6 +50,8 @@ export function parseIr(value: unknown): WpIr {
     BPS.has(r?.bp) && Array.isArray(r.samples) && r.samples.length === 2 && r.samples.every(Number.isFinite))) fail('ranges');
   const samples = ir.ranges.length * 2;
   if (!ir.defaults || typeof ir.defaults !== 'object' || !Object.values(ir.defaults).every(isStrings)) fail('defaults');
+  if (ir.uaSets !== undefined && (!ir.uaSets || typeof ir.uaSets !== 'object'
+    || !Object.values(ir.uaSets).every((v) => Array.isArray(v) && v.every(isStr)))) fail('uaSets');
   if (!Array.isArray(ir.nodes) || ir.nodes[0]?.tag !== 'body') fail('nodes');
   ir.nodes.forEach((n, i) => {
     if (n === null) return;
@@ -55,6 +61,7 @@ export function parseIr(value: unknown): WpIr {
       || !Object.values(n.style).every((v) => Array.isArray(v) && v.length === samples && v.every(isStr))) fail(`node ${i} style`);
     if (!Array.isArray(n.box) || n.box.length !== samples || !Array.isArray(n.pcw) || n.pcw.length !== samples) fail(`node ${i} box`);
     if (n.raw !== undefined && !isStr(n.raw)) fail(`node ${i} raw`);
+    if (n.ua !== undefined && !isStr(n.ua)) fail(`node ${i} ua`);
   });
   if (!Array.isArray(ir.assets) || !ir.assets.every(isStr)) fail('assets');
   const f = ir.fontSources;
@@ -62,12 +69,15 @@ export function parseIr(value: unknown): WpIr {
   return ir;
 }
 
+/** The UA defaults the emitted element gets (`a[href]`, not a bare `a`). */
+export const defaultsOf = (defaults: WpIr['defaults'], n: IrNode): Record<string, string> => defaults[n.ua ?? n.tag] ?? {};
+
 /** `prop` of node i at range r. shortcut: the range's widest sample wins; use both samples per prop if % paddings drift. */
 export function valueAt(ir: WpIr, i: number, prop: string, r: number): string {
   for (let n = ir.nodes[i]; n; n = n.parent >= 0 ? ir.nodes[n.parent] : null) {
     const vals = n.style[prop];
     if (vals) return vals[r * 2 + 1];
-    if (!INHERITED.has(prop)) return ir.defaults[n.tag]?.[prop] ?? '';
+    if (!INHERITED.has(prop)) return defaultsOf(ir.defaults, n)[prop] ?? '';
   }
   return ir.defaults.body?.[prop] ?? '';
 }

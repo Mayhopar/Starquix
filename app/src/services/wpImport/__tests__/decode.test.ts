@@ -22,6 +22,13 @@ describe('decodePage', () => {
     expect(first(body).classes).toEqual([]);
   });
 
+  it('an inherited value the UA itself sets on the element is kept even when it equals the parent (link colour)', () => {
+    const ir = { ...makeIr([{ tag: 'body', style: { color: six('rgb(1, 1, 1)') }, children: [1] },
+      { tag: 'a', ua: 'a[href]', attrs: { href: '/x' }, style: { color: six('rgb(1, 1, 1)') }, children: ['x'] }]), uaSets: { 'a[href]': ['color'] } };
+    ir.defaults['a[href]'] = { ...ir.defaults.a, color: 'rgb(0, 0, 238)' };
+    expect(first(decodePage(ir, ctx(ir))).classes).toEqual(['text-[rgb(1,1,1)]']);
+  });
+
   it('a wrapper that draws and lays out nothing collapses into its child', () => {
     const ir = makeIr([{ tag: 'body', children: [1] }, { tag: 'div', children: [2] }, { tag: 'section', parent: 1, children: ['x'] }]);
     expect(first(decodePage(ir, ctx(ir))).tag).toBe('section');

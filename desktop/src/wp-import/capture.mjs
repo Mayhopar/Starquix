@@ -45,7 +45,7 @@ export function createWpCapture() {
     try {
       await withTimeout(win.loadURL(url), 60_000);
       await withTimeout(run(win, settle), 30_000);
-      const structure = await run(win, extractStructure, PROPS);
+      const structure = await run(win, extractStructure, PROPS, INHERITED);
       const ranges = captureRanges(structure.breakpoints);
       const perWidth = [];
       for (const width of ranges.flatMap(r => r.samples)) {
@@ -55,8 +55,8 @@ export function createWpCapture() {
       }
       const finalUrl = contents.getURL();
       return {
-        url: finalUrl, head: structure.head, ranges, defaults: structure.defaults, assets: structure.assets,
-        nodes: compact({ nodes: structure.nodes, defaults: structure.defaults, perWidth, props: PROPS, inherited: INHERITED }),
+        url: finalUrl, head: structure.head, ranges, defaults: structure.defaults, uaSets: structure.uaSets, assets: structure.assets,
+        nodes: compact({ nodes: structure.nodes, defaults: structure.defaults, uaSets: structure.uaSets, perWidth, props: PROPS, inherited: INHERITED }),
         fontSources: { pageUrl: finalUrl, sheets: structure.sheets, inlineCss: structure.inlineCss, families: structure.fonts },
       };
     } finally {

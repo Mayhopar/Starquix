@@ -47,7 +47,7 @@ export function extractStyles(props) {
 }
 
 /** The page once: its element tree (numbered for extractStyles), UA defaults, breakpoints, head, font sources. */
-export function extractStructure(props) {
+export function extractStructure(props, inherited) {
   const SKIP = new Set(['SCRIPT', 'STYLE', 'NOSCRIPT', 'LINK', 'META', 'TEMPLATE', 'TITLE', 'BASE', 'HEAD']);
   // The app's ATTRS (app/src/services/wpImport/decode.ts) is the allow-list; this one only limits what is captured.
   const ATTRS = ['href', 'src', 'alt', 'id', 'title', 'target', 'rel', 'type', 'name', 'placeholder', 'value', 'for',
@@ -60,6 +60,9 @@ export function extractStructure(props) {
     const i = nodes.length;
     el.setAttribute('data-sq-n', String(i));
     const node = { tag: el.tagName.toLowerCase(), parent, attrs: {}, children: [] };
+    // The UA styles a[href] and input[type=…] apart from a bare tag; their defaults are measured apart too.
+    const ua = ['href', 'type'].filter(a => el.hasAttribute(a)).map(a => (a === 'type' ? `[type=${el.getAttribute(a).toLowerCase()}]` : `[${a}]`)).join('');
+    if (ua) node.ua = node.tag + ua;
     nodes.push(node);
     for (const a of ATTRS) if (el.hasAttribute(a)) node.attrs[a] = el.getAttribute(a);
     if (node.attrs.href) node.attrs.href = abs(node.attrs.href);
@@ -77,16 +80,38 @@ export function extractStructure(props) {
   };
   walk(document.body, -1);
 
-  // UA defaults per tag, from a clean same-origin frame.
+  // UA defaults per tag (and a[href], input[type=…]), from a clean same-origin frame. Then, under a body with odd
+  // inherited values, which inherited props the UA sets on the element itself (uaSets).
   const frame = document.createElement('iframe');
   frame.style.cssText = 'position:absolute;width:0;height:0;border:0;visibility:hidden';
   document.documentElement.appendChild(frame);
+  const doc = frame.contentDocument;
+  const probes = new Map();
+  for (const n of nodes) {
+    const key = n.ua ?? n.tag;
+    if (probes.has(key)) continue;
+    const el = doc.createElement(n.tag);
+    if (n.ua?.includes('[href]')) el.setAttribute('href', '#');
+    const type = n.ua?.match(/\[type=([^\]]*)\]/)?.[1];
+    if (type !== undefined) el.setAttribute('type', type);
+    doc.body.appendChild(el);
+    probes.set(key, el);
+  }
   const defaults = {};
-  for (const tag of new Set(nodes.map(n => n.tag))) {
-    const el = frame.contentDocument.createElement(tag);
-    frame.contentDocument.body.appendChild(el);
+  for (const [key, el] of probes) {
     const cs = frame.contentWindow.getComputedStyle(el);
-    defaults[tag] = Object.fromEntries(props.map(p => [p, cs.getPropertyValue(p)]));
+    defaults[key] = Object.fromEntries(props.map(p => [p, cs.getPropertyValue(p)]));
+  }
+  const ODD = { color: 'rgb(1, 2, 3)', 'font-family': 'sq-odd', 'font-size': '17px', 'font-weight': '300', 'font-style': 'oblique 10deg',
+    'line-height': '23px', 'letter-spacing': '1px', 'text-align': 'right', 'text-transform': 'lowercase', 'white-space': 'pre-line',
+    'list-style-type': 'square' };
+  for (const [p, v] of Object.entries(ODD)) doc.body.style.setProperty(p, v);
+  const bodyCs = frame.contentWindow.getComputedStyle(doc.body);
+  const uaSets = {};
+  for (const [key, el] of probes) {
+    const cs = frame.contentWindow.getComputedStyle(el);
+    const set = inherited.filter(p => p in ODD && cs.getPropertyValue(p) !== bodyCs.getPropertyValue(p));
+    if (set.length) uaSets[key] = set;
   }
   frame.remove();
 
@@ -103,7 +128,7 @@ export function extractStructure(props) {
     break;
   }
   return {
-    nodes, defaults, assets: [...assets], breakpoints: { mobileMax, tabletMax },
+    nodes, defaults, uaSets, assets: [...assets], breakpoints: { mobileMax, tabletMax },
     head: {
       title: document.title,
       description: document.querySelector('meta[name="description"]')?.content ?? '',
