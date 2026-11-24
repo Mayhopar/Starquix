@@ -52,6 +52,9 @@ test('W1: a WordPress-like site imports by URL as an Astro project', async () =>
     const id = new URL(page.url()).pathname.split('/').pop();
     const h1 = preview(page).locator('h1');
     await expect(h1).toHaveText('Fixture hero', { timeout: BOOT });
+    // Astro's own CSS (not the canvas's live Tailwind) carries the utilities, so a built site has them too.
+    await expect.poll(() => preview(page).locator('style[data-vite-dev-id]').evaluateAll(els => els.map(e => e.textContent).join('\n')),
+      { timeout: BOOT }).toContain('.pt-\\[80px\\]');
 
     const dir = path.join(temp, 'projects', id);
     const home = await fs.readFile(path.join(dir, 'src/pages/index.astro'), 'utf8');
@@ -64,7 +67,7 @@ test('W1: a WordPress-like site imports by URL as an Astro project', async () =>
     expect(home).toContain('href="/about/"');
     expect(home).toMatch(/src="\/wp-assets\/[0-9a-f]{8}\.png"/);
     await fs.access(path.join(dir, 'src/pages/about/index.astro'));
-    expect(await fs.readFile(path.join(dir, 'astro.config.mjs'), 'utf8')).toContain('applyBaseStyles: false');
+    expect(await fs.readFile(path.join(dir, 'tailwind.config.mjs'), 'utf8')).toContain('corePlugins: { preflight: false }');
   } finally {
     await app?.close();
     server.close();

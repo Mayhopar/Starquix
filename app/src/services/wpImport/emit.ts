@@ -4,6 +4,9 @@
  */
 import { SCAFFOLD_FILES } from '@/services/projectImport/createFilesTruthProject';
 import type { ImportEntry } from '@/services/projectImport/processFolder';
+import { escapeHtml } from '@/utils/escapeHtml';
+import { VOID_ELEMENTS } from '@/utils/staticMarkup';
+import { escapeAstroBraces } from '../../../../preview-template/src/plugins/sq-prop-fallback.js';
 import { decodePage, type OutNode } from './decode';
 import type { WpIr } from './types';
 
@@ -11,15 +14,13 @@ export interface CapturedPage { url: string; ir: WpIr }
 export interface CapturedAsset { url: string; bytes: Uint8Array | null }
 export interface CapturedFonts { css: string; files: Array<{ path: string; bytes: Uint8Array }> }
 
-const ASTRO_CONFIG = `import { defineConfig } from 'astro/config';
-import tailwind from '@astrojs/tailwind';
-import mdx from '@astrojs/mdx';
-
-// WordPress import: styles were captured against browser defaults, so no Tailwind preflight.
-export default defineConfig({
-  integrations: [tailwind({ applyBaseStyles: false }), mdx()],
-});
-`;
+// Preflight off the way normalizeForEditorial and the canvas do it. Not `applyBaseStyles: false`: that drops the
+// injected @tailwind directives, so a built site would ship no utilities at all (the canvas hides it: live Tailwind).
+function noPreflight(config: string): string {
+  const out = config.replace('  theme:', '  corePlugins: { preflight: false }, // styles were captured against browser defaults\n  theme:');
+  if (out === config) throw new Error('wpImport: the scaffold tailwind.config.mjs changed shape');
+  return out;
+}
 
 const LAYOUT = `---
 import '../styles/wp-fonts.css';
@@ -40,16 +41,14 @@ const { title = '', description = '', lang = 'en', meta = [], bodyClass = '' } =
 </html>
 `;
 
-const VOID = new Set(['img', 'br', 'hr', 'input']);
-const escapeText = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/\{/g, '&#123;').replace(/\}/g, '&#125;');
-const escapeAttr = (s: string) => s.replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/\{/g, '&#123;').replace(/\}/g, '&#125;');
+const escape = (s: string) => escapeAstroBraces(escapeHtml(s));
 
-export function hash(text: string): string {
+function hash(text: string): string {
   let h = 0x811c9dc5;
   for (let i = 0; i < text.length; i++) { h ^= text.charCodeAt(i); h = Math.imul(h, 0x01000193); }
   return (h >>> 0).toString(16).padStart(8, '0');
 }
-export function assetLocalPath(url: string): string {
+function assetLocalPath(url: string): string {
   const ext = new URL(url).pathname.match(/\.(png|jpe?g|gif|webp|avif|svg|ico)$/i)?.[0].toLowerCase() ?? '';
   return `/wp-assets/${hash(url)}${ext}`;
 }
@@ -75,11 +74,11 @@ export function collectAssetUrls(irs: WpIr[]): string[] {
 export function renderNode(n: OutNode, depth: number, inline = false): string {
   const pad = inline ? '' : '  '.repeat(depth);
   if (n.raw) return `${pad}<Fragment set:html={${JSON.stringify(n.raw)}} />`;
-  const attrs = Object.entries(n.attrs).map(([k, v]) => ` ${k}="${escapeAttr(v)}"`).join('')
-    + (n.classes.length ? ` class="${escapeAttr(n.classes.join(' '))}"` : '');
-  if (VOID.has(n.tag)) return `${pad}<${n.tag}${attrs} />`;
+  const attrs = Object.entries(n.attrs).map(([k, v]) => ` ${k}="${escape(v)}"`).join('')
+    + (n.classes.length ? ` class="${escape(n.classes.join(' '))}"` : '');
+  if (VOID_ELEMENTS.has(n.tag)) return `${pad}<${n.tag}${attrs} />`;
   const flow = inline || n.children.some((c) => typeof c === 'string'); // text inside: no added whitespace
-  const inner = n.children.map((c) => (typeof c === 'string' ? escapeText(c) : renderNode(c, depth + 1, flow))).join(flow ? '' : '\n');
+  const inner = n.children.map((c) => (typeof c === 'string' ? escape(c) : renderNode(c, depth + 1, flow))).join(flow ? '' : '\n');
   if (!inner) return `${pad}<${n.tag}${attrs}></${n.tag}>`;
   return flow ? `${pad}<${n.tag}${attrs}>${inner}</${n.tag}>` : `${pad}<${n.tag}${attrs}>\n${inner}\n${pad}</${n.tag}>`;
 }
@@ -88,7 +87,7 @@ function renderPage(ir: WpIr, body: OutNode, path: string): string {
   const up = '../'.repeat(path.split('/').length - 2);
   const props = `title={${JSON.stringify(ir.head.title)}} description={${JSON.stringify(ir.head.description)}} `
     + `lang={${JSON.stringify(ir.head.lang)}} meta={${JSON.stringify(ir.head.meta)}} bodyClass={${JSON.stringify(body.classes.join(' '))}}`;
-  const inner = body.children.map((c) => (typeof c === 'string' ? `  ${escapeText(c)}` : renderNode(c, 1))).join('\n');
+  const inner = body.children.map((c) => (typeof c === 'string' ? `  ${escape(c)}` : renderNode(c, 1))).join('\n');
   return `---\nimport WpPage from '${up}layouts/WpPage.astro';\n---\n<WpPage ${props}>\n${inner}\n</WpPage>\n`;
 }
 
@@ -107,7 +106,7 @@ export function buildProject(pages: CapturedPage[], assets: CapturedAsset[], fon
   const files = new Map<string, Uint8Array>();
   const text = (path: string, body: string) => files.set(path, enc.encode(body));
   for (const [path, body] of Object.entries(SCAFFOLD_FILES)) if (path !== 'src/pages/index.astro') text(path, body);
-  text('astro.config.mjs', ASTRO_CONFIG);
+  text('tailwind.config.mjs', noPreflight(SCAFFOLD_FILES['tailwind.config.mjs']));
   const assetMap = new Map<string, string>();
   for (const a of assets) {
     if (!a.bytes) continue;
