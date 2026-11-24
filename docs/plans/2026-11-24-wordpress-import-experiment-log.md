@@ -86,3 +86,46 @@ From the simplify review, not done (behavior changes or bigger than a cleanup):
 Known risks from the plan, still open: `executeJavaScriptInIsolatedWorld` result size on big Elementor pages; does the
 design bar read/edit `md:w-[40%]` per breakpoint; bot protection (Cloudflare); 1024px exactly shows the desktop layout;
 custom Elementor breakpoints drift to base/md/lg.
+
+## Structure + universal pass (collections, components, self-checks)
+
+Asked: posts as collection entries, a component approach, and no per-site tuning. Design:
+`2026-11-24-wordpress-import-structure-design.md`.
+
+What the import emits now:
+- `src/layouts/SiteLayout.astro` with `SiteHeader` / `SiteFooter` components (shared first/last parts of the page column;
+  a nav whose highlighted link differs per page → one component with an `active` prop).
+- Post types (URL groups) → content collections: `content.config.ts`, `src/content/<c>/<id>.mdx` (flat frontmatter),
+  one `src/pages/<c>/[slug].astro` in the editor's shape, one component per list item (`src/components/<C>/…Item.astro`).
+- Bodies are MDX written by the editor's own serializer (postmodel/postModel.ts).
+
+What decides, instead of hand-made rules or lists:
+- **Every block is parsed back** with the editor's MDX parser: Markdown if it reads as the captured element, else JSX
+  with its classes, else exact HTML.
+- **Every collection page is rebuilt** from template + entry and compared with the capture; a page that doesn't rebuild
+  exactly, or has a part no other page has, stays a standalone page.
+- **Every Tailwind class is decoded** the way Tailwind does; a value it can't carry becomes a plain class in
+  `src/styles/wp-raw.css`.
+- **Every visual CSS property** the browser computes is captured (only motion/interaction/scrolling/print/SVG geometry,
+  custom properties and logical duplicates are left out), read as computed values (typed OM), never resolved against the
+  box; only values that differ from the element's UA default travel (IR ≈ 256 KB/page).
+- Measured at run time and carried in the IR: inherited props, props that follow the text colour, inherited props the UA
+  sets on an element (table `border-spacing`), font-relative UA values (`p` margin 1em), `::before`/`::after`.
+
+Results (pixel mismatch, live page vs built copy, 375 / 768 / 1440):
+
+| Site | Builder | Pages | Result |
+|---|---|---|---|
+| eidel.io | Rails + Tailwind | 119 (96 posts + 12 topics as entries, 4 posts stay pages) | 16 sampled pages: 0.0 % everywhere |
+| wpbakery.com | WPBakery | 8 | 0.1–8.7 %, heights match (before `::before/::after`: 4–91 %); `/out/` redirects by JS (not comparable) |
+| elementor.com | Elementor | 8 | 7 pages 0.1–27 %, heights close; home: captured with the cookie dialog's scroll lock |
+| ma.tt | classic WP | 8 | 5 pages 0.3–1.6 %; 3 posts + home 5–50 % (not diagnosed yet) |
+
+Gate (after the universal pass): desktop 459 passed / 0 failed; app 9918 passed / 0 failed, lints OK; tsc clean;
+`e2e/wp-import.spec.mjs` passes (now also checks the posts collection), also against the packaged `dist/wp-experiment-3` app.
+
+Open (next):
+- Consent dialogs lock the body (fixed, overflow hidden) at capture: release scroll locks before sampling.
+- Entrance animations (Elementor `elementor-invisible`) and other JS-driven states.
+- ma.tt: 3 posts and the home page lose height (to diagnose).
+- `counter()` / `attr()` / `url()` pseudo-element contents; lists → BlogSlot; repeated sections on pages → components.
