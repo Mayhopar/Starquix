@@ -46,10 +46,19 @@ describe('decodePage', () => {
     expect(out.children.map((c) => (c as OutNode).attrs)).toEqual([{ href: '/about/#team' }, {}, { src: '/wp-assets/x.png', alt: 'A' }]);
   });
 
-  it('equal auto margins centre a capped block', () => {
-    const ir = makeIr([{ tag: 'body', children: [1] }, { tag: 'div', children: ['x'], box: Array.from({ length: 6 }, () => [800, 50] as [number, number]),
-      style: { 'margin-left': six('100px'), 'margin-right': six('100px'), 'max-width': six('800px') } }]);
+  it('auto margins centre a capped block', () => {
+    const ir = makeIr([{ tag: 'body', children: [1] }, { tag: 'div', children: ['x'],
+      style: { 'margin-left': six('auto'), 'margin-right': six('auto'), 'max-width': six('800px') } }]);
     expect(first(decodePage(ir, ctx(ir))).classes).toEqual(['ml-auto', 'mr-auto', 'max-w-[800px]']);
+  });
+
+  it('sizes come as authored: auto adds nothing, % and px stay, per breakpoint', () => {
+    const ir = makeIr([{ tag: 'body', children: [1, 2] },
+      { tag: 'div', style: { width: six('100%', '100%', '40%', '40%', '40%', '40%'), height: six('64px') }, children: ['x'] },
+      { tag: 'div', style: { width: six('auto') }, children: ['y'] }]);
+    const out = decodePage(ir, ctx(ir));
+    expect((out.children[0] as OutNode).classes).toEqual(['w-full', 'h-[64px]', 'md:w-[40%]']);
+    expect((out.children[1] as OutNode).classes).toEqual([]);
   });
 
   it('inline SVG is scrubbed and sized', () => {

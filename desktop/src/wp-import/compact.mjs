@@ -28,7 +28,6 @@ export function compact({ nodes, defaults, uaSets = {}, perWidth, props, inherit
       children: node.children.filter(c => typeof c === 'string' || !hidden[c]),
       style,
       box: samples.map(x => [x.w, x.h]),
-      pcw: samples.map((x, s) => (node.parent >= 0 ? at(s, node.parent).cw : x.w)),
     };
   });
 }

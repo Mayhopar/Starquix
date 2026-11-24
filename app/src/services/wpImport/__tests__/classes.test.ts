@@ -14,6 +14,12 @@ it.each([
   ['border-top-style', 'solid', '[border-top-style:solid]'],
   ['background-image', 'url("https://x.com/a_b.png")', "bg-[url('https://x.com/a\\_b.png')]"],
   ['transform', 'matrix(1, 0, 0, 1, 10, 0)', '[transform:matrix(1,0,0,1,10,0)]'],
+  ['width', '100%', 'w-full'],
+  ['width', '40%', 'w-[40%]'],
+  ['height', '64px', 'h-[64px]'],
+  ['margin-left', 'auto', 'ml-auto'],
+  ['min-height', '100vh', 'min-h-screen'],
+  ['grid-template-columns', 'repeat(3, minmax(0px, 1fr))', 'grid-cols-[repeat(3,minmax(0px,1fr))]'],
 ])('%s: %s → %s', (prop, value, cls) => {
   expect(classFor(prop, value)).toBe(cls);
 });

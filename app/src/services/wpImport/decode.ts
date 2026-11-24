@@ -1,9 +1,9 @@
 /**
  * WordPress import: IR → element tree with classes. Mobile-first: a class goes on at the first range it differs from
- * the default (or parent, for inherited props) and again only where the value changes.
+ * the default (or parent, for inherited props) and again only where the value changes. Sizes, margins and offsets
+ * arrive as authored (`auto`, `40%`, `64px`: extract.mjs AUTHORED), so they map 1:1.
  */
 import { classFor } from './classes';
-import { heightClass, widthClass } from './size';
 import { INHERITED, defaultsOf, valueAt, type IrNode, type WpIr } from './types';
 import { sanitizeUrl } from '@/utils/sanitizeUrl';
 
@@ -40,26 +40,8 @@ function decls(ir: WpIr, i: number, r: number, ctx: DecodeContext): Map<string, 
     if (OFFSETS.includes(prop) && position === 'static') isDefault = true;
     if (CHILD_OF_FLEX.includes(prop) && !inFlexOrGrid) isDefault = true;
     if (prop === 'background-image') value = value.replace(/url\("?([^")]+)"?\)/g, (m, u) => (ctx.assetMap.has(u) ? `url("${ctx.assetMap.get(u)}")` : m));
-    let cls = classFor(prop, value);
-    if (prop === 'grid-template-columns' && !isDefault) {
-      const tracks = value.split(' ').map(parseFloat);
-      if (tracks.length && tracks.every((t) => t > 0)) {
-        const min = Math.min(...tracks);
-        cls = `grid-cols-[${tracks.map((t) => `${Math.round((t / min) * 100) / 100}fr`).join('_')}]`;
-      }
-    }
-    out.set(prop, { cls, isDefault });
+    out.set(prop, { cls: classFor(prop, value), isDefault });
   }
-  const [ml, mr] = [valueAt(ir, i, 'margin-left', r), valueAt(ir, i, 'margin-right', r)];
-  const [w, pcw] = [n.box[r * 2 + 1][0], n.pcw[r * 2 + 1]];
-  if (!inFlexOrGrid && ml === mr && parseFloat(ml) > 0 && Math.abs(parseFloat(ml) * 2 + w - pcw) <= 1) {
-    out.set('margin-left', { cls: 'ml-auto', isDefault: false });
-    out.set('margin-right', { cls: 'mr-auto', isDefault: false });
-  }
-  const wc = widthClass(ir, i, r);
-  const hc = heightClass(ir, i, r);
-  out.set('w', { cls: wc ?? 'w-auto', isDefault: wc === null });
-  out.set('h', { cls: hc ?? 'h-auto', isDefault: hc === null });
   return out;
 }
 

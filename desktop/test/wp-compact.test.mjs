@@ -23,7 +23,6 @@ it('keeps what differs from UA defaults or the parent, drops hidden subtrees', (
   expect(out[2]).toBeNull();
   expect(out[3]).toBeNull();
   expect(out[1].box).toEqual([[375, 10], [767, 10]]);
-  expect(out[1].pcw).toEqual([375, 767]);
 });
 
 it('keeps an inherited prop the UA sets on that element even when it equals the parent (a[href] colour)', () => {

@@ -5,7 +5,7 @@ export const PROPS = [
   'flex-direction', 'flex-wrap', 'justify-content', 'align-items', 'align-self', 'align-content',
   'flex-grow', 'flex-shrink', 'flex-basis', 'order', 'row-gap', 'column-gap',
   'grid-template-columns', 'grid-column-start', 'grid-column-end', 'grid-row-start', 'grid-row-end',
-  'min-width', 'min-height', 'max-width', 'max-height',
+  'width', 'height', 'min-width', 'min-height', 'max-width', 'max-height',
   'padding-top', 'padding-right', 'padding-bottom', 'padding-left',
   'margin-top', 'margin-right', 'margin-bottom', 'margin-left',
   'border-top-width', 'border-right-width', 'border-bottom-width', 'border-left-width',
@@ -17,6 +17,10 @@ export const PROPS = [
   'text-align', 'text-transform', 'text-decoration-line', 'white-space',
   'opacity', 'overflow-x', 'overflow-y', 'box-shadow', 'object-fit', 'object-position', 'transform', 'visibility', 'list-style-type',
 ];
+// Read as authored (computed, not used values: `auto`, `40%`, `64px`) via computedStyleMap, so the copy keeps the
+// layout's intent instead of the pixels one width happened to produce.
+export const AUTHORED = ['width', 'height', 'min-width', 'min-height', 'max-width', 'max-height',
+  'margin-top', 'margin-right', 'margin-bottom', 'margin-left', 'top', 'right', 'bottom', 'left', 'flex-basis', 'grid-template-columns'];
 // Keep in sync with INHERITED in app/src/services/wpImport/types.ts.
 export const INHERITED = ['color', 'font-family', 'font-size', 'font-weight', 'font-style', 'line-height', 'letter-spacing',
   'text-align', 'text-transform', 'white-space', 'visibility', 'list-style-type'];
@@ -35,19 +39,29 @@ export async function settle() {
 }
 
 /** One sample: every numbered node's computed props and box at the current width. */
-export function extractStyles(props) {
+export function extractStyles(props, authored) {
+  const own = new Set(authored);
+  // shortcut: a length exactly the viewport's height reads as 100vh (min-h-screen); a fixed box that tall is misread.
+  const vh = `${innerHeight}px`;
   const out = [];
   for (const el of document.querySelectorAll('[data-sq-n]')) {
     const cs = getComputedStyle(el);
+    const map = el.computedStyleMap();
     const r = el.getBoundingClientRect();
-    const cw = el.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight);
-    out[+el.getAttribute('data-sq-n')] = { v: props.map(p => cs.getPropertyValue(p)), w: r.width, h: r.height, cw };
+    out[+el.getAttribute('data-sq-n')] = {
+      v: props.map(p => {
+        if (!own.has(p)) return cs.getPropertyValue(p);
+        const v = map.get(p)?.toString() ?? cs.getPropertyValue(p);
+        return v === vh && /height/.test(p) ? '100vh' : v;
+      }),
+      w: r.width, h: r.height,
+    };
   }
   return out;
 }
 
 /** The page once: its element tree (numbered for extractStyles), UA defaults, breakpoints, head, font sources. */
-export function extractStructure(props, inherited) {
+export function extractStructure(props, inherited, authored) {
   const SKIP = new Set(['SCRIPT', 'STYLE', 'NOSCRIPT', 'LINK', 'META', 'TEMPLATE', 'TITLE', 'BASE', 'HEAD']);
   // The app's ATTRS (app/src/services/wpImport/decode.ts) is the allow-list; this one only limits what is captured.
   const ATTRS = ['href', 'src', 'alt', 'id', 'title', 'target', 'rel', 'type', 'name', 'placeholder', 'value', 'for',
@@ -100,7 +114,8 @@ export function extractStructure(props, inherited) {
   const defaults = {};
   for (const [key, el] of probes) {
     const cs = frame.contentWindow.getComputedStyle(el);
-    defaults[key] = Object.fromEntries(props.map(p => [p, cs.getPropertyValue(p)]));
+    const map = el.computedStyleMap();
+    defaults[key] = Object.fromEntries(props.map(p => [p, (authored.includes(p) && map.get(p)?.toString()) || cs.getPropertyValue(p)]));
   }
   const ODD = { color: 'rgb(1, 2, 3)', 'font-family': 'sq-odd', 'font-size': '17px', 'font-weight': '300', 'font-style': 'oblique 10deg',
     'line-height': '23px', 'letter-spacing': '1px', 'text-align': 'right', 'text-transform': 'lowercase', 'white-space': 'pre-line',

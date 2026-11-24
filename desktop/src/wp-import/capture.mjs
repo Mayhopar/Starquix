@@ -4,7 +4,7 @@
 import { BrowserWindow, session } from 'electron';
 import { setTimeout as delay } from 'node:timers/promises';
 import { responseBytes } from '../ipc.mjs';
-import { PROPS, INHERITED, extractStructure, extractStyles, settle } from './extract.mjs';
+import { AUTHORED, PROPS, INHERITED, extractStructure, extractStyles, settle } from './extract.mjs';
 import { compact } from './compact.mjs';
 import { captureRanges } from './widths.mjs';
 import { discoverPages } from './discover.mjs';
@@ -45,13 +45,13 @@ export function createWpCapture() {
     try {
       await withTimeout(win.loadURL(url), 60_000);
       await withTimeout(run(win, settle), 30_000);
-      const structure = await run(win, extractStructure, PROPS, INHERITED);
+      const structure = await run(win, extractStructure, PROPS, INHERITED, AUTHORED);
       const ranges = captureRanges(structure.breakpoints);
       const perWidth = [];
       for (const width of ranges.flatMap(r => r.samples)) {
         win.setContentSize(width, 900);
         await delay(400); // shortcut: fixed settle time after a resize; wait on a layout signal if captures come out mixed
-        perWidth.push(await run(win, extractStyles, PROPS));
+        perWidth.push(await run(win, extractStyles, PROPS, AUTHORED));
       }
       const finalUrl = contents.getURL();
       return {

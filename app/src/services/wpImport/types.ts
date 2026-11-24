@@ -15,9 +15,8 @@ export interface IrNode {
   children: Array<number | string>;
   /** prop → one value per sample (ranges × 2), only props that differ from the UA default / parent somewhere. */
   style: Record<string, string[]>;
+  /** Rendered [width, height] per sample (inline SVG is sized from it). */
   box: Array<[number, number]>;
-  /** Parent content-box width per sample. */
-  pcw: number[];
 }
 export interface WpIr {
   url: string;
@@ -59,7 +58,7 @@ export function parseIr(value: unknown): WpIr {
     if (!Array.isArray(n.children) || !n.children.every((c) => isStr(c) || (Number.isInteger(c) && c > i && c < ir.nodes.length))) fail(`node ${i} children`);
     if (!n.style || typeof n.style !== 'object'
       || !Object.values(n.style).every((v) => Array.isArray(v) && v.length === samples && v.every(isStr))) fail(`node ${i} style`);
-    if (!Array.isArray(n.box) || n.box.length !== samples || !Array.isArray(n.pcw) || n.pcw.length !== samples) fail(`node ${i} box`);
+    if (!Array.isArray(n.box) || n.box.length !== samples) fail(`node ${i} box`);
     if (n.raw !== undefined && !isStr(n.raw)) fail(`node ${i} raw`);
     if (n.ua !== undefined && !isStr(n.ua)) fail(`node ${i} ua`);
   });
