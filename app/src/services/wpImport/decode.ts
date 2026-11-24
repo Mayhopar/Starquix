@@ -112,7 +112,7 @@ function decodeNode(ir: WpIr, i: number, ctx: DecodeContext): OutNode | null {
   });
   const tag = KEEP.has(n.tag) ? n.tag : 'div';
   const attrs = cleanAttrs(n, ctx);
-  const children = n.children.flatMap((c) => (typeof c === 'string' ? [c] : decodeNode(ir, c, ctx) ?? []));
+  const children = n.children.flatMap<OutNode | string>((c) => (typeof c === 'string' ? c : decodeNode(ir, c, ctx) ?? []));
   if (COLLAPSIBLE.has(tag) && classes.length === 0 && Object.keys(attrs).length === 0
     && children.length === 1 && typeof children[0] !== 'string') return children[0];
   return { tag, attrs, classes, children };
