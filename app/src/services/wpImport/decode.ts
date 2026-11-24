@@ -5,6 +5,7 @@
 import { classFor } from './classes';
 import { heightClass, widthClass } from './size';
 import { INHERITED, valueAt, type IrNode, type WpIr } from './types';
+import { sanitizeUrl } from '@/utils/sanitizeUrl';
 
 export interface OutNode { tag: string; attrs: Record<string, string>; classes: string[]; children: Array<OutNode | string>; raw?: string }
 export interface DecodeContext { assetMap: Map<string, string>; linkMap: Map<string, string>; defaults: WpIr['defaults'] }
@@ -62,7 +63,7 @@ function decls(ir: WpIr, i: number, r: number, ctx: DecodeContext): Map<string, 
 }
 
 function localHref(href: string, linkMap: Map<string, string>): string | null {
-  if (/^\s*javascript:/i.test(href)) return null;
+  if (sanitizeUrl(href) === null) return null; // javascript:, vbscript:, file:, data:text/html
   try {
     const url = new URL(href);
     const hash = url.hash;
@@ -106,7 +107,7 @@ function decodeNode(ir: WpIr, i: number, ctx: DecodeContext): OutNode | null {
     const prefix = range.bp === 'base' ? '' : `${range.bp}:`;
     for (const [slot, d] of cur) {
       const before = prev.get(slot);
-      if (r === 0 || !before ? !d.isDefault : before.cls !== d.cls) classes.push(prefix + d.cls);
+      if (!before ? !d.isDefault : before.cls !== d.cls) classes.push(prefix + d.cls);
     }
     prev = cur;
   });

@@ -2,8 +2,8 @@
 // range let the editor tell a % width from a fixed one.
 // shortcut: ranges always land on base/md/lg; a custom Elementor breakpoint drifts to them — map to the nearest editor
 // breakpoint if real sites need it.
-export function captureRanges({ mobileMax = 767, tabletMax = 1024 } = {}) {
-  if (!(mobileMax >= 320 && mobileMax < tabletMax && tabletMax < 1400)) ({ mobileMax, tabletMax } = { mobileMax: 767, tabletMax: 1024 });
+export function captureRanges({ mobileMax, tabletMax } = {}) {
+  if (!(mobileMax >= 320 && mobileMax < tabletMax && tabletMax < 1400)) [mobileMax, tabletMax] = [767, 1024]; // Elementor's defaults
   return [
     { bp: 'base', samples: [375, mobileMax] },
     { bp: 'md', samples: [mobileMax + 1, tabletMax] },

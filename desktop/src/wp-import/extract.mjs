@@ -34,18 +34,22 @@ export async function settle() {
   await document.fonts.ready;
 }
 
-export function extractPage(mode, props) {
-  if (mode === 'styles') {
-    const out = [];
-    for (const el of document.querySelectorAll('[data-sq-n]')) {
-      const cs = getComputedStyle(el);
-      const r = el.getBoundingClientRect();
-      const cw = el.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight);
-      out[+el.getAttribute('data-sq-n')] = { v: props.map(p => cs.getPropertyValue(p)), w: r.width, h: r.height, cw };
-    }
-    return out;
+/** One sample: every numbered node's computed props and box at the current width. */
+export function extractStyles(props) {
+  const out = [];
+  for (const el of document.querySelectorAll('[data-sq-n]')) {
+    const cs = getComputedStyle(el);
+    const r = el.getBoundingClientRect();
+    const cw = el.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight);
+    out[+el.getAttribute('data-sq-n')] = { v: props.map(p => cs.getPropertyValue(p)), w: r.width, h: r.height, cw };
   }
+  return out;
+}
+
+/** The page once: its element tree (numbered for extractStyles), UA defaults, breakpoints, head, font sources. */
+export function extractStructure(props) {
   const SKIP = new Set(['SCRIPT', 'STYLE', 'NOSCRIPT', 'LINK', 'META', 'TEMPLATE', 'TITLE', 'BASE', 'HEAD']);
+  // The app's ATTRS (app/src/services/wpImport/decode.ts) is the allow-list; this one only limits what is captured.
   const ATTRS = ['href', 'src', 'alt', 'id', 'title', 'target', 'rel', 'type', 'name', 'placeholder', 'value', 'for',
     'aria-label', 'role', 'allow', 'allowfullscreen', 'loading', 'colspan', 'rowspan'];
   const abs = u => { try { return new URL(u, location.href).href; } catch { return u; } };
@@ -87,7 +91,8 @@ export function extractPage(mode, props) {
   frame.remove();
 
   // Elementor prints its breakpoints in an inline script (page globals are invisible from an isolated world).
-  let mobileMax = 767, tabletMax = 1024;
+  // None found: captureRanges falls back to Elementor's defaults.
+  let mobileMax, tabletMax;
   for (const s of document.scripts) {
     const t = s.textContent || '';
     if (!t.includes('elementorFrontendConfig')) continue;

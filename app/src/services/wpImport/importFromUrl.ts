@@ -1,9 +1,10 @@
 /** WordPress import (experiment): live site URL → captured by the desktop app → a files-truth Astro project. */
 import { importFilesTruthProject, type FilesTruthImportResult } from '@/services/projectImport/createFilesTruthProject';
+import { MAX_FILE_COUNT } from '@/services/projectImport/importValidation';
 import { buildProject, collectAssetUrls, type CapturedAsset, type CapturedFonts, type CapturedPage } from './emit';
 import { parseIr, type WpIr } from './types';
 
-export interface DesktopWpImport {
+interface DesktopWpImport {
   discover(url: string): Promise<string[]>;
   capture(url: string): Promise<unknown>;
   assets(urls: string[]): Promise<CapturedAsset[]>;
@@ -17,7 +18,7 @@ export function normalizeSiteUrl(input: string): string {
   return new URL(/^https?:\/\//i.test(t) ? t : `https://${t}`).href;
 }
 
-const MAX_ASSETS = 1500; // the importer caps a project at 2,000 files
+const MAX_ASSETS = MAX_FILE_COUNT - 500; // room under the importer's file cap for pages, fonts and the scaffold
 
 export async function importFromUrl(siteUrl: string, name: string,
   onProgress: (done: number, total: number) => void = () => {}): Promise<FilesTruthImportResult> {
@@ -31,7 +32,9 @@ export async function importFromUrl(siteUrl: string, name: string,
   }
   onProgress(urls.length, urls.length);
   if (pages.length === 0) throw new Error('No page of this site could be captured.');
-  const assets = await wp.assets(collectAssetUrls(pages.map((p) => p.ir)).slice(0, MAX_ASSETS));
-  const fonts = await wp.fonts(pages[0].ir.fontSources);
+  const [assets, fonts] = await Promise.all([
+    wp.assets(collectAssetUrls(pages.map((p) => p.ir)).slice(0, MAX_ASSETS)),
+    wp.fonts(pages[0].ir.fontSources), // shortcut: the first page's fonts only; merge every page's sources if real sites miss some
+  ]);
   return importFilesTruthProject(buildProject(pages, assets, fonts), name);
 }

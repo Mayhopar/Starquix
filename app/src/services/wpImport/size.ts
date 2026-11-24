@@ -27,7 +27,6 @@ export function widthClass(ir: WpIr, i: number, r: number): string | null {
   if (fills) return 'w-full';
   const [ratioLo, ratioHi] = [(wl / pl) * 100, (wh / ph) * 100];
   if (Number.isFinite(ratioHi) && Math.abs(ratioLo - ratioHi) < 0.5) return `w-[${Math.round(ratioHi * 100) / 100}%]`;
-  if (near(wl, wh)) return `w-[${px(wh)}]`;
   return `w-[${px(wh)}]`; // shortcut: no rule explains it, the widest sample wins; fit a calc() if real sites need it
 }
 

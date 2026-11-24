@@ -2,8 +2,9 @@
  * WordPress import IR: what desktop/src/wp-import/capture.mjs returns for one page. It crosses a trust boundary
  * (a remote page's DOM), so parseIr checks every shape before anything is generated from it.
  */
-export type Bp = 'base' | 'sm' | 'md' | 'lg' | 'xl' | '2xl';
-export interface IrRange { bp: Bp; samples: [number, number] }
+import { BREAKPOINT_ORDER, type Breakpoint } from '@/store/types';
+
+export interface IrRange { bp: Breakpoint; samples: [number, number] }
 export interface IrNode {
   tag: string;
   parent: number;
@@ -30,7 +31,7 @@ export interface WpIr {
 export const INHERITED = new Set(['color', 'font-family', 'font-size', 'font-weight', 'font-style', 'line-height',
   'letter-spacing', 'text-align', 'text-transform', 'white-space', 'visibility', 'list-style-type']);
 
-const BPS = new Set(['base', 'sm', 'md', 'lg', 'xl', '2xl']);
+const BPS = new Set<unknown>(BREAKPOINT_ORDER);
 const isStr = (v: unknown): v is string => typeof v === 'string';
 const isStrings = (v: unknown) => !!v && typeof v === 'object' && Object.values(v).every(isStr);
 function fail(what: string): never { throw new Error(`Bad capture: ${what}`); }

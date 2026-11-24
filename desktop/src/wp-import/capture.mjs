@@ -2,7 +2,9 @@
 // computed styles at 6 widths, return the IR. Sites are untrusted: no preload, no node, no permissions, no downloads,
 // no popups, no navigating away; our scripts run in an isolated world the page's scripts can't patch.
 import { BrowserWindow, session } from 'electron';
-import { PROPS, INHERITED, extractPage, settle } from './extract.mjs';
+import { setTimeout as delay } from 'node:timers/promises';
+import { responseBytes } from '../ipc.mjs';
+import { PROPS, INHERITED, extractStructure, extractStyles, settle } from './extract.mjs';
 import { compact } from './compact.mjs';
 import { captureRanges } from './widths.mjs';
 import { discoverPages } from './discover.mjs';
@@ -10,7 +12,6 @@ import { collectFonts } from './fonts.mjs';
 
 const WORLD = 1999;
 const MAX_ASSET = 25 * 1024 * 1024;
-const sleep = ms => new Promise(r => setTimeout(r, ms));
 const withTimeout = (promise, ms) => Promise.race([promise, new Promise((_, reject) => setTimeout(() => reject(new Error('timeout')), ms))]);
 
 export function createWpCapture() {
@@ -23,12 +24,11 @@ export function createWpCapture() {
     ses.on('will-download', event => event.preventDefault());
     return ses;
   }
-  const fetchText = url => withTimeout(captureSession().fetch(url), 15_000).then(r => (r.ok ? r.text() : null));
+  // The signal also bounds the body read; responseBytes stops reading past the cap (an untrusted site's file).
+  const fetchText = url => captureSession().fetch(url, { signal: AbortSignal.timeout(15_000) }).then(r => (r.ok ? r.text() : null));
   async function fetchBytes(url) {
-    const response = await withTimeout(captureSession().fetch(url), 30_000);
-    if (!response.ok) return null;
-    const bytes = new Uint8Array(await response.arrayBuffer());
-    return bytes.byteLength > MAX_ASSET ? null : bytes;
+    const response = await captureSession().fetch(url, { signal: AbortSignal.timeout(30_000) });
+    return response.ok ? new Uint8Array(await responseBytes(response, MAX_ASSET)) : null;
   }
   const run = (win, fn, ...args) =>
     win.webContents.executeJavaScriptInIsolatedWorld(WORLD, [{ code: `(${fn})(...${JSON.stringify(args)})` }]);
@@ -45,13 +45,13 @@ export function createWpCapture() {
     try {
       await withTimeout(win.loadURL(url), 60_000);
       await withTimeout(run(win, settle), 30_000);
-      const structure = await run(win, extractPage, 'structure', PROPS);
+      const structure = await run(win, extractStructure, PROPS);
       const ranges = captureRanges(structure.breakpoints);
       const perWidth = [];
       for (const width of ranges.flatMap(r => r.samples)) {
         win.setContentSize(width, 900);
-        await sleep(400); // shortcut: fixed settle time after a resize; wait on a layout signal if captures come out mixed
-        perWidth.push(await run(win, extractPage, 'styles', PROPS));
+        await delay(400); // shortcut: fixed settle time after a resize; wait on a layout signal if captures come out mixed
+        perWidth.push(await run(win, extractStyles, PROPS));
       }
       const finalUrl = contents.getURL();
       return {

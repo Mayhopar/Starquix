@@ -50,7 +50,7 @@ const ARBITRARY: Record<string, string> = {
 };
 const isKeyword = (v: string) => /^[a-z-]+$/i.test(v);
 
-export function escapeArbitrary(value: string): string {
+function escapeArbitrary(value: string): string {
   return value.trim().replace(/"/g, "'").replace(/,\s+/g, ',').replace(/_/g, '\\_').replace(/\s+/g, '_');
 }
 
