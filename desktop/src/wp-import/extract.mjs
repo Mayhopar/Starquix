@@ -40,7 +40,7 @@ export async function settle() {
 /** One sample at the current width: every numbered node's box and the props that differ from its UA default
  *  (extractStructure left the props and defaults in this isolated world). */
 export function extractStyles(resolved) {
-  const { props, keys, defaults } = globalThis.__sq;
+  const { props, keys, defaults, pseudos } = globalThis.__sq;
   const own = new Set(resolved);
   // shortcut: a length exactly the viewport's height reads as 100vh (min-h-screen); a fixed box that tall is misread.
   const vh = `${innerHeight}px`;
@@ -58,6 +58,16 @@ export function extractStyles(resolved) {
       if (v !== d[p]) s[k] = v;
     });
     out[n] = { s, w: r.width, h: r.height };
+  }
+  // Pseudo-element spans: their host's ::before/::after (no typed OM for pseudo-elements: getComputedStyle).
+  for (const [k, host, which] of pseudos) {
+    const el = document.querySelector(`[data-sq-n="${host}"]`);
+    if (!el) continue;
+    const cs = getComputedStyle(el, which);
+    const d = defaults[keys[k]];
+    const s = {};
+    props.forEach((p, j) => { const v = cs.getPropertyValue(p); if (v !== d[p]) s[j] = v; });
+    out[k] = { s, w: parseFloat(cs.width) || 0, h: parseFloat(cs.height) || 0 };
   }
   return out;
 }
@@ -79,6 +89,24 @@ export function extractStructure(notVisual, shorthands, inherited, resolved) {
   };
   const nodes = [];
   const assets = new Set();
+  // ::before / ::after with a plain string as content (a clearfix's "", an icon glyph, a bullet) become spans: first and
+  // last child of their host, styled like any node. counter()/attr()/url() contents are left out (shortcut: add them if
+  // real sites need them).
+  const pseudos = [];
+  const NO_PSEUDO = new Set(['IMG', 'INPUT', 'BR', 'HR', 'VIDEO', 'IFRAME', 'CANVAS', 'SELECT', 'TEXTAREA', 'svg']);
+  const cssString = v => {
+    const m = /^"((?:[^"\\]|\\.)*)"$/.exec(v);
+    return m ? m[1].replace(/\\([0-9a-f]{1,6}) ?|\\(.)/gi, (_s, hex, ch) => (hex ? String.fromCodePoint(parseInt(hex, 16)) : ch)) : null;
+  };
+  const pseudo = (el, host, which) => {
+    const pcs = getComputedStyle(el, which);
+    const text = cssString(pcs.content);
+    if (text === null || pcs.display === 'none') return null;
+    const k = nodes.length;
+    nodes.push({ tag: 'span', parent: host, attrs: {}, children: text ? [text] : [] });
+    pseudos.push([k, host, which]);
+    return k;
+  };
   const walk = (el, parent) => {
     const i = nodes.length;
     el.setAttribute('data-sq-n', String(i));
@@ -92,6 +120,8 @@ export function extractStructure(notVisual, shorthands, inherited, resolved) {
     if (node.tag === 'img') { const src = el.currentSrc || el.src; if (src) { node.attrs.src = src; assets.add(src); } }
     else if (node.attrs.src) node.attrs.src = abs(node.attrs.src);
     if (node.tag === 'svg') { node.raw = el.outerHTML; return i; }
+    const before = NO_PSEUDO.has(el.tagName) ? null : pseudo(el, i, '::before');
+    if (before !== null) node.children.push(before);
     for (const c of el.childNodes) {
       if (c.nodeType === Node.TEXT_NODE) {
         const keep = !/^(normal|nowrap)$/.test(getComputedStyle(el).whiteSpace); // pre, pre-wrap, pre-line, break-spaces
@@ -103,6 +133,8 @@ export function extractStructure(notVisual, shorthands, inherited, resolved) {
         else if (t && (inline(el) || (inlineAt(c.previousSibling, 'previousSibling') && inlineAt(c.nextSibling, 'nextSibling')))) node.children.push(' ');
       } else if (c.nodeType === Node.ELEMENT_NODE && !SKIP.has(c.tagName)) node.children.push(walk(c, i));
     }
+    const after = NO_PSEUDO.has(el.tagName) ? null : pseudo(el, i, '::after');
+    if (after !== null) node.children.push(after);
     return i;
   };
   walk(document.body, -1);
@@ -156,7 +188,7 @@ export function extractStructure(notVisual, shorthands, inherited, resolved) {
   const followsColor = new Set();
   for (const el of probes.values()) {
     const cs = frame.contentWindow.getComputedStyle(el);
-    for (const p of props) if (p !== 'color' && !inherited.includes(p) && cs.getPropertyValue(p) === ODD.color) followsColor.add(p);
+    for (const p of props) if (p !== 'color' && cs.getPropertyValue(p) === ODD.color) followsColor.add(p); // inherited ones too (-webkit-text-fill-color)
   }
   frame.remove();
 
@@ -172,7 +204,7 @@ export function extractStructure(notVisual, shorthands, inherited, resolved) {
     else if (legacy) { mobileMax = +legacy[1] - 1; tabletMax = +legacy[2] - 1; }
     break;
   }
-  globalThis.__sq = { props, keys: nodes.map(n => n.ua ?? n.tag), defaults }; // for extractStyles, same world
+  globalThis.__sq = { props, keys: nodes.map(n => n.ua ?? n.tag), defaults, pseudos }; // for extractStyles, same world
   return {
     nodes, props, defaults, uaSets, followsColor: [...followsColor], assets: [...assets], breakpoints: { mobileMax, tabletMax },
     head: {
