@@ -1,0 +1,73 @@
+// WordPress import (experiment): a WordPress-like site served from this process → Import by URL → Astro files on disk.
+import { test, expect } from '@playwright/test';
+import fs from 'node:fs/promises';
+import http from 'node:http';
+import os from 'node:os';
+import path from 'node:path';
+import { BOOT, preview, logs, launch, setupEnv } from './helpers.mjs';
+
+test.afterEach(async ({}, info) => { await fs.writeFile(info.outputPath('console.log'), logs.splice(0).join('\n')); });
+
+const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==', 'base64');
+const html = title => `<!doctype html><html lang="en"><head><title>${title}</title><meta name="description" content="${title} description">
+<style>
+  * { box-sizing: border-box; } body { margin: 0; font-family: Arial, sans-serif; color: rgb(34, 34, 34); }
+  .hero { padding: 80px 40px; background: rgb(240, 240, 240); } .hero h1 { font-size: 48px; margin: 0; }
+  .wrap { max-width: 1140px; margin: 0 auto; } .row { display: flex; }
+  .col-a { width: 40%; } .col-b { width: 60%; position: relative; padding-left: 24px; }
+  .badge { position: absolute; top: 8px; right: 8px; padding: 4px 8px; background: rgb(255, 0, 0); color: rgb(255, 255, 255); }
+  @media (max-width: 767px) { .row { flex-direction: column; } .col-a, .col-b { width: 100%; } .hero h1 { font-size: 32px; } }
+</style></head><body>
+<div class="elementor"><div class="e-con"><div class="e-con-inner"><section class="hero"><div class="wrap"><h1>${title}</h1></div></section></div></div></div>
+<div class="wrap"><div class="row"><div class="col-a"><img src="/img/pic.png" alt="Pic" style="width:100%;height:auto"></div>
+<div class="col-b"><p>Hello <strong>world</strong> and <a href="/about/">about us</a>.</p><span class="badge">New</span></div></div></div>
+<script>document.body.dataset.js = '1';</script></body></html>`;
+
+test('W1: a WordPress-like site imports by URL as an Astro project', async () => {
+  const temp = await fs.mkdtemp(path.join(os.tmpdir(), 'sq-wp-'));
+  let origin = '';
+  const site = {
+    '/': ['text/html', () => html('Fixture hero')],
+    '/about/': ['text/html', () => html('About hero')],
+    '/wp-sitemap.xml': ['application/xml', () => `<sitemapindex><sitemap><loc>${origin}/wp-sitemap-posts-page-1.xml</loc></sitemap></sitemapindex>`],
+    '/wp-sitemap-posts-page-1.xml': ['application/xml', () => `<urlset><url><loc>${origin}/</loc></url><url><loc>${origin}/about/</loc></url></urlset>`],
+    '/img/pic.png': ['image/png', () => PNG],
+  };
+  const server = http.createServer((req, res) => {
+    const hit = site[new URL(req.url, 'http://x').pathname];
+    if (!hit) { res.writeHead(404); res.end(); return; }
+    res.writeHead(200, { 'content-type': hit[0] });
+    res.end(hit[1]());
+  });
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  origin = `http://127.0.0.1:${server.address().port}`;
+  let app;
+  try {
+    let page; ({ app, page } = await launch(setupEnv(temp)));
+    await page.getByRole('button', { name: 'Import project', exact: true }).click();
+    await page.getByLabel('Website URL', { exact: true }).fill(origin);
+    await expect(page.getByLabel('Project name', { exact: true })).toHaveValue('127.0.0.1');
+    await page.getByRole('button', { name: 'Import', exact: true }).click();
+    await expect(page).toHaveURL(/\/editor\/browser_/, { timeout: 180_000 });
+    const id = new URL(page.url()).pathname.split('/').pop();
+    const h1 = preview(page).locator('h1');
+    await expect(h1).toHaveText('Fixture hero', { timeout: BOOT });
+
+    const dir = path.join(temp, 'projects', id);
+    const home = await fs.readFile(path.join(dir, 'src/pages/index.astro'), 'utf8');
+    expect(home).toMatch(/<WpPage[^>]*>\s*<section/);           // the three Elementor wrappers collapsed
+    expect(home).toContain('text-[32px]');                        // mobile-first heading size…
+    expect(home).toContain('md:text-[48px]');                     // …overridden from tablet up
+    expect(home).toMatch(/class="[^"]*\bflex-col\b[^"]*\bmd:flex-row\b/);
+    expect(home).toContain('md:w-[40%]');
+    expect(home).toContain('absolute');
+    expect(home).toContain('href="/about/"');
+    expect(home).toMatch(/src="\/wp-assets\/[0-9a-f]{8}\.png"/);
+    await fs.access(path.join(dir, 'src/pages/about/index.astro'));
+    expect(await fs.readFile(path.join(dir, 'astro.config.mjs'), 'utf8')).toContain('applyBaseStyles: false');
+  } finally {
+    await app?.close();
+    server.close();
+    await fs.rm(temp, { recursive: true, force: true });
+  }
+});
