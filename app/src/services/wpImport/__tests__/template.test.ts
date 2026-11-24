@@ -1,0 +1,80 @@
+import { describe, it, expect } from 'vitest';
+import { inferTemplate, type TChild } from '../template';
+import type { OutNode } from '../decode';
+
+const el = (tag: string, children: Array<OutNode | string> = [], attrs: Record<string, string> = {}, classes: string[] = []): OutNode =>
+  ({ tag, attrs, classes, children });
+const para = (t: string) => el('p', [t]);
+const post = (title: string, date: string, body: string[], related: Array<[string, string]>, toc = true) => [
+  el('article', [
+    el('h1', [title]),
+    el('time', [date]),
+    el('div', body.map(para), {}, ['body']),
+    el('section', [el('p', ['Related posts']), el('div', related.map(([href, t]) => el('a', [el('span', [t])], { href })))]),
+  ]),
+  ...(toc ? [el('aside', [el('p', ['Contents'])])] : []),
+];
+const find = (ts: TChild[], k: TChild['k']): TChild | undefined => {
+  for (const t of ts) {
+    if (t.k === k) return t;
+    const inner = t.k === 'el' ? find(t.children, k) : t.k === 'opt' ? find([t.child], k) : undefined;
+    if (inner) return inner;
+  }
+  return undefined;
+};
+
+describe('inferTemplate', () => {
+  const pages = [
+    post('First', 'September 23, 2026', ['a', 'b', 'c'], [['/posts/x/', 'X'], ['/posts/y/', 'Y']]),
+    post('Second', 'August 7, 2025', ['d'], [['/posts/z/', 'Z'], ['/posts/x/', 'X']], false),
+    post('Third', 'May 10, 2025', ['e', 'f'], [['/posts/x/', 'X'], ['/posts/z/', 'Z']]),
+  ].map((content, i) => ({ route: `/posts/p${i}/`, content }));
+  const t = inferTemplate(pages)!;
+
+  it('what is the same is template; differing text becomes named fields', () => {
+    expect(t.fields.map((f) => [f.name, f.kind])).toEqual(expect.arrayContaining([['title', 'text'], ['date', 'date']]));
+    expect(t.entries.map((e) => e.values.title)).toEqual(['First', 'Second', 'Third']);
+    expect(t.entries.map((e) => e.values.date)).toEqual(['2026-09-23', '2025-08-07', '2025-05-10']);
+  });
+
+  it('the varying region with the most text is the body', () => {
+    expect(find(t.root, 'body')).toBeDefined();
+    expect(t.entries.map((e) => e.body.length)).toEqual([3, 1, 2]);
+  });
+
+  it('a list of alike items is one item template with list fields named after its heading', () => {
+    const items = find(t.root, 'items');
+    expect(items).toMatchObject({ k: 'items', field: 'relatedPosts' });
+    expect(t.entries[0].values.relatedPostsLink).toEqual(['/posts/x/', '/posts/y/']);
+    expect(t.entries[1].values.relatedPostsText).toEqual(['Z', 'X']);
+  });
+
+  it('alike siblings are items even when every page has the same count', () => {
+    expect(t.fields.filter((f) => f.name.startsWith('relatedPosts')).map((f) => f.kind)).toEqual(['list', 'list']);
+  });
+
+  it('an item that looks different on its own page switches on the page address; other class differences are a field', () => {
+    const chips = (here: string) => [el('nav', ['/t/a/', '/t/b/', '/t/c/', '/t/d/', '/t/e/'].map((href, i, all) =>
+      el('a', [href], { href }, href === here ? ['on'] : i === all.length - 1 ? ['last'] : ['chip'])))];
+    const tt = inferTemplate(['/t/a/', '/t/b/', '/t/x/'].map((route) => ({ route, content: chips(route) })))!;
+    const item = (find(tt.root, 'items') as { item: TChild }).item as Extract<TChild, { k: 'el' }>;
+    expect(item.attrFields.class).toBeDefined(); // 'last' on the last chip is not about the page address
+    const two = (here: string) => [el('nav', ['/t/a/', '/t/b/'].map((href) => el('a', [href], { href }, href === here ? ['on'] : ['chip'])))];
+    const t2 = inferTemplate(['/t/a/', '/t/b/', '/t/x/'].map((route) => ({ route, content: two(route) })))!;
+    expect(((find(t2.root, 'items') as { item: TChild }).item as Extract<TChild, { k: 'el' }>).active).toEqual({ on: 'on', normal: 'chip' });
+  });
+
+  it('field names are identifiers', () => {
+    expect(t.fields.every((f) => /^[a-z][A-Za-z0-9]*$/.test(f.name))).toBe(true);
+  });
+
+  it('a part only some pages have is optional', () => {
+    const opt = find(t.root, 'opt');
+    expect(opt).toMatchObject({ k: 'opt' });
+    expect(t.entries.map((e) => e.values[(opt as { field: string }).field])).toEqual([true, false, true]);
+  });
+
+  it('pages that share nothing have no template', () => {
+    expect(inferTemplate([[el('div', ['a'])], [el('table', ['b'])], [el('form', ['c'])]].map((content, i) => ({ route: `/${i}/`, content })))).toBeNull();
+  });
+});

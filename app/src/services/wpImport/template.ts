@@ -1,0 +1,278 @@
+/**
+ * WordPress import: one template for a post type, from its pages' decoded content. Pages are aligned node by node:
+ * the same tag + classes is template; differing text, href or src is a field; a part only some pages have is optional;
+ * a list of alike items is an item template whose fields become list fields; any other varying part is a region. The
+ * varying part with the most text (alike items or not) is the entry body; other regions stay per-entry HTML.
+ */
+import type { OutNode } from './decode';
+
+export type Kind = 'text' | 'date' | 'url' | 'image' | 'boolean' | 'list' | 'html';
+export interface FieldDef { name: string; kind: Kind; optional: boolean }
+export interface DateFormat { locale: string; options: Intl.DateTimeFormatOptions }
+export type TChild =
+  | { k: 'lit'; s: string }
+  | { k: 'text'; field: string; date?: DateFormat }
+  | { k: 'el'; node: OutNode; attrFields: Record<string, string>; children: TChild[]; active?: { on: string; normal: string } }
+  | { k: 'opt'; field: string; child: TChild }
+  | { k: 'items'; field: string; item: TChild; fields: Record<string, string> }
+  | { k: 'body' }
+  | { k: 'html'; field: string };
+export interface Entry { values: Record<string, unknown>; body: Array<OutNode | string> }
+export interface Template { root: TChild[]; fields: FieldDef[]; entries: Entry[] }
+
+type Node = OutNode | string;
+type Raw = { k: 'region'; id: number } | { k: 'rawItems'; ctx: Ctx; owner: number[]; item: Raw | TChild; region: number };
+interface RawField { id: string; kind: Kind; values: unknown[]; hint: string }
+
+class Ctx {
+  fields: RawField[] = [];
+  regions: Array<{ id: number; rows: Array<Node[] | undefined>; text: number; prose: boolean }> = [];
+  /** The page each row belongs to (an item's page, for item rows). */
+  constructor(readonly n: number, readonly routes: string[]) {}
+  add(kind: Kind, rows: number[], values: unknown[], hint: string): string {
+    const all = new Array(this.n).fill(undefined);
+    rows.forEach((r, i) => { all[r] = values[i]; });
+    const id = `\u0000${this.fields.length}`;
+    this.fields.push({ id, kind, values: all, hint });
+    return id;
+  }
+}
+
+const isWs = (c: Node) => typeof c === 'string' && c.trim() === '';
+const keyOf = (c: Node) => (typeof c === 'string' ? (isWs(c) ? 'ws' : 'txt') : `${c.tag}.${c.classes.join(' ')}`);
+const textOf = (c: Node | undefined): number => (c === undefined ? 0 : typeof c === 'string' ? c.trim().length : c.children.reduce((s: number, x) => s + textOf(x), 0));
+
+function alignSlot(ctx: Ctx, nodes: Node[], rows: number[], hint: string): TChild | Raw | null {
+  if (nodes.every((n) => typeof n === 'string')) {
+    if (nodes.every((n) => n === nodes[0])) return { k: 'lit', s: nodes[0] as string };
+    return { k: 'text', field: ctx.add('text', rows, nodes, hint) };
+  }
+  if (nodes.some((n) => typeof n === 'string')) return null;
+  const els = nodes as OutNode[];
+  const [f] = els;
+  const keys = Object.keys(f.attrs).sort().join();
+  if (!els.every((e) => e.tag === f.tag && (e.raw ?? '') === (f.raw ?? '')
+    && Object.keys(e.attrs).sort().join() === keys && JSON.stringify(e.expr) === JSON.stringify(f.expr))) return null;
+  const attrs = { ...f.attrs };
+  const attrFields: Record<string, string> = {};
+  let classes = f.classes;
+  let active: { on: string; normal: string } | undefined;
+  const lists = els.map((e) => e.classes.join(' '));
+  const kinds = [...new Set(lists)];
+  if (kinds.length > 1) {
+    // A link that looks different exactly where it points to the page itself: switches on the page address.
+    const here = els.map((e, i) => e.attrs.href !== undefined && e.attrs.href === ctx.routes[rows[i]]);
+    const on = lists[here.indexOf(true)];
+    if (kinds.length === 2 && on !== undefined && lists.every((l, i) => (l === on) === here[i])) active = { on, normal: kinds.find((k) => k !== on)! };
+    else attrFields.class = ctx.add('text', rows, lists, 'class');
+    classes = [];
+  }
+  for (const a of Object.keys(f.attrs)) {
+    if (els.every((e) => e.attrs[a] === f.attrs[a])) continue;
+    attrFields[a] = ctx.add(a === 'src' ? 'image' : a === 'href' ? 'url' : 'text', rows, els.map((e) => e.attrs[a]), a);
+    delete attrs[a];
+  }
+  const children = alignChildren(ctx, els.map((e) => e.children), rows, f.tag);
+  return { k: 'el', node: { ...f, attrs, classes, children: [] }, attrFields, children: children as TChild[], ...(active ? { active } : {}) };
+}
+
+const PROSE = new Set(['p', 'h2', 'h3', 'h4', 'h5', 'h6', 'ul', 'ol', 'blockquote', 'pre', 'figure', 'table', 'hr']);
+
+/** A varying part. `prose`: it may be the body — anything but a list of alike non-prose items (cards, chips). */
+function region(ctx: Ctx, lists: Node[][], rows: number[], prose = true): Raw {
+  const all: Array<Node[] | undefined> = new Array(ctx.n).fill(undefined);
+  rows.forEach((r, i) => { all[r] = lists[i]; });
+  const id = ctx.regions.length;
+  ctx.regions.push({ id, rows: all, text: lists.reduce((s, l) => s + l.reduce((t: number, c) => t + textOf(c), 0), 0), prose });
+  return { k: 'region', id };
+}
+
+/** Longest-common-subsequence match of `list` into `master` (indices into master, or -1). */
+function lcsMap(master: string[], list: string[]): number[] {
+  const m = master.length, n = list.length;
+  const dp = Array.from({ length: m + 1 }, () => new Array(n + 1).fill(0));
+  for (let i = m - 1; i >= 0; i--) for (let j = n - 1; j >= 0; j--)
+    dp[i][j] = master[i] === list[j] ? dp[i + 1][j + 1] + 1 : Math.max(dp[i + 1][j], dp[i][j + 1]);
+  const out = new Array(n).fill(-1);
+  for (let i = 0, j = 0; i < m && j < n;) {
+    if (master[i] === list[j]) { out[j] = i; i++; j++; } else if (dp[i + 1][j] >= dp[i][j + 1]) i++; else j++;
+  }
+  return out;
+}
+
+/** Slots shared by the lists in one order; null when the lists are too unlike (a text body, not a layout). */
+function mergeSlots(keys: string[][]): Array<number[]> | null {
+  let master = [...keys.reduce((a, b) => (b.length > a.length ? b : a))];
+  for (const list of keys) {
+    const map = lcsMap(master, list);
+    const merged: string[] = [];
+    let i = 0;
+    list.forEach((k, j) => {
+      if (map[j] < 0) { merged.push(k); return; }
+      while (i <= map[j]) merged.push(master[i++]);
+    });
+    master = [...merged, ...master.slice(i)];
+  }
+  const maxLen = Math.max(...keys.map((k) => k.length));
+  if (master.length > maxLen + 3) return null;
+  const maps = keys.map((list) => lcsMap(master, list));
+  if (maps.some((m) => m.includes(-1))) return null;
+  const present = master.map((_, s) => maps.filter((m) => m.includes(s)).length);
+  // A part on one page only is not shared. A long sequence of rarely shared slots is prose, not a layout; a short one
+  // may have rare optional parts.
+  if (present.some((p) => p < 2) || (master.length > 6 && present.some((p) => p < keys.length * 0.3))) return null;
+  return maps;
+}
+
+function alignChildren(ctx: Ctx, lists: Node[][], rows: number[], hint: string): Array<TChild | Raw> {
+  const keys = lists.map((l) => l.map(keyOf));
+  // Alike siblings are a list of items, whatever their counts: exactly alike (tag + classes) and two or more somewhere;
+  // or one tag with one class list for at least half of them (an active chip, a different last card) and two or more on
+  // most pages. A header of unlike divs is not a list.
+  const items = lists.flatMap((l) => l.filter((c) => !isWs(c)));
+  const kinds = items.reduce((m, c) => m.set(keyOf(c), (m.get(keyOf(c)) ?? 0) + 1), new Map<string, number>());
+  const counts = lists.map((l) => l.filter((c) => !isWs(c)).length);
+  const alike = kinds.size === 1 ? counts.some((n) => n > 1)
+    : Math.max(...kinds.values()) * 2 >= items.length && counts.filter((n) => n > 1).length * 2 >= counts.length;
+  if (items.length > 0 && items.every((c) => typeof c !== 'string') && new Set(items.map((c) => (c as OutNode).tag)).size === 1
+    && alike && lists.every((l) => l.every((c) => typeof c !== 'string' || isWs(c)))) {
+    const owner = lists.flatMap((l, i) => l.filter((c) => !isWs(c)).map(() => rows[i]));
+    const ictx = new Ctx(items.length, owner.map((r) => ctx.routes[r]));
+    const item = alignSlot(ictx, items, items.map((_, j) => j), hint);
+    // Also a region: an all-<p> article is "alike items" too, and the list with the most text is the body.
+    const prose = PROSE.has((items[0] as OutNode).tag);
+    if (item) return [{ k: 'rawItems', ctx: ictx, owner, item, region: (region(ctx, lists, rows, prose) as { id: number }).id }];
+  }
+  if (keys.every((k) => k.join('\n') === keys[0].join('\n'))) {
+    const out: Array<TChild | Raw> = [];
+    for (let i = 0; i < keys[0].length; i++) {
+      const c = alignSlot(ctx, lists.map((l) => l[i]), rows, hint);
+      if (!c) return [region(ctx, lists, rows)];
+      out.push(c);
+    }
+    return out;
+  }
+  const maps = mergeSlots(keys);
+  if (!maps) return [region(ctx, lists, rows)];
+  const slots = Math.max(...maps.flat()) + 1;
+  const out: Array<TChild | Raw> = [];
+  for (let s = 0; s < slots; s++) {
+    const have = lists.flatMap((l, i) => (maps[i].includes(s) ? [i] : []));
+    const nodes = have.map((i) => lists[i][maps[i].indexOf(s)]);
+    const c = alignSlot(ctx, nodes, have.map((i) => rows[i]), hint);
+    if (!c) return [region(ctx, lists, rows)];
+    if (have.length === lists.length) { out.push(c); continue; }
+    const field = ctx.add('boolean', rows, lists.map((_, i) => have.includes(i)), 'show');
+    out.push({ k: 'opt', field, child: c as TChild });
+  }
+  return out;
+}
+
+const DATE_FORMATS: DateFormat[] = [
+  ...['en-US', 'en-GB'].flatMap((locale) => [
+    { month: 'long', day: 'numeric', year: 'numeric' }, { month: 'short', day: '2-digit', year: 'numeric' },
+    { month: 'short', day: 'numeric', year: 'numeric' }, { month: 'long', day: '2-digit', year: 'numeric' },
+    { year: 'numeric', month: '2-digit', day: '2-digit' },
+  ].map((o) => ({ locale, options: { ...o, timeZone: 'UTC' } as Intl.DateTimeFormatOptions }))),
+];
+/** A text field whose every value is a date one Intl format reproduces exactly → ISO dates + that format. */
+function asDate(values: unknown[]): { iso: Array<string | undefined>; format: DateFormat } | null {
+  const present = values.filter((v): v is string => typeof v === 'string');
+  if (!present.length || !present.every((v) => /\d{4}/.test(v) && /[a-z]{3}|\d{1,2}[./-]\d{1,2}/i.test(v))) return null;
+  const iso = values.map((v) => {
+    if (typeof v !== 'string') return undefined;
+    const d = new Date(Date.parse(v.trim()));
+    return Number.isNaN(d.getTime()) ? null : `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+  });
+  if (iso.includes(null)) return null;
+  const format = DATE_FORMATS.find((f) => values.every((v, i) =>
+    typeof v !== 'string' || new Date(`${iso[i]}T00:00:00Z`).toLocaleDateString(f.locale, f.options) === v.trim()));
+  return format ? { iso: iso as Array<string | undefined>, format } : null;
+}
+
+const camel = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+(.)/g, (_m, c: string) => c.toUpperCase()).replace(/[^a-zA-Z0-9]/g, '')
+  .replace(/^[0-9]+/, '');
+const SUFFIX: Record<Kind, string> = { text: 'Text', date: 'Date', url: 'Link', image: 'Image', boolean: 'Show', list: 'List', html: 'Html' };
+
+/** A list's name from its items: the section their links point into (/topics/… → topics), or an id prefix (comment_1). */
+function itemsName(c: Ctx): string {
+  const values = (kind: Kind, hint: string) => c.fields.find((f) => f.kind === kind && f.hint === hint)?.values.filter((v): v is string => typeof v === 'string') ?? [];
+  const sections = new Set(values('url', 'href').map((v) => v.match(/^\/([\w-]+)\/[^/]/)?.[1]));
+  if (sections.size === 1 && [...sections][0]) return camel([...sections][0]!);
+  const ids = new Set(values('text', 'id').map((v) => v.match(/^([a-z]+)[-_]\d/i)?.[1]));
+  if (ids.size === 1 && [...ids][0]) return `${camel([...ids][0]!)}s`;
+  return '';
+}
+
+export function inferTemplate(input: Array<{ route: string; content: Node[] }>): Template | null {
+  const pages = input.map((p) => p.content);
+  const ctx = new Ctx(pages.length, input.map((p) => p.route));
+  const raw = alignChildren(ctx, pages, pages.map((_, i) => i), 'root');
+  if (raw.length === 1 && raw[0].k === 'region') return null;
+  const body = ctx.regions.reduce<(typeof ctx.regions)[number] | null>((b, r) => (r.prose && r.text > (b?.text ?? 0) ? r : b), null);
+  const fields: FieldDef[] = [];
+  const entries: Entry[] = pages.map((_, i) => ({ values: {}, body: body?.rows[i] ?? [] }));
+  const names = new Set<string>();
+  const unique = (wanted: string) => {
+    const base = /^[a-z]/.test(wanted) ? wanted : 'field';
+    let n = base;
+    for (let k = 2; names.has(n); k++) n = `${base}${k}`;
+    names.add(n);
+    return n;
+  };
+  const setField = (name: string, kind: Kind, values: unknown[]) => {
+    fields.push({ name, kind, optional: values.some((v) => v === undefined) });
+    values.forEach((v, i) => { if (v !== undefined) entries[i].values[name] = v; });
+  };
+  let lastLit = '';
+  const finish = (t: TChild | Raw, c: Ctx, top: boolean, prefix: string, owned?: (f: RawField) => unknown[]): TChild => {
+    const field = (id: string, hint: string, fix?: (kind: Kind, values: unknown[]) => [string, Kind, unknown[]]): string => {
+      const f = c.fields.find((x) => x.id === id)!;
+      const values = owned ? owned(f) : f.values;
+      const [name, kind, vals] = fix ? fix(f.kind, values) : [prefix ? `${prefix}${SUFFIX[f.kind]}` : hint, f.kind, values];
+      const unique_ = unique(name);
+      setField(unique_, owned ? 'list' : kind, vals);
+      return unique_;
+    };
+    switch (t.k) {
+      case 'lit': if (t.s.trim()) lastLit = t.s.trim(); return t;
+      case 'text': {
+        const f = c.fields.find((x) => x.id === t.field)!;
+        const date = !owned ? asDate(f.values) : null;
+        if (date) return { k: 'text', field: field(t.field, 'date', () => ['date', 'date', date.iso]), date: date.format };
+        return { k: 'text', field: field(t.field, f.hint === 'h1' && !prefix ? 'title' : `${prefix || ''}text`) };
+      }
+      case 'el': {
+        const attrFields = Object.fromEntries(Object.entries(t.attrFields).map(([a, id]) => [a, field(id, a === 'href' ? 'link' : a === 'src' ? 'image' : a)]));
+        const children = t.children.map((ch) => finish(ch, c, top, prefix, owned));
+        return { ...t, attrFields, children };
+      }
+      case 'opt': {
+        const child = finish(t.child, c, top, prefix, owned);
+        const label = lastLit.length <= 24 ? camel(lastLit).replace(/^./, (x) => x.toUpperCase()) : '';
+        return { k: 'opt', field: field(t.field, `show${label}`), child };
+      }
+      case 'region':
+        if (top && body && t.id === body.id && c === ctx) return { k: 'body' };
+        return { k: 'html', field: (() => {
+          const r = c.regions[t.id];
+          const name = unique(prefix ? `${prefix}Html` : 'html');
+          const vals = owned ? owned({ id: '', kind: 'html', values: r.rows, hint: '' }) : r.rows;
+          setField(name, owned ? 'list' : 'html', vals);
+          return name;
+        })() };
+      case 'rawItems': {
+        if (top && body && t.region === body.id && c === ctx) return { k: 'body' };
+        if (owned) return finish({ k: 'region', id: t.region }, c, top, prefix, owned); // a list inside an item: per-item HTML
+        const base = (lastLit.length <= 24 && camel(lastLit)) || itemsName(t.ctx) || 'items';
+        const items = unique(base);
+        const per = (f: RawField) => pages.map((_, r) => f.values.filter((_v, j) => t.owner[j] === r));
+        const item = finish(t.item, t.ctx, false, items, per);
+        return { k: 'items', field: items, item, fields: {} };
+      }
+      default: return t;
+    }
+  };
+  const root = raw.map((t) => finish(t, ctx, true, ''));
+  return { root, fields, entries };
+}
