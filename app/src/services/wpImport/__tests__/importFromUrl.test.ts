@@ -29,6 +29,31 @@ describe('importFromUrl', () => {
     expect(entries.map((e) => e.path)).toContain('src/pages/index.astro');
   });
 
+  it('captures 3 pages at once and keeps the sitemap order', async () => {
+    const { importFilesTruthProject } = await import('@/services/projectImport/createFilesTruthProject');
+    vi.mocked(importFilesTruthProject).mockClear();
+    const urls = ['https://ex.com/', ...[1, 2, 3, 4].map((i) => `https://ex.com/p${i}/`)];
+    let inFlight = 0;
+    let most = 0;
+    (globalThis as { sqDesktop?: unknown }).sqDesktop = { wpImport: {
+      discover: vi.fn(async () => urls),
+      capture: vi.fn(async (url: string) => {
+        inFlight++; most = Math.max(most, inFlight);
+        await new Promise((r) => setTimeout(r, url.endsWith('p1/') ? 30 : 5)); // p1 finishes last
+        inFlight--;
+        return { ...makeIr([{ tag: 'body', children: [1] }, { tag: 'h1', children: [url] }]), url };
+      }),
+      assets: vi.fn(async () => []),
+      fonts: vi.fn(async () => ({ css: '', files: [] })),
+    } };
+    const progress = vi.fn();
+    await importFromUrl('https://ex.com/', 'Ex', progress);
+    expect(most).toBe(3);
+    expect(progress.mock.calls.at(-1)).toEqual([5, 5]);
+    const paths = vi.mocked(importFilesTruthProject).mock.calls[0][0].map((e) => e.path).filter((p) => p.startsWith('src/pages/'));
+    expect(paths).toEqual(['src/pages/index.astro', 'src/pages/p1/index.astro', 'src/pages/p2/index.astro', 'src/pages/p3/index.astro', 'src/pages/p4/index.astro']);
+  });
+
   it('needs the desktop app', async () => {
     await expect(importFromUrl('https://ex.com/', 'Ex')).rejects.toThrow('Website import needs the Starquix desktop app.');
   });

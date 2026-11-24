@@ -33,3 +33,9 @@ describe('discoverPages', () => {
     expect(pages).toHaveLength(5);
   });
 });
+
+it('takes the whole sitemap by default (a blog lists its posts after its pages)', async () => {
+  const locs = Array.from({ length: 150 }, (_, i) => `<url><loc>https://ex.com/posts/p${i}/</loc></url>`).join('');
+  const pages = await discoverPages('https://ex.com', site({ 'https://ex.com/wp-sitemap.xml': `<urlset>${locs}</urlset>` }));
+  expect(pages).toHaveLength(151);
+});

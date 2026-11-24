@@ -18,6 +18,8 @@ export function normalizeSiteUrl(input: string): string {
   return new URL(/^https?:\/\//i.test(t) ? t : `https://${t}`).href;
 }
 
+// Each capture is a hidden window; more at once starve each other's fixed 400 ms layout waits.
+const CONCURRENT = 3;
 const MAX_ASSETS = MAX_FILE_COUNT - 500; // room under the importer's file cap for pages, fonts and the scaffold
 
 export async function importFromUrl(siteUrl: string, name: string,
@@ -25,12 +27,19 @@ export async function importFromUrl(siteUrl: string, name: string,
   const wp = desktopWpImport();
   if (!wp) throw new Error('Website import needs the Starquix desktop app.');
   const urls = await wp.discover(siteUrl);
-  const pages: CapturedPage[] = [];
-  for (const [index, url] of urls.entries()) {
-    onProgress(index, urls.length);
-    try { pages.push({ url, ir: parseIr(await wp.capture(url)) }); } catch (error) { console.warn('[wp-import] page skipped', url, error); }
-  }
-  onProgress(urls.length, urls.length);
+  const captured: Array<CapturedPage | null> = urls.map(() => null);
+  let next = 0;
+  let done = 0;
+  onProgress(0, urls.length);
+  const worker = async () => {
+    while (next < urls.length) {
+      const k = next++;
+      try { captured[k] = { url: urls[k], ir: parseIr(await wp.capture(urls[k])) }; } catch (error) { console.warn('[wp-import] page skipped', urls[k], error); }
+      onProgress(++done, urls.length);
+    }
+  };
+  await Promise.all(Array.from({ length: CONCURRENT }, worker));
+  const pages = captured.filter((p): p is CapturedPage => p !== null); // sitemap order
   if (pages.length === 0) throw new Error('No page of this site could be captured.');
   const [assets, fonts] = await Promise.all([
     wp.assets(collectAssetUrls(pages.map((p) => p.ir)).slice(0, MAX_ASSETS)),

@@ -7,7 +7,8 @@ function sameOrigin(href, home) {
   try { const url = new URL(href); return url.origin === home.origin ? url : null; } catch { return null; }
 }
 
-export async function discoverPages(siteUrl, fetchText, max = 12) {
+// The whole sitemap: a blog's posts come after its pages. The cap keeps a project under the importer's 2,000 files.
+export async function discoverPages(siteUrl, fetchText, max = 500) {
   const home = new URL('/', siteUrl);
   const found = [home.href];
   const seen = new Set();
