@@ -54,12 +54,12 @@ describe('buildCollections', () => {
   it('a list of other entries is their slugs; what it shows of each is that entry’s own field, rendered by its card', () => {
     const route = files['src/pages/posts/[slug].astro'];
     expect(route).toContain("const postsById = new Map((await getCollection('posts')).map((entry) => [entry.id, entry]));");
-    // The last item's own look (no divider) is a position: the route tells the card where it is.
-    expect(route).toContain('post.data.related.map((id, i, all) => <PostsRelatedCard post={postsById.get(id)} first={i === 0} last={i === all.length - 1} />)');
+    // The last item's own look (no divider) is the site's CSS rule, said the same way: not-last items have the divider.
+    expect(route).toContain('post.data.related.map((id) => <PostsRelatedCard post={postsById.get(id)} />)');
     expect(files['src/components/PostsRelatedCard.astro']).toBe([
       '---', "import type { CollectionEntry } from 'astro:content';",
-      "type Props = { post: CollectionEntry<'posts'>; first?: boolean; last?: boolean };", 'const { post, first, last } = Astro.props;', '---',
-      '<li class={last ? "" : "sep"}>', '  <a href={`/posts/${post.id}/`}>{post.data.cardTitle}</a>', '</li>', '',
+      "type Props = { post: CollectionEntry<'posts'> };", 'const { post } = Astro.props;', '---',
+      '<li class="[&:not(:last-child)]:sep">', '  <a href={`/posts/${post.id}/`}>{post.data.cardTitle}</a>', '</li>', '',
     ].join('\n'));
     expect(files['src/content.config.ts']).toMatch(/related: z\.array\(z\.string\(\)\),/);
     expect(files['src/content.config.ts']).not.toContain('relatedTitle');

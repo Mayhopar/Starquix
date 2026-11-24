@@ -10,7 +10,7 @@ import { escapeAstroBraces } from '../../../../preview-template/src/plugins/sq-p
 import { decodePage, type OutNode } from './decode';
 import { splitSite, type Site } from './site';
 import { buildCollections } from './collections';
-import { rawCss } from './classes';
+import { RAW_CLASS, rawCss } from './classes';
 import type { WpIr } from './types';
 
 export interface CapturedPage { url: string; ir: WpIr }
@@ -122,7 +122,8 @@ export function renderNode(n: OutNode, depth: number, inline = false): string {
     return inline ? `${pad}{${n.expr!.cond} && (<>${inner}</>)}` : `${pad}{${n.expr!.cond} && (\n${inner}\n${pad})}`;
   }
   const attrs = Object.entries(n.attrs).map(([k, v]) => ` ${k}="${escape(v)}"`).join('')
-    + (n.classes.length && !n.expr?.class ? ` class="${escape(n.classes.join(' '))}"` : '')
+    // Classes stay as Tailwind reads them from the source (`[&:not(:last-child)]:…`): only a quote would end the value.
+    + (n.classes.length && !n.expr?.class ? ` class="${n.classes.join(' ').replace(/"/g, '&quot;')}"` : '')
     + Object.entries(n.expr ?? {}).map(([k, v]) => ` ${k}={${v}}`).join('');
   if (VOID_ELEMENTS.has(n.tag) || (n.children.length === 0 && (/^[A-Z]/.test(n.tag) || n.tag === 'slot'))) return `${pad}<${n.tag}${attrs} />`;
   // Text inside, or whitespace that renders (pre, pre-line…): no added whitespace, here and below.
@@ -191,7 +192,7 @@ export function buildProject(pages: CapturedPage[], assets: CapturedAsset[], fon
   for (const [path, body] of Object.entries(collections.files)) text(path, body);
   decoded.forEach((d, k) => { if (!collections.entries.has(k)) text(d.path, renderPage(d.page.ir, d.body.classes, site.pages[k], d.path)); });
   // Raw classes in use anywhere (pages, layout, components, entries) → their CSS.
-  const used = [...files.values()].flatMap((b) => new TextDecoder().decode(b).match(/\bwpx-[0-9a-f]{8}(?:-(?:sm|md|lg|xl|2xl))?\b/g) ?? []);
+  const used = [...files.values()].flatMap((b) => new TextDecoder().decode(b).match(RAW_CLASS) ?? []);
   text('src/styles/wp-raw.css', rawCss(used));
   return [...files].map(([path, content]) => ({ path, content }));
 }

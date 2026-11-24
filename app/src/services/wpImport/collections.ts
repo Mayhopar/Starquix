@@ -5,6 +5,7 @@
  * list item (`src/components/<C>/…Item.astro`), and the bodies' prose CSS.
  */
 import type { OutNode } from './decode';
+import { edgeClasses } from './classes';
 import { renderNode } from './emit';
 import { proseCss, proseRules, toMdx } from './mdx';
 import { OWN_PARTS, fits, inferTemplate, type FieldDef, type Kind, type TChild, type Template } from './template';
@@ -51,8 +52,8 @@ function toOut(t: TChild, bind: (field: string) => string, items: (t: Extract<TC
         const href = t.attrFields.href ? bind(t.attrFields.href) : JSON.stringify(t.node.attrs.href ?? '');
         expr.class = `${href} === Astro.url.pathname ? ${JSON.stringify(t.active.on)} : ${JSON.stringify(t.active.normal)}`;
       }
-      if (t.edge) expr.class = `${t.edge.at} ? ${JSON.stringify(t.edge.on)} : ${JSON.stringify(t.edge.normal)}`;
-      const classes = hasBody && scope ? [...t.node.classes, scope] : t.node.classes;
+      const own = t.edge ? edgeClasses(t.edge) : t.node.classes;
+      const classes = hasBody && scope ? [...own, scope] : own;
       return { ...t.node, classes, ...(Object.keys(expr).length ? { expr } : {}), children: t.children.map((c) => toOut(c, bind, items, scope)) };
     }
     case 'opt': return el('#if', { cond: bind(t.field) }, [toOut(t.child, bind, items, scope)]);
@@ -61,8 +62,6 @@ function toOut(t: TChild, bind: (field: string) => string, items: (t: Extract<TC
     case 'html': return el('Fragment', { 'set:html': bind(t.field) });
   }
 }
-
-const usesEdge = (t: TChild): boolean => (t.k === 'el' && (!!t.edge || t.children.some(usesEdge))) || (t.k === 'opt' && usesEdge(t.child));
 
 /** Fields an items node's template uses (its list fields). */
 function itemFields(t: TChild): string[] {
@@ -92,11 +91,11 @@ const firstHref = (t: TChild): string | undefined => (t.k === 'el' ? t.attrField
   : t.k === 'opt' ? firstHref(t.child) : undefined);
 /** An item holds '' / false where it shows nothing: the same as no value. */
 const norm = (v: unknown) => (v === '' || v === false ? undefined : v);
-/** A collection's card (utils/cardFields shape); `first`/`last` when an item's look depends on its place in the list. */
-const cardSource = (collection: string, markup: string, edge: boolean) => `---
+/** A collection's card (utils/cardFields shape). */
+const cardSource = (collection: string, markup: string) => `---
 import type { CollectionEntry } from 'astro:content';
-type Props = { post: CollectionEntry<'${collection}'>${edge ? '; first?: boolean; last?: boolean' : ''} };
-const { post${edge ? ', first, last' : ''} } = Astro.props;
+type Props = { post: CollectionEntry<'${collection}'> };
+const { post } = Astro.props;
 ---
 ${markup}
 `;
@@ -105,7 +104,7 @@ interface Built {
   segment: string; name: string; Name: string; t: Template; fields: FieldDef[]; values: Array<Record<string, unknown>>;
   ids: string[]; group: SitePage[]; layoutProps: string;
   /** Lists (by name) that show other entries: whose, and the card that renders one. */
-  links: Map<string, { target: Built; card: string; edge: boolean }>;
+  links: Map<string, { target: Built; card: string }>;
 }
 
 export function buildCollections(pages: SitePage[]): { files: Record<string, string>; entries: Set<number> } {
@@ -212,7 +211,7 @@ export function buildCollections(pages: SitePage[]): { files: Record<string, str
     if (!card) {
       card = cardMarkup.has(`${target.Name}Card`) ? `${target.Name}${pascal(node.field)}Card` : `${target.Name}Card`;
       cardMarkup.set(card, markup);
-      files[`src/components/${card}.astro`] = cardSource(target.name, markup, usesEdge(node.item));
+      files[`src/components/${card}.astro`] = cardSource(target.name, markup);
     }
     // The list's own fields become one slug list where the first of them was.
     const at = a.fields.findIndex((x) => own.includes(x.name));
@@ -222,7 +221,7 @@ export function buildCollections(pages: SitePage[]): { files: Record<string, str
       v[node.field] = ((v[link] as string[] | undefined) ?? []).map((h) => idOf(target, h));
       own.forEach((f) => delete v[f]);
     }
-    a.links.set(node.field, { target, card, edge: usesEdge(node.item) });
+    a.links.set(node.field, { target, card });
   }
 
   // 3. Files: entries, prose CSS, item components, the route, content.config.ts.
@@ -240,26 +239,21 @@ export function buildCollections(pages: SitePage[]): { files: Record<string, str
     const components: string[] = [];
     const items = (node: Extract<TChild, { k: 'items' }>) => {
       const linked = links.get(node.field);
-      if (linked) {
-        const at = linked.edge ? ' first={i === 0} last={i === all.length - 1}' : '';
-        return `post.data.${node.field}.map((id${linked.edge ? ', i, all' : ''}) => <${linked.card} post={${linked.target.name}ById.get(id)}${at} />)`;
-      }
+      if (linked) return `post.data.${node.field}.map((id) => <${linked.card} post={${linked.target.name}ById.get(id)} />)`;
       const Comp = `${Name}${pascal(node.field)}Item`;
       const own = itemFields(node.item);
       const prop = (f: string) => camelId(f.slice(node.field.length)) || 'value';
       const kinds = new Map(fields.map((f) => [f.name, f.of ?? 'text']));
       const TYPE: Partial<Record<Kind, string>> = { boolean: 'boolean', date: 'Date' };
-      const edge = usesEdge(node.item);
-      const names = [...own.map(prop), ...(edge ? ['first', 'last'] : [])];
-      const props = [...own.map((f) => `${prop(f)}?: ${TYPE[kinds.get(f)!] ?? 'string'}`), ...(edge ? ['first?: boolean', 'last?: boolean'] : [])].join('; ');
+      const names = own.map(prop);
+      const props = own.map((f) => `${prop(f)}?: ${TYPE[kinds.get(f)!] ?? 'string'}`).join('; ');
       const markup = renderNode(toOut(node.item, prop, items) as OutNode, 0);
       files[`src/components/${Name}/${Comp}.astro`] = names.length
         ? `---\ninterface Props { ${props} }\nconst { ${names.join(', ')} } = Astro.props;\n---\n${markup}\n`
         : `${markup}\n`;
       components.push(Comp);
-      const at = edge ? ' first={i === 0} last={i === all.length - 1}' : '';
       return own.length
-        ? `post.data.${own[0]}.map((_, i${edge ? ', all' : ''}) => <${Comp} ${own.map((f) => `${prop(f)}={post.data.${f}[i]}`).join(' ')}${at} />)`
+        ? `post.data.${own[0]}.map((_, i) => <${Comp} ${own.map((f) => `${prop(f)}={post.data.${f}[i]}`).join(' ')} />)`
         : `<${Comp} />`;
     };
     const body = t.root.map((c) => toOut(c, (f) => `post.data.${f}`, items, scope));

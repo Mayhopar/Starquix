@@ -75,16 +75,39 @@ function fnv(text: string): string {
   for (let i = 0; i < text.length; i++) { h ^= text.charCodeAt(i); h = Math.imul(h, 0x01000193); }
   return (h >>> 0).toString(16).padStart(8, '0');
 }
-export const rawDecl = (cls: string) => RAW.get(cls.replace(/-(sm|md|lg|xl|2xl)$/, ''));
+/** A raw class: `wpx-<hash>`, then a breakpoint (`-md`), then a list-position variant (`-notlast`; `-w…` through the
+ *  editor's card wrapper) — the suffixes Tailwind's `md:` and `[&:not(:last-child)]:` would be. */
+export const RAW_CLASS = /\bwpx-[0-9a-f]{8}(?:-(?:sm|md|lg|xl|2xl))?(?:-w?(?:not)?(?:first|last))?\b/g;
+const RAW_PARTS = /^(wpx-[0-9a-f]{8})(?:-(sm|md|lg|xl|2xl))?(?:-(w?)(not)?(first|last))?$/;
+export const rawDecl = (cls: string) => RAW.get(cls.match(RAW_PARTS)?.[1] ?? '');
 const MIN: Record<string, number> = { sm: 640, md: 768, lg: 1024, xl: 1280, '2xl': 1536 };
 /** CSS for the raw classes in use (`wpx-…` at base, `wpx-…-md` from md up), smallest breakpoint first. */
 export function rawCss(used: Iterable<string>): string {
-  const order = (c: string) => MIN[c.match(/-(sm|md|lg|xl|2xl)$/)?.[1] ?? ''] ?? 0;
+  const order = (c: string) => MIN[c.match(RAW_PARTS)?.[2] ?? ''] ?? 0;
   return [...new Set(used)].filter((c) => rawDecl(c)).sort((a, b) => order(a) - order(b)).map((c) => {
     const d = rawDecl(c)!;
-    const rule = `.${c} { ${d.prop}: ${d.value}; }`;
+    const [, , , wrapped, not, at] = c.match(RAW_PARTS)!;
+    const child = at ? (not ? `:not(:${at}-child)` : `:${at}-child`) : '';
+    const selector = !at ? `.${c}` : wrapped ? `[data-sq-post-slug]${child} > .${c}` : `.${c}${child}`;
+    const rule = `${selector} { ${d.prop}: ${d.value}; }`;
     return order(c) ? `@media (min-width: ${order(c)}px) { ${rule} }` : rule;
   }).join('\n') + '\n';
+}
+
+/** An item look only the first or last of a list has, said as the site's CSS says it: the classes both looks share,
+ *  the others' under "not first/last", the edge item's under "first/last" — relative to the item, or (wrapped) to the
+ *  editor's card wrapper (`[data-sq-post-slug]`) when the item is a Blog list card. */
+export function edgeClasses(edge: { at: 'first' | 'last'; on: string; normal: string }, wrapped = false): string[] {
+  const on = edge.on.split(' ').filter(Boolean);
+  const normal = edge.normal.split(' ').filter(Boolean);
+  const variant = (cls: string, not: boolean) => {
+    if (cls.startsWith('wpx-')) return `${cls}-${wrapped ? 'w' : ''}${not ? 'not' : ''}${edge.at}`;
+    const [, bp = '', base] = cls.match(/^((?:sm|md|lg|xl|2xl):)?(.*)$/)!;
+    const child = not ? `:not(:${edge.at}-child)` : `:${edge.at}-child`;
+    return `${bp}${wrapped ? `[[data-sq-post-slug]${child}>&]` : not ? `[&${child}]` : edge.at}:${base}`;
+  };
+  return [...normal.filter((c) => on.includes(c)), ...normal.filter((c) => !on.includes(c)).map((c) => variant(c, true)),
+    ...on.filter((c) => !normal.includes(c)).map((c) => variant(c, false))];
 }
 
 export function classFor(prop: string, value: string): string {
