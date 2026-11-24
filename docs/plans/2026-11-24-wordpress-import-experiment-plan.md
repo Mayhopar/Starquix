@@ -1788,9 +1788,10 @@ Report as "baseline N failing {…} → now N failing {…}". New failures are y
 ```bash
 cd desktop
 CSC_IDENTITY_AUTO_DISCOVERY=false npm run dist -- --config.directories.output=dist/wp-experiment
+codesign --force --deep --sign - dist/wp-experiment/mac-arm64/Starquix.app # the fuse step breaks the unsigned bundle's signature
 ```
 
-Output: `desktop/dist/wp-experiment/mac-arm64/Starquix.app`.
+Output: `desktop/dist/wp-experiment/mac-arm64/Starquix.app`. Without the ad-hoc re-sign macOS kills it on launch (exit 137).
 
 **Step 4: Run it isolated from the real Starquix data** (`SQ_USER_DATA` / `SQ_PROJECTS_ROOT`: `desktop/src/main.mjs:30,45`)
 
