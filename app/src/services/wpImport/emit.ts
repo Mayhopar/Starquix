@@ -9,6 +9,7 @@ import { VOID_ELEMENTS } from '@/utils/staticMarkup';
 import { escapeAstroBraces } from '../../../../preview-template/src/plugins/sq-prop-fallback.js';
 import { decodePage, type OutNode } from './decode';
 import { splitSite, type Site } from './site';
+import { buildCollections } from './collections';
 import type { WpIr } from './types';
 
 export interface CapturedPage { url: string; ir: WpIr }
@@ -17,6 +18,13 @@ export interface CapturedFonts { css: string; files: Array<{ path: string; bytes
 
 // Preflight off the way normalizeForEditorial and the canvas do it. Not `applyBaseStyles: false`: that drops the
 // injected @tailwind directives, so a built site would ship no utilities at all (the canvas hides it: live Tailwind).
+// Markdown renders the captured text as it was: no Shiki restyling of <pre>, no smart quotes, no autolinked URLs.
+function literalMarkdown(config: string): string {
+  const out = config.replace('  integrations:', '  markdown: { syntaxHighlight: false, smartypants: false, gfm: false },\n  integrations:');
+  if (out === config) throw new Error('wpImport: the scaffold astro.config.mjs changed shape');
+  return out;
+}
+
 function noPreflight(config: string): string {
   const out = config.replace('  theme:', '  corePlugins: { preflight: false }, // styles were captured against browser defaults\n  theme:');
   if (out === config) throw new Error('wpImport: the scaffold tailwind.config.mjs changed shape');
@@ -105,12 +113,18 @@ function keepsWhitespace(n: OutNode): boolean {
 export function renderNode(n: OutNode, depth: number, inline = false): string {
   const pad = inline ? '' : '  '.repeat(depth);
   if (n.raw) return `${pad}<Fragment set:html={${JSON.stringify(n.raw)}} />`;
+  // Template bindings (collections.ts): `#expr` is an Astro expression, `#if` shows its child when the condition holds.
+  if (n.tag === '#expr') return `${pad}{${n.expr!.value}}`;
+  if (n.tag === '#if') {
+    const inner = n.children.map((c) => (typeof c === 'string' ? textOut(c) : renderNode(c, depth + 1, inline))).join(inline ? '' : '\n');
+    return inline ? `${pad}{${n.expr!.cond} && (<>${inner}</>)}` : `${pad}{${n.expr!.cond} && (\n${inner}\n${pad})}`;
+  }
   const attrs = Object.entries(n.attrs).map(([k, v]) => ` ${k}="${escape(v)}"`).join('')
     + (n.classes.length && !n.expr?.class ? ` class="${escape(n.classes.join(' '))}"` : '')
     + Object.entries(n.expr ?? {}).map(([k, v]) => ` ${k}={${v}}`).join('');
   if (VOID_ELEMENTS.has(n.tag) || (n.children.length === 0 && (/^[A-Z]/.test(n.tag) || n.tag === 'slot'))) return `${pad}<${n.tag}${attrs} />`;
   // Text inside, or whitespace that renders (pre, pre-line…): no added whitespace, here and below.
-  const flow = inline || keepsWhitespace(n) || n.children.some((c) => typeof c === 'string');
+  const flow = inline || keepsWhitespace(n) || n.children.some((c) => typeof c === 'string' || c.tag === '#expr');
   const inner = n.children.map((c) => (typeof c === 'string' ? textOut(c) : renderNode(c, depth + 1, flow))).join(flow ? '' : '\n');
   if (!inner) return `${pad}<${n.tag}${attrs}></${n.tag}>`;
   return flow ? `${pad}<${n.tag}${attrs}>${inner}</${n.tag}>` : `${pad}<${n.tag}${attrs}>\n${inner}\n${pad}</${n.tag}>`;
@@ -141,6 +155,7 @@ export function buildProject(pages: CapturedPage[], assets: CapturedAsset[], fon
   const text = (path: string, body: string) => files.set(path, enc.encode(body));
   for (const [path, body] of Object.entries(SCAFFOLD_FILES)) if (path !== 'src/pages/index.astro') text(path, body);
   text('tailwind.config.mjs', noPreflight(SCAFFOLD_FILES['tailwind.config.mjs']));
+  text('astro.config.mjs', literalMarkdown(SCAFFOLD_FILES['astro.config.mjs']));
   const assetMap = new Map<string, string>();
   for (const a of assets) {
     if (!a.bytes) continue;
@@ -169,6 +184,9 @@ export function buildProject(pages: CapturedPage[], assets: CapturedAsset[], fon
   text('src/layouts/SiteLayout.astro', layoutSource(site));
   if (site.header.length) text('src/components/SiteHeader.astro', componentSource(site.header));
   if (site.footer.length) text('src/components/SiteFooter.astro', componentSource(site.footer));
-  decoded.forEach((d, k) => text(d.path, renderPage(d.page.ir, d.body.classes, site.pages[k], d.path)));
+  const collections = buildCollections(decoded.map((d, k) => ({ route: d.route, head: d.page.ir.head, bodyClasses: d.body.classes,
+    active: site.pages[k].active, content: site.pages[k].content })));
+  for (const [path, body] of Object.entries(collections.files)) text(path, body);
+  decoded.forEach((d, k) => { if (!collections.entries.has(k)) text(d.path, renderPage(d.page.ir, d.body.classes, site.pages[k], d.path)); });
   return [...files].map(([path, content]) => ({ path, content }));
 }

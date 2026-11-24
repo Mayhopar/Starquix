@@ -7,14 +7,14 @@
 import type { OutNode } from './decode';
 
 export type Kind = 'text' | 'date' | 'url' | 'image' | 'boolean' | 'list' | 'html';
-export interface FieldDef { name: string; kind: Kind; optional: boolean }
+export interface FieldDef { name: string; kind: Kind; optional: boolean; /** A list's element kind. */ of?: Kind }
 export interface DateFormat { locale: string; options: Intl.DateTimeFormatOptions }
 export type TChild =
   | { k: 'lit'; s: string }
   | { k: 'text'; field: string; date?: DateFormat }
   | { k: 'el'; node: OutNode; attrFields: Record<string, string>; children: TChild[]; active?: { on: string; normal: string } }
   | { k: 'opt'; field: string; child: TChild }
-  | { k: 'items'; field: string; item: TChild; fields: Record<string, string> }
+  | { k: 'items'; field: string; item: TChild }
   | { k: 'body' }
   | { k: 'html'; field: string };
 export interface Entry { values: Record<string, unknown>; body: Array<OutNode | string> }
@@ -220,8 +220,8 @@ export function inferTemplate(input: Array<{ route: string; content: Node[] }>):
     names.add(n);
     return n;
   };
-  const setField = (name: string, kind: Kind, values: unknown[]) => {
-    fields.push({ name, kind, optional: values.some((v) => v === undefined) });
+  const setField = (name: string, kind: Kind, values: unknown[], of?: Kind) => {
+    fields.push({ name, kind, optional: values.some((v) => v === undefined), ...(of ? { of } : {}) });
     values.forEach((v, i) => { if (v !== undefined) entries[i].values[name] = v; });
   };
   let lastLit = '';
@@ -231,7 +231,7 @@ export function inferTemplate(input: Array<{ route: string; content: Node[] }>):
       const values = owned ? owned(f) : f.values;
       const [name, kind, vals] = fix ? fix(f.kind, values) : [prefix ? `${prefix}${SUFFIX[f.kind]}` : hint, f.kind, values];
       const unique_ = unique(name);
-      setField(unique_, owned ? 'list' : kind, vals);
+      setField(unique_, owned ? 'list' : kind, vals, owned ? kind : undefined);
       return unique_;
     };
     switch (t.k) {
@@ -258,7 +258,7 @@ export function inferTemplate(input: Array<{ route: string; content: Node[] }>):
           const r = c.regions[t.id];
           const name = unique(prefix ? `${prefix}Html` : 'html');
           const vals = owned ? owned({ id: '', kind: 'html', values: r.rows, hint: '' }) : r.rows;
-          setField(name, owned ? 'list' : 'html', vals);
+          setField(name, owned ? 'list' : 'html', vals, owned ? 'html' : undefined);
           return name;
         })() };
       case 'rawItems': {
@@ -266,9 +266,11 @@ export function inferTemplate(input: Array<{ route: string; content: Node[] }>):
         if (owned) return finish({ k: 'region', id: t.region }, c, top, prefix, owned); // a list inside an item: per-item HTML
         const base = (lastLit.length <= 24 && camel(lastLit)) || itemsName(t.ctx) || 'items';
         const items = unique(base);
-        const per = (f: RawField) => pages.map((_, r) => f.values.filter((_v, j) => t.owner[j] === r));
+        // An item without a value (inside its optional part) holds '' / false: lists stay flat strings or booleans.
+        const per = (f: RawField) => pages.map((_, r) => f.values.filter((_v, j) => t.owner[j] === r)
+          .map((v) => (v === undefined ? (f.kind === 'boolean' ? false : '') : v)));
         const item = finish(t.item, t.ctx, false, items, per);
-        return { k: 'items', field: items, item, fields: {} };
+        return { k: 'items', field: items, item };
       }
       default: return t;
     }

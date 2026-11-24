@@ -35,6 +35,10 @@ describe('prose', () => {
     ].join('\n\n') + '\n');
   });
 
+  it('JSX keeps multi-line text as an expression, so the block stays one line and Markdown never reads it', () => {
+    expect(toMdx([el('pre', ['odd'], ['- a\n- b'])], rules)).toBe('<pre class="odd">{"- a\\n- b"}</pre>\n');
+  });
+
   it('the rules become CSS for Markdown elements only (an element with a class keeps its own look)', () => {
     const css = proseCss('wp-prose-posts', rules);
     expect(css).toContain(':where(.wp-prose-posts) :where(p):not([class]) { @apply mt-[16px] text-[15px]; }');

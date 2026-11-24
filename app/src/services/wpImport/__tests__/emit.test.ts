@@ -55,6 +55,7 @@ describe('buildProject', () => {
       'src/styles/wp-fonts.css', 'src/styles/wp-base.css', 'public/fonts/x.woff2', 'tailwind.config.mjs']));
     expect(paths.some((p) => p.startsWith('public/wp-assets/') && p.endsWith('.png'))).toBe(true);
     expect(paths).not.toContain('../evil');
+    expect(text(entries, 'astro.config.mjs')).toContain('markdown: { syntaxHighlight: false, smartypants: false, gfm: false }');
     expect(text(entries, 'tailwind.config.mjs')).toContain('corePlugins: { preflight: false }');
     expect(text(entries, 'astro.config.mjs')).toContain('tailwind()'); // its injected @tailwind directives carry the utilities
     expect(text(entries, 'src/pages/index.astro')).toContain("import SiteLayout from '../layouts/SiteLayout.astro';");

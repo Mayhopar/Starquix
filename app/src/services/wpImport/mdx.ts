@@ -37,7 +37,7 @@ export function proseCss(scope: string, rules: Map<string, string[]>): string {
 const jsxText = (s: string) => s.replace(/[&<>{}*_`[\]#|~\\]/g, (c) => `&#${c.charCodeAt(0)};`);
 const jsxAttr = (s: string) => s.replace(/&/g, '&amp;').replace(/"/g, '&quot;');
 function jsx(n: Node): string {
-  if (typeof n === 'string') return jsxText(n);
+  if (typeof n === 'string') return n.includes('\n') ? `{${JSON.stringify(n)}}` : jsxText(n); // one line: Markdown never reads it
   if (n.raw) return `<Fragment set:html={${JSON.stringify(n.raw)}} />`;
   const attrs = ` class="${jsxAttr(n.classes.join(' '))}"` + Object.entries(n.attrs).map(([k, v]) => ` ${k}="${jsxAttr(v)}"`).join('');
   if (VOID.has(n.tag)) return `<${n.tag}${attrs} />`;
