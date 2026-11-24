@@ -38,8 +38,11 @@ function toOut(t: TChild, bind: (field: string) => string, items: (t: Extract<TC
   switch (t.k) {
     case 'lit': return t.s;
     case 'text': {
-      const v = t.date ? `${bind(t.field)}.toLocaleDateString(${JSON.stringify(t.date.locale)}, ${JSON.stringify(t.date.options)})` : bind(t.field);
-      return el('#expr', { value: [t.pre && JSON.stringify(t.pre), v, t.post && JSON.stringify(t.post)].filter(Boolean).join(' + ') });
+      // A date in the editor's field shape (utils/cardFields): `{f && new Date(f).toLocaleDateString(…)}`.
+      const f = bind(t.field);
+      const shown = t.date ? `new Date(${f}).toLocaleDateString(${JSON.stringify(t.date.locale)}, ${JSON.stringify(t.date.options)})` : f;
+      if (!t.pre && !t.post) return el('#expr', { value: t.date ? `${f} && ${shown}` : f });
+      return el('#expr', { value: `${f} ? ${[t.pre && JSON.stringify(t.pre), shown, t.post && JSON.stringify(t.post)].filter(Boolean).join(' + ')} : ""` });
     }
     case 'el': {
       const hasBody = t.children.some((c) => c.k === 'body');
@@ -81,6 +84,30 @@ function titleTemplate(t: Template, heads: string[]): string | null {
   return `\`${lit(pre)}\${post.data.title}${lit(post)}\``;
 }
 
+/** Every items node of a template (lists inside optional parts and elements too). */
+const itemsOf = (ts: TChild[]): Array<Extract<TChild, { k: 'items' }>> => ts.flatMap((t) =>
+  t.k === 'items' ? [t] : t.k === 'el' ? itemsOf(t.children) : t.k === 'opt' ? itemsOf([t.child]) : []);
+/** The field of an item's first link (its identity). */
+const firstHref = (t: TChild): string | undefined => (t.k === 'el' ? t.attrFields.href ?? t.children.map(firstHref).find(Boolean)
+  : t.k === 'opt' ? firstHref(t.child) : undefined);
+/** An item holds '' / false where it shows nothing: the same as no value. */
+const norm = (v: unknown) => (v === '' || v === false ? undefined : v);
+/** A collection's card (utils/cardFields shape); `first`/`last` when an item's look depends on its place in the list. */
+const cardSource = (collection: string, markup: string, edge: boolean) => `---
+import type { CollectionEntry } from 'astro:content';
+type Props = { post: CollectionEntry<'${collection}'>${edge ? '; first?: boolean; last?: boolean' : ''} };
+const { post${edge ? ', first, last' : ''} } = Astro.props;
+---
+${markup}
+`;
+
+interface Built {
+  segment: string; name: string; Name: string; t: Template; fields: FieldDef[]; values: Array<Record<string, unknown>>;
+  ids: string[]; group: SitePage[]; layoutProps: string;
+  /** Lists (by name) that show other entries: whose, and the card that renders one. */
+  links: Map<string, { target: Built; card: string; edge: boolean }>;
+}
+
 export function buildCollections(pages: SitePage[]): { files: Record<string, string>; entries: Set<number> } {
   const files: Record<string, string> = {};
   const entries = new Set<number>();
@@ -89,7 +116,9 @@ export function buildCollections(pages: SitePage[]): { files: Record<string, str
     const segs = p.route.split('/').filter(Boolean);
     if (segs.length >= 2) groups.set(segs[0], [...(groups.get(segs[0]) ?? []), i]);
   });
-  const config: string[] = [];
+
+  // 1. Each URL group's template and entries.
+  const built: Built[] = [];
   for (const [segment, all] of groups) {
     // A page belongs only if it rebuilds exactly from the template and its entry; the rest stay pages, and the template
     // is inferred again from the pages that fit.
@@ -106,9 +135,7 @@ export function buildCollections(pages: SitePage[]): { files: Record<string, str
     }
     if (!t || idx.length < MIN_ENTRIES) continue;
     const name = camelId(segment);
-    const Name = pascal(name);
     const group = idx.map((i) => pages[i]);
-    const ids = group.map((p) => p.route.split('/').filter(Boolean).slice(1).join('/'));
     idx.forEach((i) => entries.add(i));
 
     // Head: the title as a template string when the pages wrap it alike; else seoTitle. Description per entry.
@@ -130,19 +157,93 @@ export function buildCollections(pages: SitePage[]): { files: Record<string, str
     const layoutProps = `title={${titleExpr}} description={${description}} lang={${JSON.stringify(first.head.lang)}} `
       + `meta={${JSON.stringify(first.head.meta)}} bodyClass={${JSON.stringify(first.bodyClasses.join(' '))}}`
       + (first.active ? ` active={${JSON.stringify(first.active)}}` : '');
+    built.push({ segment, name, Name: pascal(name), t, fields, values, layoutProps, group, links: new Map(),
+      ids: group.map((p) => p.route.split('/').filter(Boolean).slice(1).join('/')) });
+  }
 
-    // Entries.
+  // 2. A list whose items link to another collection's entries holds their slugs: what it shows of an entry (the same in
+  //    every list) is that entry's own field, and one card renders it. Kept only when every link is an entry and every
+  //    entry shows alike everywhere — so each list renders exactly what was captured.
+  const cardMarkup = new Map<string, string>(); // card name → markup
+  for (const a of built) for (const node of itemsOf(a.t.root)) {
+    const link = firstHref(node.item);
+    if (!link) continue;
+    const own = itemFields(node.item);
+    const hrefs = a.values.flatMap((v) => (v[link] as string[] | undefined) ?? []);
+    const idOf = (b: Built, href: string) => href.startsWith(`/${b.segment}/`) && href.endsWith('/') ? href.slice(b.segment.length + 2, -1) : '';
+    const target = built.find((b) => hrefs.length > 0 && hrefs.every((h) => b.ids.includes(idOf(b, h))));
+    if (!target) continue;
+    const shown = new Map<string, Record<string, unknown>>();
+    let alike = true;
+    for (const v of a.values) ((v[link] as string[] | undefined) ?? []).forEach((h, i) => {
+      const rec = shown.get(idOf(target, h)) ?? {};
+      shown.set(idOf(target, h), rec);
+      for (const f of own) {
+        const x = norm((v[f] as unknown[] | undefined)?.[i]);
+        if (f in rec && JSON.stringify(rec[f]) !== JSON.stringify(x)) alike = false;
+        rec[f] = x;
+      }
+    });
+    if (!alike) continue;
+    const bind = new Map<string, string>([[link, `\`/${target.segment}/\${post.id}/\``]]);
+    for (const f of own) {
+      if (f === link) continue;
+      // An entry's field fits when it agrees wherever both have a value (another list may have filled only some entries).
+      const at = (id: string, g: string) => norm(target.values[target.ids.indexOf(id)][g]);
+      const fitsField = (g: string) => [...shown].every(([id, rec]) => at(id, g) === undefined || JSON.stringify(at(id, g)) === JSON.stringify(rec[f]))
+        && [...shown].some(([id, rec]) => rec[f] !== undefined && JSON.stringify(at(id, g)) === JSON.stringify(rec[f]));
+      const prop = camelId(f.slice(node.field.length)) || 'value';
+      let g = [prop, ...target.fields.map((x) => x.name)].find((n) => target.fields.some((x) => x.name === n) && fitsField(n));
+      if (g) {
+        for (const [id, rec] of shown) if (rec[f] !== undefined) target.values[target.ids.indexOf(id)][g] = rec[f];
+        const def = target.fields.find((x) => x.name === g)!;
+        def.optional = target.values.some((v) => v[g!] === undefined);
+      } else {
+        g = target.fields.some((x) => x.name === prop) ? `card${pascal(prop)}` : prop;
+        for (let k = 2; target.fields.some((x) => x.name === g); k++) g = `card${pascal(prop)}${k}`;
+        target.fields.push({ name: g, kind: a.fields.find((x) => x.name === f)?.of ?? 'text',
+          optional: target.ids.some((id) => shown.get(id)?.[f] === undefined) });
+        for (const [id, rec] of shown) if (rec[f] !== undefined) target.values[target.ids.indexOf(id)][g] = rec[f];
+      }
+      bind.set(f, `post.data.${g}`);
+    }
+    const markup = renderNode(toOut(node.item, (f) => bind.get(f)!, () => '') as OutNode, 0);
+    let card = [...cardMarkup].find(([c, m]) => m === markup && c.startsWith(target.Name))?.[0];
+    if (!card) {
+      card = cardMarkup.has(`${target.Name}Card`) ? `${target.Name}${pascal(node.field)}Card` : `${target.Name}Card`;
+      cardMarkup.set(card, markup);
+      files[`src/components/${card}.astro`] = cardSource(target.name, markup, usesEdge(node.item));
+    }
+    // The list's own fields become one slug list where the first of them was.
+    const at = a.fields.findIndex((x) => own.includes(x.name));
+    a.fields = a.fields.filter((x) => !own.includes(x.name));
+    a.fields.splice(at, 0, { name: node.field, kind: 'list', optional: false });
+    for (const v of a.values) {
+      v[node.field] = ((v[link] as string[] | undefined) ?? []).map((h) => idOf(target, h));
+      own.forEach((f) => delete v[f]);
+    }
+    a.links.set(node.field, { target, card, edge: usesEdge(node.item) });
+  }
+
+  // 3. Files: entries, prose CSS, item components, the route, content.config.ts.
+  const config: string[] = [];
+  for (const { segment, name, Name, t, fields, values, ids, layoutProps, links } of built) {
     const rules = proseRules(t.entries.map((e) => e.body));
     const scope = `wp-prose-${name}`;
-    group.forEach((_, k) => {
+    ids.forEach((id, k) => {
       const front = fields.filter((f) => values[k][f.name] !== undefined).map((f) => `${f.name}: ${yaml(values[k][f.name], f)}`);
-      files[`src/content/${name}/${ids[k]}.mdx`] = `---\n${front.join('\n')}\n---\n\n${toMdx(t.entries[k].body, rules)}`;
+      files[`src/content/${name}/${id}.mdx`] = `---\n${front.join('\n')}\n---\n\n${toMdx(t.entries[k].body, rules)}`;
     });
     if (rules.size) files[`src/styles/${scope}.css`] = proseCss(scope, rules);
 
-    // One component per list item; the route maps the entry's list fields onto it.
+    // One component per list item; the route maps the entry's list fields onto it. A list of other entries: their cards.
     const components: string[] = [];
     const items = (node: Extract<TChild, { k: 'items' }>) => {
+      const linked = links.get(node.field);
+      if (linked) {
+        const at = linked.edge ? ' first={i === 0} last={i === all.length - 1}' : '';
+        return `post.data.${node.field}.map((id${linked.edge ? ', i, all' : ''}) => <${linked.card} post={${linked.target.name}ById.get(id)}${at} />)`;
+      }
       const Comp = `${Name}${pascal(node.field)}Item`;
       const own = itemFields(node.item);
       const prop = (f: string) => camelId(f.slice(node.field.length)) || 'value';
@@ -163,17 +264,19 @@ export function buildCollections(pages: SitePage[]): { files: Record<string, str
     };
     const body = t.root.map((c) => toOut(c, (f) => `post.data.${f}`, items, scope));
     const up = '../../';
+    const cards = [...new Set([...links.values()].map((l) => l.card))];
+    const lookups = [...new Set([...links.values()].map((l) => l.target.name))];
     const route = `src/pages/${segment}/${ids.some((id) => id.includes('/')) ? '[...slug]' : '[slug]'}.astro`;
     files[route] = `---
 import { getCollection, render } from 'astro:content';
 import SiteLayout from '${up}layouts/SiteLayout.astro';
-${components.map((c) => `import ${c} from '${up}components/${Name}/${c}.astro';\n`).join('')}${rules.size ? `import '${up}styles/${scope}.css';\n` : ''}export async function getStaticPaths() {
+${components.map((c) => `import ${c} from '${up}components/${Name}/${c}.astro';\n`).join('')}${cards.map((c) => `import ${c} from '${up}components/${c}.astro';\n`).join('')}${rules.size ? `import '${up}styles/${scope}.css';\n` : ''}export async function getStaticPaths() {
   const ${name} = await getCollection('${name}');
   return ${name}.map((post) => ({ params: { slug: post.id }, props: { post } }));
 }
 const { post } = Astro.props;
 const { Content } = await render(post);
----
+${lookups.map((c) => `const ${c}ById = new Map((await getCollection('${c}')).map((entry) => [entry.id, entry]));\n`).join('')}---
 <SiteLayout ${layoutProps}>
 ${body.map((c) => (typeof c === 'string' ? `  ${c}` : renderNode(c, 1))).join('\n')}
 </SiteLayout>

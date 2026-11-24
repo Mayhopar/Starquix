@@ -5,19 +5,22 @@ import type { OutNode } from '../decode';
 const el = (tag: string, children: Array<OutNode | string> = [], attrs: Record<string, string> = {}, classes: string[] = []): OutNode =>
   ({ tag, attrs, classes, children });
 const head = (title: string) => ({ title: `${title} - Site`, description: `About ${title}`, lang: 'en', meta: [] });
-const post = (slug: string, title: string, date: string, body: string[], related: string[]) => ({
+const post = (slug: string, title: string, date: string, body: string[], related: string[], tags = ['news', 'misc'], popular = ['two', 'three']) => ({
   route: `/posts/${slug}/`, head: head(title), bodyClasses: ['m-0'], active: '/posts/',
   content: [el('article', [
     el('h1', [title], {}, ['text-[32px]']),
     el('time', [date]),
     el('div', body.map((t) => el('p', [t], {}, ['mt-[16px]'])), {}, ['body']),
+    el('nav', tags.map((t) => el('a', [t], { href: `/tags/${t}/` }))),
+    el('h2', ['Popular']),
+    el('ol', popular.map((r) => el('li', [el('a', [r.toUpperCase()], { href: `/posts/${r}/` }, ['pop'])]))),
     el('h2', ['Related']),
-    el('ul', related.map((r) => el('li', [el('a', [r.toUpperCase()], { href: `/posts/${r}/` })]))),
+    el('ul', related.map((r, i) => el('li', [el('a', [r.toUpperCase()], { href: `/posts/${r}/` })], {}, i === related.length - 1 ? [] : ['sep']))),
   ])],
 });
 const pages = [
   post('one', 'One', 'September 23, 2026', ['a {1}', 'b'], ['two', 'three']),
-  post('two', 'Two', 'August 7, 2025', ['c'], ['one', 'three']),
+  post('two', 'Two', 'August 7, 2025', ['c'], ['one', 'three'], ['news'], ['three']),
   post('three', 'Three', 'May 10, 2025', ['d', 'e', 'f'], ['one']),
   { route: '/about/', head: head('About'), bodyClasses: ['m-0'], active: '', content: [el('p', ['me'])] },
 ];
@@ -43,9 +46,26 @@ describe('buildCollections', () => {
 
   it('entries are MDX with flat frontmatter; the body is Markdown', () => {
     expect(files['src/content/posts/one.mdx']).toBe([
-      '---', 'title: "One"', 'date: 2026-09-23', 'relatedLink: ["/posts/two/","/posts/three/"]', 'relatedTitle: ["TWO","THREE"]',
-      'description: "About One"', '---', '', 'a \\{1}', '', 'b', '',
+      '---', 'title: "One"', 'date: 2026-09-23', 'tagsLink: ["/tags/news/","/tags/misc/"]', 'tagsTitle: ["news","misc"]',
+      'popular: ["two","three"]', 'related: ["two","three"]', 'description: "About One"', 'cardTitle: "ONE"', '---', '', 'a \\{1}', '', 'b', '',
     ].join('\n'));
+  });
+
+  it('a list of other entries is their slugs; what it shows of each is that entry’s own field, rendered by its card', () => {
+    const route = files['src/pages/posts/[slug].astro'];
+    expect(route).toContain("const postsById = new Map((await getCollection('posts')).map((entry) => [entry.id, entry]));");
+    // The last item's own look (no divider) is a position: the route tells the card where it is.
+    expect(route).toContain('post.data.related.map((id, i, all) => <PostsRelatedCard post={postsById.get(id)} first={i === 0} last={i === all.length - 1} />)');
+    expect(files['src/components/PostsRelatedCard.astro']).toBe([
+      '---', "import type { CollectionEntry } from 'astro:content';",
+      "type Props = { post: CollectionEntry<'posts'>; first?: boolean; last?: boolean };", 'const { post, first, last } = Astro.props;', '---',
+      '<li class={last ? "" : "sep"}>', '  <a href={`/posts/${post.id}/`}>{post.data.cardTitle}</a>', '</li>', '',
+    ].join('\n'));
+    expect(files['src/content.config.ts']).toMatch(/related: z\.array\(z\.string\(\)\),/);
+    expect(files['src/content.config.ts']).not.toContain('relatedTitle');
+    // Two lists showing the same fact of an entry share one field, also when the first shows only some entries.
+    expect(files['src/content.config.ts']).not.toContain('cardTitle2');
+    expect(files['src/components/PostsCard.astro']).toContain('<a class="pop" href={`/posts/${post.id}/`}>{post.data.cardTitle}</a>'); // the first list's card
   });
 
   it('one route renders every entry in the editor’s shape: getStaticPaths, render(), <Content />, post.data bindings', () => {
@@ -54,9 +74,9 @@ describe('buildCollections', () => {
     expect(route).toContain('const { Content } = await render(post);');
     expect(route).toContain('title={`${post.data.title} - Site`} description={post.data.description}');
     expect(route).toMatch(/<h1 class="text-\[32px\]">\{post\.data\.title\}<\/h1>/);
-    expect(route).toContain("{post.data.date.toLocaleDateString(\"en-US\", {\"month\":\"long\",\"day\":\"numeric\",\"year\":\"numeric\",\"timeZone\":\"UTC\"})}");
+    expect(route).toContain("{post.data.date && new Date(post.data.date).toLocaleDateString(\"en-US\", {\"month\":\"long\",\"day\":\"numeric\",\"year\":\"numeric\",\"timeZone\":\"UTC\"})}");
     expect(route).toMatch(/<div class="body wp-prose-posts">\s*<Content \/>\s*<\/div>/);
-    expect(route).toContain('post.data.relatedLink.map((_, i) => <PostsRelatedItem link={post.data.relatedLink[i]} title={post.data.relatedTitle[i]} />)');
+    expect(route).toContain('post.data.tagsLink.map((_, i) => <PostsTagsItem link={post.data.tagsLink[i]} title={post.data.tagsTitle[i]} />)');
   });
 
   it('a part only one page has is that entry’s own optional HTML: the page stays an entry', () => {
@@ -70,10 +90,10 @@ describe('buildCollections', () => {
     expect(five.files['src/content/posts/five.mdx']).toBeUndefined();
   });
 
-  it('a list item is a component with props', () => {
-    expect(files['src/components/Posts/PostsRelatedItem.astro']).toBe([
+  it('a list item that links outside the collections is a component with props', () => {
+    expect(files['src/components/Posts/PostsTagsItem.astro']).toBe([
       '---', 'interface Props { link?: string; title?: string }', 'const { link, title } = Astro.props;', '---',
-      '<li>', '  <a href={link}>{title}</a>', '</li>', '',
+      '<a href={link}>{title}</a>', '',
     ].join('\n'));
   });
 

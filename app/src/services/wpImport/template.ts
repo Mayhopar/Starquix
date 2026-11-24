@@ -136,10 +136,10 @@ function mergeSlots(keys: string[][]): { maps: Array<number[]>; outliers: number
   const maps = keys.map((list) => lcsMap(master, list));
   if (maps.some((m) => m.includes(-1))) return null;
   const present = master.map((_, s) => maps.filter((m) => m.includes(s)).length);
-  // A part on one page only is not shared. A long sequence of rarely shared slots is prose, not a layout; a short one
-  // may have rare optional parts.
+  // A part on one page only is not shared (it is that page's own). A long sequence with parts a few pages share is
+  // prose, not a layout; a short one may have rare optional parts.
   const rare = master.flatMap((_, s) => (present[s] < 2 ? [s] : []));
-  if (master.length - rare.length > 6 && present.some((p) => p < keys.length * 0.3)) return null;
+  if (master.length - rare.length > 6 && present.some((p) => p >= 2 && p < keys.length * 0.3)) return null;
   if (!rare.length) return { maps, outliers: [] };
   const own = maps.map((m) => m.filter((s) => rare.includes(s)).length);
   const outliers = own.flatMap((n, i) => (n > OWN_PARTS ? [i] : []));
