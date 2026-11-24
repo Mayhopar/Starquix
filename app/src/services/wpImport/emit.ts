@@ -9,7 +9,7 @@ import { VOID_ELEMENTS } from '@/utils/staticMarkup';
 import { escapeAstroBraces } from '../../../../preview-template/src/plugins/sq-prop-fallback.js';
 import { decodePage, type OutNode } from './decode';
 import { splitSite, type Site } from './site';
-import { buildCollections } from './collections';
+import { bindSlots, buildCollections } from './collections';
 import { RAW_CLASS, rawCss } from './classes';
 import type { WpIr } from './types';
 
@@ -190,7 +190,13 @@ export function buildProject(pages: CapturedPage[], assets: CapturedAsset[], fon
   const collections = buildCollections(decoded.map((d, k) => ({ route: d.route, head: d.page.ir.head, bodyClasses: d.body.classes,
     active: site.pages[k].active, content: site.pages[k].content })));
   for (const [path, body] of Object.entries(collections.files)) text(path, body);
-  decoded.forEach((d, k) => { if (!collections.entries.has(k)) text(d.path, renderPage(d.page.ir, d.body.classes, site.pages[k], d.path)); });
+  decoded.forEach((d, k) => {
+    if (collections.entries.has(k)) return;
+    // A page whose entry lists became Blog lists: its BlogSlots, bound by the editor's own writer.
+    const slotted = collections.pages.get(k);
+    const source = renderPage(d.page.ir, d.body.classes, slotted ? { ...site.pages[k], content: slotted.content } : site.pages[k], d.path);
+    text(d.path, slotted ? bindSlots(source, slotted.slots, '../'.repeat(d.path.split('/').length - 2)) : source);
+  });
   // Raw classes in use anywhere (pages, layout, components, entries) → their CSS.
   const used = [...files.values()].flatMap((b) => new TextDecoder().decode(b).match(RAW_CLASS) ?? []);
   text('src/styles/wp-raw.css', rawCss(used));

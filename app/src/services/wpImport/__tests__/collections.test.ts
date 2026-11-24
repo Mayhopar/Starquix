@@ -1,5 +1,7 @@
 import { describe, it, expect } from 'vitest';
-import { buildCollections } from '../collections';
+import { bindSlots, buildCollections } from '../collections';
+import { renderNode } from '../emit';
+import { parseBlogBindings } from '@/utils/blogBinding';
 import type { OutNode } from '../decode';
 
 const el = (tag: string, children: Array<OutNode | string> = [], attrs: Record<string, string> = {}, classes: string[] = []): OutNode =>
@@ -24,6 +26,11 @@ const pages = [
   post('three', 'Three', 'May 10, 2025', ['d', 'e', 'f'], ['one']),
   { route: '/about/', head: head('About'), bodyClasses: ['m-0'], active: '', content: [el('p', ['me'])] },
 ];
+// A blog page listing the posts newest first, a divider under all but the last: the editor's Blog list.
+const card = (slug: string, last: boolean) => el('a', [slug.toUpperCase()], { href: `/posts/${slug}/` }, last ? ['row'] : ['row', 'line']);
+const blog = { route: '/blog/', head: head('Blog'), bodyClasses: ['m-0'], active: '/blog/',
+  content: [el('main', [el('h1', ['Blog']), el('div', ['one', 'two', 'three'].map((s, i) => card(s, i === 2)), {}, ['grid', 'gap-[8px]'])])] };
+const withBlog = buildCollections([...pages, blog]);
 const { files, entries } = buildCollections(pages);
 // A fourth post whose header carries an extra badge the others lack: that part is its own (optional) HTML.
 const odd = post('four', 'Four', 'June 1, 2025', ['g'], ['one']);
@@ -95,6 +102,39 @@ describe('buildCollections', () => {
       '---', 'interface Props { link?: string; title?: string }', 'const { link, title } = Astro.props;', '---',
       '<a href={link}>{title}</a>', '',
     ].join('\n'));
+  });
+
+  it('a page list of entries in an order the editor can query is its Blog list (BlogSlot + card)', () => {
+    const page = withBlog.pages.get(4)!;
+    expect(page.slots).toEqual([{ collection: 'posts', sort: 'date-desc', limit: null, filter: null, card: 'PostsBlogCard' }]);
+    expect(JSON.stringify(page.content)).toContain('"tag":"BlogSlot"');
+    expect(withBlog.files['src/components/PostsBlogCard.astro']).toContain(
+      '<a class="row [[data-sq-post-slug]:not(:last-child)>&]:line" href={`/posts/${post.id}/`}>{post.data.cardTitle}</a>');
+    const source = bindSlots(`---\nimport SiteLayout from '../../layouts/SiteLayout.astro';\n---\n${renderNode(page.content[0] as OutNode, 0)}\n`, page.slots, '../../');
+    expect(parseBlogBindings(source)[0]).toMatchObject({ collection: 'posts', sort: 'date-desc', limit: null, custom: false });
+    expect(source).toContain('<div class="contents" data-sq-post-slug={post.id}><PostsBlogCard post={post} /></div>');
+    expect(source).toContain("import BlogSlot from '../../components/BlogSlot.astro';");
+    expect(withBlog.files['src/components/BlogSlot.astro']).toContain('data-blog-source="posts"');
+    expect(withBlog.files['src/components/BlogCard.astro']).toContain('@name BlogCard');
+  });
+
+  it('posts of the same day keep the list’s order: their dates get times in it (the day shown stays the same)', () => {
+    const sameDay = [post('one', 'One', 'May 10, 2025', ['a'], ['two']), post('two', 'Two', 'May 10, 2025', ['b'], ['one']),
+      post('three', 'Three', 'May 9, 2025', ['c'], ['one'])];
+    const list = { ...blog, content: [el('main', [el('div', ['two', 'one', 'three'].map((s, i) => card(s, i === 2)), {}, ['grid'])])] };
+    const out = buildCollections([...sameDay, list]);
+    expect(out.pages.get(3)?.slots[0]).toMatchObject({ sort: 'date-desc', limit: null });
+    expect(out.files['src/content/posts/two.mdx']).toMatch(/^date: 2025-05-10T00:00:02Z$/m);
+    expect(out.files['src/content/posts/one.mdx']).toMatch(/^date: 2025-05-10T00:00:01Z$/m);
+    expect(out.files['src/content/posts/three.mdx']).toMatch(/^date: 2025-05-09$/m);
+  });
+
+  it('a page list in no order the editor can query stays as it is', () => {
+    const shuffled = { ...blog, content: [el('main', [el('div', ['two', 'one', 'three'].map((s, i) => card(s, i === 2)), {}, ['grid'])])] };
+    const out = buildCollections([...pages, shuffled]);
+    expect(out.pages.has(4)).toBe(false);
+    expect(Object.keys(out.files).filter((f) => /Blog|PostsBlogCard/.test(f))).toEqual([]); // nothing of the attempt is left
+    expect(out.files['src/content/posts/one.mdx']).toBe(files['src/content/posts/one.mdx']);
   });
 
   it('the body look is one CSS file the route imports', () => {

@@ -9,10 +9,15 @@ import { edgeClasses } from './classes';
 import { renderNode } from './emit';
 import { proseCss, proseRules, toMdx } from './mdx';
 import { OWN_PARTS, fits, inferTemplate, type FieldDef, type Kind, type TChild, type Template } from './template';
+import { emitBlogBinding, UNBOUND, type BlogSort } from '@/utils/blogBinding';
+import { CARD_FILE, DEFAULT_CARD } from '@/utils/cardFields';
+import BLOG_SLOT from '../../../../preview-template/src/components/library/BlogSlot.astro?raw';
 import type { WpIr } from './types';
 
 type Node = OutNode | string;
 export interface SitePage { route: string; head: WpIr['head']; bodyClasses: string[]; active: string; content: Node[] }
+/** A Blog list on a page: its query (blogBinding's canonical shapes) and the card it renders. */
+export interface Slot { collection: string; sort: BlogSort | null; limit: number | null; filter: { field: string; not?: boolean } | null; card: string }
 
 const MIN_ENTRIES = 3;
 const pascal = (s: string) => s.replace(/(^|[^a-zA-Z0-9])([a-zA-Z0-9])/g, (_m, _s, c: string) => c.toUpperCase());
@@ -35,7 +40,8 @@ const yaml = (v: unknown, f: FieldDef) => (f.kind === 'date' ? String(v) : f.of 
 const el = (tag: string, expr?: Record<string, string>, children: Node[] = []): OutNode => ({ tag, attrs: {}, classes: [], children, ...(expr ? { expr } : {}) });
 
 /** The template as an element tree with Astro bindings (`#expr` / `#if` are rendered by emit.ts renderNode). */
-function toOut(t: TChild, bind: (field: string) => string, items: (t: Extract<TChild, { k: 'items' }>) => string, scope?: string): Node {
+function toOut(t: TChild, bind: (field: string) => string, items: (t: Extract<TChild, { k: 'items' }>) => string, scope?: string,
+  wrapped = false): Node {
   switch (t.k) {
     case 'lit': return t.s;
     case 'text': {
@@ -52,11 +58,11 @@ function toOut(t: TChild, bind: (field: string) => string, items: (t: Extract<TC
         const href = t.attrFields.href ? bind(t.attrFields.href) : JSON.stringify(t.node.attrs.href ?? '');
         expr.class = `${href} === Astro.url.pathname ? ${JSON.stringify(t.active.on)} : ${JSON.stringify(t.active.normal)}`;
       }
-      const own = t.edge ? edgeClasses(t.edge) : t.node.classes;
+      const own = t.edge ? edgeClasses(t.edge, wrapped) : t.node.classes;
       const classes = hasBody && scope ? [...own, scope] : own;
-      return { ...t.node, classes, ...(Object.keys(expr).length ? { expr } : {}), children: t.children.map((c) => toOut(c, bind, items, scope)) };
+      return { ...t.node, classes, ...(Object.keys(expr).length ? { expr } : {}), children: t.children.map((c) => toOut(c, bind, items, scope, wrapped)) };
     }
-    case 'opt': return el('#if', { cond: bind(t.field) }, [toOut(t.child, bind, items, scope)]);
+    case 'opt': return el('#if', { cond: bind(t.field) }, [toOut(t.child, bind, items, scope, wrapped)]);
     case 'items': return el('#expr', { value: items(t) });
     case 'body': return el('Content');
     case 'html': return el('Fragment', { 'set:html': bind(t.field) });
@@ -107,7 +113,9 @@ interface Built {
   links: Map<string, { target: Built; card: string }>;
 }
 
-export function buildCollections(pages: SitePage[]): { files: Record<string, string>; entries: Set<number> } {
+export function buildCollections(pages: SitePage[]): { files: Record<string, string>; entries: Set<number>;
+  /** Pages with Blog lists: their content (a BlogSlot where each list was) and the slots' queries. */
+  pages: Map<number, { content: Node[]; slots: Slot[] }> } {
   const files: Record<string, string> = {};
   const entries = new Set<number>();
   const groups = new Map<string, number[]>();
@@ -164,17 +172,20 @@ export function buildCollections(pages: SitePage[]): { files: Record<string, str
   //    every list) is that entry's own field, and one card renders it. Kept only when every link is an entry and every
   //    entry shows alike everywhere — so each list renders exactly what was captured.
   const cardMarkup = new Map<string, string>(); // card name → markup
-  for (const a of built) for (const node of itemsOf(a.t.root)) {
+  const idOf = (b: Built, href: string) => href.startsWith(`/${b.segment}/`) && href.endsWith('/') ? href.slice(b.segment.length + 2, -1) : '';
+  /** `records`: each owner's values (an entry's, or the one page's); the list's ids per owner, or null. A card other
+   *  than the collection's first is named after `variant` (the list's name, or the page's). */
+  const linkList = (node: Extract<TChild, { k: 'items' }>, records: Array<Record<string, unknown>>, kinds: FieldDef[], wrapped: boolean,
+    variant = node.field) => {
     const link = firstHref(node.item);
-    if (!link) continue;
+    if (!link) return null;
     const own = itemFields(node.item);
-    const hrefs = a.values.flatMap((v) => (v[link] as string[] | undefined) ?? []);
-    const idOf = (b: Built, href: string) => href.startsWith(`/${b.segment}/`) && href.endsWith('/') ? href.slice(b.segment.length + 2, -1) : '';
+    const hrefs = records.flatMap((v) => (v[link] as string[] | undefined) ?? []);
     const target = built.find((b) => hrefs.length > 0 && hrefs.every((h) => b.ids.includes(idOf(b, h))));
-    if (!target) continue;
+    if (!target) return null;
     const shown = new Map<string, Record<string, unknown>>();
     let alike = true;
-    for (const v of a.values) ((v[link] as string[] | undefined) ?? []).forEach((h, i) => {
+    for (const v of records) ((v[link] as string[] | undefined) ?? []).forEach((h, i) => {
       const rec = shown.get(idOf(target, h)) ?? {};
       shown.set(idOf(target, h), rec);
       for (const f of own) {
@@ -183,7 +194,7 @@ export function buildCollections(pages: SitePage[]): { files: Record<string, str
         rec[f] = x;
       }
     });
-    if (!alike) continue;
+    if (!alike) return null;
     const bind = new Map<string, string>([[link, `\`/${target.segment}/\${post.id}/\``]]);
     for (const f of own) {
       if (f === link) continue;
@@ -200,28 +211,78 @@ export function buildCollections(pages: SitePage[]): { files: Record<string, str
       } else {
         g = target.fields.some((x) => x.name === prop) ? `card${pascal(prop)}` : prop;
         for (let k = 2; target.fields.some((x) => x.name === g); k++) g = `card${pascal(prop)}${k}`;
-        target.fields.push({ name: g, kind: a.fields.find((x) => x.name === f)?.of ?? 'text',
+        target.fields.push({ name: g, kind: kinds.find((x) => x.name === f)?.of ?? 'text',
           optional: target.ids.some((id) => shown.get(id)?.[f] === undefined) });
         for (const [id, rec] of shown) if (rec[f] !== undefined) target.values[target.ids.indexOf(id)][g] = rec[f];
       }
       bind.set(f, `post.data.${g}`);
     }
-    const markup = renderNode(toOut(node.item, (f) => bind.get(f)!, () => '') as OutNode, 0);
-    let card = [...cardMarkup].find(([c, m]) => m === markup && c.startsWith(target.Name))?.[0];
-    if (!card) {
-      card = cardMarkup.has(`${target.Name}Card`) ? `${target.Name}${pascal(node.field)}Card` : `${target.Name}Card`;
-      cardMarkup.set(card, markup);
-      files[`src/components/${card}.astro`] = cardSource(target.name, markup);
-    }
+    const markup = renderNode(toOut(node.item, (f) => bind.get(f)!, () => '', undefined, wrapped) as OutNode, 0);
+    // The card is written when the list is kept (card()): an attempt that isn't leaves no file behind.
+    const card = () => {
+      let name = [...cardMarkup].find(([c, m]) => m === markup && c.startsWith(target.Name))?.[0];
+      if (!name) {
+        name = cardMarkup.has(`${target.Name}Card`) ? `${target.Name}${pascal(variant)}Card` : `${target.Name}Card`;
+        cardMarkup.set(name, markup);
+        files[`src/components/${name}.astro`] = cardSource(target.name, markup);
+      }
+      return name;
+    };
+    return { target, card, own, ids: records.map((v) => ((v[link] as string[] | undefined) ?? []).map((h) => idOf(target, h))) };
+  };
+  /** Entries' fields as they are now; `restore` puts them back (a list not kept). */
+  const snapshot = () => {
+    const saved = built.map((b) => ({ fields: b.fields.map((f) => ({ ...f })), values: b.values.map((v) => ({ ...v })) }));
+    return () => built.forEach((b, i) => { b.fields = saved[i].fields; b.values = saved[i].values; });
+  };
+  for (const a of built) for (const node of itemsOf(a.t.root)) {
+    const linked = linkList(node, a.values, a.fields, false);
+    if (!linked) continue;
     // The list's own fields become one slug list where the first of them was.
-    const at = a.fields.findIndex((x) => own.includes(x.name));
-    a.fields = a.fields.filter((x) => !own.includes(x.name));
+    const at = a.fields.findIndex((x) => linked.own.includes(x.name));
+    a.fields = a.fields.filter((x) => !linked.own.includes(x.name));
     a.fields.splice(at, 0, { name: node.field, kind: 'list', optional: false });
-    for (const v of a.values) {
-      v[node.field] = ((v[link] as string[] | undefined) ?? []).map((h) => idOf(target, h));
-      own.forEach((f) => delete v[f]);
-    }
-    a.links.set(node.field, { target, card });
+    a.values.forEach((v, k) => {
+      v[node.field] = linked.ids[k];
+      linked.own.forEach((f) => delete v[f]);
+    });
+    a.links.set(node.field, { target: linked.target, card: linked.card() });
+  }
+
+  // 2b. On a page, a list of one collection's entries in an order the editor can query (blogBinding: a yes/no filter, one
+  //     of four sorts, a limit) is that collection's Blog list: a BlogSlot whose cards render the entries. Only a plain
+  //     <div> list (the BlogSlot's own posts box is one); anything else stays as it is.
+  const slotted = new Map<number, { content: Node[]; slots: Slot[] }>();
+  pages.forEach((page, k) => {
+    if (entries.has(k)) return;
+    const slots: Slot[] = [];
+    const visit = (n: Node): Node => {
+      if (typeof n === 'string') return n;
+      const slot = n.tag === 'div' && !Object.keys(n.attrs).length && !n.expr ? blogList(n) : null;
+      if (slot) { slots.push(slot); return slotNode(n, slots.length); }
+      return { ...n, children: n.children.map(visit) };
+    };
+    const blogList = (box: OutNode): Slot | null => {
+      const kids = box.children.filter((c) => typeof c !== 'string' || c.trim());
+      if (kids.length < 2 || kids.some((c) => typeof c === 'string')) return null;
+      const t = inferTemplate([{ route: page.route, content: [box] }]);
+      const [root] = t?.root.filter((c) => c.k !== 'lit' || c.s.trim()) ?? [];
+      const node = root?.k === 'el' && root.children.filter((c) => c.k !== 'lit' || c.s.trim()).length === 1 ? root.children.find((c) => c.k === 'items') : undefined;
+      if (!t || node?.k !== 'items' || itemsOf([node.item]).length) return null;
+      const restore = snapshot();
+      const linked = linkList(node, [t.entries[0].values], t.fields, true, page.route.split('/').filter(Boolean).join('-') || 'home');
+      const query = linked && queryOf(linked.target, linked.ids[0]);
+      if (!linked || !query) { restore(); return null; }
+      const { times, ...binding } = query;
+      for (const [id, at] of times) linked.target.values[linked.target.ids.indexOf(id)].date = at;
+      return { collection: linked.target.name, ...binding, card: linked.card() };
+    };
+    const content = page.content.map(visit);
+    if (slots.length) slotted.set(k, { content, slots });
+  });
+  if (slotted.size) {
+    files['src/components/BlogSlot.astro'] = BLOG_SLOT;
+    files[CARD_FILE] = DEFAULT_CARD; // BlogSlot's own fallback card
   }
 
   // 3. Files: entries, prose CSS, item components, the route, content.config.ts.
@@ -291,5 +352,55 @@ ${config.join('\n\n')}
 export const collections = { ${config.map((c) => c.match(/^const (\w+)/)![1]).join(', ')} };
 `;
   }
-  return { files, entries };
+  return { files, entries, pages: slotted };
+}
+
+const SORTS: Array<[BlogSort, 'date' | 'title', 1 | -1]> = [['date-desc', 'date', -1], ['date-asc', 'date', 1], ['title-asc', 'title', 1], ['title-desc', 'title', -1]];
+const clock = (s: number) => [s / 3600, (s / 60) % 60, s % 60].map((x) => String(Math.floor(x)).padStart(2, '0')).join(':');
+/** The query (blogBinding's canonical shapes) whose result is exactly `ids`, in order — or null. Entries of one day in
+ *  the list are in the site's order (it knows their times; the page shows the day): their dates get times in that order
+ *  (`times`), so the date sort reproduces it. Any other tie (getCollection's own order would decide) is no answer. */
+function queryOf(target: Built, ids: string[]): (Omit<Slot, 'collection' | 'card'> & { times: Map<string, string> }) | null {
+  const all = target.ids.map((id, k) => ({ id, data: target.values[k] }));
+  const pos = new Map(ids.map((id, i) => [id, i]));
+  const filters = [null, ...target.fields.filter((f) => f.kind === 'boolean').flatMap((f) => [{ field: f.name }, { field: f.name, not: true }])];
+  for (const filter of filters) {
+    const kept = filter ? all.filter((e) => !!e.data[filter.field] !== !!filter.not) : all;
+    for (const [sort, field, dir] of SORTS) {
+      if (!kept.every((e) => typeof e.data[field] === 'string')) continue;
+      const times = new Map<string, string>();
+      if (field === 'date') {
+        const days = new Map<string, typeof kept>();
+        for (const e of kept) days.set(e.data.date as string, [...(days.get(e.data.date as string) ?? []), e]);
+        for (const [day, group] of days) if (group.length > 1 && group.some((e) => pos.has(e.id)) && /^\d{4}-\d\d-\d\d$/.test(day)) {
+          const order = [...group].sort((a, b) => (pos.get(a.id) ?? Infinity) - (pos.get(b.id) ?? Infinity) || (a.id < b.id ? -1 : 1));
+          order.forEach((e, i) => times.set(e.id, `${day}T${clock(dir < 0 ? order.length - i : i + 1)}Z`));
+        }
+      }
+      const key = (e: (typeof all)[number]) => times.get(e.id) ?? (e.data[field] as string);
+      const cmp = (a: (typeof all)[number], b: (typeof all)[number]) => dir * (field === 'title' ? key(a).localeCompare(key(b)) : key(a) < key(b) ? -1 : key(a) > key(b) ? 1 : 0);
+      const sorted = [...kept].sort(cmp);
+      const n = ids.length;
+      if (sorted.slice(0, n).some((e, i) => e.id !== ids[i])) continue;
+      if (sorted.slice(0, n + 1).some((e, i, l) => i > 0 && cmp(l[i - 1], e) === 0)) continue;
+      return { sort, limit: n < sorted.length ? n : null, filter, times };
+    }
+  }
+  return null;
+}
+
+/** The bare BlogSlot standing where the list was: its posts box keeps the list's classes; the section and the
+ *  pagination box have none (`contents`), so the cards lay out exactly as the list's items did. */
+function slotNode(box: OutNode, _n: number): OutNode {
+  return { tag: 'BlogSlot', attrs: { sectionClass: 'contents', paginationClass: 'contents' }, classes: [], children: [],
+    expr: { postsClass: JSON.stringify(box.classes.join(' ')) } };
+}
+
+/** The page's BlogSlots bound to their queries by the editor's own writer (utils/blogBinding), so the page is the
+ *  canonical binding the editor reads back. `up`: the page's way back to src/. */
+export function bindSlots(source: string, slots: Slot[], up: string): string {
+  const withSlot = slots.length ? source.replace(/^---\n/, `---\nimport BlogSlot from '${up}components/BlogSlot.astro';\n`) : source;
+  return slots.reduce((src, slot, i) => emitBlogBinding(src, { ...UNBOUND, collection: slot.collection, sort: slot.sort, limit: slot.limit,
+    filter: slot.filter, pagination: { kind: 'none' }, href: null }, { cardImport: `${up}components/${slot.card}.astro`, cardLinks: true,
+    contentLayer: true }, i) ?? src, withSlot);
 }
