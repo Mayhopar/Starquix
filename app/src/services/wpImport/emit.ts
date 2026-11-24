@@ -95,7 +95,7 @@ function borderBoxSite(pages: CapturedPage[]): boolean {
   let border = 0;
   let total = 0;
   for (const { ir } of pages) for (const n of ir.nodes) {
-    const v = n?.style['box-sizing']?.at(-1);
+    const v = n?.style['box-sizing']?.slice(-1)[0];
     if (v) { total++; if (v === 'border-box') border++; }
   }
   return total > 0 && border / total > 0.5;

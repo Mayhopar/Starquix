@@ -27,6 +27,12 @@ No new failures against the baseline.
   outcome: Astro's own CSS (`style[data-vite-dev-id]` in the preview) contains `.pt-\[80px\]` — red on the old rule,
   green on the new one.
 - `decode.ts`: `flatMap` needed an explicit element type for `tsc` (no behavior change).
+- **Sizes were inferred, now read.** The plan inferred width/height from rendered boxes (2 samples per range: % vs px).
+  Real pages get content-sized flex items pinned to px, lost `h-16`, `mx-auto` → `lg:mr-[208px]`. The capture now reads
+  computed (authored) values; `size.ts` and its tests are gone, `decode.test` pins the new rule.
+- **Ranges → editor breakpoints.** The plan's decision was base/md/lg sampled at WordPress ranges. Changed to one sample per
+  editor breakpoint (base/sm/md/lg/xl/2xl): a Tailwind site's `sm:` (640) change was lost inside the 375–767 range. Same
+  capture cost (6 samples). Elementor sites: md/lg sampled at the site's own switch widths. Revisit if this is unwanted.
 - **Test build.** `CSC_IDENTITY_AUTO_DISCOVERY=false npm run dist` leaves an unsigned bundle whose `Electron Framework`
   signature the fuse step invalidated; macOS kills it on launch (exit 137). Added an ad-hoc re-sign to the plan's build
   step: `codesign --force --deep --sign - dist/wp-experiment/mac-arm64/Starquix.app`.
@@ -43,7 +49,25 @@ No new failures against the baseline.
 
 | Site | Builder | Pages | Time | Looks right | Looks off | Editing feels |
 |---|---|---|---|---|---|---|
+| eidel.io | Rails + Tailwind (not WordPress) | 12 of the sitemap | ~3 s/page | after the fixes below: everything measured | first import: underlined blue links, wrapped logo, header 10px short, mobile nav | — |
 |  |  |  |  |  |  |  |
+
+### eidel.io: real site vs the built copy
+
+Loop (debug harness, not in the repo): capture → emit → `astro build` → full-page screenshots of the live page and the built
+copy in Electron → per-pixel mismatch (channel sum > 30). Each round fixed one rule at its root, then re-measured.
+
+| Round | Rule fixed | Home mismatch 375 / 768 / 1440 |
+|---|---|---|
+| first import | — | 24.9 / 17.9 / 9.4 % |
+| 1 | UA defaults per `a[href]`, `input[type]`; inherited props the UA sets on the element (a:link colour, h1 size) always kept | 22.9 / 16.6 / 8.7 % |
+| 2 | Sizes, margins, offsets, flex-basis, grid tracks read as authored (`computedStyleMap`: `auto`, `40%`, `64px`) instead of inferred from boxes; `size.ts` deleted | 0.6 / 0.5 / 0.2 % |
+| 3 | One sample per editor breakpoint (base/sm/md/lg/xl/2xl; Elementor md/lg at its own switch widths) instead of 2 per WordPress range | 0.2 / 0.3 / 0.2 % |
+| 4 | More type props (`font-variant-numeric` re-wrapped a title), textarea `rows`, whitespace inside inline elements kept | 0.0 % everywhere |
+| 5 | Font-relative UA values (p margin 1em) always kept; currentcolor props equal to `color` are defaults; padding, grid rows, transform-origin as authored | 0.0 % |
+
+Final: all 12 captured pages at 0.0 % at 375 / 768 / 1440, and 6 of them at 0.0 % at 500 / 1100 / 1920 (between breakpoints).
+Rejected on evidence: reading `line-height` from the typed OM (rounds 1.3333… → every page 0.3–3 % off).
 
 ## Findings → follow-ups
 
