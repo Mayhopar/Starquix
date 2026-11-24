@@ -22,6 +22,11 @@ const pages = [
   { route: '/about/', head: head('About'), bodyClasses: ['m-0'], active: '', content: [el('p', ['me'])] },
 ];
 const { files, entries } = buildCollections(pages);
+// A fourth post whose header carries an extra badge the others lack (one page alone is no shared part): it can't be
+// rebuilt from the posts template, so it stays a page and the rest stay a collection.
+const odd = post('four', 'Four', 'June 1, 2025', ['g'], ['one']);
+(odd.content[0] as OutNode).children.splice(1, 0, el('span', ['NEW'], {}, ['badge']));
+const mixed = buildCollections([...pages.slice(0, 3), odd]);
 
 describe('buildCollections', () => {
   it('a URL group with a shared template becomes a collection; other pages stay pages', () => {
@@ -47,6 +52,11 @@ describe('buildCollections', () => {
     expect(route).toContain("{post.data.date.toLocaleDateString(\"en-US\", {\"month\":\"long\",\"day\":\"numeric\",\"year\":\"numeric\",\"timeZone\":\"UTC\"})}");
     expect(route).toMatch(/<div class="body wp-prose-posts">\s*<Content \/>\s*<\/div>/);
     expect(route).toContain('post.data.relatedLink.map((_, i) => <PostsRelatedItem link={post.data.relatedLink[i]} title={post.data.relatedTitle[i]} />)');
+  });
+
+  it('a page the template can’t rebuild exactly stays a page', () => {
+    expect([...mixed.entries].sort()).toEqual([0, 1, 2]);
+    expect(mixed.files['src/content/posts/four.mdx']).toBeUndefined();
   });
 
   it('a list item is a component with props', () => {

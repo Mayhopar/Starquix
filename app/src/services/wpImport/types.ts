@@ -26,12 +26,16 @@ export interface WpIr {
   /** Per defaults key: props whose UA value depends on the context — inherited ones the UA sets on the element itself
    *  (a[href] colour, h1 font-size) and font-relative ones (p margin 1em). Always emitted. */
   uaSets?: Record<string, string[]>;
+  /** The inherited CSS properties (desktop extract.mjs INHERITED). */
+  inherited?: string[];
+  /** Props whose UA value is the text colour (currentcolor), as the capture measured them. */
+  followsColor?: string[];
   nodes: Array<IrNode | null>;
   assets: string[];
   fontSources: { pageUrl: string; sheets: string[]; inlineCss: string; families: string[] };
 }
 
-// Keep in sync with INHERITED in desktop/src/wp-import/extract.mjs.
+// For captures that predate `inherited` in the IR.
 export const INHERITED = new Set(['color', 'font-family', 'font-size', 'font-weight', 'font-style', 'line-height',
   'letter-spacing', 'text-align', 'text-transform', 'white-space', 'visibility', 'list-style-type', 'font-variant-numeric',
   'font-feature-settings', 'font-stretch', 'word-spacing', 'text-indent', 'text-shadow', 'text-rendering', '-webkit-font-smoothing',
@@ -51,6 +55,8 @@ export function parseIr(value: unknown): WpIr {
   if (!Array.isArray(ir.ranges) || ir.ranges.length === 0 || !ir.ranges.every((r) => BPS.has(r?.bp) && Number.isFinite(r.width))) fail('ranges');
   const samples = ir.ranges.length;
   if (!ir.defaults || typeof ir.defaults !== 'object' || !Object.values(ir.defaults).every(isStrings)) fail('defaults');
+  if (ir.inherited !== undefined && (!Array.isArray(ir.inherited) || !ir.inherited.every(isStr))) fail('inherited');
+  if (ir.followsColor !== undefined && (!Array.isArray(ir.followsColor) || !ir.followsColor.every(isStr))) fail('followsColor');
   if (ir.uaSets !== undefined && (!ir.uaSets || typeof ir.uaSets !== 'object'
     || !Object.values(ir.uaSets).every((v) => Array.isArray(v) && v.every(isStr)))) fail('uaSets');
   if (!Array.isArray(ir.nodes) || ir.nodes[0]?.tag !== 'body') fail('nodes');
@@ -70,6 +76,14 @@ export function parseIr(value: unknown): WpIr {
   return ir;
 }
 
+const inheritedSets = new WeakMap<WpIr, Set<string>>();
+/** The props that inherit, as the capture listed them. */
+export function inheritedOf(ir: WpIr): Set<string> {
+  let s = inheritedSets.get(ir);
+  if (!s) { s = ir.inherited ? new Set(ir.inherited) : INHERITED; inheritedSets.set(ir, s); }
+  return s;
+}
+
 /** The UA defaults the emitted element gets (`a[href]`, not a bare `a`). */
 export const defaultsOf = (defaults: WpIr['defaults'], n: IrNode): Record<string, string> => defaults[n.ua ?? n.tag] ?? {};
 
@@ -78,7 +92,7 @@ export function valueAt(ir: WpIr, i: number, prop: string, r: number): string {
   for (let n = ir.nodes[i]; n; n = n.parent >= 0 ? ir.nodes[n.parent] : null) {
     const vals = n.style[prop];
     if (vals) return vals[r];
-    if (!INHERITED.has(prop)) return defaultsOf(ir.defaults, n)[prop] ?? '';
+    if (!inheritedOf(ir).has(prop)) return defaultsOf(ir.defaults, n)[prop] ?? '';
   }
   return ir.defaults.body?.[prop] ?? '';
 }

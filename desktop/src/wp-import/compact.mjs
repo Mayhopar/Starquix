@@ -2,16 +2,21 @@
 // at some sample. A prop whose UA value depends on the context (uaSets: an inherited prop the UA sets on the element
 // itself — a[href] colour, h1 size, strong weight — or a font-relative one — p margin 1em) always stays: the emitted
 // element gets that UA rule too, so a value that equals the probe's can still differ in place.
-// box-sizing always stays: the editor decides site-wide whether border-box is the default.
+// box-sizing always stays: the editor decides site-wide whether border-box is the default. A prop whose UA value is
+// the text colour (followsColor) stays only where it differs from this node's colour.
 // Nodes hidden at every sample go, with their subtree. shortcut: hidden content (closed tabs, slides 2+) is dropped;
 // the interactive report (#13) needs it.
-export function compact({ nodes, defaults, uaSets = {}, perWidth, props, inherited }) {
+export function compact({ nodes, defaults, uaSets = {}, followsColor = [], perWidth, props, inherited }) {
+  const ci = props.indexOf('color');
+  const follows = new Set(followsColor);
   const inh = new Set(inherited);
   const at = (s, i) => perWidth[s][i] ?? perWidth[0][i];
+  // A sample holds only what differs from the node's UA default: the rest is that default.
+  const val = (s, i, k) => at(s, i).s[k] ?? defaults[nodes[i].ua ?? nodes[i].tag]?.[props[k]];
   const di = props.indexOf('display');
   const hidden = [];
   nodes.forEach((node, i) => {
-    hidden[i] = (node.parent >= 0 && hidden[node.parent]) || !at(0, i) || perWidth.every((_, s) => at(s, i).v[di] === 'none');
+    hidden[i] = (node.parent >= 0 && hidden[node.parent]) || !at(0, i) || perWidth.every((_, s) => val(s, i, di) === 'none');
   });
   return nodes.map((node, i) => {
     if (hidden[i]) return null;
@@ -19,9 +24,10 @@ export function compact({ nodes, defaults, uaSets = {}, perWidth, props, inherit
     const style = {};
     const key = node.ua ?? node.tag;
     props.forEach((p, k) => {
-      const vals = samples.map(x => x.v[k]);
+      const vals = samples.map((_, s) => val(s, i, k));
       const uaSet = uaSets[key]?.includes(p);
-      const ref = s => (inh.has(p) && node.parent >= 0 ? at(s, node.parent).v[k] : defaults[key]?.[p]);
+      // A prop that follows the text colour is default where it equals this node's colour.
+      const ref = s => (follows.has(p) ? val(s, i, ci) : inh.has(p) && node.parent >= 0 ? val(s, node.parent, k) : defaults[key]?.[p]);
       if (p === 'box-sizing' || uaSet || vals.some((v, s) => v !== ref(s))) style[p] = vals;
     });
     return {

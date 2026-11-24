@@ -7,7 +7,7 @@
 import type { OutNode } from './decode';
 import { renderNode } from './emit';
 import { proseCss, proseRules, toMdx } from './mdx';
-import { inferTemplate, type FieldDef, type Kind, type TChild, type Template } from './template';
+import { fits, inferTemplate, type FieldDef, type Kind, type TChild, type Template } from './template';
 import type { WpIr } from './types';
 
 type Node = OutNode | string;
@@ -90,10 +90,19 @@ export function buildCollections(pages: SitePage[]): { files: Record<string, str
     if (segs.length >= 2) groups.set(segs[0], [...(groups.get(segs[0]) ?? []), i]);
   });
   const config: string[] = [];
-  for (const [segment, idx] of groups) {
-    if (idx.length < MIN_ENTRIES) continue;
-    const t = inferTemplate(idx.map((i) => ({ route: pages[i].route, content: pages[i].content })));
-    if (!t) continue;
+  for (const [segment, all] of groups) {
+    // A page belongs only if it rebuilds exactly from the template and its entry; the rest stay pages, and the template
+    // is inferred again from the pages that fit.
+    let idx = all;
+    let t: Template | null = null;
+    for (let round = 0; round < 3 && idx.length >= MIN_ENTRIES; round++) {
+      t = inferTemplate(idx.map((i) => ({ route: pages[i].route, content: pages[i].content })));
+      if (!t) break;
+      const keep = idx.filter((i, k) => !t!.outliers.includes(k) && fits(t!, k, pages[i].route, pages[i].content));
+      if (keep.length === idx.length) break;
+      [idx, t] = [keep, null];
+    }
+    if (!t || idx.length < MIN_ENTRIES) continue;
     const name = camelId(segment);
     const Name = pascal(name);
     const group = idx.map((i) => pages[i]);

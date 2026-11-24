@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { inferTemplate, type TChild } from '../template';
+import { inferTemplate, instantiate, type TChild } from '../template';
 import type { OutNode } from '../decode';
 
 const el = (tag: string, children: Array<OutNode | string> = [], attrs: Record<string, string> = {}, classes: string[] = []): OutNode =>
@@ -81,6 +81,11 @@ describe('inferTemplate', () => {
     expect(tt.fields.map((f) => f.name)).toContain('relatedTitle');
     const time = JSON.stringify(tt.root);
     expect(time).toContain('"pre":" "');
+  });
+
+  it('every page rebuilds from the template and its entry exactly', () => {
+    const canon = (n: Array<OutNode | string>) => JSON.stringify(n);
+    pages.forEach((p, k) => expect(canon(instantiate(t, k, p.route))).toBe(canon(p.content)));
   });
 
   it('field names are identifiers', () => {

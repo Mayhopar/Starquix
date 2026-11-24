@@ -9,11 +9,19 @@ const nodes = [
   { tag: 'div', parent: 0, attrs: {}, children: [3] },
   { tag: 'p', parent: 2, attrs: {}, children: ['inside hidden'] },
 ];
-const s = (display, pad, w) => ({ v: [display, 'rgb(34, 34, 34)', pad, 'border-box'], w, h: 10, cw: w });
+const full = v => Object.fromEntries(v.map((x, k) => [k, x])); // a sample with every value given
+const s = (display, pad, w) => ({ s: full([display, 'rgb(34, 34, 34)', pad, 'border-box']), w, h: 10 });
 const perWidth = [
   [s('block', '0px', 375), s('block', '8px', 375), s('none', '0px', 0), s('block', '0px', 0)],
   [s('block', '0px', 767), s('block', '16px', 767), s('none', '0px', 0), s('block', '0px', 0)],
 ];
+
+it('a sample holds only what differs from the UA default; a missing value is that default', () => {
+  const sparse = [[{ s: { 1: 'rgb(34, 34, 34)', 3: 'border-box' }, w: 10, h: 10 }, { s: { 1: 'rgb(34, 34, 34)', 2: '8px' }, w: 10, h: 10 }]]; // the div inherits the body colour: not a UA default, so it's there
+  const out = compact({ nodes: nodes.slice(0, 2).map(n => ({ ...n, children: n.children.filter(c => c !== 2) })), defaults: { body: UA, div: UA },
+    perWidth: sparse, props: PROPS, inherited: ['color'] });
+  expect(out[1].style).toEqual({ 'padding-top': ['8px'], 'box-sizing': ['content-box'] });
+});
 
 it('keeps what differs from UA defaults or the parent, drops hidden subtrees', () => {
   const out = compact({ nodes, defaults: { body: UA, div: UA, p: UA }, perWidth, props: PROPS, inherited: ['color'] });
@@ -27,7 +35,7 @@ it('keeps what differs from UA defaults or the parent, drops hidden subtrees', (
 
 it('keeps an inherited prop the UA sets on that element even when it equals the parent (a[href] colour)', () => {
   const link = [{ tag: 'body', parent: -1, attrs: {}, children: [1] }, { tag: 'a', ua: 'a[href]', parent: 0, attrs: { href: '/' }, children: ['x'] }];
-  const t = color => ({ v: ['block', color, '0px', 'border-box'], w: 10, h: 10, cw: 10 });
+  const t = color => ({ s: full(['block', color, '0px', 'border-box']), w: 10, h: 10 });
   const out = compact({ nodes: link, defaults: { body: UA, 'a[href]': { ...UA, color: 'rgb(0, 0, 238)' } }, uaSets: { 'a[href]': ['color'] },
     perWidth: [[t('rgb(1, 1, 1)'), t('rgb(1, 1, 1)')]], props: PROPS, inherited: ['color'] });
   expect(out[1].ua).toBe('a[href]');
@@ -36,8 +44,18 @@ it('keeps an inherited prop the UA sets on that element even when it equals the 
 
 it('keeps a non-inherited prop whose UA value is font-relative (p margin 1em) even when it equals the probe', () => {
   const para = [{ tag: 'body', parent: -1, attrs: {}, children: [1] }, { tag: 'p', parent: 0, attrs: {}, children: ['x'] }];
-  const t = pad => ({ v: ['block', 'rgb(0, 0, 0)', pad, 'border-box'], w: 10, h: 10 });
+  const t = pad => ({ s: full(['block', 'rgb(0, 0, 0)', pad, 'border-box']), w: 10, h: 10 });
   const out = compact({ nodes: para, defaults: { body: UA, p: { ...UA, 'padding-top': '16px' } }, uaSets: { p: ['padding-top'] },
     perWidth: [[t('0px'), t('16px')]], props: PROPS, inherited: ['color'] });
   expect(out[1].style['padding-top']).toEqual(['16px']);
+});
+
+it('a prop whose UA value is the text colour stays only where it differs from the node’s own colour', () => {
+  const P2 = ['display', 'color', 'border-top-color'];
+  const D = { display: 'block', color: 'rgb(0, 0, 0)', 'border-top-color': 'rgb(0, 0, 0)' };
+  const two = [{ tag: 'body', parent: -1, attrs: {}, children: [1, 2] }, { tag: 'p', parent: 0, attrs: {}, children: ['a'] }, { tag: 'p', parent: 0, attrs: {}, children: ['b'] }];
+  const smp = [[{ s: {}, w: 1, h: 1 }, { s: { 1: 'rgb(9, 9, 9)', 2: 'rgb(9, 9, 9)' }, w: 1, h: 1 }, { s: { 1: 'rgb(9, 9, 9)', 2: 'rgb(255, 0, 0)' }, w: 1, h: 1 }]];
+  const out = compact({ nodes: two, defaults: { body: D, p: D }, followsColor: ['border-top-color'], perWidth: smp, props: P2, inherited: ['color'] });
+  expect(out[1].style['border-top-color']).toBeUndefined();
+  expect(out[2].style['border-top-color']).toEqual(['rgb(255, 0, 0)']);
 });

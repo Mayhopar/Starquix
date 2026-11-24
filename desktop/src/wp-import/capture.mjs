@@ -4,7 +4,7 @@
 import { BrowserWindow, session } from 'electron';
 import { setTimeout as delay } from 'node:timers/promises';
 import { responseBytes } from '../ipc.mjs';
-import { AUTHORED, PROPS, INHERITED, extractStructure, extractStyles, settle } from './extract.mjs';
+import { RESOLVED, INHERITED, NOT_VISUAL, SHORTHANDS, extractStructure, extractStyles, settle } from './extract.mjs';
 import { compact } from './compact.mjs';
 import { captureRanges } from './widths.mjs';
 import { discoverPages } from './discover.mjs';
@@ -45,18 +45,25 @@ export function createWpCapture() {
     try {
       await withTimeout(win.loadURL(url), 60_000);
       await withTimeout(run(win, settle), 30_000);
-      const structure = await run(win, extractStructure, PROPS, INHERITED, AUTHORED);
+      const structure = await run(win, extractStructure, NOT_VISUAL.source, SHORTHANDS, INHERITED, RESOLVED);
       const ranges = captureRanges(structure.breakpoints);
       const perWidth = [];
       for (const { width } of ranges) {
         win.setContentSize(width, 900);
         await delay(400); // shortcut: fixed settle time after a resize; wait on a layout signal if captures come out mixed
-        perWidth.push(await run(win, extractStyles, PROPS, AUTHORED));
+        perWidth.push(await run(win, extractStyles, RESOLVED));
       }
       const finalUrl = contents.getURL();
+      const nodes = compact({ nodes: structure.nodes, defaults: structure.defaults, uaSets: structure.uaSets,
+        followsColor: structure.followsColor, perWidth, props: structure.props, inherited: INHERITED });
+      // Defaults only for what the IR uses: the props nodes carry, and what decoding reads off any node.
+      const used = new Set(['display', 'position', 'color', ...['top', 'right', 'bottom', 'left'].map(s => `border-${s}-width`),
+        ...nodes.flatMap(n => (n ? Object.keys(n.style) : []))]);
+      const defaults = Object.fromEntries(Object.entries(structure.defaults)
+        .map(([k, d]) => [k, Object.fromEntries(Object.entries(d).filter(([p]) => used.has(p)))]));
       return {
-        url: finalUrl, head: structure.head, ranges, defaults: structure.defaults, uaSets: structure.uaSets, assets: structure.assets,
-        nodes: compact({ nodes: structure.nodes, defaults: structure.defaults, uaSets: structure.uaSets, perWidth, props: PROPS, inherited: INHERITED }),
+        url: finalUrl, head: structure.head, ranges, defaults, uaSets: structure.uaSets, inherited: INHERITED,
+        followsColor: structure.followsColor, assets: structure.assets, nodes,
         fontSources: { pageUrl: finalUrl, sheets: structure.sheets, inlineCss: structure.inlineCss, families: structure.fonts },
       };
     } finally {

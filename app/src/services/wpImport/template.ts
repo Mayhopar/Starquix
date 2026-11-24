@@ -19,7 +19,7 @@ export type TChild =
   | { k: 'body' }
   | { k: 'html'; field: string };
 export interface Entry { values: Record<string, unknown>; body: Array<OutNode | string> }
-export interface Template { root: TChild[]; fields: FieldDef[]; entries: Entry[] }
+export interface Template { root: TChild[]; fields: FieldDef[]; entries: Entry[]; /** Pages that don't fit the template. */ outliers: number[] }
 
 type Node = OutNode | string;
 type Raw = { k: 'region'; id: number } | { k: 'rawItems'; ctx: Ctx; owner: number[]; item: Raw | TChild; region: number };
@@ -28,8 +28,13 @@ interface RawField { id: string; kind: Kind; values: unknown[]; hint: string }
 class Ctx {
   fields: RawField[] = [];
   regions: Array<{ id: number; rows: Array<Node[] | undefined>; text: number; prose: boolean }> = [];
-  /** The page each row belongs to (an item's page, for item rows); an item row's [index, count] in its list. */
-  constructor(readonly n: number, readonly routes: string[], readonly pos?: Array<[number, number]>) {}
+  /** Pages that don't fit (a part no other page has): they stay standalone pages. */
+  outliers = new Set<number>();
+  /** The page each row belongs to (an item's page, for item rows); an item row's [index, count] in its list; where an
+   *  item row's page is (for outliers). */
+  constructor(readonly n: number, readonly routes: string[], readonly pos?: Array<[number, number]>,
+    readonly page: (row: number) => { ctx: Ctx; row: number } = (row) => ({ ctx: this, row })) {}
+  outlier(row: number) { const p = this.page(row); if (p.ctx === this) this.outliers.add(row); else p.ctx.outlier(p.row); }
   add(kind: Kind, rows: number[], values: unknown[], hint: string): string {
     const all = new Array(this.n).fill(undefined);
     rows.forEach((r, i) => { all[r] = values[i]; });
@@ -110,8 +115,9 @@ function lcsMap(master: string[], list: string[]): number[] {
   return out;
 }
 
-/** Slots shared by the lists in one order; null when the lists are too unlike (a text body, not a layout). */
-function mergeSlots(keys: string[][]): Array<number[]> | null {
+/** Slots shared by the lists in one order; null when the lists are too unlike (a text body, not a layout). A short
+ *  layout where a few lists (≤ 25%) have a part no other list has: those lists are outliers. */
+function mergeSlots(keys: string[][]): Array<number[]> | { outliers: number[] } | null {
   let master = [...keys.reduce((a, b) => (b.length > a.length ? b : a))];
   for (const list of keys) {
     const map = lcsMap(master, list);
@@ -130,8 +136,11 @@ function mergeSlots(keys: string[][]): Array<number[]> | null {
   const present = master.map((_, s) => maps.filter((m) => m.includes(s)).length);
   // A part on one page only is not shared. A long sequence of rarely shared slots is prose, not a layout; a short one
   // may have rare optional parts.
-  if (present.some((p) => p < 2) || (master.length > 6 && present.some((p) => p < keys.length * 0.3))) return null;
-  return maps;
+  const rare = master.flatMap((_, s) => (present[s] < 2 ? [s] : []));
+  if (master.length - rare.length > 6 && present.some((p) => p < keys.length * 0.3)) return null;
+  if (!rare.length) return maps;
+  const odd = maps.flatMap((m, i) => (m.some((s) => rare.includes(s)) ? [i] : []));
+  return keys.length >= 3 && odd.length <= Math.max(1, keys.length * 0.25) ? { outliers: odd } : null;
 }
 
 function alignChildren(ctx: Ctx, lists: Node[][], rows: number[], hint: string): Array<TChild | Raw> {
@@ -148,7 +157,7 @@ function alignChildren(ctx: Ctx, lists: Node[][], rows: number[], hint: string):
     && alike && lists.every((l) => l.every((c) => typeof c !== 'string' || isWs(c)))) {
     const owner = lists.flatMap((l, i) => l.filter((c) => !isWs(c)).map(() => rows[i]));
     const pos = lists.flatMap((l) => { const n = l.filter((c) => !isWs(c)).length; return Array.from({ length: n }, (_, j): [number, number] => [j, n]); });
-    const ictx = new Ctx(items.length, owner.map((r) => ctx.routes[r]), pos);
+    const ictx = new Ctx(items.length, owner.map((r) => ctx.routes[r]), pos, (row) => ({ ctx, row: owner[row] }));
     const item = alignSlot(ictx, items, items.map((_, j) => j), hint);
     // Also a region: an all-<p> article is "alike items" too, and the list with the most text is the body.
     const prose = PROSE.has((items[0] as OutNode).tag);
@@ -163,8 +172,14 @@ function alignChildren(ctx: Ctx, lists: Node[][], rows: number[], hint: string):
     }
     return out;
   }
-  const maps = mergeSlots(keys);
-  if (!maps) return [region(ctx, lists, rows)];
+  const merge = mergeSlots(keys);
+  if (!merge) return [region(ctx, lists, rows)];
+  if (!Array.isArray(merge)) {
+    merge.outliers.forEach((i) => ctx.outlier(rows[i]));
+    const keep = lists.flatMap((_, i) => (merge.outliers.includes(i) ? [] : [i]));
+    return alignChildren(ctx, keep.map((i) => lists[i]), keep.map((i) => rows[i]), hint);
+  }
+  const maps = merge;
   const slots = Math.max(...maps.flat()) + 1;
   const out: Array<TChild | Raw> = [];
   for (let s = 0; s < slots; s++) {
@@ -302,5 +317,50 @@ export function inferTemplate(input: Array<{ route: string; content: Node[] }>):
     }
   };
   const root = raw.map((t) => finish(t, ctx, true, ''));
-  return { root, fields, entries };
+  return { root, fields, entries, outliers: [...ctx.outliers].sort((a, b) => a - b) };
 }
+
+/** Page k rebuilt from the template and its entry (what the route renders): the check that a page belongs. */
+export function instantiate(t: Template, k: number, route: string): Node[] {
+  const { values, body } = t.entries[k];
+  const out = (c: TChild, get: (f: string) => unknown, pos: [number, number]): Node[] => {
+    switch (c.k) {
+      case 'lit': return [c.s];
+      case 'text': {
+        const v = get(c.field);
+        if (v === undefined || v === '') return [];
+        const s = c.date ? new Date(`${v}T00:00:00Z`).toLocaleDateString(c.date.locale, c.date.options) : String(v);
+        return [`${c.pre ?? ''}${s}${c.post ?? ''}`];
+      }
+      case 'el': {
+        const attrs = { ...c.node.attrs };
+        for (const [a, f] of Object.entries(c.attrFields)) if (a !== 'class') attrs[a] = String(get(f) ?? '');
+        const look = c.active ? ((attrs.href ?? '') === route ? c.active.on : c.active.normal)
+          : c.edge ? ((c.edge.at === 'first' ? pos[0] === 0 : pos[0] === pos[1] - 1) ? c.edge.on : c.edge.normal)
+          : c.attrFields.class ? String(get(c.attrFields.class) ?? '') : null;
+        const classes = look === null ? c.node.classes : look.split(' ').filter(Boolean);
+        return [{ ...c.node, attrs, classes, children: c.children.flatMap((ch) => out(ch, get, pos)) }];
+      }
+      case 'opt': return get(c.field) ? out(c.child, get, pos) : [];
+      case 'items': {
+        const own = (x: TChild): string[] => (x.k === 'text' || x.k === 'html' ? [x.field] : x.k === 'opt' ? [x.field, ...own(x.child)]
+          : x.k === 'el' ? [...Object.values(x.attrFields), ...x.children.flatMap(own)] : []);
+        const lists = own(c.item);
+        const n = lists.length ? (values[lists[0]] as unknown[] | undefined)?.length ?? 0 : 0;
+        return Array.from({ length: n }, (_, i) => out(c.item, (f) => (values[f] as unknown[] | undefined)?.[i], [i, n])).flat();
+      }
+      case 'body': return body;
+      case 'html': { const v = get(c.field); return Array.isArray(v) ? (v as Node[]) : []; }
+    }
+  };
+  return t.root.flatMap((c) => out(c, (f) => values[f], [0, 1]));
+}
+
+const canonical = (nodes: Node[]): unknown[] => nodes.reduce<Node[]>((a, n) => {
+  if (typeof n === 'string' && typeof a[a.length - 1] === 'string') a[a.length - 1] += n; else a.push(n);
+  return a;
+}, []).map((n) => (typeof n === 'string' ? n
+  : [n.tag, n.classes.join(' '), Object.entries(n.attrs).sort(), n.raw ?? '', JSON.stringify(n.expr ?? null), canonical(n.children)]));
+/** Does page k rebuild exactly from the template? */
+export const fits = (t: Template, k: number, route: string, content: Node[]) =>
+  JSON.stringify(canonical(instantiate(t, k, route))) === JSON.stringify(canonical(content));

@@ -1,41 +1,28 @@
-// Page-side capture for WordPress import. settle() and extractPage() run INSIDE the captured page, in our own
+// Page-side capture for WordPress import. settle(), extractStructure() and extractStyles() run INSIDE the captured page, in our own
 // isolated world (executeJavaScriptInIsolatedWorld): no imports, no closures — everything arrives as arguments.
-export const PROPS = [
-  'display', 'position', 'top', 'right', 'bottom', 'left', 'z-index', 'box-sizing',
-  'flex-direction', 'flex-wrap', 'justify-content', 'align-items', 'align-self', 'align-content',
-  'flex-grow', 'flex-shrink', 'flex-basis', 'order', 'row-gap', 'column-gap',
-  'grid-template-columns', 'grid-column-start', 'grid-column-end', 'grid-row-start', 'grid-row-end',
-  'width', 'height', 'min-width', 'min-height', 'max-width', 'max-height',
-  'padding-top', 'padding-right', 'padding-bottom', 'padding-left',
-  'margin-top', 'margin-right', 'margin-bottom', 'margin-left',
-  'border-top-width', 'border-right-width', 'border-bottom-width', 'border-left-width',
-  'border-top-style', 'border-right-style', 'border-bottom-style', 'border-left-style',
-  'border-top-color', 'border-right-color', 'border-bottom-color', 'border-left-color',
-  'border-top-left-radius', 'border-top-right-radius', 'border-bottom-right-radius', 'border-bottom-left-radius',
-  'background-color', 'background-image', 'background-size', 'background-position', 'background-repeat',
-  'color', 'font-family', 'font-size', 'font-weight', 'font-style', 'line-height', 'letter-spacing',
-  'text-align', 'text-transform', 'text-decoration-line', 'white-space',
-  'opacity', 'overflow-x', 'overflow-y', 'box-shadow', 'object-fit', 'object-position', 'transform', 'visibility', 'list-style-type',
-  // Small type and rendering details that still move text: one tabular-nums column re-wrapped a title on eidel.io.
-  'font-variant-numeric', 'font-feature-settings', 'font-stretch', 'word-spacing', 'text-indent', 'text-shadow', 'text-rendering',
-  '-webkit-font-smoothing', 'overflow-wrap', 'word-break', 'hyphens', 'list-style-position', 'text-underline-offset',
-  'text-decoration-color', 'text-decoration-style', 'text-decoration-thickness', 'text-overflow', 'vertical-align',
-  'grid-template-rows', 'justify-items', 'justify-self', 'aspect-ratio', 'filter', 'backdrop-filter', 'mix-blend-mode',
-  'background-clip', 'transform-origin',
-];
-// Read as authored (computed, not used values: `auto`, `40%`, `64px`) via computedStyleMap, so the copy keeps the
-// layout's intent instead of the pixels one width happened to produce.
-// getComputedStyle resolves these to used px (CSSOM's resolved-value special cases). Not line-height: the typed OM
-// rounds a unitless 1.3333… to 1.33333, and text drifts by sub-pixels; its px value is exact at each breakpoint.
-export const AUTHORED = ['width', 'height', 'min-width', 'min-height', 'max-width', 'max-height',
-  'margin-top', 'margin-right', 'margin-bottom', 'margin-left', 'padding-top', 'padding-right', 'padding-bottom', 'padding-left',
-  'top', 'right', 'bottom', 'left', 'flex-basis', 'grid-template-columns',
-  'grid-template-rows', 'transform-origin'];
-// Keep in sync with INHERITED in app/src/services/wpImport/types.ts.
-export const INHERITED = ['color', 'font-family', 'font-size', 'font-weight', 'font-style', 'line-height', 'letter-spacing',
-  'text-align', 'text-transform', 'white-space', 'visibility', 'list-style-type', 'font-variant-numeric', 'font-feature-settings',
-  'font-stretch', 'word-spacing', 'text-indent', 'text-shadow', 'text-rendering', '-webkit-font-smoothing', 'overflow-wrap',
-  'word-break', 'hyphens', 'list-style-position', 'text-underline-offset'];
+// Every property the browser computes is captured (extractStructure lists them at run time), except what can't change a
+// static page's look — motion, interaction, scrolling, print, SVG-only geometry, custom properties (their uses come
+// resolved) — and logical duplicates of physical ones. Two shorthands the browser doesn't list stand in for their longhands.
+export const NOT_VISUAL = /^(--|animation|transition|will-change|cursor|pointer-events|user-select|-webkit-user-|caret|scroll-|overscroll|touch-action|speak|-webkit-tap-|view-transition|anchor-|position-anchor|position-try|position-visibility|timeline-|interactivity|interest|reading-|page$|orphans|widows|print-color|-webkit-print|d$|cx$|cy$|r$|rx$|ry$|x$|y$|marker|stop-|flood-|lighting-|fill|stroke|shape-rendering|vector-effect|paint-order|dominant-baseline|alignment-baseline|baseline-shift|text-anchor|buffered-rendering|mask-type|clip-rule|color-interpolation|color-rendering|field-sizing|white-space-collapse$|text-wrap-mode$|-webkit-border-(horizontal|vertical)-spacing$)|(^|-)(block|inline)(-|$)/;
+export const SHORTHANDS = ['white-space', 'border-spacing'];
+// Values are read as computed (computedStyleMap: `auto`, `40%`, `50% 50%`, translate(-50%)), never resolved against the
+// element's box (getComputedStyle turns those into the pixels one page and width happened to produce). Except
+// line-height: the typed OM rounds a unitless 1.3333… to 1.33333 and text drifts by sub-pixels; its px value is exact.
+export const RESOLVED = ['line-height'];
+// The CSS properties that inherit (the specs' "Inherited: yes"), as Chromium names them. Travels in the IR (`inherited`).
+export const INHERITED = ['color', 'font-family', 'font-size', 'font-weight', 'font-style', 'font-stretch', 'font-variant-ligatures',
+  'font-variant-caps', 'font-variant-numeric', 'font-variant-east-asian', 'font-variant-alternates', 'font-variant-position',
+  'font-variant-emoji', 'font-feature-settings', 'font-variation-settings', 'font-kerning', 'font-optical-sizing', 'font-palette',
+  'font-size-adjust', 'font-synthesis-weight', 'font-synthesis-style', 'font-synthesis-small-caps', 'line-height', 'letter-spacing',
+  'word-spacing', 'text-align', 'text-align-last', 'text-indent', 'text-transform', 'text-shadow', 'text-rendering',
+  'text-underline-offset', 'text-underline-position', 'text-decoration-skip-ink', 'text-emphasis-color', 'text-emphasis-position',
+  'text-emphasis-style', 'text-orientation', 'text-wrap-style', 'text-size-adjust', 'text-spacing-trim', 'text-autospace',
+  'white-space', 'word-break', 'overflow-wrap', 'line-break', 'hyphens', 'hyphenate-character', 'hyphenate-limit-chars', 'tab-size',
+  'visibility', 'list-style-type', 'list-style-position', 'list-style-image', 'border-collapse', 'border-spacing', 'caption-side',
+  'empty-cells', 'direction', 'writing-mode', 'quotes', 'image-rendering', 'image-orientation', 'color-scheme', 'accent-color',
+  'forced-color-adjust', 'math-depth', 'math-style', 'math-shift', 'ruby-position', 'ruby-align', 'text-combine-upright',
+  '-webkit-font-smoothing', '-webkit-text-fill-color', '-webkit-text-stroke-color', '-webkit-text-stroke-width',
+  '-webkit-text-security', '-webkit-locale', '-webkit-rtl-ordering', '-webkit-line-break'];
 
 export async function settle() {
   for (let step = 0, y = 0; step < 40 && y < document.documentElement.scrollHeight; step++, y += innerHeight) {
@@ -50,9 +37,11 @@ export async function settle() {
   await document.fonts.ready;
 }
 
-/** One sample: every numbered node's computed props and box at the current width. */
-export function extractStyles(props, authored) {
-  const own = new Set(authored);
+/** One sample at the current width: every numbered node's box and the props that differ from its UA default
+ *  (extractStructure left the props and defaults in this isolated world). */
+export function extractStyles(resolved) {
+  const { props, keys, defaults } = globalThis.__sq;
+  const own = new Set(resolved);
   // shortcut: a length exactly the viewport's height reads as 100vh (min-h-screen); a fixed box that tall is misread.
   const vh = `${innerHeight}px`;
   const out = [];
@@ -60,20 +49,23 @@ export function extractStyles(props, authored) {
     const cs = getComputedStyle(el);
     const map = el.computedStyleMap();
     const r = el.getBoundingClientRect();
-    out[+el.getAttribute('data-sq-n')] = {
-      v: props.map(p => {
-        if (!own.has(p)) return cs.getPropertyValue(p);
-        const v = map.get(p)?.toString() ?? cs.getPropertyValue(p);
-        return v === vh && /height/.test(p) ? '100vh' : v;
-      }),
-      w: r.width, h: r.height,
-    };
+    const n = +el.getAttribute('data-sq-n');
+    const d = defaults[keys[n]];
+    const s = {};
+    props.forEach((p, k) => {
+      let v = own.has(p) ? cs.getPropertyValue(p) : map.get(p)?.toString() ?? cs.getPropertyValue(p);
+      if (v === vh && /height/.test(p)) v = '100vh';
+      if (v !== d[p]) s[k] = v;
+    });
+    out[n] = { s, w: r.width, h: r.height };
   }
   return out;
 }
 
 /** The page once: its element tree (numbered for extractStyles), UA defaults, breakpoints, head, font sources. */
-export function extractStructure(props, inherited, authored) {
+export function extractStructure(notVisual, shorthands, inherited, resolved) {
+  const hidden = new RegExp(notVisual);
+  const props = [...new Set([...getComputedStyle(document.documentElement)].filter(p => !hidden.test(p)).concat(shorthands))];
   const SKIP = new Set(['SCRIPT', 'STYLE', 'NOSCRIPT', 'LINK', 'META', 'TEMPLATE', 'TITLE', 'BASE', 'HEAD']);
   // The app's ATTRS (app/src/services/wpImport/decode.ts) is the allow-list; this one only limits what is captured.
   const ATTRS = ['href', 'src', 'alt', 'id', 'title', 'target', 'rel', 'type', 'name', 'placeholder', 'value', 'for',
@@ -136,12 +128,16 @@ export function extractStructure(props, inherited, authored) {
   const read = el => {
     const cs = frame.contentWindow.getComputedStyle(el);
     const map = el.computedStyleMap();
-    return Object.fromEntries(props.map(p => [p, (authored.includes(p) && map.get(p)?.toString()) || cs.getPropertyValue(p)]));
+    return Object.fromEntries(props.map(p => [p, (!resolved.includes(p) && map.get(p)?.toString()) || cs.getPropertyValue(p)]));
   };
   const defaults = {};
   for (const [key, el] of probes) defaults[key] = read(el);
   const uaSets = {};
   const flag = (key, p) => { (uaSets[key] ??= []).includes(p) || uaSets[key].push(p); };
+  // Any inherited prop the UA gives the element a value of its own (table border-spacing 2px, th bold): it differs from
+  // the plain body's. The odd body below catches the ones that happen to match it (a black link on a black body).
+  const body = read(doc.body);
+  for (const [key] of probes) for (const p of inherited) if (defaults[key][p] !== body[p]) flag(key, p);
   doc.body.style.fontSize = '17px';
   for (const [key, el] of probes) {
     const now = read(el);
@@ -155,6 +151,12 @@ export function extractStructure(props, inherited, authored) {
   for (const [key, el] of probes) {
     const cs = frame.contentWindow.getComputedStyle(el);
     for (const p of inherited) if (p in ODD && cs.getPropertyValue(p) !== bodyCs.getPropertyValue(p)) flag(key, p);
+  }
+  // Props whose UA value is the text colour (currentcolor: borders, outline, decoration, emphasis…): they take the odd colour.
+  const followsColor = new Set();
+  for (const el of probes.values()) {
+    const cs = frame.contentWindow.getComputedStyle(el);
+    for (const p of props) if (p !== 'color' && !inherited.includes(p) && cs.getPropertyValue(p) === ODD.color) followsColor.add(p);
   }
   frame.remove();
 
@@ -170,8 +172,9 @@ export function extractStructure(props, inherited, authored) {
     else if (legacy) { mobileMax = +legacy[1] - 1; tabletMax = +legacy[2] - 1; }
     break;
   }
+  globalThis.__sq = { props, keys: nodes.map(n => n.ua ?? n.tag), defaults }; // for extractStyles, same world
   return {
-    nodes, defaults, uaSets, assets: [...assets], breakpoints: { mobileMax, tabletMax },
+    nodes, props, defaults, uaSets, followsColor: [...followsColor], assets: [...assets], breakpoints: { mobileMax, tabletMax },
     head: {
       title: document.title,
       description: document.querySelector('meta[name="description"]')?.content ?? '',
