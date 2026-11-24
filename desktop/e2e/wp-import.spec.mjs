@@ -80,7 +80,7 @@ test('W1: a WordPress-like site imports by URL as an Astro project', async () =>
     expect(await fs.readFile(path.join(dir, 'src/content.config.ts'), 'utf8')).toContain("base: './src/content/posts'");
     const entry = await fs.readFile(path.join(dir, 'src/content/posts/a.mdx'), 'utf8');
     expect(entry).toContain('title: "Post A"');
-    expect(entry).toContain('One \\{x\\}');
+    expect(entry).toContain('One \\{x}');
     expect(await fs.readFile(path.join(dir, 'src/pages/posts/[slug].astro'), 'utf8')).toContain('<Content />');
     await expect(fs.access(path.join(dir, 'src/pages/posts/a/index.astro'))).rejects.toThrow();
   } finally {

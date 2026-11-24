@@ -109,7 +109,7 @@ export interface PostDoc {
   trailing: string;
 }
 
-const mdxParser = unified()
+export const mdxParser = unified()
   .use(remarkParse)
   .use(remarkMdx)
   .use(remarkGfm)

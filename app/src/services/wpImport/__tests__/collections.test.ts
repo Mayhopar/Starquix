@@ -34,7 +34,7 @@ describe('buildCollections', () => {
   it('entries are MDX with flat frontmatter; the body is Markdown', () => {
     expect(files['src/content/posts/one.mdx']).toBe([
       '---', 'title: "One"', 'date: 2026-09-23', 'relatedLink: ["/posts/two/","/posts/three/"]', 'relatedTitle: ["TWO","THREE"]',
-      'description: "About One"', '---', '', 'a \\{1\\}', '', 'b', '',
+      'description: "About One"', '---', '', 'a \\{1}', '', 'b', '',
     ].join('\n'));
   });
 

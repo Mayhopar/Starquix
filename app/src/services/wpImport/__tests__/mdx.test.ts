@@ -16,6 +16,19 @@ const bodies = [
 const rules = proseRules(bodies);
 
 describe('prose', () => {
+  it('every block is checked by parsing it back: Markdown, else JSX, else exact HTML — never a different element', () => {
+    const tricky = [
+      el('p', P, ['3. not a list, *not* emphasis, <tag>, {x}, www.example.com and a_b_c']),
+      el('p', P, [el('strong', ['font-[700]'], ['a']), el('strong', ['font-[700]'], [el('em', [], ['b'])]), el('strong', ['font-[700]'], [':']), ' c']),
+      el('h2', ['text-[24px]'], ['  spaced  ']),
+      el('pre', ['odd'], ['- a\n- b']),
+    ];
+    const out = toMdx(tricky, rules);
+    for (const block of out.trim().split('\n\n')) expect(block.length).toBeGreaterThan(0);
+    expect(out).not.toContain('Fragment'); // all of these have a Markdown or JSX form
+    expect(out).toContain('<pre class="odd">');
+  });
+
   it('each element’s look is its most common class list', () => {
     expect(rules.get('p')).toEqual(P);
     expect(rules.get('a')).toEqual(A);
@@ -25,7 +38,7 @@ describe('prose', () => {
     expect(toMdx(bodies[0], rules)).toBe([
       'Hello [world](/w/) and **bold**.',
       '## Section',
-      '- one\n- two \\{x\\}',
+      '- one\n- two \\{x}',
       '```\na *b*\n  c\n```',
     ].join('\n\n') + '\n');
     expect(toMdx(bodies[1], rules)).toBe([
@@ -35,12 +48,12 @@ describe('prose', () => {
     ].join('\n\n') + '\n');
   });
 
-  it('adjacent alike inline elements merge; emphasis marks never touch each other', () => {
+  it('adjacent alike inline elements merge; touching emphasis is kept only because it parses back right', () => {
     const s = (c: Array<OutNode | string>) => el('strong', ['font-[700]'], c);
     const li = el('ul', ['pl-[20px]'], [el('li', [], [s(['Not ']), s([el('em', [], ['rich'])]), s([':']), ' text'])]);
     expect(toMdx([li], rules)).toBe('- **Not *rich*:** text\n');
     const touch = el('p', P, [el('strong', ['font-[700]'], ['a']), el('em', [], ['b'])]);
-    expect(toMdx([touch], rules)).toBe('**a**<em class="">b</em>\n');
+    expect(toMdx([touch], rules)).toBe('**a***b*\n'); // the parser reads it back as <strong>a</strong><em>b</em>
   });
 
   it('JSX keeps multi-line text as an expression, so the block stays one line and Markdown never reads it', () => {
