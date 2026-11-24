@@ -96,14 +96,16 @@ export function extractStructure(props, inherited, authored) {
     if (ua) node.ua = node.tag + ua;
     nodes.push(node);
     for (const a of ATTRS) if (el.hasAttribute(a)) node.attrs[a] = el.getAttribute(a);
-    if (node.attrs.href) node.attrs.href = abs(node.attrs.href);
+    if (node.attrs.href && !node.attrs.href.startsWith('#')) node.attrs.href = abs(node.attrs.href); // '#…' stays this page's anchor
     if (node.tag === 'img') { const src = el.currentSrc || el.src; if (src) { node.attrs.src = src; assets.add(src); } }
     else if (node.attrs.src) node.attrs.src = abs(node.attrs.src);
     if (node.tag === 'svg') { node.raw = el.outerHTML; return i; }
     for (const c of el.childNodes) {
       if (c.nodeType === Node.TEXT_NODE) {
-        const t = c.nodeValue.replace(/\s+/g, ' ');
-        if (t.trim()) node.children.push(t);
+        const keep = !/^(normal|nowrap)$/.test(getComputedStyle(el).whiteSpace); // pre, pre-wrap, pre-line, break-spaces
+        // CSS white space only: \s would also eat U+00A0, and a no-break space must stay unbreakable.
+        const t = keep ? c.nodeValue : c.nodeValue.replace(/[ \t\n\r\f]+/g, ' ');
+        if (keep ? t !== '' : /[^ \t\n\r\f]/.test(t)) node.children.push(t);
         // A whitespace run is a space (a line-break opportunity) inside an inline element (`<a> </a>`) or between
         // inline content; at a block's edges and around blocks it collapses away.
         else if (t && (inline(el) || (inlineAt(c.previousSibling, 'previousSibling') && inlineAt(c.nextSibling, 'nextSibling')))) node.children.push(' ');

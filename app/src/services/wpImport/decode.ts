@@ -7,7 +7,11 @@ import { classFor } from './classes';
 import { INHERITED, defaultsOf, valueAt, type IrNode, type WpIr } from './types';
 import { sanitizeUrl } from '@/utils/sanitizeUrl';
 
-export interface OutNode { tag: string; attrs: Record<string, string>; classes: string[]; children: Array<OutNode | string>; raw?: string }
+export interface OutNode {
+  tag: string; attrs: Record<string, string>; classes: string[]; children: Array<OutNode | string>; raw?: string;
+  /** Attributes written as Astro expressions (`class={…}`), in place of the static value. */
+  expr?: Record<string, string>;
+}
 export interface DecodeContext { assetMap: Map<string, string>; linkMap: Map<string, string>; defaults: WpIr['defaults'] }
 interface Decl { cls: string; isDefault: boolean }
 

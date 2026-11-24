@@ -23,6 +23,17 @@ describe('renderNode', () => {
     expect(renderNode({ tag: 'p', attrs: {}, classes: ['pt-[8px]'], children: ['a {b} <c> ', { tag: 'strong', attrs: {}, classes: [], children: ['x'] }, '.'] }, 1))
       .toBe('  <p class="pt-[8px]">a &#123;b&#125; &lt;c&gt; <strong>x</strong>.</p>');
   });
+  it('text kept as written (pre, pre-line) goes out as a string expression, so HTML compression keeps its newlines', () => {
+    expect(renderNode({ tag: 'pre', attrs: {}, classes: [], children: ['if (a) {\n  b();\n}'] }, 0))
+      .toBe('<pre>{"if (a) {\\n  b();\\n}"}</pre>');
+  });
+  it('adds no formatting whitespace inside an element that keeps whitespace, or below it', () => {
+    const code = { tag: 'code', attrs: {}, classes: [], children: ['x'] };
+    expect(renderNode({ tag: 'pre', attrs: {}, classes: [], children: [code] }, 1)).toBe('  <pre><code>x</code></pre>');
+    const block = (classes: string[]) => ({ tag: 'div', attrs: {}, classes, children: [{ tag: 'div', attrs: {}, classes: [], children: [{ ...code }] }] });
+    expect(renderNode(block(['whitespace-pre-line']), 0)).toBe('<div class="whitespace-pre-line"><div><code>x</code></div></div>');
+    expect(renderNode(block([]), 0)).toBe('<div>\n  <div>\n    <code>x</code>\n  </div>\n</div>');
+  });
   it('puts block children on their own lines; void tags self-close', () => {
     expect(renderNode({ tag: 'div', attrs: {}, classes: [], children: [{ tag: 'img', attrs: { src: '/x.png', alt: '' }, classes: ['w-full'], children: [] }] }, 0))
       .toBe('<div>\n  <img src="/x.png" alt="" class="w-full" />\n</div>');
@@ -40,16 +51,33 @@ describe('buildProject', () => {
     );
     const paths = entries.map((e) => e.path);
     expect(validateAstroFolder(entries)).toEqual({ ok: true });
-    expect(paths).toEqual(expect.arrayContaining(['src/pages/index.astro', 'src/pages/about/index.astro', 'src/layouts/WpPage.astro',
+    expect(paths).toEqual(expect.arrayContaining(['src/pages/index.astro', 'src/pages/about/index.astro', 'src/layouts/SiteLayout.astro',
       'src/styles/wp-fonts.css', 'src/styles/wp-base.css', 'public/fonts/x.woff2', 'tailwind.config.mjs']));
     expect(paths.some((p) => p.startsWith('public/wp-assets/') && p.endsWith('.png'))).toBe(true);
     expect(paths).not.toContain('../evil');
     expect(text(entries, 'tailwind.config.mjs')).toContain('corePlugins: { preflight: false }');
     expect(text(entries, 'astro.config.mjs')).toContain('tailwind()'); // its injected @tailwind directives carry the utilities
-    expect(text(entries, 'src/pages/index.astro')).toContain("import WpPage from '../layouts/WpPage.astro';");
-    expect(text(entries, 'src/pages/about/index.astro')).toContain("import WpPage from '../../layouts/WpPage.astro';");
+    expect(text(entries, 'src/pages/index.astro')).toContain("import SiteLayout from '../layouts/SiteLayout.astro';");
+    expect(text(entries, 'src/pages/about/index.astro')).toContain("import SiteLayout from '../../layouts/SiteLayout.astro';");
     expect(text(entries, 'src/pages/index.astro')).toContain('<h1>Hello</h1>');
     expect(text(entries, 'src/styles/wp-base.css')).toContain('box-sizing: border-box');
+  });
+
+  it('shared header and footer become components inside the site layout; pages keep only their content', () => {
+    const page = (url: string, text: string) => ({ url, ir: { ...makeIr([{ tag: 'body', children: [1, 3, 4] },
+      { tag: 'nav', children: [2] }, { tag: 'a', parent: 1, attrs: { href: 'https://ex.com/' }, children: ['Home'] },
+      { tag: 'main', children: [text] }, { tag: 'footer', children: ['© 2026'] }]), url } });
+    const entries = buildProject([page('https://ex.com/', 'one'), page('https://ex.com/a/', 'two'), page('https://ex.com/b/', 'three')], [],
+      { css: '', files: [] });
+    expect(text(entries, 'src/components/SiteHeader.astro')).toContain('<a href="/">Home</a>');
+    expect(text(entries, 'src/components/SiteFooter.astro')).toContain('© 2026');
+    const layout = text(entries, 'src/layouts/SiteLayout.astro');
+    expect(layout).toContain("import SiteHeader from '../components/SiteHeader.astro';");
+    expect(layout).toMatch(/<SiteHeader \/>\s*<slot \/>\s*<SiteFooter \/>/);
+    expect(layout).toContain('interface Props {');
+    const home = text(entries, 'src/pages/index.astro');
+    expect(home).toContain('<main>one</main>');
+    expect(home).not.toContain('© 2026');
   });
 
   it('collects background images as assets', () => {

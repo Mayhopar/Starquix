@@ -8,6 +8,7 @@ import { escapeHtml } from '@/utils/escapeHtml';
 import { VOID_ELEMENTS } from '@/utils/staticMarkup';
 import { escapeAstroBraces } from '../../../../preview-template/src/plugins/sq-prop-fallback.js';
 import { decodePage, type OutNode } from './decode';
+import { splitSite, type Site } from './site';
 import type { WpIr } from './types';
 
 export interface CapturedPage { url: string; ir: WpIr }
@@ -22,10 +23,22 @@ function noPreflight(config: string): string {
   return out;
 }
 
-const LAYOUT = `---
+const usesActive = (nodes: Array<OutNode | string>): boolean =>
+  nodes.some((n) => typeof n !== 'string' && (!!n.expr || usesActive(n.children)));
+const el = (tag: string, expr?: Record<string, string>): OutNode => ({ tag, attrs: {}, classes: [], children: [], ...(expr ? { expr } : {}) });
+
+/** The site layout: <head>, the page column's wrappers, header and footer components around the page's <slot />. */
+function layoutSource(site: Site): string {
+  const header = site.header.length ? [el('SiteHeader', usesActive(site.header) ? { active: 'active' } : undefined)] : [];
+  const footer = site.footer.length ? [el('SiteFooter', usesActive(site.footer) ? { active: 'active' } : undefined)] : [];
+  let column: Array<OutNode | string> = [...header, el('slot'), ...footer];
+  for (const w of [...site.frame].reverse()) column = [{ ...w, children: column }];
+  return `---
 import '../styles/wp-fonts.css';
 import '../styles/wp-base.css';
-const { title = '', description = '', lang = 'en', meta = [], bodyClass = '' } = Astro.props;
+${header.length ? "import SiteHeader from '../components/SiteHeader.astro';\n" : ''}${footer.length ? "import SiteFooter from '../components/SiteFooter.astro';\n" : ''}type Meta = { property: string; content: string };
+interface Props { title?: string; description?: string; lang?: string; meta?: Meta[]; bodyClass?: string; active?: string }
+const { title = '', description = '', lang = 'en', meta = [], bodyClass = '', active = '' } = Astro.props;
 ---
 <html lang={lang}>
   <head>
@@ -36,12 +49,24 @@ const { title = '', description = '', lang = 'en', meta = [], bodyClass = '' } =
     {meta.map((m) => <meta property={m.property} content={m.content} />)}
   </head>
   <body class={bodyClass}>
-    <slot />
+${column.map((c) => (typeof c === 'string' ? escape(c) : renderNode(c, 2))).join('\n')}
   </body>
 </html>
 `;
+}
+
+/** A shared part as a component: markup only, plus the `active` prop when a link's look depends on it. */
+function componentSource(nodes: OutNode[]): string {
+  const markup = nodes.map((n) => renderNode(n, 0)).join('\n');
+  return usesActive(nodes)
+    ? `---\ninterface Props { active?: string }\nconst { active = '' } = Astro.props;\n---\n${markup}\n`
+    : `${markup}\n`;
+}
 
 const escape = (s: string) => escapeAstroBraces(escapeHtml(s));
+// The capture collapses whitespace except where white-space keeps it (pre, pre-line): such text goes out as a string
+// expression, which Astro's HTML compression leaves alone.
+const textOut = (s: string) => (/\n| {2}/.test(s) ? `{${JSON.stringify(s)}}` : escape(s));
 
 function hash(text: string): string {
   let h = 0x811c9dc5;
@@ -71,24 +96,33 @@ export function collectAssetUrls(irs: WpIr[]): string[] {
   return [...urls].filter((u) => { try { return /^https?:$/.test(new URL(u).protocol); } catch { return false; } });
 }
 
+/** Does this element keep whitespace (pre, textarea, a whitespace-pre* class)? Its own unprefixed class decides, else the tag. */
+function keepsWhitespace(n: OutNode): boolean {
+  const own = n.classes.flatMap((c) => c.match(/^(?:whitespace-|\[white-space:)([\w-]+)\]?$/)?.[1] ?? []).pop();
+  return own ? /^(pre|break)/.test(own) : n.tag === 'pre' || n.tag === 'textarea';
+}
+
 export function renderNode(n: OutNode, depth: number, inline = false): string {
   const pad = inline ? '' : '  '.repeat(depth);
   if (n.raw) return `${pad}<Fragment set:html={${JSON.stringify(n.raw)}} />`;
   const attrs = Object.entries(n.attrs).map(([k, v]) => ` ${k}="${escape(v)}"`).join('')
-    + (n.classes.length ? ` class="${escape(n.classes.join(' '))}"` : '');
-  if (VOID_ELEMENTS.has(n.tag)) return `${pad}<${n.tag}${attrs} />`;
-  const flow = inline || n.children.some((c) => typeof c === 'string'); // text inside: no added whitespace
-  const inner = n.children.map((c) => (typeof c === 'string' ? escape(c) : renderNode(c, depth + 1, flow))).join(flow ? '' : '\n');
+    + (n.classes.length && !n.expr?.class ? ` class="${escape(n.classes.join(' '))}"` : '')
+    + Object.entries(n.expr ?? {}).map(([k, v]) => ` ${k}={${v}}`).join('');
+  if (VOID_ELEMENTS.has(n.tag) || (n.children.length === 0 && (/^[A-Z]/.test(n.tag) || n.tag === 'slot'))) return `${pad}<${n.tag}${attrs} />`;
+  // Text inside, or whitespace that renders (pre, pre-line…): no added whitespace, here and below.
+  const flow = inline || keepsWhitespace(n) || n.children.some((c) => typeof c === 'string');
+  const inner = n.children.map((c) => (typeof c === 'string' ? textOut(c) : renderNode(c, depth + 1, flow))).join(flow ? '' : '\n');
   if (!inner) return `${pad}<${n.tag}${attrs}></${n.tag}>`;
   return flow ? `${pad}<${n.tag}${attrs}>${inner}</${n.tag}>` : `${pad}<${n.tag}${attrs}>\n${inner}\n${pad}</${n.tag}>`;
 }
 
-function renderPage(ir: WpIr, body: OutNode, path: string): string {
+function renderPage(ir: WpIr, bodyClasses: string[], page: Site['pages'][number], path: string): string {
   const up = '../'.repeat(path.split('/').length - 2);
   const props = `title={${JSON.stringify(ir.head.title)}} description={${JSON.stringify(ir.head.description)}} `
-    + `lang={${JSON.stringify(ir.head.lang)}} meta={${JSON.stringify(ir.head.meta)}} bodyClass={${JSON.stringify(body.classes.join(' '))}}`;
-  const inner = body.children.map((c) => (typeof c === 'string' ? `  ${escape(c)}` : renderNode(c, 1))).join('\n');
-  return `---\nimport WpPage from '${up}layouts/WpPage.astro';\n---\n<WpPage ${props}>\n${inner}\n</WpPage>\n`;
+    + `lang={${JSON.stringify(ir.head.lang)}} meta={${JSON.stringify(ir.head.meta)}} bodyClass={${JSON.stringify(bodyClasses.join(' '))}}`
+    + (page.active ? ` active={${JSON.stringify(page.active)}}` : '');
+  const inner = page.content.map((c) => (typeof c === 'string' ? `  ${textOut(c)}` : renderNode(c, 1))).join('\n');
+  return `---\nimport SiteLayout from '${up}layouts/SiteLayout.astro';\n---\n<SiteLayout ${props}>\n${inner}\n</SiteLayout>\n`;
 }
 
 function borderBoxSite(pages: CapturedPage[]): boolean {
@@ -118,16 +152,23 @@ export function buildProject(pages: CapturedPage[], assets: CapturedAsset[], fon
   text('src/styles/wp-fonts.css', fonts.css);
   const borderBox = borderBoxSite(pages);
   text('src/styles/wp-base.css', borderBox ? '*, ::before, ::after { box-sizing: border-box; }\n' : '');
-  text('src/layouts/WpPage.astro', LAYOUT);
   const linkMap = new Map<string, string>();
   for (const p of pages) { linkMap.set(p.url, routeOf(p.url)); linkMap.set(p.ir.url, routeOf(p.url)); }
+  const decoded: Array<{ page: CapturedPage; path: string; route: string; body: OutNode }> = [];
+  const paths = new Set<string>();
   for (const p of pages) {
     const path = pagePath(p.url);
-    if (files.has(path)) continue; // two URLs that sanitize alike: the first wins
+    if (paths.has(path)) continue; // two URLs that sanitize alike: the first wins
+    paths.add(path);
     const defaults = borderBox
       ? Object.fromEntries(Object.entries(p.ir.defaults).map(([tag, d]) => [tag, { ...d, 'box-sizing': 'border-box' }]))
       : p.ir.defaults;
-    text(path, renderPage(p.ir, decodePage(p.ir, { assetMap, linkMap, defaults }), path));
+    decoded.push({ page: p, path, route: routeOf(p.url), body: decodePage(p.ir, { assetMap, linkMap, defaults }) });
   }
+  const site = splitSite(decoded);
+  text('src/layouts/SiteLayout.astro', layoutSource(site));
+  if (site.header.length) text('src/components/SiteHeader.astro', componentSource(site.header));
+  if (site.footer.length) text('src/components/SiteFooter.astro', componentSource(site.footer));
+  decoded.forEach((d, k) => text(d.path, renderPage(d.page.ir, d.body.classes, site.pages[k], d.path)));
   return [...files].map(([path, content]) => ({ path, content }));
 }
