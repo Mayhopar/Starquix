@@ -169,6 +169,12 @@ preference centre, `visibility: hidden`) is dropped too: without the page's scri
 Result: no consent banner in any copy (elementor.com Cookiebot, wpbakery.com CookieYes); scores unchanged (live shots
 are now taken with the popup answered too); eidel.io 15 sampled still 0.0 %.
 
+Scroll pins: elementor.com home has three GSAP ScrollTrigger pins (heroScroll, horizontalCards, stepsSection); each puts
+its section on `position: fixed` inside a `.pin-spacer` that adds scroll room (~4,700 px at 1440). The copy kept the hero
+fixed while scrolling. `unpin()` (extract.mjs) runs in the page's world before structure and every sample —
+`ScrollTrigger.getAll()`, pinned ones `kill(true, true)`: pin reverted, animation kept at its state. Per sample because
+`gsap.matchMedia` pins again after every resize. Other pin libraries (Elementor's own sticky, Locomotive) aren't handled.
+
 Open:
 - Scroll-driven states (elementor.com hero pinned by GSAP after scrolling back to top): the copy keeps it fixed.
 - wpbakery `/out/` redirects by JS (not comparable); ma.tt home at 1440 (18.8 %) not diagnosed.

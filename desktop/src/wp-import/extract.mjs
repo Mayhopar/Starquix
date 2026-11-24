@@ -81,6 +81,13 @@ export function steady() {
   }
 }
 
+/** Scroll pins let go — GSAP ScrollTrigger's, the library most pinned sections are built with. A static page has no scroll
+ *  timeline: a pinned section sits in its place in the flow, without the scroll room the pin added; animations keep their
+ *  state. Runs in the PAGE's world (the library lives there), before every sample: a resize can pin again. */
+export function unpin() {
+  for (const t of window.ScrollTrigger?.getAll?.() ?? []) if (t.pin) t.kill(true, true); // revert the pin, keep the animation
+}
+
 /** One sample at the current width: every numbered node's box and the props that differ from its UA default
  *  (extractStructure left the props and defaults in this isolated world). */
 export function extractStyles(resolved) {

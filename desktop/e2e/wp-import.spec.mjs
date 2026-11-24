@@ -26,6 +26,13 @@ const html = title => `<!doctype html><html lang="en"><head><title>${title}</tit
 <div id="cmplz-cookiebanner-container"><div class="cmplz-cookiebanner" style="position: fixed; left: 0; right: 0; bottom: 0; padding: 16px; background: rgb(255, 255, 255);">
 <p>We use cookies</p><button class="cmplz-accept">Accept</button>
 <button class="cmplz-deny" onclick="document.cookie = 'cmplz_banner-status=dismissed'; document.getElementById('cmplz-cookiebanner-container').remove();">Deny</button></div></div>
+<div class="pinned"><p>Pinned section</p></div>
+<script>// A pin the way GSAP ScrollTrigger makes one: the section fixed inside a spacer that adds scroll room.
+const pinned = document.querySelector('.pinned'), spacer = document.createElement('div');
+pinned.before(spacer); spacer.append(pinned); spacer.style.paddingBottom = '1500px'; pinned.style.position = 'fixed'; pinned.style.top = '0px';
+let pins = [{ pin: pinned, kill(revert) { if (revert) { spacer.before(pinned); spacer.remove(); pinned.removeAttribute('style'); } pins = []; } }];
+window.ScrollTrigger = { getAll: () => pins };
+</script>
 <script>document.body.dataset.js = '1';
 setTimeout(() => { document.body.classList.add('modal-open'); // a popup: transient, with a scroll lock
   document.body.insertAdjacentHTML('beforeend', '<div class="overlay"><div role="dialog" aria-modal="true"><p>Subscribe now</p></div></div>'); }, 200);
@@ -88,6 +95,8 @@ test('W1: a WordPress-like site imports by URL as an Astro project', async () =>
     expect(home).not.toContain('max-h-');                          // …nor the scroll lock it put on <body>
     expect(home).not.toMatch(/opacity-/);                          // an entrance animation is taken at its end
     expect(home).not.toContain('We use cookies');                  // a consent banner (Complianz) is answered: opt-out
+    expect(home).not.toContain('pb-[1500px]');                     // a scroll pin is let go: no scroll room…
+    expect(home).not.toMatch(/class="[^"]*\bfixed\b[^"]*">\s*<p[^>]*>Pinned section/); // …and the section sits in the flow
     await fs.access(path.join(dir, 'src/pages/about/index.astro'));
     expect(await fs.readFile(path.join(dir, 'tailwind.config.mjs'), 'utf8')).toContain('corePlugins: { preflight: false }');
     // Posts are a collection: entries + one route in the editor's shape.

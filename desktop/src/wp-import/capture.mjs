@@ -4,7 +4,7 @@
 import { BrowserWindow, session } from 'electron';
 import { setTimeout as delay } from 'node:timers/promises';
 import { responseBytes } from '../ipc.mjs';
-import { RESOLVED, INHERITED, NOT_VISUAL, SHORTHANDS, extractStructure, extractStyles, settle, steady } from './extract.mjs';
+import { RESOLVED, INHERITED, NOT_VISUAL, SHORTHANDS, extractStructure, extractStyles, settle, steady, unpin } from './extract.mjs';
 import { compact } from './compact.mjs';
 import { captureRanges } from './widths.mjs';
 import { discoverPages } from './discover.mjs';
@@ -38,6 +38,12 @@ export function createWpCapture() {
   }
   const run = (win, fn, ...args) =>
     win.webContents.executeJavaScriptInIsolatedWorld(WORLD, [{ code: `(${fn})(...${JSON.stringify(args)})` }]);
+  // The page at rest before a sample: scroll pins let go (in the page's world: its library is there; a page that breaks
+  // or stalls the call keeps its pins), then steady() in ours.
+  const rest = async win => {
+    await withTimeout(win.webContents.executeJavaScript(`(${unpin})();0`), 2000).catch(() => {});
+    await run(win, steady);
+  };
   // Content that comes after load (related posts, comments, embeds by XHR) is in before sampling: wait until no request is in
   // flight, no consent popup is being answered and the DOM hasn't changed for 500 ms, at most 8 s (a page that polls or
   // rewrites itself forever is taken as it is).
@@ -77,14 +83,14 @@ export function createWpCapture() {
       await withTimeout(run(win, settle), 30_000);
       await quiet(win, consent);
       await consent.stop();
-      await run(win, steady);
+      await rest(win);
       const structure = await run(win, extractStructure, NOT_VISUAL.source, SHORTHANDS, INHERITED, RESOLVED);
       const ranges = captureRanges(structure.breakpoints);
       const perWidth = [];
       for (const { width } of ranges) {
         win.setContentSize(width, 900);
         await delay(400); // shortcut: fixed settle time after a resize; wait on a layout signal if captures come out mixed
-        await run(win, steady);
+        await rest(win);
         perWidth.push(await run(win, extractStyles, RESOLVED));
       }
       const finalUrl = contents.getURL();
