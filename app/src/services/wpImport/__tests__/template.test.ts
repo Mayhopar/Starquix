@@ -46,7 +46,7 @@ describe('inferTemplate', () => {
     const items = find(t.root, 'items');
     expect(items).toMatchObject({ k: 'items', field: 'relatedPosts' });
     expect(t.entries[0].values.relatedPostsLink).toEqual(['/posts/x/', '/posts/y/']);
-    expect(t.entries[1].values.relatedPostsText).toEqual(['Z', 'X']);
+    expect(t.entries[1].values.relatedPostsTitle).toEqual(['Z', 'X']);
   });
 
   it('alike siblings are items even when every page has the same count', () => {
@@ -62,6 +62,25 @@ describe('inferTemplate', () => {
     const two = (here: string) => [el('nav', ['/t/a/', '/t/b/'].map((href) => el('a', [href], { href }, href === here ? ['on'] : ['chip'])))];
     const t2 = inferTemplate(['/t/a/', '/t/b/', '/t/x/'].map((route) => ({ route, content: two(route) })))!;
     expect(((find(t2.root, 'items') as { item: TChild }).item as Extract<TChild, { k: 'el' }>).active).toEqual({ on: 'on', normal: 'chip' });
+  });
+
+  it('a look only the last (or first) item has is a position rule, not data', () => {
+    const cards = (n: number) => [el('div', Array.from({ length: n }, (_, i) => el('a', [`T${n}${i}`], { href: `/p/${n}${i}/` }, i === n - 1 ? ['card'] : ['card', 'border-b'])))];
+    const tt = inferTemplate([3, 2, 4].map((n) => ({ route: `/x${n}/`, content: cards(n) })))!;
+    const item = (find(tt.root, 'items') as { item: TChild }).item as Extract<TChild, { k: 'el' }>;
+    expect(item.edge).toEqual({ at: 'last', on: 'card', normal: 'card border-b' });
+    expect(tt.fields.some((f) => f.name.endsWith('Class'))).toBe(false);
+  });
+
+  it('text values are trimmed (spaces kept in the template); item dates are dates; the first item text is its title', () => {
+    const list = (dates: string[]) => [el('h2', ['Related']), el('ul', dates.map((d, i) => el('li', [el('span', [`Post ${d}${i}`]), el('time', [` ${d} `])])))];
+    const tt = inferTemplate([['Mar 11, 2026', 'Mar 13, 2026'], ['Jan 02, 2025', 'Feb 03, 2025'], ['May 05, 2024', 'Jun 06, 2024']]
+      .map((d, i) => ({ route: `/r${i}/`, content: list(d) })))!;
+    expect(tt.entries[0].values.relatedDate).toEqual(['2026-03-11', '2026-03-13']);
+    expect(tt.fields.find((f) => f.name === 'relatedDate')).toMatchObject({ kind: 'list', of: 'date' });
+    expect(tt.fields.map((f) => f.name)).toContain('relatedTitle');
+    const time = JSON.stringify(tt.root);
+    expect(time).toContain('"pre":" "');
   });
 
   it('field names are identifiers', () => {

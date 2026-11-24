@@ -19,6 +19,7 @@ const camelId = (s: string) => pascal(s).replace(/^./, (c) => c.toLowerCase()).r
 const ZOD: Record<Kind, string> = { text: 'z.string()', url: 'z.string()', image: 'z.string()', html: 'z.string()', date: 'z.coerce.date()',
   boolean: 'z.boolean()', list: 'z.array(z.string())' };
 const zod = (f: FieldDef) => `${f.kind === 'list' ? `z.array(${ZOD[f.of ?? 'text']})` : ZOD[f.kind]}${f.optional ? '.optional()' : ''}`;
+// Dates (also inside lists) are written as ISO dates for z.coerce.date().
 const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 /** Plain HTML for set:html values (no Astro syntax). */
 const html = (nodes: Node[]): string => nodes.map((n) => {
@@ -29,16 +30,17 @@ const html = (nodes: Node[]): string => nodes.map((n) => {
 }).join('');
 const value = (v: unknown, f: FieldDef): unknown => (f.kind === 'html' ? html(v as Node[])
   : f.kind === 'list' && f.of === 'html' ? (v as Node[][]).map((x) => (Array.isArray(x) ? html(x) : '')) : v);
-const yaml = (v: unknown, f: FieldDef) => (f.kind === 'date' ? String(v) : JSON.stringify(value(v, f)));
+const yaml = (v: unknown, f: FieldDef) => (f.kind === 'date' ? String(v) : f.of === 'date' ? `[${(v as string[]).join(', ')}]` : JSON.stringify(value(v, f)));
 const el = (tag: string, expr?: Record<string, string>, children: Node[] = []): OutNode => ({ tag, attrs: {}, classes: [], children, ...(expr ? { expr } : {}) });
 
 /** The template as an element tree with Astro bindings (`#expr` / `#if` are rendered by emit.ts renderNode). */
 function toOut(t: TChild, bind: (field: string) => string, items: (t: Extract<TChild, { k: 'items' }>) => string, scope?: string): Node {
   switch (t.k) {
     case 'lit': return t.s;
-    case 'text': return el('#expr', { value: t.date
-      ? `${bind(t.field)}.toLocaleDateString(${JSON.stringify(t.date.locale)}, ${JSON.stringify(t.date.options)})`
-      : bind(t.field) });
+    case 'text': {
+      const v = t.date ? `${bind(t.field)}.toLocaleDateString(${JSON.stringify(t.date.locale)}, ${JSON.stringify(t.date.options)})` : bind(t.field);
+      return el('#expr', { value: [t.pre && JSON.stringify(t.pre), v, t.post && JSON.stringify(t.post)].filter(Boolean).join(' + ') });
+    }
     case 'el': {
       const hasBody = t.children.some((c) => c.k === 'body');
       const expr: Record<string, string> = Object.fromEntries(Object.entries(t.attrFields).map(([a, f]) => [a, bind(f)]));
@@ -46,6 +48,7 @@ function toOut(t: TChild, bind: (field: string) => string, items: (t: Extract<TC
         const href = t.attrFields.href ? bind(t.attrFields.href) : JSON.stringify(t.node.attrs.href ?? '');
         expr.class = `${href} === Astro.url.pathname ? ${JSON.stringify(t.active.on)} : ${JSON.stringify(t.active.normal)}`;
       }
+      if (t.edge) expr.class = `${t.edge.at} ? ${JSON.stringify(t.edge.on)} : ${JSON.stringify(t.edge.normal)}`;
       const classes = hasBody && scope ? [...t.node.classes, scope] : t.node.classes;
       return { ...t.node, classes, ...(Object.keys(expr).length ? { expr } : {}), children: t.children.map((c) => toOut(c, bind, items, scope)) };
     }
@@ -55,6 +58,8 @@ function toOut(t: TChild, bind: (field: string) => string, items: (t: Extract<TC
     case 'html': return el('Fragment', { 'set:html': bind(t.field) });
   }
 }
+
+const usesEdge = (t: TChild): boolean => (t.k === 'el' && (!!t.edge || t.children.some(usesEdge))) || (t.k === 'opt' && usesEdge(t.child));
 
 /** Fields an items node's template uses (its list fields). */
 function itemFields(t: TChild): string[] {
@@ -131,14 +136,18 @@ export function buildCollections(pages: SitePage[]): { files: Record<string, str
       const own = itemFields(node.item);
       const prop = (f: string) => camelId(f.slice(node.field.length)) || 'value';
       const kinds = new Map(fields.map((f) => [f.name, f.of ?? 'text']));
-      const props = own.map((f) => `${prop(f)}?: ${kinds.get(f) === 'boolean' ? 'boolean' : 'string'}`).join('; ');
+      const TYPE: Partial<Record<Kind, string>> = { boolean: 'boolean', date: 'Date' };
+      const edge = usesEdge(node.item);
+      const names = [...own.map(prop), ...(edge ? ['first', 'last'] : [])];
+      const props = [...own.map((f) => `${prop(f)}?: ${TYPE[kinds.get(f)!] ?? 'string'}`), ...(edge ? ['first?: boolean', 'last?: boolean'] : [])].join('; ');
       const markup = renderNode(toOut(node.item, prop, items) as OutNode, 0);
-      files[`src/components/${Name}/${Comp}.astro`] = own.length
-        ? `---\ninterface Props { ${props} }\nconst { ${own.map(prop).join(', ')} } = Astro.props;\n---\n${markup}\n`
+      files[`src/components/${Name}/${Comp}.astro`] = names.length
+        ? `---\ninterface Props { ${props} }\nconst { ${names.join(', ')} } = Astro.props;\n---\n${markup}\n`
         : `${markup}\n`;
       components.push(Comp);
+      const at = edge ? ' first={i === 0} last={i === all.length - 1}' : '';
       return own.length
-        ? `post.data.${own[0]}.map((_, i) => <${Comp} ${own.map((f) => `${prop(f)}={post.data.${f}[i]}`).join(' ')} />)`
+        ? `post.data.${own[0]}.map((_, i${edge ? ', all' : ''}) => <${Comp} ${own.map((f) => `${prop(f)}={post.data.${f}[i]}`).join(' ')}${at} />)`
         : `<${Comp} />`;
     };
     const body = t.root.map((c) => toOut(c, (f) => `post.data.${f}`, items, scope));

@@ -35,6 +35,14 @@ describe('prose', () => {
     ].join('\n\n') + '\n');
   });
 
+  it('adjacent alike inline elements merge; emphasis marks never touch each other', () => {
+    const s = (c: Array<OutNode | string>) => el('strong', ['font-[700]'], c);
+    const li = el('ul', ['pl-[20px]'], [el('li', [], [s(['Not ']), s([el('em', [], ['rich'])]), s([':']), ' text'])]);
+    expect(toMdx([li], rules)).toBe('- **Not *rich*:** text\n');
+    const touch = el('p', P, [el('strong', ['font-[700]'], ['a']), el('em', [], ['b'])]);
+    expect(toMdx([touch], rules)).toBe('**a**<em class="">b</em>\n');
+  });
+
   it('JSX keeps multi-line text as an expression, so the block stays one line and Markdown never reads it', () => {
     expect(toMdx([el('pre', ['odd'], ['- a\n- b'])], rules)).toBe('<pre class="odd">{"- a\\n- b"}</pre>\n');
   });

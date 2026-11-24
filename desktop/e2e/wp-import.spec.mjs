@@ -23,14 +23,22 @@ const html = title => `<!doctype html><html lang="en"><head><title>${title}</tit
 <div class="col-b"><p>Hello <strong>world</strong> and <a href="/about/">about us</a>.</p><span class="badge">New</span></div></div></div>
 <script>document.body.dataset.js = '1';</script></body></html>`;
 
+const post = (title, body) => `<!doctype html><html lang="en"><head><title>${title} - Blog</title><meta name="description" content="${title} summary">
+<style>body { margin: 0; font-family: Arial, sans-serif; } article { max-width: 640px; margin: 0 auto; } article p { margin: 12px 0; color: rgb(51, 51, 51); }</style>
+</head><body><article><h1>${title}</h1><time>${body.length} May 2025</time><div class="body">${body.map(t => `<p>${t}</p>`).join('')}</div></article></body></html>`;
+
 test('W1: a WordPress-like site imports by URL as an Astro project', async () => {
   const temp = await fs.mkdtemp(path.join(os.tmpdir(), 'sq-wp-'));
   let origin = '';
   const site = {
     '/': ['text/html', () => html('Fixture hero')],
     '/about/': ['text/html', () => html('About hero')],
+    '/posts/a/': ['text/html', () => post('Post A', ['One {x}', 'Two'])],
+    '/posts/b/': ['text/html', () => post('Post B', ['Three'])],
+    '/posts/c/': ['text/html', () => post('Post C', ['Four', 'Five', 'Six'])],
     '/wp-sitemap.xml': ['application/xml', () => `<sitemapindex><sitemap><loc>${origin}/wp-sitemap-posts-page-1.xml</loc></sitemap></sitemapindex>`],
-    '/wp-sitemap-posts-page-1.xml': ['application/xml', () => `<urlset><url><loc>${origin}/</loc></url><url><loc>${origin}/about/</loc></url></urlset>`],
+    '/wp-sitemap-posts-page-1.xml': ['application/xml', () => `<urlset><url><loc>${origin}/</loc></url><url><loc>${origin}/about/</loc></url>`
+      + ['a', 'b', 'c'].map(s => `<url><loc>${origin}/posts/${s}/</loc></url>`).join('') + '</urlset>'],
     '/img/pic.png': ['image/png', () => PNG],
   };
   const server = http.createServer((req, res) => {
@@ -58,7 +66,7 @@ test('W1: a WordPress-like site imports by URL as an Astro project', async () =>
 
     const dir = path.join(temp, 'projects', id);
     const home = await fs.readFile(path.join(dir, 'src/pages/index.astro'), 'utf8');
-    expect(home).toMatch(/<WpPage[^>]*>\s*<section/);           // the three Elementor wrappers collapsed
+    expect(home).toMatch(/<SiteLayout[^>]*>\s*<section/);           // the three Elementor wrappers collapsed
     expect(home).toContain('text-[32px]');                        // mobile-first heading size…
     expect(home).toContain('md:text-[48px]');                     // …overridden from tablet up
     expect(home).toMatch(/class="[^"]*\bflex-col\b[^"]*\bmd:flex-row\b/);
@@ -68,6 +76,13 @@ test('W1: a WordPress-like site imports by URL as an Astro project', async () =>
     expect(home).toMatch(/src="\/wp-assets\/[0-9a-f]{8}\.png"/);
     await fs.access(path.join(dir, 'src/pages/about/index.astro'));
     expect(await fs.readFile(path.join(dir, 'tailwind.config.mjs'), 'utf8')).toContain('corePlugins: { preflight: false }');
+    // Posts are a collection: entries + one route in the editor's shape.
+    expect(await fs.readFile(path.join(dir, 'src/content.config.ts'), 'utf8')).toContain("base: './src/content/posts'");
+    const entry = await fs.readFile(path.join(dir, 'src/content/posts/a.mdx'), 'utf8');
+    expect(entry).toContain('title: "Post A"');
+    expect(entry).toContain('One \\{x\\}');
+    expect(await fs.readFile(path.join(dir, 'src/pages/posts/[slug].astro'), 'utf8')).toContain('<Content />');
+    await expect(fs.access(path.join(dir, 'src/pages/posts/a/index.astro'))).rejects.toThrow();
   } finally {
     await app?.close();
     server.close();

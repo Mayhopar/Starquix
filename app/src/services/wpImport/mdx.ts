@@ -50,9 +50,23 @@ const wrap = (mark: string, inner: string) => {
   const [, lead, core, trail] = inner.match(/^(\s*)([\s\S]*?)(\s*)$/)!;
   return core ? `${lead}${mark}${core}${mark}${trail}` : inner;
 };
+/** Adjacent alike inline elements (<strong>a </strong><strong>b</strong>) are one: same look, cleaner Markdown. */
+function merged(nodes: Node[]): Node[] {
+  const out: Node[] = [];
+  for (const n of nodes) {
+    const prev = out[out.length - 1];
+    if (typeof n !== 'string' && typeof prev !== 'string' && prev && INLINE.has(n.tag) && !VOID.has(n.tag) && !n.expr && !n.raw && !prev.expr
+      && prev.tag === n.tag && prev.classes.join(' ') === n.classes.join(' ') && JSON.stringify(prev.attrs) === JSON.stringify(n.attrs)) {
+      out[out.length - 1] = { ...prev, children: [...prev.children, ...n.children] };
+    } else out.push(n);
+  }
+  return out;
+}
+
 function inline(nodes: Node[], rules: Map<string, string[]>, parent: string): string | null {
   let out = '';
-  for (const n of nodes) {
+  const touches = (s: string) => out.endsWith('*') && s.startsWith('*'); // `**a***b*` is ambiguous Markdown
+  for (const n of merged(nodes)) {
     if (typeof n === 'string') { if (n.includes('\n')) return null; out += mdText(n); continue; }
     const text = n.children.length === 1 && typeof n.children[0] === 'string' ? n.children[0] : null;
     const attrsOnly = (...ok: string[]) => Object.keys(n.attrs).every((a) => ok.includes(a));
@@ -62,8 +76,8 @@ function inline(nodes: Node[], rules: Map<string, string[]>, parent: string): st
       if (n.tag === 'img' && attrsOnly('src', 'alt') && n.attrs.src) { out += `![${mdText(n.attrs.alt ?? '')}](${n.attrs.src.replace(/[()\s]/g, encodeURIComponent)})`; continue; }
       const inner = n.tag === 'code' || n.tag === 'img' ? null : inline(n.children, rules, n.tag);
       if (inner !== null && n.tag === 'a' && attrsOnly('href') && n.attrs.href) { out += `[${inner}](${n.attrs.href.replace(/[()\s]/g, encodeURIComponent)})`; continue; }
-      if (inner !== null && (n.tag === 'strong' || n.tag === 'b') && attrsOnly()) { out += wrap('**', inner); continue; }
-      if (inner !== null && (n.tag === 'em' || n.tag === 'i') && attrsOnly()) { out += wrap('*', inner); continue; }
+      const mark = n.tag === 'strong' || n.tag === 'b' ? '**' : n.tag === 'em' || n.tag === 'i' ? '*' : '';
+      if (inner !== null && mark && attrsOnly() && !touches(wrap(mark, inner))) { out += wrap(mark, inner); continue; }
     }
     out += jsx(n);
   }

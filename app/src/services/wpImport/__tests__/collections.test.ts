@@ -33,7 +33,7 @@ describe('buildCollections', () => {
 
   it('entries are MDX with flat frontmatter; the body is Markdown', () => {
     expect(files['src/content/posts/one.mdx']).toBe([
-      '---', 'title: "One"', 'date: 2026-09-23', 'relatedLink: ["/posts/two/","/posts/three/"]', 'relatedText: ["TWO","THREE"]',
+      '---', 'title: "One"', 'date: 2026-09-23', 'relatedLink: ["/posts/two/","/posts/three/"]', 'relatedTitle: ["TWO","THREE"]',
       'description: "About One"', '---', '', 'a \\{1\\}', '', 'b', '',
     ].join('\n'));
   });
@@ -46,13 +46,13 @@ describe('buildCollections', () => {
     expect(route).toMatch(/<h1 class="text-\[32px\]">\{post\.data\.title\}<\/h1>/);
     expect(route).toContain("{post.data.date.toLocaleDateString(\"en-US\", {\"month\":\"long\",\"day\":\"numeric\",\"year\":\"numeric\",\"timeZone\":\"UTC\"})}");
     expect(route).toMatch(/<div class="body wp-prose-posts">\s*<Content \/>\s*<\/div>/);
-    expect(route).toContain('post.data.relatedLink.map((_, i) => <PostsRelatedItem link={post.data.relatedLink[i]} text={post.data.relatedText[i]} />)');
+    expect(route).toContain('post.data.relatedLink.map((_, i) => <PostsRelatedItem link={post.data.relatedLink[i]} title={post.data.relatedTitle[i]} />)');
   });
 
   it('a list item is a component with props', () => {
     expect(files['src/components/Posts/PostsRelatedItem.astro']).toBe([
-      '---', 'interface Props { link?: string; text?: string }', 'const { link, text } = Astro.props;', '---',
-      '<li>', '  <a href={link}>{text}</a>', '</li>', '',
+      '---', 'interface Props { link?: string; title?: string }', 'const { link, title } = Astro.props;', '---',
+      '<li>', '  <a href={link}>{title}</a>', '</li>', '',
     ].join('\n'));
   });
 

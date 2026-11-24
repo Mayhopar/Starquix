@@ -11,8 +11,9 @@ export interface FieldDef { name: string; kind: Kind; optional: boolean; /** A l
 export interface DateFormat { locale: string; options: Intl.DateTimeFormatOptions }
 export type TChild =
   | { k: 'lit'; s: string }
-  | { k: 'text'; field: string; date?: DateFormat }
-  | { k: 'el'; node: OutNode; attrFields: Record<string, string>; children: TChild[]; active?: { on: string; normal: string } }
+  | { k: 'text'; field: string; date?: DateFormat; /** Whitespace every value had around it, kept in the template. */ pre?: string; post?: string }
+  | { k: 'el'; node: OutNode; attrFields: Record<string, string>; children: TChild[]; active?: { on: string; normal: string };
+      /** A look only the first or last item of a list has. */ edge?: { at: 'first' | 'last'; on: string; normal: string } }
   | { k: 'opt'; field: string; child: TChild }
   | { k: 'items'; field: string; item: TChild }
   | { k: 'body' }
@@ -27,8 +28,8 @@ interface RawField { id: string; kind: Kind; values: unknown[]; hint: string }
 class Ctx {
   fields: RawField[] = [];
   regions: Array<{ id: number; rows: Array<Node[] | undefined>; text: number; prose: boolean }> = [];
-  /** The page each row belongs to (an item's page, for item rows). */
-  constructor(readonly n: number, readonly routes: string[]) {}
+  /** The page each row belongs to (an item's page, for item rows); an item row's [index, count] in its list. */
+  constructor(readonly n: number, readonly routes: string[], readonly pos?: Array<[number, number]>) {}
   add(kind: Kind, rows: number[], values: unknown[], hint: string): string {
     const all = new Array(this.n).fill(undefined);
     rows.forEach((r, i) => { all[r] = values[i]; });
@@ -57,13 +58,22 @@ function alignSlot(ctx: Ctx, nodes: Node[], rows: number[], hint: string): TChil
   const attrFields: Record<string, string> = {};
   let classes = f.classes;
   let active: { on: string; normal: string } | undefined;
+  let edge: { at: 'first' | 'last'; on: string; normal: string } | undefined;
   const lists = els.map((e) => e.classes.join(' '));
   const kinds = [...new Set(lists)];
   if (kinds.length > 1) {
     // A link that looks different exactly where it points to the page itself: switches on the page address.
     const here = els.map((e, i) => e.attrs.href !== undefined && e.attrs.href === ctx.routes[rows[i]]);
     const on = lists[here.indexOf(true)];
+    // A look only the first or last item of a list has (last:border-0): a position rule.
+    const edgeAt = (at: 'first' | 'last') => {
+      if (!ctx.pos || kinds.length !== 2) return undefined;
+      const is = els.map((_, i) => { const [j, n] = ctx.pos![rows[i]]; return at === 'first' ? j === 0 : j === n - 1; });
+      const look = lists[is.indexOf(true)];
+      return look !== undefined && lists.every((l, i) => (l === look) === is[i]) ? { at, on: look, normal: kinds.find((k) => k !== look)! } : undefined;
+    };
     if (kinds.length === 2 && on !== undefined && lists.every((l, i) => (l === on) === here[i])) active = { on, normal: kinds.find((k) => k !== on)! };
+    else if ((edge = edgeAt('last') ?? edgeAt('first'))) { /* position rule */ }
     else attrFields.class = ctx.add('text', rows, lists, 'class');
     classes = [];
   }
@@ -73,7 +83,7 @@ function alignSlot(ctx: Ctx, nodes: Node[], rows: number[], hint: string): TChil
     delete attrs[a];
   }
   const children = alignChildren(ctx, els.map((e) => e.children), rows, f.tag);
-  return { k: 'el', node: { ...f, attrs, classes, children: [] }, attrFields, children: children as TChild[], ...(active ? { active } : {}) };
+  return { k: 'el', node: { ...f, attrs, classes, children: [] }, attrFields, children: children as TChild[], ...(active ? { active } : {}), ...(edge ? { edge } : {}) };
 }
 
 const PROSE = new Set(['p', 'h2', 'h3', 'h4', 'h5', 'h6', 'ul', 'ol', 'blockquote', 'pre', 'figure', 'table', 'hr']);
@@ -137,7 +147,8 @@ function alignChildren(ctx: Ctx, lists: Node[][], rows: number[], hint: string):
   if (items.length > 0 && items.every((c) => typeof c !== 'string') && new Set(items.map((c) => (c as OutNode).tag)).size === 1
     && alike && lists.every((l) => l.every((c) => typeof c !== 'string' || isWs(c)))) {
     const owner = lists.flatMap((l, i) => l.filter((c) => !isWs(c)).map(() => rows[i]));
-    const ictx = new Ctx(items.length, owner.map((r) => ctx.routes[r]));
+    const pos = lists.flatMap((l) => { const n = l.filter((c) => !isWs(c)).length; return Array.from({ length: n }, (_, j): [number, number] => [j, n]); });
+    const ictx = new Ctx(items.length, owner.map((r) => ctx.routes[r]), pos);
     const item = alignSlot(ictx, items, items.map((_, j) => j), hint);
     // Also a region: an all-<p> article is "alike items" too, and the list with the most text is the body.
     const prose = PROSE.has((items[0] as OutNode).tag);
@@ -197,8 +208,10 @@ const SUFFIX: Record<Kind, string> = { text: 'Text', date: 'Date', url: 'Link', 
 /** A list's name from its items: the section their links point into (/topics/… → topics), or an id prefix (comment_1). */
 function itemsName(c: Ctx): string {
   const values = (kind: Kind, hint: string) => c.fields.find((f) => f.kind === kind && f.hint === hint)?.values.filter((v): v is string => typeof v === 'string') ?? [];
-  const sections = new Set(values('url', 'href').map((v) => v.match(/^\/([\w-]+)\/[^/]/)?.[1]));
-  if (sections.size === 1 && [...sections][0]) return camel([...sections][0]!);
+  const sections = values('url', 'href').map((v) => v.match(/^\/([\w-]+)\/[^/]/)?.[1]);
+  const top = sections.reduce((m, s) => (s ? m.set(s, (m.get(s) ?? 0) + 1) : m), new Map<string, number>());
+  const [best] = [...top].sort((a, b) => b[1] - a[1]);
+  if (best && best[1] >= sections.length * 0.8) return camel(best[0]); // most links: one may point outside the sitemap
   const ids = new Set(values('text', 'id').map((v) => v.match(/^([a-z]+)[-_]\d/i)?.[1]));
   if (ids.size === 1 && [...ids][0]) return `${camel([...ids][0]!)}s`;
   return '';
@@ -225,22 +238,33 @@ export function inferTemplate(input: Array<{ route: string; content: Node[] }>):
     values.forEach((v, i) => { if (v !== undefined) entries[i].values[name] = v; });
   };
   let lastLit = '';
+  const lits: string[] = [];
+  const lists: string[] = [];
+  const titled = new Set<string>();
   const finish = (t: TChild | Raw, c: Ctx, top: boolean, prefix: string, owned?: (f: RawField) => unknown[]): TChild => {
-    const field = (id: string, hint: string, fix?: (kind: Kind, values: unknown[]) => [string, Kind, unknown[]]): string => {
+    const field = (id: string, hint: string, opt: { values?: unknown[]; name?: string; kind?: Kind } = {}): string => {
       const f = c.fields.find((x) => x.id === id)!;
-      const values = owned ? owned(f) : f.values;
-      const [name, kind, vals] = fix ? fix(f.kind, values) : [prefix ? `${prefix}${SUFFIX[f.kind]}` : hint, f.kind, values];
-      const unique_ = unique(name);
-      setField(unique_, owned ? 'list' : kind, vals, owned ? kind : undefined);
-      return unique_;
+      const kind = opt.kind ?? f.kind;
+      const raw = opt.values ?? f.values;
+      const values = owned ? owned({ ...f, kind, values: raw }) : raw;
+      const name = unique(opt.name ?? (prefix ? `${prefix}${SUFFIX[kind]}` : hint));
+      setField(name, owned ? 'list' : kind, values, owned ? kind : undefined);
+      return name;
     };
     switch (t.k) {
-      case 'lit': if (t.s.trim()) lastLit = t.s.trim(); return t;
+      case 'lit': if (t.s.trim()) { lastLit = t.s.trim(); lits.push(lastLit); } return t;
       case 'text': {
         const f = c.fields.find((x) => x.id === t.field)!;
-        const date = !owned ? asDate(f.values) : null;
-        if (date) return { k: 'text', field: field(t.field, 'date', () => ['date', 'date', date.iso]), date: date.format };
-        return { k: 'text', field: field(t.field, f.hint === 'h1' && !prefix ? 'title' : `${prefix || ''}text`) };
+        const present = f.values.filter((v): v is string => typeof v === 'string');
+        const pre = present.reduce((p, v) => (v.startsWith(p) ? p : v.match(/^\s*/)![0].length < p.length ? v.match(/^\s*/)![0] : p), present[0]?.match(/^\s*/)![0] ?? '');
+        const post = present.reduce((p, v) => (v.endsWith(p) ? p : v.match(/\s*$/)![0].length < p.length ? v.match(/\s*$/)![0] : p), present[0]?.match(/\s*$/)![0] ?? '');
+        const trimmed = f.values.map((v) => (typeof v === 'string' ? v.slice(pre.length, v.length - post.length) : v));
+        const around = { ...(pre ? { pre } : {}), ...(post ? { post } : {}) };
+        const date = !owned || !trimmed.includes(undefined) ? asDate(trimmed) : null;
+        if (date) return { k: 'text', field: field(t.field, 'date', { values: date.iso, kind: 'date', name: prefix ? `${prefix}Date` : 'date' }), date: date.format, ...around };
+        const title = (f.hint === 'h1' && !prefix) || (prefix && !titled.has(prefix));
+        if (prefix) titled.add(prefix);
+        return { k: 'text', field: field(t.field, title && !prefix ? 'title' : 'text', { values: trimmed, ...(title && prefix ? { name: `${prefix}Title` } : {}) }), ...around };
       }
       case 'el': {
         const attrFields = Object.fromEntries(Object.entries(t.attrFields).map(([a, id]) => [a, field(id, a === 'href' ? 'link' : a === 'src' ? 'image' : a)]));
@@ -248,9 +272,10 @@ export function inferTemplate(input: Array<{ route: string; content: Node[] }>):
         return { ...t, attrFields, children };
       }
       case 'opt': {
+        const [litMark, listMark] = [lits.length, lists.length];
         const child = finish(t.child, c, top, prefix, owned);
-        const label = lastLit.length <= 24 ? camel(lastLit).replace(/^./, (x) => x.toUpperCase()) : '';
-        return { k: 'opt', field: field(t.field, `show${label}`), child };
+        const inner = lists[listMark] ?? lits.slice(litMark).find((l) => l.length <= 24) ?? '';
+        return { k: 'opt', field: field(t.field, `show${camel(inner).replace(/^./, (x) => x.toUpperCase())}`), child };
       }
       case 'region':
         if (top && body && t.id === body.id && c === ctx) return { k: 'body' };
@@ -266,6 +291,7 @@ export function inferTemplate(input: Array<{ route: string; content: Node[] }>):
         if (owned) return finish({ k: 'region', id: t.region }, c, top, prefix, owned); // a list inside an item: per-item HTML
         const base = (lastLit.length <= 24 && camel(lastLit)) || itemsName(t.ctx) || 'items';
         const items = unique(base);
+        lists.push(items);
         // An item without a value (inside its optional part) holds '' / false: lists stay flat strings or booleans.
         const per = (f: RawField) => pages.map((_, r) => f.values.filter((_v, j) => t.owner[j] === r)
           .map((v) => (v === undefined ? (f.kind === 'boolean' ? false : '') : v)));
