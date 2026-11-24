@@ -26,13 +26,21 @@ export function usedFaces(faces, families) {
   const want = new Set(families.map(f => f.toLowerCase()));
   return faces.filter(f => want.has(f.family.toLowerCase()));
 }
+// Pages: the font sources of the pages that drew with a family no earlier page did. A family's faces come from the first page
+// that drew with it: a page renders a weight it lacks with the nearest face it has, so another page's faces would change which.
 // shortcut: @import inside stylesheets is not followed; add it if real sites load fonts that way.
-export async function collectFonts(sources, fetchText, fetchBytes) {
-  const sheets = sources.sheets.slice(0, 60);
-  const sheetTexts = await Promise.all(sheets.map(href => fetchText(href).catch(() => null)));
-  const texts = [{ css: sources.inlineCss, base: sources.pageUrl },
-    ...sheets.flatMap((base, k) => (typeof sheetTexts[k] === 'string' ? [{ css: sheetTexts[k], base }] : []))];
-  const faces = usedFaces(texts.flatMap(t => fontFaces(t.css, t.base)), sources.families);
+export async function collectFonts(pages, fetchText, fetchBytes) {
+  const sheets = [...new Set(pages.flatMap(p => p.sheets))].slice(0, 120);
+  const sheetTexts = new Map(await Promise.all(sheets.map(async href => [href, await fetchText(href).catch(() => null)])));
+  const claimed = new Set();
+  const faces = [];
+  for (const page of pages) {
+    const fresh = page.families.filter(f => !claimed.has(f.toLowerCase()));
+    fresh.forEach(f => claimed.add(f.toLowerCase()));
+    const texts = [{ css: page.inlineCss, base: page.pageUrl },
+      ...page.sheets.filter(href => typeof sheetTexts.get(href) === 'string').map(href => ({ css: sheetTexts.get(href), base: href }))];
+    faces.push(...usedFaces(texts.flatMap(t => fontFaces(t.css, t.base)), fresh));
+  }
   const urls = [...new Set(faces.flatMap(f => f.urls))];
   const fetched = await Promise.all(urls.map(url => fetchBytes(url).catch(() => null)));
   const local = new Map();

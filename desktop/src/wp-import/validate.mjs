@@ -9,7 +9,11 @@ export function urlList(value, max) {
   if (!Array.isArray(value) || value.length > max) throw new Error('Invalid URL list');
   return value.map(httpUrl);
 }
-export function fontSources(value) {
+export function fontSources(list) {
+  if (!Array.isArray(list) || list.length > 200) throw new Error('Invalid font sources');
+  return list.map(fontSource);
+}
+function fontSource(value) {
   if (!value || typeof value !== 'object') throw new Error('Invalid font sources');
   return {
     pageUrl: httpUrl(value.pageUrl),

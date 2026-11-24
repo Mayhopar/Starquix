@@ -10,13 +10,26 @@ export function compact({ nodes, defaults, uaSets = {}, followsColor = [], perWi
   const ci = props.indexOf('color');
   const follows = new Set(followsColor);
   const inh = new Set(inherited);
-  const at = (s, i) => perWidth[s][i] ?? perWidth[0][i];
-  // A sample holds only what differs from the node's UA default: the rest is that default.
-  const val = (s, i, k) => at(s, i).s[k] ?? defaults[nodes[i].ua ?? nodes[i].tag]?.[props[k]];
+  // A node a script took out at some width while its content stayed (a pin wrapper, unpinned at mobile) is a box-less
+  // wrapper there (display: contents); one gone with its content (re-rendered on resize) keeps its look from a width
+  // that had it. Children come after their parent in the numbering, so one pass from the end finds what's in the page.
+  const live = perWidth.map(sample => {
+    const has = nodes.map((_, i) => !!sample[i]);
+    for (let i = nodes.length - 1; i > 0; i--) if (has[i] && nodes[i].parent >= 0) has[nodes[i].parent] = true;
+    return has;
+  });
+  const wrapper = (s, i) => !perWidth[s][i] && live[s][i];
   const di = props.indexOf('display');
+  const WRAPPER = { s: {}, w: 0, h: 0 }, GONE = { s: { [di]: 'none' }, w: 0, h: 0 }; // GONE: never in the page by itself
+  const at = (s, i) => perWidth[s][i] ?? (live[s][i] ? WRAPPER : perWidth.find(p => p[i])?.[i] ?? GONE);
+  // A sample holds only what differs from the node's UA default: the rest is that default.
+  const val = (s, i, k) => {
+    if (wrapper(s, i)) return k === di ? 'contents' : inh.has(props[k]) && nodes[i].parent >= 0 ? val(s, nodes[i].parent, k) : defaults[nodes[i].ua ?? nodes[i].tag]?.[props[k]];
+    return at(s, i).s[k] ?? defaults[nodes[i].ua ?? nodes[i].tag]?.[props[k]];
+  };
   const hidden = [];
   nodes.forEach((node, i) => {
-    hidden[i] = (node.parent >= 0 && hidden[node.parent]) || !at(0, i) || perWidth.every((_, s) => val(s, i, di) === 'none');
+    hidden[i] = (node.parent >= 0 && hidden[node.parent]) || !live.some(has => has[i]) || perWidth.every((_, s) => val(s, i, di) === 'none');
   });
   return nodes.map((node, i) => {
     if (hidden[i]) return null;

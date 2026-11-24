@@ -4,7 +4,7 @@
 import { BrowserWindow, session } from 'electron';
 import { setTimeout as delay } from 'node:timers/promises';
 import { responseBytes } from '../ipc.mjs';
-import { RESOLVED, INHERITED, NOT_VISUAL, SHORTHANDS, extractStructure, extractStyles, settle } from './extract.mjs';
+import { RESOLVED, INHERITED, NOT_VISUAL, SHORTHANDS, extractStructure, extractStyles, settle, steady } from './extract.mjs';
 import { compact } from './compact.mjs';
 import { captureRanges } from './widths.mjs';
 import { discoverPages } from './discover.mjs';
@@ -16,12 +16,17 @@ const withTimeout = (promise, ms) => Promise.race([promise, new Promise((_, reje
 
 export function createWpCapture() {
   let ses = null;
+  const inflight = new Map(); // webContents id → ids of its requests in flight
   function captureSession() {
     if (ses) return ses;
     ses = session.fromPartition('wp-capture'); // no "persist:": its cookies die with the app
     ses.setPermissionRequestHandler((_contents, _permission, callback) => callback(false));
     ses.setPermissionCheckHandler(() => false);
     ses.on('will-download', event => event.preventDefault());
+    ses.webRequest.onSendHeaders(({ id, webContentsId }) => inflight.get(webContentsId)?.add(id));
+    const done = ({ id, webContentsId }) => inflight.get(webContentsId)?.delete(id);
+    ses.webRequest.onCompleted(done);
+    ses.webRequest.onErrorOccurred(done);
     return ses;
   }
   // The signal also bounds the body read; responseBytes stops reading past the cap (an untrusted site's file).
@@ -32,12 +37,34 @@ export function createWpCapture() {
   }
   const run = (win, fn, ...args) =>
     win.webContents.executeJavaScriptInIsolatedWorld(WORLD, [{ code: `(${fn})(...${JSON.stringify(args)})` }]);
+  // Content that comes after load (related posts, comments, embeds by XHR) is in before sampling: wait until no request is in
+  // flight and the DOM hasn't changed for 500 ms, at most 8 s (a page that polls or rewrites itself forever is taken as it is).
+  async function quiet(win) {
+    const id = win.webContents.id, start = Date.now();
+    let changes = -1, still = start;
+    while (Date.now() - start < 8000) {
+      if (inflight.get(id).size) still = Date.now();
+      else {
+        const now = await run(win, () => {
+          if (!globalThis.__sqObserver) {
+            globalThis.__sqChanges = 0;
+            globalThis.__sqObserver = new MutationObserver(list => { globalThis.__sqChanges += list.length; });
+            globalThis.__sqObserver.observe(document, { childList: true, subtree: true, characterData: true });
+          }
+          return globalThis.__sqChanges;
+        });
+        if (now !== changes) { changes = now; still = Date.now(); } else if (Date.now() - still >= 500) return;
+      }
+      await delay(100);
+    }
+  }
 
   async function capture(url) {
     const win = new BrowserWindow({ show: false, width: 1440, height: 900, webPreferences: {
       session: captureSession(), sandbox: true, contextIsolation: true, nodeIntegration: false, backgroundThrottling: false,
     } });
     const contents = win.webContents;
+    inflight.set(contents.id, new Set());
     contents.setWindowOpenHandler(() => ({ action: 'deny' }));
     contents.on('will-navigate', event => event.preventDefault()); // the page can't leave mid-capture
     contents.setAudioMuted(true);
@@ -45,12 +72,15 @@ export function createWpCapture() {
     try {
       await withTimeout(win.loadURL(url), 60_000);
       await withTimeout(run(win, settle), 30_000);
+      await quiet(win);
+      await run(win, steady);
       const structure = await run(win, extractStructure, NOT_VISUAL.source, SHORTHANDS, INHERITED, RESOLVED);
       const ranges = captureRanges(structure.breakpoints);
       const perWidth = [];
       for (const { width } of ranges) {
         win.setContentSize(width, 900);
         await delay(400); // shortcut: fixed settle time after a resize; wait on a layout signal if captures come out mixed
+        await run(win, steady);
         perWidth.push(await run(win, extractStyles, RESOLVED));
       }
       const finalUrl = contents.getURL();
@@ -67,6 +97,7 @@ export function createWpCapture() {
         fontSources: { pageUrl: finalUrl, sheets: structure.sheets, inlineCss: structure.inlineCss, families: structure.fonts },
       };
     } finally {
+      inflight.delete(contents.id);
       win.destroy();
     }
   }

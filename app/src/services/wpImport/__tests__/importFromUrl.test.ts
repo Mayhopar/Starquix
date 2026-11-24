@@ -54,6 +54,22 @@ describe('importFromUrl', () => {
     expect(paths).toEqual(['src/pages/index.astro', 'src/pages/p1/index.astro', 'src/pages/p2/index.astro', 'src/pages/p3/index.astro', 'src/pages/p4/index.astro']);
   });
 
+  it('fonts come from every page that draws with a family no earlier page did', async () => {
+    const families: Record<string, string[]> = { 'https://ex.com/': ['A'], 'https://ex.com/p1/': ['A'], 'https://ex.com/p2/': ['A', 'Icons'] };
+    const fonts = vi.fn(async () => ({ css: '', files: [] }));
+    (globalThis as { sqDesktop?: unknown }).sqDesktop = { wpImport: {
+      discover: vi.fn(async () => Object.keys(families)),
+      capture: vi.fn(async (url: string) => {
+        const ir = makeIr([{ tag: 'body', children: [1] }, { tag: 'h1', children: [url] }]);
+        return { ...ir, url, fontSources: { ...ir.fontSources, pageUrl: url, families: families[url] } };
+      }),
+      assets: vi.fn(async () => []),
+      fonts,
+    } };
+    await importFromUrl('https://ex.com/', 'Ex');
+    expect(fonts.mock.calls[0][0].map((f: { pageUrl: string }) => f.pageUrl)).toEqual(['https://ex.com/', 'https://ex.com/p2/']);
+  });
+
   it('needs the desktop app', async () => {
     await expect(importFromUrl('https://ex.com/', 'Ex')).rejects.toThrow('Website import needs the Starquix desktop app.');
   });

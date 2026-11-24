@@ -59,3 +59,23 @@ it('a prop whose UA value is the text colour stays only where it differs from th
   expect(out[1].style['border-top-color']).toBeUndefined();
   expect(out[2].style['border-top-color']).toEqual(['rgb(255, 0, 0)']);
 });
+
+it('a wrapper a script removed at some width (an unpinned pin wrapper) is box-less there; its content stays', () => {
+  const tree = [{ tag: 'body', parent: -1, attrs: {}, children: [1] }, { tag: 'div', parent: 0, attrs: {}, children: [2] },
+    { tag: 'h1', parent: 1, attrs: {}, children: ['Hero'] }];
+  const t = (color, pad) => ({ s: full(['block', color, pad, 'border-box']), w: 10, h: 10 });
+  const out = compact({ nodes: tree, defaults: { body: UA, div: UA, h1: UA }, props: PROPS, inherited: ['color'],
+    perWidth: [[t('rgb(1, 1, 1)', '0px'), undefined, t('rgb(1, 1, 1)', '0px')], [t('rgb(1, 1, 1)', '0px'), t('rgb(1, 1, 1)', '8px'), t('rgb(1, 1, 1)', '0px')]] });
+  expect(out[1].style.display).toEqual(['contents', 'block']);
+  expect(out[1].style['padding-top']).toEqual(['0px', '8px']);
+  expect(out[1].style.color).toBeUndefined(); // where it's gone, its content inherited from the body
+  expect(out[2].children).toEqual(['Hero']);
+});
+
+it('a node gone with its content at some width (re-rendered on resize) keeps its look from a width that had it', () => {
+  const tree = [{ tag: 'body', parent: -1, attrs: {}, children: [1] }, { tag: 'p', parent: 0, attrs: {}, children: ['x'] }];
+  const t = pad => ({ s: full(['block', 'rgb(0, 0, 0)', pad, 'border-box']), w: 10, h: 10 });
+  const out = compact({ nodes: tree, defaults: { body: UA, p: UA }, props: PROPS, inherited: ['color'],
+    perWidth: [[t('0px'), undefined], [t('0px'), t('8px')]] });
+  expect(out[1].style['padding-top']).toEqual(['8px', '8px']);
+});

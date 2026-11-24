@@ -8,7 +8,7 @@ interface DesktopWpImport {
   discover(url: string): Promise<string[]>;
   capture(url: string): Promise<unknown>;
   assets(urls: string[]): Promise<CapturedAsset[]>;
-  fonts(sources: WpIr['fontSources']): Promise<CapturedFonts>;
+  fonts(sources: Array<WpIr['fontSources']>): Promise<CapturedFonts>;
 }
 export const desktopWpImport = (): DesktopWpImport | null =>
   (globalThis as { sqDesktop?: { wpImport?: DesktopWpImport } }).sqDesktop?.wpImport ?? null;
@@ -41,9 +41,16 @@ export async function importFromUrl(siteUrl: string, name: string,
   await Promise.all(Array.from({ length: CONCURRENT }, worker));
   const pages = captured.filter((p): p is CapturedPage => p !== null); // sitemap order
   if (pages.length === 0) throw new Error('No page of this site could be captured.');
+  // A family is defined in the CSS of the pages that draw with it: send the pages that bring one no earlier page did.
+  const families = new Set<string>();
+  const fontSources = pages.map((p) => p.ir.fontSources).filter((f) => {
+    const known = families.size;
+    f.families.forEach((x) => families.add(x));
+    return families.size > known;
+  });
   const [assets, fonts] = await Promise.all([
     wp.assets(collectAssetUrls(pages.map((p) => p.ir)).slice(0, MAX_ASSETS)),
-    wp.fonts(pages[0].ir.fontSources), // shortcut: the first page's fonts only; merge every page's sources if real sites miss some
+    wp.fonts(fontSources),
   ]);
   return importFilesTruthProject(buildProject(pages, assets, fonts), name);
 }

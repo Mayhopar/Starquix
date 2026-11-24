@@ -12,7 +12,9 @@ const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR
 const html = title => `<!doctype html><html lang="en"><head><title>${title}</title><meta name="description" content="${title} description">
 <style>
   * { box-sizing: border-box; } body { margin: 0; font-family: Arial, sans-serif; color: rgb(34, 34, 34); }
-  .hero { padding: 80px 40px; background: rgb(240, 240, 240); } .hero h1 { font-size: 48px; margin: 0; }
+  .hero { padding: 80px 40px; min-height: 1000px; background: rgb(240, 240, 240); } .hero h1 { font-size: 48px; margin: 0; }
+  .hero h1 { animation: rise 30s linear both; } @keyframes rise { from { opacity: 0; } to { opacity: 1; } }
+  .modal-open { overflow: hidden; max-height: 100vh; } .overlay { position: fixed; inset: 0; background: rgba(0, 0, 0, 0.5); }
   .wrap { max-width: 1140px; margin: 0 auto; } .row { display: flex; }
   .col-a { width: 40%; } .col-b { width: 60%; position: relative; padding-left: 24px; }
   .badge { position: absolute; top: 8px; right: 8px; padding: 4px 8px; background: rgb(255, 0, 0); color: rgb(255, 255, 255); }
@@ -21,7 +23,11 @@ const html = title => `<!doctype html><html lang="en"><head><title>${title}</tit
 <div class="elementor"><div class="e-con"><div class="e-con-inner"><section class="hero"><div class="wrap"><h1>${title}</h1></div></section></div></div></div>
 <div class="wrap"><div class="row"><div class="col-a"><img src="/img/pic.png" alt="Pic" style="width:100%;height:auto"></div>
 <div class="col-b"><p>Hello <strong>world</strong> and <a href="/about/">about us</a>.</p><span class="badge">New</span></div></div></div>
-<script>document.body.dataset.js = '1';</script></body></html>`;
+<script>document.body.dataset.js = '1';
+setTimeout(() => { document.body.classList.add('modal-open'); // a popup: transient, with a scroll lock
+  document.body.insertAdjacentHTML('beforeend', '<div class="overlay"><div role="dialog" aria-modal="true"><p>Subscribe now</p></div></div>'); }, 200);
+fetch('/late.json').then(r => r.json()).then(j => document.querySelector('.col-b').insertAdjacentHTML('beforeend', '<p>' + j.text + '</p>'));
+</script></body></html>`;
 
 const post = (title, body) => `<!doctype html><html lang="en"><head><title>${title} - Blog</title><meta name="description" content="${title} summary">
 <style>body { margin: 0; font-family: Arial, sans-serif; } article { max-width: 640px; margin: 0 auto; } article p { margin: 12px 0; color: rgb(51, 51, 51); }</style>
@@ -40,12 +46,12 @@ test('W1: a WordPress-like site imports by URL as an Astro project', async () =>
     '/wp-sitemap-posts-page-1.xml': ['application/xml', () => `<urlset><url><loc>${origin}/</loc></url><url><loc>${origin}/about/</loc></url>`
       + ['a', 'b', 'c'].map(s => `<url><loc>${origin}/posts/${s}/</loc></url>`).join('') + '</urlset>'],
     '/img/pic.png': ['image/png', () => PNG],
+    '/late.json': ['application/json', () => JSON.stringify({ text: 'Late related' }), 1500], // content that comes after load
   };
   const server = http.createServer((req, res) => {
     const hit = site[new URL(req.url, 'http://x').pathname];
     if (!hit) { res.writeHead(404); res.end(); return; }
-    res.writeHead(200, { 'content-type': hit[0] });
-    res.end(hit[1]());
+    setTimeout(() => { res.writeHead(200, { 'content-type': hit[0] }); res.end(hit[1]()); }, hit[2] ?? 0);
   });
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
   origin = `http://127.0.0.1:${server.address().port}`;
@@ -74,6 +80,10 @@ test('W1: a WordPress-like site imports by URL as an Astro project', async () =>
     expect(home).toContain('absolute');
     expect(home).toContain('href="/about/"');
     expect(home).toMatch(/src="\/wp-assets\/[0-9a-f]{8}\.png"/);
+    expect(home).toContain('Late related');                        // waited for content that arrives after load
+    expect(home).not.toContain('Subscribe now');                   // an open modal dialog is not content…
+    expect(home).not.toContain('max-h-');                          // …nor the scroll lock it put on <body>
+    expect(home).not.toMatch(/opacity-/);                          // an entrance animation is taken at its end
     await fs.access(path.join(dir, 'src/pages/about/index.astro'));
     expect(await fs.readFile(path.join(dir, 'tailwind.config.mjs'), 'utf8')).toContain('corePlugins: { preflight: false }');
     // Posts are a collection: entries + one route in the editor's shape.

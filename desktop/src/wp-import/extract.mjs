@@ -1,4 +1,4 @@
-// Page-side capture for WordPress import. settle(), extractStructure() and extractStyles() run INSIDE the captured page, in our own
+// Page-side capture for WordPress import. settle(), steady(), extractStructure() and extractStyles() run INSIDE the captured page, in our own
 // isolated world (executeJavaScriptInIsolatedWorld): no imports, no closures — everything arrives as arguments.
 // Every property the browser computes is captured (extractStructure lists them at run time), except what can't change a
 // static page's look — motion, interaction, scrolling, print, SVG-only geometry, custom properties (their uses come
@@ -35,6 +35,50 @@ export async function settle() {
     img.addEventListener('load', r); img.addEventListener('error', r); setTimeout(r, 5000);
   })));
   await document.fonts.ready;
+}
+
+/** The page at rest, as a visitor reads it: open modal dialogs (popups, overlays — transient UI, not content) closed, the
+ *  scroll lock they leave on <html>/<body> lifted, animations and transitions at their end. Runs before every sample. */
+export function steady() {
+  globalThis.__sqObserver?.disconnect(); // capture.mjs quiet() is done counting DOM changes
+  for (const d of document.querySelectorAll('dialog[open], [aria-modal="true"], [role="dialog"], [role="alertdialog"]')) {
+    const r = d.getBoundingClientRect(); // a closed one (hidden, or parked off-screen like an off-canvas menu) is left alone
+    if (!d.checkVisibility({ opacityProperty: true, visibilityProperty: true })
+      || r.right <= 0 || r.bottom <= 0 || r.left >= innerWidth || r.top >= innerHeight) continue;
+    let overlay = d.matches(':modal') ? d : null; // a dialog in the page's flow is content; one on a fixed layer is an overlay
+    for (let e = d; e && e !== document.body; e = e.parentElement) if (getComputedStyle(e).position === 'fixed') overlay = e;
+    overlay?.remove();
+  }
+  // Locked = the page can't show its own length: the viewport (html's overflow, else body's) or body clips it, or a root is fixed.
+  const html = document.documentElement, body = document.body;
+  const clips = v => v === 'hidden' || v === 'clip';
+  const locks = () => {
+    const h = getComputedStyle(html), b = getComputedStyle(body);
+    return (clips(h.overflowY !== 'visible' ? h.overflowY : b.overflowY) && html.scrollHeight > innerHeight)
+      + (clips(b.overflowY) && body.scrollHeight > body.clientHeight + 1) + (h.position === 'fixed') + (b.position === 'fixed');
+  };
+  let n = locks();
+  if (n) {
+    // The lock is a class or an inline style a script put on a root: drop each one whose removal unlocks, keep the rest.
+    const tryDrop = (el, attr, drop) => {
+      const before = el.getAttribute(attr);
+      drop();
+      const m = locks();
+      if (m >= n) el.setAttribute(attr, before); else n = m;
+    };
+    for (const el of [html, body]) {
+      for (const c of [...el.classList]) tryDrop(el, 'class', () => el.classList.remove(c));
+      for (const p of [...el.style]) tryDrop(el, 'style', () => el.style.removeProperty(p));
+    }
+    if (n) for (const el of [html, body]) { // locked from elsewhere (an injected sheet, :has()): override it
+      const cs = getComputedStyle(el);
+      if (cs.position === 'fixed') el.style.setProperty('position', 'static', 'important');
+      if (clips(cs.overflowY)) el.style.setProperty('overflow-y', 'visible', 'important');
+    }
+  }
+  for (const a of document.getAnimations()) {
+    try { a.finish(); } catch { a.cancel(); } // an endless one (spinner, marquee) can't finish: it rests at its start
+  }
 }
 
 /** One sample at the current width: every numbered node's box and the props that differ from its UA default

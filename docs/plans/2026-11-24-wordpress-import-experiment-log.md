@@ -129,3 +129,38 @@ Open (next):
 - Entrance animations (Elementor `elementor-invisible`) and other JS-driven states.
 - ma.tt: 3 posts and the home page lose height (to diagnose).
 - `counter()` / `attr()` / `url()` pseudo-element contents; lists → BlogSlot; repeated sections on pages → components.
+
+## Capture gaps pass (pages "at rest")
+
+Each fix found on a real page, then a red e2e/unit test, then fixed in the shared mechanism:
+- **Late content** (ma.tt: Jetpack related posts by XHR, captured on 2 posts, missing on 3): capture waits until no
+  request is in flight and the DOM hasn't changed for 500 ms (cap 8 s) — `quiet()` in capture.mjs.
+- **Popups + scroll lock** (elementor.com home: a Black Friday `role=dialog aria-modal` popup put `.dialog-prevent-scroll`
+  — max-height 100vh, overflow hidden — on `<body>`; the copy was 900 px tall): `steady()` removes open, on-screen modal
+  dialogs (their fixed overlay with them), then lifts a lock by trial: a class/inline style on html/body whose removal
+  unlocks goes; else an override. Escape doesn't work (hidden window has no focus).
+- **Animations**: finished (an endless one cancelled) before every sample, so transitions a resize starts don't land
+  mid-way in the classes.
+- **Wrappers a script removes at some width** (elementor.com: the hero's pin wrapper exists at desktop, not mobile → the
+  whole hero was dropped): the node is `display: contents` where it's gone; a node gone with its content keeps its look.
+- **Fonts only later pages use** (ma.tt share icons: social-logos): every page that brings a new family sends its sources;
+  each family's faces come from the first page that uses it. Rule found by a regression: taking every page's faces made
+  wpbakery's home render a 400 heading with another page's 600 face instead of its own 700 one (wrapped differently).
+
+Results (375 / 768 / 1440, `*` = heights differ; harness shots now use the capture's own settle + steady):
+
+| Page | Before | After |
+|---|---|---|
+| ma.tt 3 posts with related posts | 22–50 %* | 0.7–1.1 % |
+| ma.tt other 4 posts | 0.3–1.6 % | 0.3–1.4 % |
+| ma.tt home | 0.7 / 5.0 / 18.8 % | 1.9 / 5.0 / 18.8 % |
+| elementor.com home | 95 %* (900 px) | 22 / 43 / 68 %* |
+| elementor.com 7 inner pages | 0.1–27 % | 0.0–27 % (better or equal on each) |
+| wpbakery.com 7 pages | 0.1–8.7 % | 0.1–8.7 % (/support/ 6.5 → 1.0) |
+| eidel.io 15 sampled of 119 | 0.0 % | 0.0 % |
+
+Open:
+- Cookie banners that aren't dialogs (Cookiebot `role=region`) are still copied. Universal fix: a consent library
+  (DuckDuckGo autoconsent) — a dependency, user's call.
+- Scroll-driven states (elementor.com hero pinned by GSAP after scrolling back to top): the copy keeps it fixed.
+- wpbakery `/out/` redirects by JS (not comparable); ma.tt home at 1440 (18.8 %) not diagnosed.
