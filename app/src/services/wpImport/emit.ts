@@ -10,6 +10,7 @@ import { escapeAstroBraces } from '../../../../preview-template/src/plugins/sq-p
 import { decodePage, type OutNode } from './decode';
 import { splitSite, type Site } from './site';
 import { buildCollections } from './collections';
+import { rawCss } from './classes';
 import type { WpIr } from './types';
 
 export interface CapturedPage { url: string; ir: WpIr }
@@ -44,6 +45,7 @@ function layoutSource(site: Site): string {
   return `---
 import '../styles/wp-fonts.css';
 import '../styles/wp-base.css';
+import '../styles/wp-raw.css';
 ${header.length ? "import SiteHeader from '../components/SiteHeader.astro';\n" : ''}${footer.length ? "import SiteFooter from '../components/SiteFooter.astro';\n" : ''}type Meta = { property: string; content: string };
 interface Props { title?: string; description?: string; lang?: string; meta?: Meta[]; bodyClass?: string; active?: string }
 const { title = '', description = '', lang = 'en', meta = [], bodyClass = '', active = '' } = Astro.props;
@@ -188,5 +190,8 @@ export function buildProject(pages: CapturedPage[], assets: CapturedAsset[], fon
     active: site.pages[k].active, content: site.pages[k].content })));
   for (const [path, body] of Object.entries(collections.files)) text(path, body);
   decoded.forEach((d, k) => { if (!collections.entries.has(k)) text(d.path, renderPage(d.page.ir, d.body.classes, site.pages[k], d.path)); });
+  // Raw classes in use anywhere (pages, layout, components, entries) → their CSS.
+  const used = [...files.values()].flatMap((b) => new TextDecoder().decode(b).match(/\bwpx-[0-9a-f]{8}(?:-(?:sm|md|lg|xl|2xl))?\b/g) ?? []);
+  text('src/styles/wp-raw.css', rawCss(used));
   return [...files].map(([path, content]) => ({ path, content }));
 }

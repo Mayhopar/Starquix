@@ -56,13 +56,47 @@ const ARBITRARY: Record<string, string> = {
 };
 const isKeyword = (v: string) => /^[a-z-]+$/i.test(v);
 
+/** Tailwind's arbitrary-value encoding: spaces → `_`, `_` → `\_` — except inside url(…), which Tailwind reads raw. */
 function escapeArbitrary(value: string): string {
-  return value.trim().replace(/"/g, "'").replace(/,\s+/g, ',').replace(/_/g, '\\_').replace(/\s+/g, '_');
+  return value.trim().replace(/"/g, "'").split(/(url\(.*?\))/g).filter(Boolean)
+    .map((p) => (/^url\(.*?\)$/.test(p) ? p : p.replace(/,\s+/g, ',').replace(/_/g, '\\_').replace(/\s+/g, '_'))).join('');
+}
+
+/** Tailwind v3's reading of an arbitrary value (tailwindcss/src/util/dataTypes.js normalize): url(…) stays raw,
+ *  `_` is a space unless escaped. */
+function tailwindReads(encoded: string): string {
+  if (encoded.includes('url(')) return encoded.split(/(url\(.*?\))/g).filter(Boolean).map((p) => (/^url\(.*?\)$/.test(p) ? p : tailwindReads(p))).join('');
+  return encoded.replace(/([^\\])_+/g, (m, c: string) => c + ' '.repeat(m.length - 1)).replace(/^_/, ' ').replace(/\\_/g, '_').trim();
+}
+/** Values Tailwind can't carry: a plain class `wpx-<hash>` whose CSS rawCss writes. */
+const RAW = new Map<string, { prop: string; value: string }>();
+function fnv(text: string): string {
+  let h = 0x811c9dc5;
+  for (let i = 0; i < text.length; i++) { h ^= text.charCodeAt(i); h = Math.imul(h, 0x01000193); }
+  return (h >>> 0).toString(16).padStart(8, '0');
+}
+export const rawDecl = (cls: string) => RAW.get(cls.replace(/-(sm|md|lg|xl|2xl)$/, ''));
+const MIN: Record<string, number> = { sm: 640, md: 768, lg: 1024, xl: 1280, '2xl': 1536 };
+/** CSS for the raw classes in use (`wpx-…` at base, `wpx-…-md` from md up), smallest breakpoint first. */
+export function rawCss(used: Iterable<string>): string {
+  const order = (c: string) => MIN[c.match(/-(sm|md|lg|xl|2xl)$/)?.[1] ?? ''] ?? 0;
+  return [...new Set(used)].filter((c) => rawDecl(c)).sort((a, b) => order(a) - order(b)).map((c) => {
+    const d = rawDecl(c)!;
+    const rule = `.${c} { ${d.prop}: ${d.value}; }`;
+    return order(c) ? `@media (min-width: ${order(c)}px) { ${rule} }` : rule;
+  }).join('\n') + '\n';
 }
 
 export function classFor(prop: string, value: string): string {
   const keyword = KEYWORD[prop]?.[value];
   if (keyword) return keyword;
+  // The class must read back as the value (round trip through Tailwind's own decoding); else a raw class.
+  const canonical = value.trim().replace(/"/g, "'").replace(/,\s+/g, ',');
+  if ((value.includes('"') && value.includes("'")) || tailwindReads(escapeArbitrary(value)) !== canonical) {
+    const cls = `wpx-${fnv(`${prop}:${value}`)}`;
+    RAW.set(cls, { prop, value });
+    return cls;
+  }
   const prefix = ARBITRARY[prop];
   if (prefix && !isKeyword(value)) return `${prefix}-[${escapeArbitrary(value)}]`;
   return `[${prop}:${escapeArbitrary(value)}]`;

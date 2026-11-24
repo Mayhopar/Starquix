@@ -98,7 +98,8 @@ function decodeNode(ir: WpIr, i: number, ctx: DecodeContext): OutNode | null {
     const prefix = range.bp === 'base' ? '' : `${range.bp}:`;
     for (const [slot, d] of cur) {
       const before = prev.get(slot);
-      if (!before ? !d.isDefault : before.cls !== d.cls) classes.push(prefix + d.cls);
+      // A raw class (wpx-…) is not Tailwind: its breakpoint is a suffix that rawCss turns into a media query.
+      if (!before ? !d.isDefault : before.cls !== d.cls) classes.push(d.cls.startsWith('wpx-') ? (prefix ? `${d.cls}-${range.bp}` : d.cls) : prefix + d.cls);
     }
     prev = cur;
   });
