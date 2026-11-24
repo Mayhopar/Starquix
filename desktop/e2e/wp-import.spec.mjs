@@ -23,6 +23,9 @@ const html = title => `<!doctype html><html lang="en"><head><title>${title}</tit
 <div class="elementor"><div class="e-con"><div class="e-con-inner"><section class="hero"><div class="wrap"><h1>${title}</h1></div></section></div></div></div>
 <div class="wrap"><div class="row"><div class="col-a"><img src="/img/pic.png" alt="Pic" style="width:100%;height:auto"></div>
 <div class="col-b"><p>Hello <strong>world</strong> and <a href="/about/">about us</a>.</p><span class="badge">New</span></div></div></div>
+<div id="cmplz-cookiebanner-container"><div class="cmplz-cookiebanner" style="position: fixed; left: 0; right: 0; bottom: 0; padding: 16px; background: rgb(255, 255, 255);">
+<p>We use cookies</p><button class="cmplz-accept">Accept</button>
+<button class="cmplz-deny" onclick="document.cookie = 'cmplz_banner-status=dismissed'; document.getElementById('cmplz-cookiebanner-container').remove();">Deny</button></div></div>
 <script>document.body.dataset.js = '1';
 setTimeout(() => { document.body.classList.add('modal-open'); // a popup: transient, with a scroll lock
   document.body.insertAdjacentHTML('beforeend', '<div class="overlay"><div role="dialog" aria-modal="true"><p>Subscribe now</p></div></div>'); }, 200);
@@ -84,6 +87,7 @@ test('W1: a WordPress-like site imports by URL as an Astro project', async () =>
     expect(home).not.toContain('Subscribe now');                   // an open modal dialog is not content…
     expect(home).not.toContain('max-h-');                          // …nor the scroll lock it put on <body>
     expect(home).not.toMatch(/opacity-/);                          // an entrance animation is taken at its end
+    expect(home).not.toContain('We use cookies');                  // a consent banner (Complianz) is answered: opt-out
     await fs.access(path.join(dir, 'src/pages/about/index.astro'));
     expect(await fs.readFile(path.join(dir, 'tailwind.config.mjs'), 'utf8')).toContain('corePlugins: { preflight: false }');
     // Posts are a collection: entries + one route in the editor's shape.

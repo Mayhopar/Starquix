@@ -79,3 +79,15 @@ it('a node gone with its content at some width (re-rendered on resize) keeps its
     perWidth: [[t('0px'), undefined], [t('0px'), t('8px')]] });
   expect(out[1].style['padding-top']).toEqual(['8px', '8px']);
 });
+
+it('a dialog closed at every width (a consent preference centre) goes: without the page\'s scripts it can never open', () => {
+  const P = ['display', 'visibility'];
+  const D = { display: 'block', visibility: 'visible' };
+  const tree = [{ tag: 'body', parent: -1, attrs: {}, children: [1, 3] }, { tag: 'div', parent: 0, attrs: { role: 'dialog' }, children: [2] },
+    { tag: 'p', parent: 1, attrs: {}, children: ['Preferences'] }, { tag: 'div', parent: 0, attrs: { role: 'dialog' }, children: ['Menu'] }];
+  const t = visibility => ({ s: { 1: visibility }, w: 10, h: 10 });
+  const out = compact({ nodes: tree, defaults: { body: D, div: D, p: D }, props: P, inherited: ['visibility'],
+    perWidth: [[t('visible'), t('hidden'), t('hidden'), t('visible')], [t('visible'), t('hidden'), t('hidden'), t('hidden')]] });
+  expect(out[1]).toBeNull();
+  expect(out[0].children).toEqual([3]); // one open at some width stays
+});

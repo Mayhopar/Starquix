@@ -159,8 +159,16 @@ Results (375 / 768 / 1440, `*` = heights differ; harness shots now use the captu
 | wpbakery.com 7 pages | 0.1–8.7 % | 0.1–8.7 % (/support/ 6.5 → 1.0) |
 | eidel.io 15 sampled of 119 | 0.0 % | 0.0 % |
 
+Consent popups (user approved the dependency): `@duckduckgo/autoconsent` 18.10.0 (MPL-2.0, pinned) answers them with an
+opt-out — its rules for 300+ consent managers plus heuristics for unnamed banners. Its content script runs in the capture's
+isolated world (consent.mjs); the window has no preload, so messages go through an outbox the main side drains, and rule
+snippets that read a CMP's JS state run in the page's world. `quiet()` waits until it has looked twice (the second look,
+500 ms later, adds the heuristics) and while it answers. Gotcha: a snippet whose last value is a function never settles
+`executeJavaScriptInIsolatedWorld` — every snippet ends in a plain value. A dialog closed at every width (CookieYes'
+preference centre, `visibility: hidden`) is dropped too: without the page's scripts it can never open.
+Result: no consent banner in any copy (elementor.com Cookiebot, wpbakery.com CookieYes); scores unchanged (live shots
+are now taken with the popup answered too); eidel.io 15 sampled still 0.0 %.
+
 Open:
-- Cookie banners that aren't dialogs (Cookiebot `role=region`) are still copied. Universal fix: a consent library
-  (DuckDuckGo autoconsent) — a dependency, user's call.
 - Scroll-driven states (elementor.com hero pinned by GSAP after scrolling back to top): the copy keeps it fixed.
 - wpbakery `/out/` redirects by JS (not comparable); ma.tt home at 1440 (18.8 %) not diagnosed.

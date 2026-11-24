@@ -27,9 +27,13 @@ export function compact({ nodes, defaults, uaSets = {}, followsColor = [], perWi
     if (wrapper(s, i)) return k === di ? 'contents' : inh.has(props[k]) && nodes[i].parent >= 0 ? val(s, nodes[i].parent, k) : defaults[nodes[i].ua ?? nodes[i].tag]?.[props[k]];
     return at(s, i).s[k] ?? defaults[nodes[i].ua ?? nodes[i].tag]?.[props[k]];
   };
+  // A dialog closed at every width (a consent preference centre, a popup) goes too: without the page's scripts it can't open.
+  const vi = props.indexOf('visibility'), oi = props.indexOf('opacity');
+  const closed = (s, i) => val(s, i, di) === 'none' || val(s, i, vi) === 'hidden' || val(s, i, oi) === '0';
   const hidden = [];
   nodes.forEach((node, i) => {
-    hidden[i] = (node.parent >= 0 && hidden[node.parent]) || !live.some(has => has[i]) || perWidth.every((_, s) => val(s, i, di) === 'none');
+    hidden[i] = (node.parent >= 0 && hidden[node.parent]) || !live.some(has => has[i]) || perWidth.every((_, s) => val(s, i, di) === 'none')
+      || (/^(alert)?dialog$/.test(node.attrs.role ?? '') && perWidth.every((_, s) => closed(s, i)));
   });
   return nodes.map((node, i) => {
     if (hidden[i]) return null;

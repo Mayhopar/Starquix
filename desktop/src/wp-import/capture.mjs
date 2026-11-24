@@ -9,6 +9,7 @@ import { compact } from './compact.mjs';
 import { captureRanges } from './widths.mjs';
 import { discoverPages } from './discover.mjs';
 import { collectFonts } from './fonts.mjs';
+import { answerConsent } from './consent.mjs';
 
 const WORLD = 1999;
 const MAX_ASSET = 25 * 1024 * 1024;
@@ -38,12 +39,13 @@ export function createWpCapture() {
   const run = (win, fn, ...args) =>
     win.webContents.executeJavaScriptInIsolatedWorld(WORLD, [{ code: `(${fn})(...${JSON.stringify(args)})` }]);
   // Content that comes after load (related posts, comments, embeds by XHR) is in before sampling: wait until no request is in
-  // flight and the DOM hasn't changed for 500 ms, at most 8 s (a page that polls or rewrites itself forever is taken as it is).
-  async function quiet(win) {
+  // flight, no consent popup is being answered and the DOM hasn't changed for 500 ms, at most 8 s (a page that polls or
+  // rewrites itself forever is taken as it is).
+  async function quiet(win, consent) {
     const id = win.webContents.id, start = Date.now();
     let changes = -1, still = start;
     while (Date.now() - start < 8000) {
-      if (inflight.get(id).size) still = Date.now();
+      if (inflight.get(id).size || consent.busy()) still = Date.now();
       else {
         const now = await run(win, () => {
           if (!globalThis.__sqObserver) {
@@ -71,8 +73,10 @@ export function createWpCapture() {
     contents.setUserAgent(contents.getUserAgent().replace(/ (Electron|Starquix|starquix-desktop)\/\S+/gi, ''));
     try {
       await withTimeout(win.loadURL(url), 60_000);
+      const consent = answerConsent(contents, WORLD);
       await withTimeout(run(win, settle), 30_000);
-      await quiet(win);
+      await quiet(win, consent);
+      await consent.stop();
       await run(win, steady);
       const structure = await run(win, extractStructure, NOT_VISUAL.source, SHORTHANDS, INHERITED, RESOLVED);
       const ranges = captureRanges(structure.breakpoints);
