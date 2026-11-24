@@ -23,7 +23,8 @@ export interface WpIr {
   head: { title: string; description: string; lang: string; meta: Array<{ property: string; content: string }> };
   ranges: IrRange[];
   defaults: Record<string, Record<string, string>>;
-  /** Per defaults key: the inherited props the UA sets on the element itself (a[href] colour, h1 font-size). */
+  /** Per defaults key: props whose UA value depends on the context — inherited ones the UA sets on the element itself
+   *  (a[href] colour, h1 font-size) and font-relative ones (p margin 1em). Always emitted. */
   uaSets?: Record<string, string[]>;
   nodes: Array<IrNode | null>;
   assets: string[];

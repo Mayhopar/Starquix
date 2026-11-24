@@ -25,8 +25,12 @@ export const PROPS = [
 ];
 // Read as authored (computed, not used values: `auto`, `40%`, `64px`) via computedStyleMap, so the copy keeps the
 // layout's intent instead of the pixels one width happened to produce.
+// getComputedStyle resolves these to used px (CSSOM's resolved-value special cases). Not line-height: the typed OM
+// rounds a unitless 1.3333… to 1.33333, and text drifts by sub-pixels; its px value is exact at each breakpoint.
 export const AUTHORED = ['width', 'height', 'min-width', 'min-height', 'max-width', 'max-height',
-  'margin-top', 'margin-right', 'margin-bottom', 'margin-left', 'top', 'right', 'bottom', 'left', 'flex-basis', 'grid-template-columns'];
+  'margin-top', 'margin-right', 'margin-bottom', 'margin-left', 'padding-top', 'padding-right', 'padding-bottom', 'padding-left',
+  'top', 'right', 'bottom', 'left', 'flex-basis', 'grid-template-columns',
+  'grid-template-rows', 'transform-origin'];
 // Keep in sync with INHERITED in app/src/services/wpImport/types.ts.
 export const INHERITED = ['color', 'font-family', 'font-size', 'font-weight', 'font-style', 'line-height', 'letter-spacing',
   'text-align', 'text-transform', 'white-space', 'visibility', 'list-style-type', 'font-variant-numeric', 'font-feature-settings',
@@ -109,8 +113,9 @@ export function extractStructure(props, inherited, authored) {
   };
   walk(document.body, -1);
 
-  // UA defaults per tag (and a[href], input[type=…]), from a clean same-origin frame. Then, under a body with odd
-  // inherited values, which inherited props the UA sets on the element itself (uaSets).
+  // UA defaults per tag (and a[href], input[type=…]), from a clean same-origin frame. Then uaSets: under a body with
+  // another font size, which UA values are font-relative (p margin 1em); under a body with odd inherited values,
+  // which inherited props the UA sets on the element itself.
   const frame = document.createElement('iframe');
   frame.style.cssText = 'position:absolute;width:0;height:0;border:0;visibility:hidden';
   document.documentElement.appendChild(frame);
@@ -126,22 +131,28 @@ export function extractStructure(props, inherited, authored) {
     doc.body.appendChild(el);
     probes.set(key, el);
   }
-  const defaults = {};
-  for (const [key, el] of probes) {
+  const read = el => {
     const cs = frame.contentWindow.getComputedStyle(el);
     const map = el.computedStyleMap();
-    defaults[key] = Object.fromEntries(props.map(p => [p, (authored.includes(p) && map.get(p)?.toString()) || cs.getPropertyValue(p)]));
+    return Object.fromEntries(props.map(p => [p, (authored.includes(p) && map.get(p)?.toString()) || cs.getPropertyValue(p)]));
+  };
+  const defaults = {};
+  for (const [key, el] of probes) defaults[key] = read(el);
+  const uaSets = {};
+  const flag = (key, p) => { (uaSets[key] ??= []).includes(p) || uaSets[key].push(p); };
+  doc.body.style.fontSize = '17px';
+  for (const [key, el] of probes) {
+    const now = read(el);
+    for (const p of props) if (!inherited.includes(p) && now[p] !== defaults[key][p]) flag(key, p);
   }
   const ODD = { color: 'rgb(1, 2, 3)', 'font-family': 'sq-odd', 'font-size': '17px', 'font-weight': '300', 'font-style': 'oblique 10deg',
     'line-height': '23px', 'letter-spacing': '1px', 'text-align': 'right', 'text-transform': 'lowercase', 'white-space': 'pre-line',
     'list-style-type': 'square' };
   for (const [p, v] of Object.entries(ODD)) doc.body.style.setProperty(p, v);
   const bodyCs = frame.contentWindow.getComputedStyle(doc.body);
-  const uaSets = {};
   for (const [key, el] of probes) {
     const cs = frame.contentWindow.getComputedStyle(el);
-    const set = inherited.filter(p => p in ODD && cs.getPropertyValue(p) !== bodyCs.getPropertyValue(p));
-    if (set.length) uaSets[key] = set;
+    for (const p of inherited) if (p in ODD && cs.getPropertyValue(p) !== bodyCs.getPropertyValue(p)) flag(key, p);
   }
   frame.remove();
 

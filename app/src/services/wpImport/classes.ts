@@ -51,7 +51,7 @@ const ARBITRARY: Record<string, string> = {
   'border-top-color': 'border-t', 'border-right-color': 'border-r', 'border-bottom-color': 'border-b', 'border-left-color': 'border-l',
   'border-top-left-radius': 'rounded-tl', 'border-top-right-radius': 'rounded-tr',
   'border-bottom-right-radius': 'rounded-br', 'border-bottom-left-radius': 'rounded-bl',
-  'grid-template-columns': 'grid-cols', 'grid-column-start': 'col-start', 'grid-column-end': 'col-end',
+  'grid-template-columns': 'grid-cols', 'grid-template-rows': 'grid-rows', 'grid-column-start': 'col-start', 'grid-column-end': 'col-end',
   'grid-row-start': 'row-start', 'grid-row-end': 'row-end', 'object-position': 'object',
 };
 const isKeyword = (v: string) => /^[a-z-]+$/i.test(v);

@@ -21,6 +21,8 @@ const ATTRS = new Set(['href', 'src', 'alt', 'id', 'title', 'target', 'rel', 'ty
 const CHILD_OF_FLEX = ['flex-grow', 'flex-shrink', 'flex-basis', 'order', 'align-self',
   'grid-column-start', 'grid-column-end', 'grid-row-start', 'grid-row-end'];
 const OFFSETS = ['top', 'right', 'bottom', 'left', 'z-index'];
+// Initial value currentcolor: computed styles resolve it, so a value equal to the element's colour is the default.
+const CURRENT_COLOR = ['text-decoration-color', 'border-top-color', 'border-right-color', 'border-bottom-color', 'border-left-color'];
 const SIDES = ['top', 'right', 'bottom', 'left'];
 
 function decls(ir: WpIr, i: number, r: number, ctx: DecodeContext): Map<string, Decl> {
@@ -31,10 +33,11 @@ function decls(ir: WpIr, i: number, r: number, ctx: DecodeContext): Map<string, 
   const out = new Map<string, Decl>();
   for (const prop of Object.keys(n.style)) {
     let value = valueAt(ir, i, prop, r);
-    // An inherited prop the UA sets on this element (uaSets) never just follows the parent: always emitted.
-    let isDefault = INHERITED.has(prop) && n.parent >= 0
-      ? !ir.uaSets?.[n.ua ?? n.tag]?.includes(prop) && value === valueAt(ir, n.parent, prop, r)
-      : value === (defaultsOf(ctx.defaults, n)[prop] ?? '');
+    // A prop whose UA value depends on the context (uaSets: a[href] colour, p margin 1em) is always emitted.
+    let isDefault = !ir.uaSets?.[n.ua ?? n.tag]?.includes(prop) && (INHERITED.has(prop) && n.parent >= 0
+      ? value === valueAt(ir, n.parent, prop, r)
+      : value === (defaultsOf(ctx.defaults, n)[prop] ?? ''));
+    if (CURRENT_COLOR.includes(prop) && value === valueAt(ir, i, 'color', r)) isDefault = true; // follows the text colour
     const side = SIDES.find((s) => prop === `border-${s}-color` || prop === `border-${s}-style`);
     if (side && valueAt(ir, i, `border-${side}-width`, r) === '0px') isDefault = true;
     if (OFFSETS.includes(prop) && position === 'static') isDefault = true;

@@ -33,3 +33,11 @@ it('keeps an inherited prop the UA sets on that element even when it equals the 
   expect(out[1].ua).toBe('a[href]');
   expect(out[1].style.color).toEqual(['rgb(1, 1, 1)']);
 });
+
+it('keeps a non-inherited prop whose UA value is font-relative (p margin 1em) even when it equals the probe', () => {
+  const para = [{ tag: 'body', parent: -1, attrs: {}, children: [1] }, { tag: 'p', parent: 0, attrs: {}, children: ['x'] }];
+  const t = pad => ({ v: ['block', 'rgb(0, 0, 0)', pad, 'border-box'], w: 10, h: 10 });
+  const out = compact({ nodes: para, defaults: { body: UA, p: { ...UA, 'padding-top': '16px' } }, uaSets: { p: ['padding-top'] },
+    perWidth: [[t('0px'), t('16px')]], props: PROPS, inherited: ['color'] });
+  expect(out[1].style['padding-top']).toEqual(['16px']);
+});

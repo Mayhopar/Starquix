@@ -29,6 +29,14 @@ describe('decodePage', () => {
     expect(first(decodePage(ir, ctx(ir))).classes).toEqual(['text-[rgb(1,1,1)]']);
   });
 
+  it('a UA value that depends on the element (p margin 1em) is always written; currentcolor ones follow the text colour', () => {
+    const ir = { ...makeIr([{ tag: 'body', children: [1] },
+      { tag: 'p', style: { 'margin-top': six('16px'), color: six('rgb(9, 9, 9)'), 'text-decoration-color': six('rgb(9, 9, 9)') }, children: ['x'] }]),
+    uaSets: { p: ['margin-top'] } };
+    ir.defaults.p = { ...ir.defaults.p, 'margin-top': '16px', 'text-decoration-color': 'rgb(0, 0, 0)' };
+    expect(first(decodePage(ir, ctx(ir))).classes).toEqual(['mt-[16px]', 'text-[rgb(9,9,9)]']);
+  });
+
   it('a wrapper that draws and lays out nothing collapses into its child', () => {
     const ir = makeIr([{ tag: 'body', children: [1] }, { tag: 'div', children: [2] }, { tag: 'section', parent: 1, children: ['x'] }]);
     expect(first(decodePage(ir, ctx(ir))).tag).toBe('section');

@@ -16,6 +16,7 @@ it.each([
   ['transform', 'matrix(1, 0, 0, 1, 10, 0)', '[transform:matrix(1,0,0,1,10,0)]'],
   ['font-variant-numeric', 'tabular-nums', 'tabular-nums'],
   ['backdrop-filter', 'blur(12px)', '[backdrop-filter:blur(12px)]'],
+  ['grid-template-rows', 'repeat(2, minmax(0px, 1fr))', 'grid-rows-[repeat(2,minmax(0px,1fr))]'],
   ['width', '100%', 'w-full'],
   ['width', '40%', 'w-[40%]'],
   ['height', '64px', 'h-[64px]'],
