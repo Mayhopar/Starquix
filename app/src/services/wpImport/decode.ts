@@ -17,7 +17,7 @@ const KEEP = new Set(('a abbr address article aside b blockquote br button capti
 const DROP = new Set(['source', 'track', 'map', 'area', 'object', 'embed', 'canvas', 'audio']);
 const COLLAPSIBLE = new Set(['div', 'span', 'picture']);
 const ATTRS = new Set(['href', 'src', 'alt', 'id', 'title', 'target', 'rel', 'type', 'name', 'placeholder', 'value', 'for',
-  'aria-label', 'role', 'allow', 'allowfullscreen', 'loading', 'colspan', 'rowspan']);
+  'aria-label', 'role', 'allow', 'allowfullscreen', 'loading', 'colspan', 'rowspan', 'rows', 'cols']);
 const CHILD_OF_FLEX = ['flex-grow', 'flex-shrink', 'flex-basis', 'order', 'align-self',
   'grid-column-start', 'grid-column-end', 'grid-row-start', 'grid-row-end'];
 const OFFSETS = ['top', 'right', 'bottom', 'left', 'z-index'];

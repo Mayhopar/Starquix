@@ -16,6 +16,12 @@ export const PROPS = [
   'color', 'font-family', 'font-size', 'font-weight', 'font-style', 'line-height', 'letter-spacing',
   'text-align', 'text-transform', 'text-decoration-line', 'white-space',
   'opacity', 'overflow-x', 'overflow-y', 'box-shadow', 'object-fit', 'object-position', 'transform', 'visibility', 'list-style-type',
+  // Small type and rendering details that still move text: one tabular-nums column re-wrapped a title on eidel.io.
+  'font-variant-numeric', 'font-feature-settings', 'font-stretch', 'word-spacing', 'text-indent', 'text-shadow', 'text-rendering',
+  '-webkit-font-smoothing', 'overflow-wrap', 'word-break', 'hyphens', 'list-style-position', 'text-underline-offset',
+  'text-decoration-color', 'text-decoration-style', 'text-decoration-thickness', 'text-overflow', 'vertical-align',
+  'grid-template-rows', 'justify-items', 'justify-self', 'aspect-ratio', 'filter', 'backdrop-filter', 'mix-blend-mode',
+  'background-clip', 'transform-origin',
 ];
 // Read as authored (computed, not used values: `auto`, `40%`, `64px`) via computedStyleMap, so the copy keeps the
 // layout's intent instead of the pixels one width happened to produce.
@@ -23,7 +29,9 @@ export const AUTHORED = ['width', 'height', 'min-width', 'min-height', 'max-widt
   'margin-top', 'margin-right', 'margin-bottom', 'margin-left', 'top', 'right', 'bottom', 'left', 'flex-basis', 'grid-template-columns'];
 // Keep in sync with INHERITED in app/src/services/wpImport/types.ts.
 export const INHERITED = ['color', 'font-family', 'font-size', 'font-weight', 'font-style', 'line-height', 'letter-spacing',
-  'text-align', 'text-transform', 'white-space', 'visibility', 'list-style-type'];
+  'text-align', 'text-transform', 'white-space', 'visibility', 'list-style-type', 'font-variant-numeric', 'font-feature-settings',
+  'font-stretch', 'word-spacing', 'text-indent', 'text-shadow', 'text-rendering', '-webkit-font-smoothing', 'overflow-wrap',
+  'word-break', 'hyphens', 'list-style-position', 'text-underline-offset'];
 
 export async function settle() {
   for (let step = 0, y = 0; step < 40 && y < document.documentElement.scrollHeight; step++, y += innerHeight) {
@@ -65,9 +73,14 @@ export function extractStructure(props, inherited, authored) {
   const SKIP = new Set(['SCRIPT', 'STYLE', 'NOSCRIPT', 'LINK', 'META', 'TEMPLATE', 'TITLE', 'BASE', 'HEAD']);
   // The app's ATTRS (app/src/services/wpImport/decode.ts) is the allow-list; this one only limits what is captured.
   const ATTRS = ['href', 'src', 'alt', 'id', 'title', 'target', 'rel', 'type', 'name', 'placeholder', 'value', 'for',
-    'aria-label', 'role', 'allow', 'allowfullscreen', 'loading', 'colspan', 'rowspan'];
+    'aria-label', 'role', 'allow', 'allowfullscreen', 'loading', 'colspan', 'rowspan', 'rows', 'cols'];
   const abs = u => { try { return new URL(u, location.href).href; } catch { return u; } };
   const inline = el => !!el && getComputedStyle(el).display.startsWith('inline');
+  // Inline content around a whitespace run: visible text or an inline element (comments skipped).
+  const inlineAt = (c, dir) => {
+    while (c && c.nodeType === Node.COMMENT_NODE) c = c[dir];
+    return !!c && (c.nodeType === Node.TEXT_NODE ? c.nodeValue.trim() !== '' : c.nodeType === Node.ELEMENT_NODE && inline(c));
+  };
   const nodes = [];
   const assets = new Set();
   const walk = (el, parent) => {
@@ -87,7 +100,9 @@ export function extractStructure(props, inherited, authored) {
       if (c.nodeType === Node.TEXT_NODE) {
         const t = c.nodeValue.replace(/\s+/g, ' ');
         if (t.trim()) node.children.push(t);
-        else if (t && inline(c.previousElementSibling) && inline(c.nextElementSibling)) node.children.push(' ');
+        // A whitespace run is a space (a line-break opportunity) inside an inline element (`<a> </a>`) or between
+        // inline content; at a block's edges and around blocks it collapses away.
+        else if (t && (inline(el) || (inlineAt(c.previousSibling, 'previousSibling') && inlineAt(c.nextSibling, 'nextSibling')))) node.children.push(' ');
       } else if (c.nodeType === Node.ELEMENT_NODE && !SKIP.has(c.tagName)) node.children.push(walk(c, i));
     }
     return i;

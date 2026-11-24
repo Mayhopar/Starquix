@@ -46,6 +46,11 @@ describe('decodePage', () => {
     expect(out.children.map((c) => (c as OutNode).attrs)).toEqual([{ href: '/about/#team' }, {}, { src: '/wp-assets/x.png', alt: 'A' }]);
   });
 
+  it('form fields keep the attributes that size them', () => {
+    const ir = makeIr([{ tag: 'body', children: [1] }, { tag: 'textarea', attrs: { rows: '8', cols: '40', name: 'msg' } }]);
+    expect(first(decodePage(ir, ctx(ir))).attrs).toEqual({ rows: '8', cols: '40', name: 'msg' });
+  });
+
   it('auto margins centre a capped block', () => {
     const ir = makeIr([{ tag: 'body', children: [1] }, { tag: 'div', children: ['x'],
       style: { 'margin-left': six('auto'), 'margin-right': six('auto'), 'max-width': six('800px') } }]);

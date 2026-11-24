@@ -18,13 +18,13 @@ describe('parseIr', () => {
 });
 
 describe('valueAt', () => {
-  it('reads the range’s widest sample, inherits from the parent, else the UA default', () => {
+  it('reads the breakpoint’s sample, inherits from the parent, else the UA default', () => {
     const ir = makeIr([
       { tag: 'body', style: { color: six('a', 'b', 'c', 'd', 'e', 'f') }, children: [1] },
       { tag: 'p', children: ['x'] },
     ]);
-    expect(valueAt(ir, 0, 'color', 1)).toBe('d');
-    expect(valueAt(ir, 1, 'color', 2)).toBe('f');
+    expect(valueAt(ir, 0, 'color', 1)).toBe('b');
+    expect(valueAt(ir, 1, 'color', 5)).toBe('f');
     expect(valueAt(ir, 1, 'padding-top', 0)).toBe('0px');
   });
 });

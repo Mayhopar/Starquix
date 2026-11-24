@@ -4,7 +4,7 @@
  */
 import { BREAKPOINT_ORDER, type Breakpoint } from '@/store/types';
 
-export interface IrRange { bp: Breakpoint; samples: [number, number] }
+export interface IrRange { bp: Breakpoint; width: number }
 export interface IrNode {
   tag: string;
   /** Defaults key when the UA styles this element apart from its bare tag: `a[href]`, `input[type=checkbox]`. */
@@ -13,9 +13,9 @@ export interface IrNode {
   attrs: Record<string, string>;
   raw?: string;
   children: Array<number | string>;
-  /** prop → one value per sample (ranges × 2), only props that differ from the UA default / parent somewhere. */
+  /** prop → one value per range, only props that differ from the UA default / parent somewhere. */
   style: Record<string, string[]>;
-  /** Rendered [width, height] per sample (inline SVG is sized from it). */
+  /** Rendered [width, height] per range (inline SVG is sized from it). */
   box: Array<[number, number]>;
 }
 export interface WpIr {
@@ -32,7 +32,9 @@ export interface WpIr {
 
 // Keep in sync with INHERITED in desktop/src/wp-import/extract.mjs.
 export const INHERITED = new Set(['color', 'font-family', 'font-size', 'font-weight', 'font-style', 'line-height',
-  'letter-spacing', 'text-align', 'text-transform', 'white-space', 'visibility', 'list-style-type']);
+  'letter-spacing', 'text-align', 'text-transform', 'white-space', 'visibility', 'list-style-type', 'font-variant-numeric',
+  'font-feature-settings', 'font-stretch', 'word-spacing', 'text-indent', 'text-shadow', 'text-rendering', '-webkit-font-smoothing',
+  'overflow-wrap', 'word-break', 'hyphens', 'list-style-position', 'text-underline-offset']);
 
 const BPS = new Set<unknown>(BREAKPOINT_ORDER);
 const isStr = (v: unknown): v is string => typeof v === 'string';
@@ -45,9 +47,8 @@ export function parseIr(value: unknown): WpIr {
   const h = ir.head;
   if (!h || !isStr(h.title) || !isStr(h.description) || !isStr(h.lang) || !Array.isArray(h.meta)
     || !h.meta.every((m) => isStr(m?.property) && isStr(m?.content))) fail('head');
-  if (!Array.isArray(ir.ranges) || ir.ranges.length === 0 || !ir.ranges.every((r) =>
-    BPS.has(r?.bp) && Array.isArray(r.samples) && r.samples.length === 2 && r.samples.every(Number.isFinite))) fail('ranges');
-  const samples = ir.ranges.length * 2;
+  if (!Array.isArray(ir.ranges) || ir.ranges.length === 0 || !ir.ranges.every((r) => BPS.has(r?.bp) && Number.isFinite(r.width))) fail('ranges');
+  const samples = ir.ranges.length;
   if (!ir.defaults || typeof ir.defaults !== 'object' || !Object.values(ir.defaults).every(isStrings)) fail('defaults');
   if (ir.uaSets !== undefined && (!ir.uaSets || typeof ir.uaSets !== 'object'
     || !Object.values(ir.uaSets).every((v) => Array.isArray(v) && v.every(isStr)))) fail('uaSets');
@@ -71,11 +72,11 @@ export function parseIr(value: unknown): WpIr {
 /** The UA defaults the emitted element gets (`a[href]`, not a bare `a`). */
 export const defaultsOf = (defaults: WpIr['defaults'], n: IrNode): Record<string, string> => defaults[n.ua ?? n.tag] ?? {};
 
-/** `prop` of node i at range r. shortcut: the range's widest sample wins; use both samples per prop if % paddings drift. */
+/** `prop` of node i at range r. */
 export function valueAt(ir: WpIr, i: number, prop: string, r: number): string {
   for (let n = ir.nodes[i]; n; n = n.parent >= 0 ? ir.nodes[n.parent] : null) {
     const vals = n.style[prop];
-    if (vals) return vals[r * 2 + 1];
+    if (vals) return vals[r];
     if (!INHERITED.has(prop)) return defaultsOf(ir.defaults, n)[prop] ?? '';
   }
   return ir.defaults.body?.[prop] ?? '';

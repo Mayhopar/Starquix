@@ -1,5 +1,5 @@
 // WordPress import, main side: render a page in a hidden sandboxed window of its own in-memory session, sample
-// computed styles at 6 widths, return the IR. Sites are untrusted: no preload, no node, no permissions, no downloads,
+// computed styles at each editor breakpoint, return the IR. Sites are untrusted: no preload, no node, no permissions, no downloads,
 // no popups, no navigating away; our scripts run in an isolated world the page's scripts can't patch.
 import { BrowserWindow, session } from 'electron';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -48,7 +48,7 @@ export function createWpCapture() {
       const structure = await run(win, extractStructure, PROPS, INHERITED, AUTHORED);
       const ranges = captureRanges(structure.breakpoints);
       const perWidth = [];
-      for (const width of ranges.flatMap(r => r.samples)) {
+      for (const { width } of ranges) {
         win.setContentSize(width, 900);
         await delay(400); // shortcut: fixed settle time after a resize; wait on a layout signal if captures come out mixed
         perWidth.push(await run(win, extractStyles, PROPS, AUTHORED));

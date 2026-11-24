@@ -15,13 +15,13 @@ describe('wp-import IPC validation', () => {
 });
 
 describe('captureRanges', () => {
-  it('samples each WordPress range twice and names its editor breakpoint', () => {
-    expect(captureRanges()).toEqual([
-      { bp: 'base', samples: [375, 767] }, { bp: 'md', samples: [768, 1024] }, { bp: 'lg', samples: [1280, 1440] },
-    ]);
-    expect(captureRanges({ mobileMax: 880, tabletMax: 1200 })).toEqual([
-      { bp: 'base', samples: [375, 880] }, { bp: 'md', samples: [881, 1200] }, { bp: 'lg', samples: [1280, 1440] },
-    ]);
+  it('samples once at each editor breakpoint', () => {
+    expect(captureRanges()).toEqual([{ bp: 'base', width: 375 }, { bp: 'sm', width: 640 }, { bp: 'md', width: 768 },
+      { bp: 'lg', width: 1024 }, { bp: 'xl', width: 1280 }, { bp: '2xl', width: 1536 }]);
+  });
+  it('an Elementor site: md and lg start where its tablet and desktop layouts do', () => {
+    expect(captureRanges({ mobileMax: 767, tabletMax: 1024 }).map(r => r.width)).toEqual([375, 640, 768, 1025, 1280, 1536]);
+    expect(captureRanges({ mobileMax: 880, tabletMax: 1200 }).map(r => r.width)).toEqual([375, 640, 881, 1201, 1280, 1536]);
   });
   it('ignores nonsense breakpoints', () => {
     expect(captureRanges({ mobileMax: 5000, tabletMax: 10 })).toEqual(captureRanges());

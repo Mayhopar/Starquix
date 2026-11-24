@@ -36,6 +36,7 @@ const KEYWORD: Record<string, Record<string, string>> = {
   'min-height': { '100vh': 'min-h-screen' },
   'margin-top': { auto: 'mt-auto' }, 'margin-right': { auto: 'mr-auto' }, 'margin-bottom': { auto: 'mb-auto' }, 'margin-left': { auto: 'ml-auto' },
   'flex-basis': { auto: 'basis-auto' },
+  'font-variant-numeric': { 'tabular-nums': 'tabular-nums', 'proportional-nums': 'proportional-nums', normal: 'normal-nums' },
 };
 const ARBITRARY: Record<string, string> = {
   top: 'top', right: 'right', bottom: 'bottom', left: 'left', 'z-index': 'z',

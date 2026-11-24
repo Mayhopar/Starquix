@@ -1,12 +1,11 @@
-// WordPress ranges → editor breakpoints (app/src/store/types.ts: base 375, md 768, lg 1024). Two samples per
-// range let the editor tell a % width from a fixed one.
-// shortcut: ranges always land on base/md/lg; a custom Elementor breakpoint drifts to them — map to the nearest editor
-// breakpoint if real sites need it.
+// One capture width per editor breakpoint (app/src/store/types.ts BREAKPOINTS): classes land on the breakpoint where
+// the site changes. An Elementor site switches to tablet at mobileMax+1 and to desktop at tabletMax+1, so md and lg are
+// sampled there. shortcut: Elementor's extra breakpoints (mobile extra, laptop, widescreen) are not read.
+const EDITOR = [['base', 375], ['sm', 640], ['md', 768], ['lg', 1024], ['xl', 1280], ['2xl', 1536]];
+
 export function captureRanges({ mobileMax, tabletMax } = {}) {
-  if (!(mobileMax >= 320 && mobileMax < tabletMax && tabletMax < 1400)) [mobileMax, tabletMax] = [767, 1024]; // Elementor's defaults
-  return [
-    { bp: 'base', samples: [375, mobileMax] },
-    { bp: 'md', samples: [mobileMax + 1, tabletMax] },
-    { bp: 'lg', samples: [Math.max(tabletMax + 1, 1280), 1440] },
-  ];
+  const elementor = mobileMax >= 640 && mobileMax < tabletMax && tabletMax < 1280;
+  return EDITOR.map(([bp, width]) => ({
+    bp, width: !elementor ? width : bp === 'md' ? mobileMax + 1 : bp === 'lg' ? tabletMax + 1 : width,
+  }));
 }

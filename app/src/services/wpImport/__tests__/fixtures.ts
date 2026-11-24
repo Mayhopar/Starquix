@@ -11,7 +11,8 @@ export function makeIr(nodes: Array<Partial<IrNode> & { tag: string }>): WpIr {
   return {
     url: 'https://ex.com/',
     head: { title: 'Home', description: 'Desc', lang: 'en', meta: [] },
-    ranges: [{ bp: 'base', samples: [375, 767] }, { bp: 'md', samples: [768, 1024] }, { bp: 'lg', samples: [1280, 1440] }],
+    ranges: [{ bp: 'base', width: 375 }, { bp: 'sm', width: 640 }, { bp: 'md', width: 768 }, { bp: 'lg', width: 1024 },
+      { bp: 'xl', width: 1280 }, { bp: '2xl', width: 1536 }],
     defaults: Object.fromEntries(['body', 'div', 'section', 'p', 'a', 'img', 'span', 'h1', 'strong']
       .map((t) => [t, { ...UA, display: INLINE.includes(t) ? 'inline' : 'block' }])),
     nodes: nodes.map((n, i) => ({
