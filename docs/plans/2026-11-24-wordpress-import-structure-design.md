@@ -37,3 +37,21 @@ differing child count → a variable region. Variable regions:
 
 Each pass: compare loop on all pages ≈0 %, unit tests per rule, editor-shape checks (route, `content.config.ts`, layout
 detection) against the conventions in `app/src/core/collections`, `utils/blogBinding.ts`, `utils/detectPageLayout.ts`.
+
+## Pass 2 plan (2026-11-24)
+
+Editor constraints found (verified): no `reference()` anywhere (field types text/date/image/url/boolean/list); a BlogSlot
+parses only `getCollection('c')` + one of four exact sorts (`date`/`title`, asc/desc) + `.slice(0, N)` + one boolean filter;
+component instances override only text/class/src/alt (`Astro.props.<tag><Kind> ?? default`), not href.
+Decision (user): relationships are **slug lists** (`posts: ["a", "b"]`), resolved in the route; no copied titles/dates.
+
+1. **Every post an entry.** Find why 4 eidel posts don't rebuild from the template; fix the rule, not the site.
+2. **Facts lists show about an entry are the entry's fields.** A value every list shows alike for an entry (date, excerpt)
+   becomes that entry's field (`date` when free — BlogSlot sorts need that name).
+3. **Lists of entries inside entries → slug list + `<Collection>Card`.** The card is the item template bound to
+   `post.data.*`; kept only if every item rebuilds exactly from its linked entry (else the list keeps its arrays).
+4. **Lists of entries on pages → canonical BlogSlot + card.** Kept only if the list equals one query the editor parses
+   (sort/limit/boolean filter) and every item rebuilds.
+5. **Repeated sections on pages → components with props** (text/src/alt/class overrides; sections whose links differ stay).
+
+Each step: red→green unit test on fixtures, eidel/ma.tt/wpbakery/elementor rounds vs the last numbers, gate, commit.
