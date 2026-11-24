@@ -22,11 +22,16 @@ const pages = [
   { route: '/about/', head: head('About'), bodyClasses: ['m-0'], active: '', content: [el('p', ['me'])] },
 ];
 const { files, entries } = buildCollections(pages);
-// A fourth post whose header carries an extra badge the others lack (one page alone is no shared part): it can't be
-// rebuilt from the posts template, so it stays a page and the rest stay a collection.
+// A fourth post whose header carries an extra badge the others lack: that part is its own (optional) HTML.
 const odd = post('four', 'Four', 'June 1, 2025', ['g'], ['one']);
 (odd.content[0] as OutNode).children.splice(1, 0, el('span', ['NEW'], {}, ['badge']));
 const mixed = buildCollections([...pages.slice(0, 3), odd]);
+// A fifth post designed differently: parts of its own all over (three or more) — a page of its own, not an entry.
+const other = post('five', 'Five', 'June 2, 2025', ['h'], ['one']);
+(other.content[0] as OutNode).children.splice(1, 0, el('span', ['A'], {}, ['x']));
+(other.content[0] as OutNode).children.splice(3, 0, el('span', ['B'], {}, ['y']));
+(other.content[0] as OutNode).children.push(el('span', ['C'], {}, ['z']));
+const five = buildCollections([...pages.slice(0, 3), odd, other]);
 
 describe('buildCollections', () => {
   it('a URL group with a shared template becomes a collection; other pages stay pages', () => {
@@ -54,9 +59,15 @@ describe('buildCollections', () => {
     expect(route).toContain('post.data.relatedLink.map((_, i) => <PostsRelatedItem link={post.data.relatedLink[i]} title={post.data.relatedTitle[i]} />)');
   });
 
-  it('a page the template can’t rebuild exactly stays a page', () => {
-    expect([...mixed.entries].sort()).toEqual([0, 1, 2]);
-    expect(mixed.files['src/content/posts/four.mdx']).toBeUndefined();
+  it('a part only one page has is that entry’s own optional HTML: the page stays an entry', () => {
+    expect([...mixed.entries].sort()).toEqual([0, 1, 2, 3]);
+    expect(mixed.files['src/content/posts/four.mdx']).toMatch(/^(\w+Html|html): "<span class=\\"badge\\">NEW<\/span>"$/m);
+    expect(mixed.files['src/content/posts/one.mdx']).not.toMatch(/Html:/);
+  });
+
+  it('a page with three or more parts of its own is designed differently: it stays a page', () => {
+    expect([...five.entries].sort()).toEqual([0, 1, 2, 3]);
+    expect(five.files['src/content/posts/five.mdx']).toBeUndefined();
   });
 
   it('a list item is a component with props', () => {

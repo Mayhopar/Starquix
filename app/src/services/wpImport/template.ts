@@ -19,7 +19,7 @@ export type TChild =
   | { k: 'body' }
   | { k: 'html'; field: string };
 export interface Entry { values: Record<string, unknown>; body: Array<OutNode | string> }
-export interface Template { root: TChild[]; fields: FieldDef[]; entries: Entry[]; /** Pages that don't fit the template. */ outliers: number[] }
+export interface Template { root: TChild[]; fields: FieldDef[]; entries: Entry[]; /** Pages designed differently (many parts of their own). */ outliers: number[] }
 
 type Node = OutNode | string;
 type Raw = { k: 'region'; id: number } | { k: 'rawItems'; ctx: Ctx; owner: number[]; item: Raw | TChild; region: number };
@@ -28,7 +28,7 @@ interface RawField { id: string; kind: Kind; values: unknown[]; hint: string }
 class Ctx {
   fields: RawField[] = [];
   regions: Array<{ id: number; rows: Array<Node[] | undefined>; text: number; prose: boolean }> = [];
-  /** Pages that don't fit (a part no other page has): they stay standalone pages. */
+  /** Pages designed differently (many parts of their own): they stay standalone pages. */
   outliers = new Set<number>();
   /** The page each row belongs to (an item's page, for item rows); an item row's [index, count] in its list; where an
    *  item row's page is (for outliers). */
@@ -116,8 +116,10 @@ function lcsMap(master: string[], list: string[]): number[] {
 }
 
 /** Slots shared by the lists in one order; null when the lists are too unlike (a text body, not a layout). A short
- *  layout where a few lists (≤ 25%) have a part no other list has: those lists are outliers. */
-function mergeSlots(keys: string[][]): Array<number[]> | { outliers: number[] } | null {
+ *  layout may have parts only one list has: each is that page's own optional HTML, on ≤ 25% of the lists. A list with
+ *  three or more parts of its own is designed differently: an outlier (its page stays a page). */
+export const OWN_PARTS = 2;
+function mergeSlots(keys: string[][]): { maps: Array<number[]>; outliers: number[] } | null {
   let master = [...keys.reduce((a, b) => (b.length > a.length ? b : a))];
   for (const list of keys) {
     const map = lcsMap(master, list);
@@ -138,9 +140,11 @@ function mergeSlots(keys: string[][]): Array<number[]> | { outliers: number[] } 
   // may have rare optional parts.
   const rare = master.flatMap((_, s) => (present[s] < 2 ? [s] : []));
   if (master.length - rare.length > 6 && present.some((p) => p < keys.length * 0.3)) return null;
-  if (!rare.length) return maps;
-  const odd = maps.flatMap((m, i) => (m.some((s) => rare.includes(s)) ? [i] : []));
-  return keys.length >= 3 && odd.length <= Math.max(1, keys.length * 0.25) ? { outliers: odd } : null;
+  if (!rare.length) return { maps, outliers: [] };
+  const own = maps.map((m) => m.filter((s) => rare.includes(s)).length);
+  const outliers = own.flatMap((n, i) => (n > OWN_PARTS ? [i] : []));
+  const odd = own.filter((n) => n > 0 && n <= OWN_PARTS).length;
+  return keys.length - outliers.length >= 3 && odd <= Math.max(1, keys.length * 0.25) ? { maps, outliers } : null;
 }
 
 function alignChildren(ctx: Ctx, lists: Node[][], rows: number[], hint: string): Array<TChild | Raw> {
@@ -174,17 +178,19 @@ function alignChildren(ctx: Ctx, lists: Node[][], rows: number[], hint: string):
   }
   const merge = mergeSlots(keys);
   if (!merge) return [region(ctx, lists, rows)];
-  if (!Array.isArray(merge)) {
+  if (merge.outliers.length) {
     merge.outliers.forEach((i) => ctx.outlier(rows[i]));
     const keep = lists.flatMap((_, i) => (merge.outliers.includes(i) ? [] : [i]));
     return alignChildren(ctx, keep.map((i) => lists[i]), keep.map((i) => rows[i]), hint);
   }
-  const maps = merge;
+  const { maps } = merge;
   const slots = Math.max(...maps.flat()) + 1;
   const out: Array<TChild | Raw> = [];
   for (let s = 0; s < slots; s++) {
     const have = lists.flatMap((l, i) => (maps[i].includes(s) ? [i] : []));
     const nodes = have.map((i) => lists[i][maps[i].indexOf(s)]);
+    // A part one page alone has is not template: it is that page's own HTML (absent on the others).
+    if (have.length === 1) { out.push(region(ctx, [[nodes[0]]], [rows[have[0]]], false)); continue; }
     const c = alignSlot(ctx, nodes, have.map((i) => rows[i]), hint);
     if (!c) return [region(ctx, lists, rows)];
     if (have.length === lists.length) { out.push(c); continue; }

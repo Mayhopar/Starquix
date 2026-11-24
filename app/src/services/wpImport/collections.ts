@@ -7,7 +7,7 @@
 import type { OutNode } from './decode';
 import { renderNode } from './emit';
 import { proseCss, proseRules, toMdx } from './mdx';
-import { fits, inferTemplate, type FieldDef, type Kind, type TChild, type Template } from './template';
+import { OWN_PARTS, fits, inferTemplate, type FieldDef, type Kind, type TChild, type Template } from './template';
 import type { WpIr } from './types';
 
 type Node = OutNode | string;
@@ -98,7 +98,9 @@ export function buildCollections(pages: SitePage[]): { files: Record<string, str
     for (let round = 0; round < 3 && idx.length >= MIN_ENTRIES; round++) {
       t = inferTemplate(idx.map((i) => ({ route: pages[i].route, content: pages[i].content })));
       if (!t) break;
-      const keep = idx.filter((i, k) => !t!.outliers.includes(k) && fits(t!, k, pages[i].route, pages[i].content));
+      // An entry with more than OWN_PARTS parts of its own (HTML only it has) is a page designed differently.
+      const own = (k: number) => t!.fields.filter((f) => f.kind === 'html' && t!.entries.every((e, j) => (j === k) === (e.values[f.name] !== undefined))).length;
+      const keep = idx.filter((i, k) => !t!.outliers.includes(k) && own(k) <= OWN_PARTS && fits(t!, k, pages[i].route, pages[i].content));
       if (keep.length === idx.length) break;
       [idx, t] = [keep, null];
     }
