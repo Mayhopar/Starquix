@@ -2,7 +2,7 @@
 import { describe, it, expect, beforeEach } from 'vitest';
 import { mountBridgeForTest, resetHarnessDom, type HarnessBridge } from './harness';
 
-type FindBridge = HarnessBridge & { handleFindElement: (p: { requestId: string; tag: string; id?: string; name?: string }) => void };
+type FindBridge = HarnessBridge & { handleFindElement: (p: { requestId: string; tag: string; id?: string; name?: string; size?: number }) => void };
 let bridge: FindBridge;
 const lastReply = () => {
   const calls = (bridge.sendToParent as unknown as { mock: { calls: Array<[{ type: string; payload?: unknown }]> } })
@@ -24,11 +24,19 @@ describe('handleFindElement', () => {
     bridge.handleFindElement({ requestId: 'r1', tag: 'section', id: 'hero', name: 'whatever' });
     expect(lastReply()).toEqual({ requestId: 'r1', key: 's' });
   });
-  it('else the first element of the tag whose words start with the name, whitespace ignored', () => {
+  it('else an element of the tag whose words start with the name, whitespace ignored', () => {
     bridge.handleFindElement({ requestId: 'r2', tag: 'div', name: 'Slide one Slide two' });
     expect(lastReply()).toEqual({ requestId: 'r2', key: 'd' });
     bridge.handleFindElement({ requestId: 'r3', tag: 'p', name: 'Slide two' });
     expect(lastReply()).toEqual({ requestId: 'r3', key: 'p2' });
+  });
+  it('among wrappers that start with the same words: the one holding as many letters as the part (the smallest without a size)', () => {
+    document.body.innerHTML = `
+      <div data-key="page"><div data-key="hero"><h1>Build sites</h1><p>Fast</p></div><div>Pricing Plans and more</div></div>`;
+    bridge.handleFindElement({ requestId: 'r6', tag: 'div', name: 'Build sites Fast', size: 14 });
+    expect(lastReply()).toEqual({ requestId: 'r6', key: 'hero' });
+    bridge.handleFindElement({ requestId: 'r7', tag: 'div', name: 'Build sites' }); // a report from before sizes
+    expect(lastReply()).toEqual({ requestId: 'r7', key: 'hero' });
   });
   it('or by its aria-label', () => {
     bridge.handleFindElement({ requestId: 'r4', tag: 'button', name: 'Open menu' });

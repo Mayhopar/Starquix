@@ -128,8 +128,8 @@ Detection is by **observation** (what changed, when), not by recognising plugins
     prompt, where an agent searches with it.
 39. **A row shows its part on the canvas**: every item keeps where it is (`part`: tag, id, name). A click opens its first
     page (the editor's routes have no trailing slash), waits for the canvas to scan it (15 s), asks the canvas
-    (bridge `FIND_ELEMENT`: the id, else the first element of that tag whose words — whitespace ignored — start with the
-    name, or whose aria-label is it; always answers, null when absent; 3 s), selects the key the way a Layers click
+    (bridge `FIND_ELEMENT`: the id, else an element of that tag whose words — whitespace ignored — start with the
+    name, or whose aria-label is it (which one: 41); always answers, null when absent; 3 s), selects the key the way a Layers click
     does, and pans the canvas so it sits a quarter down (zoom kept). Not found (edited since the import, or a part
     the copy left out like a popup — those rows aren't clickable): the panel says it isn't on the page any more.
 
@@ -139,6 +139,36 @@ Detection is by **observation** (what changed, when), not by recognising plugins
     (nothing left: disabled). Sections are the DesignBar's: medium rows that fold, with "N left" or "Done" — set apart
     from the small part rows. A click on a part always opens its page; then selects it when the copy has it. Reports
     from before parts were recorded read the part back from the label (`tag#id`, `tag "words…"`).
+
+## The panel, round 3 (user: "doesn't highlight the element"; "icons"; "like Figma: resolve or copy the prompt")
+
+41. **Which element** (measured on the Elementor copy, 19 parts): the first element of the tag starting with the
+    part's words was often a wrapper — the first "Moves by itself" row selected an element 88 % of the page tall. A
+    part named by words now records its `size` (letters, no spaces); the canvas picks, among the matches, the one
+    whose letters are closest (old reports: the name's length — the smallest match). Parts with an id are found by
+    id; their size isn't recorded (an id names the part whatever its words, e.g. related posts).
+42. **Never group into the page** (the 88 % row was the report's own doing, not the finder's): a stray change on
+    Elementor's content wrapper (91 % of the page's words; not reproducible live — 2 417 mutations in a probe, none
+    on it) folded all 20 moving widgets of the home page into one "whole page" item. <body> and any wrapper holding
+    ≥ 90 % of the page's words is the page: nothing groups into it, and its own change is an item only when nothing
+    inside it was reported (an endless feed growing is still one item). Elementor home: the hero and two sections
+    are now their own rows; the other 3 sites' items are unchanged (diffed against HEAD's report on the same
+    captures). A text-share cutoff for parts was ruled out: a legit signup form is 96 % of its page, FAQs 46–64 %.
+43. **Item identity** = kind, label and (when recorded) size: a wrapper and the part it starts with share a label.
+    The cross-page merge key keeps label only — the same header menu holds different words on different pages
+    (keying on size split it into 5 items).
+44. **Spotlight**: a reveal dims everything around the selected part (black at 50 %, the Modal's dim, clipped by the
+    canvas) for 0.9 s, then fades out (0.7 s; no fade with reduced motion). The selection outline is 1 px yellow —
+    easy to miss on a busy page; the dim is visible on any colours.
+45. **Layout** (user: "icon, text, number, chevron"; "fully rounded background on the icons"; "children to the
+    right"): a group per kind — the kind's icon on a round chip (moves by itself: a box with speed lines; changes on
+    scroll: a mouse; reacts to clicks: the cursor; popups: a window in a window; forms: a field with a caret; looks
+    different: a split frame), the label, the count, the fold chevron at the end. Parts sit under their group, names
+    lined up with the group's label; where a part is (its pages) is in its tooltip, so names aren't cut. No
+    checkboxes: on hover, Copy prompt (that part) and Resolve; resolved parts go to **Resolved** at the bottom
+    (folded; Reopen on hover). The header (host, "N left") copies a prompt for everything left and runs the
+    comparison; its pages are a group too. All resolved: "Everything is resolved". A part named by no letters (`*`)
+    is called what it is ("Text").
 
 ## Data, not words
 

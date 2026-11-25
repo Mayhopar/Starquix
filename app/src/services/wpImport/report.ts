@@ -23,8 +23,8 @@ export interface ItemDetail {
   widths?: number[];
 }
 /** A part of the page, the way the editor finds it on the canvas: its tag, its id, its name (aria-label, else its first
- *  words). */
-export interface Part { tag: string; id?: string; name?: string }
+ *  words), and how many letters it holds (no spaces): wrappers often start with the same words, the size tells them apart. */
+export interface Part { tag: string; id?: string; name?: string; size?: number }
 export interface ReportItem {
   kind: ItemKind;
   /** The part, as a visitor sees it: `button "Menu"`, `section#hero`, a popup's text. */
@@ -76,7 +76,8 @@ function firstText(ir: WpIr, i: number, max = 40): string {
 function partAt(ir: WpIr, i: number): Part {
   const n = ir.nodes[i]!;
   const name = (n.attrs['aria-label']?.trim() || firstText(ir, i, 80)).replace(/\s+/g, ' ').trim().slice(0, 80);
-  return { tag: n.tag, ...(n.attrs.id ? { id: n.attrs.id } : {}), ...(name ? { name } : {}) };
+  if (n.attrs.id) return { tag: n.tag, id: n.attrs.id, ...(name ? { name } : {}) }; // an id finds it, whatever its words
+  return { tag: n.tag, ...(name ? { name, size: firstText(ir, i, Infinity).replace(/\s+/g, '').length } : {}) };
 }
 /** An item about node i: what it is called and where it is. */
 const at = (ir: WpIr, i: number) => { const part = partAt(ir, i); return { what: partLabel(part), part }; };
@@ -94,14 +95,15 @@ export function partOf(item: ReportItem): Part | undefined {
   return { tag: m[1], ...(m[2] ? { id: m[2] } : {}), ...(name ? { name } : {}) };
 }
 
-/** An item's identity in the checklist (kind and label: the same across saves). */
-export const itemId = (item: ReportItem) => `${item.kind}\n${item.what}`;
+/** An item's identity in the checklist (kind, label and size: the same across saves; a wrapper and the part it starts
+ *  with share a label). */
+export const itemId = (item: ReportItem) => [item.kind, item.what, item.part?.size].filter((x) => x !== undefined).join('\n');
 
 /** The part's name in plain words, for the editor's list: its own words, else its id read as words, else what it is. */
 export function plainName(item: ReportItem): string {
   const p = partOf(item);
   if (!p) return item.what;
-  if (p.name) return clip(p.name, 48);
+  if (p.name && /[\p{L}\p{N}]/u.test(p.name)) return clip(p.name, 48); // `*`, `·`: not a name
   const id = p.id?.split(/[-_\s]+/).filter((w) => w && !/\d/.test(w)).join(' ');
   if (id) return id[0].toUpperCase() + id.slice(1);
   return NOUN[p.tag] ?? p.tag;
@@ -121,14 +123,23 @@ const merge = (a: ItemDetail, b: ItemDetail): ItemDetail => ({
   ...(a.loop !== undefined || b.loop !== undefined ? { loop: a.loop ?? b.loop } : {}),
   ...(a.pin || b.pin ? { pin: true } : {}),
 });
+/** The page itself: <body> and the wrappers holding nearly all its words (a builder's content wrapper) — never a part
+ *  the widgets in it group into. */
+function pageOf(ir: WpIr): (k: number) => boolean {
+  const len = ir.nodes.map(() => 0);
+  for (let i = ir.nodes.length - 1; i >= 0; i--) { // children come after parents
+    for (const c of ir.nodes[i]?.children ?? []) len[i] += typeof c === 'string' ? c.replace(/\s+/g, '').length : len[c];
+  }
+  return (k) => k === 0 || (len[0] > 0 && len[k] >= 0.9 * len[0]);
+}
 /** Nodes of one kind → the parts they belong to: a node inside another folds into it; nodes whose nearest common
  *  ancestor is at most `levels` above each merge into it — a slider's track, slides and dots (2); the questions of an
- *  FAQ, the tabs of a tab bar (3) — never into <body>. */
-function group<T>(ir: WpIr, nodes: Map<number, T>, levels: number, merge: (a: T, b: T) => T): Map<number, T> {
+ *  FAQ, the tabs of a tab bar (3) — never into the page. */
+function group<T>(ir: WpIr, page: (k: number) => boolean, nodes: Map<number, T>, levels: number, merge: (a: T, b: T) => T): Map<number, T> {
   const parts = new Map([...nodes].slice(0, 200));
   const fold = () => { // into the nearest ancestor that is still a part: an earlier fold may have taken the closer one
     for (const [i, d] of [...parts]) {
-      const k = nearest(ir, i, (x) => parts.has(x));
+      const k = nearest(ir, i, (x) => parts.has(x) && !page(x));
       if (k < 0) continue;
       parts.delete(i);
       parts.set(k, merge(parts.get(k)!, d));
@@ -137,7 +148,7 @@ function group<T>(ir: WpIr, nodes: Map<number, T>, levels: number, merge: (a: T,
   fold();
   for (;;) { // the lowest ancestor (the highest number: children come after parents) that 2+ parts share within reach
     const near = new Map<number, number[]>();
-    for (const k of parts.keys()) for (let a = parentOf(ir, k), level = 1; a > 0 && level <= levels; a = parentOf(ir, a), level++) {
+    for (const k of parts.keys()) for (let a = parentOf(ir, k), level = 1; a > 0 && !page(a) && level <= levels; a = parentOf(ir, a), level++) {
       near.set(a, [...(near.get(a) ?? []), k]);
     }
     const lca = Math.max(...[...near].filter(([, ks]) => ks.length > 1).map(([a]) => a));
@@ -148,6 +159,8 @@ function group<T>(ir: WpIr, nodes: Map<number, T>, levels: number, merge: (a: T,
     parts.set(lca, d);
     fold();
   }
+  // The page's own change is explained by the widgets in it: an item only when none was seen (an endless feed).
+  for (const k of [...parts.keys()]) if (page(k) && [...parts.keys()].some((i) => nearest(ir, i, (x) => x === k) >= 0)) parts.delete(k);
   return new Map([...parts].sort(([a], [b]) => a - b));
 }
 
@@ -159,14 +172,15 @@ const sitePath = (url: string) => { try { const u = new URL(url); return u.pathn
 /** One page's findings → its items (before merging across pages). Clicks take the result probed on any page. */
 function pageItems(ir: WpIr, clicks: Map<string, IrFinding>): PageItem[] {
   const out: PageItem[] = [];
+  const page = pageOf(ir);
   const findings = (ir.findings ?? []).filter((f) => f.node === undefined || ir.nodes[f.node]); // the copy left the part out
   const nodesOf = (kind: FindingKind, skip?: Set<number>) => {
     const m = new Map<number, ItemDetail>();
     for (const f of findings) {
-      if (f.kind !== kind || f.node === undefined || f.node === 0 || skip?.has(f.node) || (skip && nearest(ir, f.node, (k) => skip.has(k)) >= 0)) continue;
+      if (f.kind !== kind || f.node === undefined || f.node === 0 || skip?.has(f.node) || (skip && nearest(ir, f.node, (k) => skip.has(k) && !page(k)) >= 0)) continue;
       m.set(f.node, merge(m.get(f.node) ?? {}, { changes: f.changes, loop: f.loop, pin: f.pin }));
     }
-    return group(ir, m, 2, merge);
+    return group(ir, page, m, 2, merge);
   };
   const motion = nodesOf('motion');
   for (const [i, detail] of motion) out.push({ kind: 'motion', ...at(ir, i), detail });
@@ -177,7 +191,7 @@ function pageItems(ir: WpIr, clicks: Map<string, IrFinding>): PageItem[] {
     const probed = f.kind === 'click' && f.sig && f.node !== undefined ? clicks.get(f.sig) : undefined;
     if (probed?.changed) controls.set(f.node!, union(controls.get(f.node!), probed.content ? [probed.content] : []));
   }
-  for (const [i, shown] of group(ir, controls, 3, union)) {
+  for (const [i, shown] of group(ir, page, controls, 3, union)) {
     const content = clip(shown.join('\n'), MAX_CONTENT);
     out.push({ kind: 'click', ...at(ir, i), detail: {}, ...(content ? { content } : {}) });
   }
@@ -228,7 +242,7 @@ export function parseReport(text: string): ImportReport | null {
   const o = r as ImportReport;
   if (!o || typeof o !== 'object' || o.version !== 1 || !isStr(o.site) || !strings(o.pages) || !Array.isArray(o.items)) return null;
   const items = o.items.filter((i) => KIND_ORDER.includes(i?.kind));
-  const isPart = (p: Part | undefined) => p === undefined || (!!p && isStr(p.tag) && (p.id === undefined || isStr(p.id)) && (p.name === undefined || isStr(p.name)));
+  const isPart = (p: Part | undefined) => p === undefined || (!!p && isStr(p.tag) && (p.id === undefined || isStr(p.id)) && (p.name === undefined || isStr(p.name)) && (p.size === undefined || typeof p.size === 'number'));
   if (!items.every((i) => isStr(i.what) && isPart(i.part) && isDetail(i.detail) && (i.content === undefined || isStr(i.content))
     && strings(i.pages) && (i.done === undefined || typeof i.done === 'boolean'))) return null;
   const c = o.compare;

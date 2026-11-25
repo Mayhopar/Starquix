@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { buildReport, describe as say, parseReport, partOf, plainName, promptFor, type ImportReport, type ReportItem } from '../report';
+import { buildReport, describe as say, itemId, parseReport, partOf, plainName, promptFor, type ImportReport, type ReportItem } from '../report';
 import type { IrFinding, WpIr } from '../types';
 import { makeIr } from './fixtures';
 
@@ -68,6 +68,24 @@ describe('buildReport', () => {
     expect(items(r)).toEqual(['motion | div "One Two" | Changes by itself (style) | /', 'scroll | header "Menu" | Stays pinned while the page scrolls | /']);
   });
 
+  it('never groups into the page (a wrapper holding nearly all its words): the widgets in it are the items', () => {
+    // body > div.content > [section > div "Alpha…", section > div "Beta…"], footer "x"
+    const ir: WpIr = { ...makeIr([
+      { tag: 'body', children: [1, 6] },
+      { tag: 'div', children: [2, 4] },
+      { tag: 'section', parent: 1, children: [3] }, { tag: 'div', parent: 2, children: ['Alpha moves on its own'] },
+      { tag: 'section', parent: 1, children: [5] }, { tag: 'div', parent: 4, children: ['Beta slides by itself'] },
+      { tag: 'footer', children: ['x'] },
+    ]), findings: [{ kind: 'motion', node: 1, changes: ['content'] }, { kind: 'motion', node: 3, changes: ['style'] },
+      { kind: 'motion', node: 5, changes: ['class'] }, { kind: 'scroll', node: 2, changes: ['class'] }] };
+    const r = buildReport('https://ex.com/', [{ route: '/', ir }]);
+    expect(r.items.map((i) => `${i.kind} ${i.what}`)).toEqual(['motion div "Alpha moves on its own"', 'motion div "Beta slides by itself"',
+      'scroll section "Alpha moves on its own"']);
+    // The page's own change is an item when nothing in it explains it (an endless feed growing as you scroll).
+    const feed = buildReport('https://ex.com/', [{ route: '/', ir: { ...ir, findings: [{ kind: 'scroll', node: 1, changes: ['content'] }] } }]);
+    expect(feed.items.map((i) => `${i.kind} ${i.what}`)).toEqual(['scroll div "Alpha moves on its own Beta slides by i…"']);
+  });
+
   it('never groups up into <body>; parts the copy left out are not items', () => {
     const r = buildReport('https://ex.com/', [at('/', [{ kind: 'scroll', node: 1, changes: ['class'] }, { kind: 'scroll', node: 13, changes: ['content'] },
       { kind: 'motion', node: 7, changes: ['class'] }], [7])]);
@@ -112,6 +130,7 @@ describe('plainName (the editor list)', () => {
     expect(plainName(item({ tag: 'button', id: 'menu-toggle-938' }))).toBe('Menu toggle');
     expect(plainName(item({ tag: 'nav' }))).toBe('Menu');
     expect(plainName(item({ tag: 'marquee' }))).toBe('marquee');
+    expect(plainName(item({ tag: 'span', name: '* ·' }))).toBe('Text');                 // no letters: not a name
     expect(plainName({ ...item(), what: 'Subscribe now' })).toBe('Subscribe now'); // left out of the copy: its words
   });
   it('a report from before parts were recorded: the part is read back from its label; a popup has none', () => {
@@ -122,9 +141,14 @@ describe('plainName (the editor list)', () => {
     expect(partOf(old('Subscribe now', 'popup'))).toBeUndefined();
     expect(partOf(old('The area 1200 px down', 'differs'))).toBeUndefined();
   });
-  it('every item knows where it is: tag, id, name', () => {
+  it('two parts that start with the same words (the page wrapper and its hero) are two items', () => {
+    const a = item({ tag: 'div', name: 'Build sites', size: 900 }), b = item({ tag: 'div', name: 'Build sites', size: 30 });
+    expect(itemId(a)).not.toBe(itemId(b));
+    expect(itemId(item({ tag: 'div', name: 'Build sites' }))).toBe('click\nx'); // a report from before sizes: as it was saved
+  });
+  it('every item knows where it is: tag, id, name, and, named by words, how many letters it holds (tells it from wrappers with the same first words)', () => {
     const r = buildReport('https://ex.com/', [at('/', [{ kind: 'scroll', node: 4, changes: ['content'] }, { kind: 'motion', node: 6, changes: ['style'] }])]);
-    expect(r.items.map((i) => i.part)).toEqual([{ tag: 'div', name: 'One Two' }, { tag: 'section', id: 'hero', name: 'One Two' }]);
+    expect(r.items.map((i) => i.part)).toEqual([{ tag: 'div', name: 'One Two', size: 6 }, { tag: 'section', id: 'hero', name: 'One Two' }]);
   });
 });
 

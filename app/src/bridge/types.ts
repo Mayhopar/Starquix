@@ -958,7 +958,7 @@ export interface ElementCopyHtmlMessage {
 /** Import report: find a part on the page by its id, else by its tag and first words → its key. */
 export interface FindElementMessage {
   type: 'FIND_ELEMENT';
-  payload: { requestId: string; tag: string; id?: string; name?: string };
+  payload: { requestId: string; tag: string; id?: string; name?: string; size?: number };
 }
 export interface ElementFoundMessage {
   type: 'ELEMENT_FOUND';

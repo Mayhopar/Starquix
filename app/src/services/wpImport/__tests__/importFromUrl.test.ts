@@ -45,7 +45,7 @@ describe('importFromUrl', () => {
     const [, , metadata] = vi.mocked(importFilesTruthProject).mock.calls[0];
     expect(metadata?.map((e) => e.path)).toEqual(['.starquix/import-report.json']);
     const report = JSON.parse(new TextDecoder().decode(metadata![0].content));
-    expect(report.items).toEqual([{ kind: 'click', what: 'button "Menu"', part: { tag: 'button', name: 'Menu' }, detail: {}, pages: ['/', '/p1/', '/p2/', '/p3/'] }]);
+    expect(report.items).toEqual([{ kind: 'click', what: 'button "Menu"', part: { tag: 'button', name: 'Menu', size: 4 }, detail: {}, pages: ['/', '/p1/', '/p2/', '/p3/'] }]);
   });
 
   it('waits still (what moves by itself) on top-level pages and the first 3 of each URL group', async () => {

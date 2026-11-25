@@ -28,26 +28,33 @@ beforeEach(() => {
   Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: vi.fn(async (t: string) => { clipboard = t; }) } });
 });
 
+const group = (title: string) => screen.getByText(title).closest('.group\\/row') as HTMLElement;
+
 describe('ImportReportPanel (a checklist)', () => {
-  it('sections are headers you can fold, with what’s left; each part by name with where it is; done so far', () => {
+  it('a group per kind, with its icon and how many are left; resolved parts in their own group, folded', () => {
     panel();
     expect(screen.getByText('ex.com')).toBeTruthy();
-    expect(screen.getByText('1/3')).toBeTruthy();                // 1 of 3 ticked off
-    expect(screen.getByText('Moves by itself')).toBeTruthy();
-    expect(screen.getAllByText('1 left').length).toBe(2);
-    expect(screen.getByText('Done')).toBeTruthy();                // Popups left out: all ticked
+    expect(screen.getByText('2 left')).toBeTruthy();
+    expect(group('Moves by itself').querySelector('[data-sq-icon="motion"]')).toBeTruthy();
+    expect(group('Reacts to clicks').querySelector('[data-sq-icon="cursor"]')).toBeTruthy();
+    expect(screen.queryByText('Popups left out')).toBeNull();       // its only part is resolved
     expect(screen.queryByText('Forms')).toBeNull();
     expect(screen.getByText('Menu')).toBeTruthy();
-    expect(screen.getByText('2 pages')).toBeTruthy();
-    fireEvent.click(screen.getByText('Moves by itself'));        // folds it
+    expect(screen.getByText('Menu').closest('[title]')?.getAttribute('title')).toMatch(/Reacts to a click.*\n.*\/ and \/about\//); // where: in its tooltip
+    expect(group('Resolved').querySelector('[data-sq-icon="check"]')).toBeTruthy();
+    expect(screen.queryByText('Subscribe now')).toBeNull();          // folded
+    fireEvent.click(screen.getByText('Resolved'));
+    expect(screen.getByText('Subscribe now')).toBeTruthy();
+    fireEvent.click(screen.getByText('Moves by itself'));            // folds it
     expect(screen.queryByText('Slide one')).toBeNull();
   });
 
-  it('a tick marks a part done (or not); it doesn’t open anything', () => {
+  it('Resolve (on hover) resolves a part; Reopen brings it back; neither opens anything', () => {
     panel();
-    fireEvent.click(screen.getByLabelText('Done: Menu'));
+    fireEvent.click(screen.getByRole('button', { name: 'Resolve: Menu' }));
     expect(onDone).toHaveBeenCalledWith(withPopup.items[1], true);
-    fireEvent.click(screen.getByLabelText('Done: Subscribe now'));
+    fireEvent.click(screen.getByText('Resolved'));
+    fireEvent.click(screen.getByRole('button', { name: 'Reopen: Subscribe now' }));
     expect(onDone).toHaveBeenCalledWith(withPopup.items[2], false);
     expect(reveal).not.toHaveBeenCalled();
   });
@@ -61,15 +68,19 @@ describe('ImportReportPanel (a checklist)', () => {
     expect(await screen.findByText('“Slide one” isn’t on the page any more.')).toBeTruthy();
   });
 
-  it('Copy prompt: a prompt for what’s left — ticked parts out; nothing left, nothing to copy', async () => {
+  it('Copy prompt: for one part (on hover), or for everything left (at the top); nothing left, nothing to copy', async () => {
     const { unmount } = panel();
-    fireEvent.click(screen.getByRole('button', { name: 'Copy prompt' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Copy prompt: Slide one' }));
+    await waitFor(() => expect(clipboard).toBe(promptFor([withPopup.items[0]], withPopup)));
+    expect(screen.getByText('Copied')).toBeTruthy();                // in the row, where the page was
+    expect(reveal).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: 'Copy prompt for everything left' }));
     await waitFor(() => expect(clipboard).toBe(promptFor(withPopup.items.slice(0, 2), withPopup)));
-    expect(screen.getByText('Copied')).toBeTruthy();
     expect(screen.queryByRole('button', { name: /send|fix with/i })).toBeNull();
     unmount();
     panel({ report: { ...withPopup, items: withPopup.items.map((i) => ({ ...i, done: true })) } });
-    expect((screen.getByRole('button', { name: 'Copy prompt' }) as HTMLButtonElement).disabled).toBe(true);
+    expect(screen.getByText('Everything is resolved')).toBeTruthy();
+    expect((screen.getByRole('button', { name: 'Copy prompt for everything left' }) as HTMLButtonElement).disabled).toBe(true);
   });
 
   it('compares once the preview runs; shows progress, a failure, and each page’s result', () => {
@@ -95,7 +106,7 @@ describe('ImportReportPanel (a checklist)', () => {
     const onCompare = vi.fn();
     panel({ report: { ...report, items: [] }, onCompare });
     expect(screen.getByText('Nothing needs AI')).toBeTruthy();
-    expect(screen.queryByRole('button', { name: 'Copy prompt' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Copy prompt for everything left' })).toBeNull();
     fireEvent.click(screen.getAllByRole('button', { name: 'Compare with live site' })[1]);
     expect(onCompare).toHaveBeenCalled();
   });

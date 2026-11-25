@@ -171,6 +171,21 @@ export const SelectionOverlay = memo(function SelectionOverlay({
     gridGeometry, selectedGridCell, onGridSpanChange,
   };
 
+  // The import report's reveal: everything around the selection dims for a moment, then fades — the part stands out
+  // on any page, whatever its colours.
+  const [spotlight, setSpotlight] = useState<'on' | 'fading' | null>(null);
+  useEffect(() => {
+    let fade = 0, end = 0;
+    const reveal = () => {
+      clearTimeout(fade); clearTimeout(end);
+      setSpotlight('on');
+      fade = window.setTimeout(() => setSpotlight('fading'), 900);
+      end = window.setTimeout(() => setSpotlight(null), 1600);
+    };
+    window.addEventListener('sq:canvas-reveal', reveal);
+    return () => { window.removeEventListener('sq:canvas-reveal', reveal); clearTimeout(fade); clearTimeout(end); };
+  }, []);
+
   // Cleanup on unmount
   useEffect(() => {
     return () => {
@@ -558,6 +573,20 @@ export const SelectionOverlay = memo(function SelectionOverlay({
             top: hoveredRect.top + containerOffset.y,
             width: hoveredRect.width,
             height: hoveredRect.height,
+          }}
+        />
+      )}
+
+      {spotlight && selectedRect && (
+        <div
+          data-testid="reveal-spotlight"
+          className={`absolute pointer-events-none z-[999] transition-opacity duration-700 motion-reduce:transition-none ${spotlight === 'fading' ? 'opacity-0' : ''}`} // ui-lint-line: overlay stacking order (below the selection)
+          style={{
+            left: selectedRect.left + containerOffset.x,
+            top: selectedRect.top + containerOffset.y,
+            width: selectedRect.width,
+            height: selectedRect.height,
+            boxShadow: '0 0 0 100vmax rgb(0 0 0 / 0.5)', // the Modal's dim (bg-black/50); the canvas clips it
           }}
         />
       )}

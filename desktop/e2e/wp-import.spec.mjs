@@ -153,23 +153,28 @@ test('W1: a WordPress-like site imports by URL as an Astro project', async () =>
     expect(item('click', /Like/)).toBeUndefined();                                          // its POST was cancelled: no effect…
     expect(writes).toBe(0);                                                                 // …and the live site was never written to
 
-    // The editor's Import tab lists them by name; a click shows one on the canvas; Copy prompt hands them all to an agent.
+    // The editor's Import tab: a group per kind, each part by name; a click shows one on the canvas; Copy prompt at the
+    // top hands everything left to an agent.
     await page.getByRole('tab', { name: 'Import', exact: true }).click();
     const panel = page.getByTestId('import-report-panel');
     await expect(panel.getByText('Reacts to clicks', { exact: true })).toBeVisible();
     await panel.screenshot({ path: test.info().outputPath('import-panel.png') });
     // Copy prompt: one prompt for everything — context, how parts like these are rebuilt, every task — and no sending.
-    await panel.getByRole('button', { name: 'Copy prompt' }).click();
+    await panel.getByRole('button', { name: 'Copy prompt for everything left' }).click();
     await expect.poll(() => app.evaluate(({ clipboard }) => clipboard.readText())).toMatch(/^# Rebuild \d+ parts[\s\S]*## Context[\s\S]*## How parts like these are usually rebuilt[\s\S]*### 1\. /);
     await expect(panel.getByRole('button', { name: /send/i })).toHaveCount(0);
-    // A checklist: a click on a part opens its page with it selected (the way a Layers click selects it); a tick says
-    // it's done — saved in the report, and out of the prompt.
+    // A checklist: a click on a part opens its page with it selected (the way a Layers click selects it) and spotlit;
+    // Resolve (on hover) files it under Resolved — saved in the report, and out of the prompt.
     await panel.getByText('Menu', { exact: true }).click();
+    await expect(page.getByTestId('reveal-spotlight')).toHaveCount(1, { timeout: 20_000 });
+    await page.screenshot({ path: test.info().outputPath('import-row-selected.png') });
     await expect(page.getByTestId('design-bar-heading')).toHaveText(/button/i, { timeout: 20_000 });
-    await panel.getByLabel('Done: Menu').click();
+    await panel.getByText('Menu', { exact: true }).hover(); // (an element screenshot would drop the hover)
+    await page.screenshot({ path: test.info().outputPath('import-panel-hover.png') });
+    await panel.getByRole('button', { name: 'Resolve: Menu' }).click();
     await expect.poll(async () => JSON.parse(await fs.readFile(path.join(dir, '.starquix/import-report.json'), 'utf8'))
       .items.find(i => i.what === 'button "Menu"')?.done, { timeout: 20_000 }).toBe(true);
-    await page.screenshot({ path: test.info().outputPath('import-row-selected.png') });
+    await expect(panel.getByText('Resolved', { exact: true })).toBeVisible();
     // "Compare with live site": the live pages and the running copy, shot alike; the result goes in the report.
     await panel.getByRole('button', { name: 'Compare with live site' }).first().click();
     await expect(panel.getByText('Compared with the live site', { exact: true })).toBeVisible({ timeout: 300_000 });
