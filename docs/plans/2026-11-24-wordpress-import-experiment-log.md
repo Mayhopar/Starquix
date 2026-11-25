@@ -250,3 +250,18 @@ found on the page, red test first:
 Result: ma.tt posts have `title`, `date` (with the page's own `<time datetime>` clock), categories as a list; 7/7
 rebuild; pixels unchanged (one 0.1 % move at 768 was a screenshot flake — two re-shots back at 0.3 %). eidel unchanged:
 100 posts, 13 topics, Blog list, 0.0 %.
+
+## ma.tt's header and footer
+
+ma.tt had no SiteHeader/SiteFooter: its home `<body>` holds `div#page` plus Jetpack's `div#infinite-footer` and
+`span#infinite-aria`; posts hold only `div#page`. The wrapper descent needed a single child on every page, so it stopped
+at `<body>`, where no first/last child is shared.
+- Rule: a child whose tag/classes/attrs some page lacks is that page's own part beside the wrapper. The descent ignores
+  it; it goes to a named layout slot there (`<slot name="after-0" />` right after `#page`), the page fills it
+  (`<div id="infinite-footer" slot="after-0">`; Astro drops the attribute, the DOM order is the live one).
+- A page with such parts stays a page, not a collection entry (shortcut: a route can't fill a slot per entry).
+- Result: ma.tt `SiteHeader` (masthead) + `SiteFooter` (menu with `active`); the post template lost them; 7/7 posts still
+  entries; pixels unchanged on all 4 sites (elementor home 768 16.5 → 17.1 = the known hero-video noise); eidel 0.0 %.
+- Not verified: how the editor's Layers/selection treat the slot-filling elements (rendering is Astro's own).
+- Seen, not fixed: elementor.com and wpbakery still get no header/footer — one page without the chrome
+  (`/affiliates/signup/`, `/support/` are landing pages) and a body tail in another order; chrome must be on every page.

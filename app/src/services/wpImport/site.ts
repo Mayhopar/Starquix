@@ -1,7 +1,9 @@
 /**
  * WordPress import: what every page shares → one layout with header and footer components.
  * The page column is the wrapper chain under <body> (a single element child, no text, the same tag/classes/attrs on every
- * page). Its leading and trailing children rendered alike on every page are the header and the footer. A part that
+ * page). A child whose tag/classes/attrs some page lacks (an infinite-scroll bar on the home page) is that page's own
+ * part beside the wrapper: it goes to a named slot there (`before-<level>`, `after-<level>`). The column's leading and
+ * trailing children rendered alike on every page are the header and the footer. A part that
  * differs only by which link carries a second class list ("you are here") is one component with an `active` prop. A
  * link's active look is the one it has on its own target page (else the rarer one): a section can be most of the site.
  */
@@ -12,16 +14,13 @@ export interface Site {
   frame: OutNode[];
   header: OutNode[];
   footer: OutNode[];
-  pages: Array<{ content: Array<OutNode | string>; active: string }>;
+  /** slots: each page's own parts beside the wrappers, by slot name. */
+  pages: Array<{ content: Array<OutNode | string>; active: string; slots: Record<string, OutNode[]> }>;
 }
 
 const MIN_PAGES = 3; // two pages alike is no evidence of chrome
 const key = (n: OutNode | string): string => (typeof n === 'string' ? JSON.stringify(n) : JSON.stringify([n.tag, n.attrs, n.classes, n.raw ?? '', n.children.map(key)]));
 const shell = (n: OutNode) => JSON.stringify([n.tag, n.attrs, n.classes]);
-const sole = (n: OutNode): OutNode | null => {
-  const kids = n.children.filter((c) => typeof c !== 'string' || c.trim() !== '');
-  return kids.length === 1 && typeof kids[0] !== 'string' && !n.raw ? kids[0] : null;
-};
 
 /** Parts that are equal except for the class list of links: one template whose links switch on `active`. */
 function activeVariant(parts: OutNode[], routes: string[]): { node: OutNode; actives: string[] } | null {
@@ -63,11 +62,19 @@ export function splitSite(input: Array<{ route: string; body: OutNode }>): Site 
   const bodies = input.map((p) => p.body);
   const routes = input.map((p) => p.route);
   const frame: OutNode[] = [];
+  const slots = bodies.map((): Record<string, OutNode[]> => ({}));
   let column = bodies;
   for (;;) {
-    const next = column.map(sole);
-    if (next.some((n) => !n) || !next.every((n) => shell(n!) === shell(next[0]!))) break;
-    column = next as OutNode[];
+    const kids = column.map((n) => (n.raw ? [] : n.children.filter((c) => typeof c !== 'string' || c.trim() !== '')));
+    const shells = kids.map((k) => new Set(k.map((c) => (typeof c === 'string' ? '' : shell(c)))));
+    const next = kids.map((k) => k.filter((c) => typeof c === 'string' || shells.every((s) => s.has(shell(c)))));
+    if (!next.every(([n, ...more]) => !more.length && typeof n !== 'string' && n && shell(n) === shell(next[0][0] as OutNode))) break;
+    kids.forEach((k, p) => {
+      const at = k.indexOf(next[p][0]);
+      const own = { before: k.slice(0, at), after: k.slice(at + 1) } as Record<string, OutNode[]>;
+      for (const side in own) if (own[side].length) slots[p][`${side}-${frame.length}`] = own[side];
+    });
+    column = next.map(([n]) => n as OutNode);
     frame.push(column[0]);
   }
   const kids = column.map((n) => n.children);
@@ -90,6 +97,6 @@ export function splitSite(input: Array<{ route: string; body: OutNode }>): Site 
   }
   return {
     frame, header, footer,
-    pages: kids.map((k, p) => ({ content: k.slice(header.length, k.length - footer.length), active: actives[p] })),
+    pages: kids.map((k, p) => ({ content: k.slice(header.length, k.length - footer.length), active: actives[p], slots: slots[p] })),
   };
 }

@@ -81,6 +81,18 @@ describe('buildProject', () => {
     expect(home).not.toContain('© 2026');
   });
 
+  it('a page’s own parts beside the wrapper go to a named layout slot there', () => {
+    const page = (url: string, text: string, bar = false) => ({ url, ir: { ...makeIr([{ tag: 'body', children: bar ? [1, 5] : [1] },
+      { tag: 'div', attrs: { id: 'page' }, children: [2, 3, 4] }, { tag: 'nav', parent: 1, children: ['Menu'] },
+      { tag: 'main', parent: 1, children: [text] }, { tag: 'footer', parent: 1, children: ['© 2026'] },
+      { tag: 'div', attrs: { id: 'bar' }, children: ['Older posts'] }]), url } });
+    const entries = buildProject([page('https://ex.com/', 'one', true), page('https://ex.com/a/', 'two'), page('https://ex.com/b/', 'three')], [],
+      { css: '', files: [] });
+    expect(text(entries, 'src/layouts/SiteLayout.astro')).toMatch(/<SiteFooter \/>\s*<\/div>\s*<slot name="after-0" \/>\s*<\/body>/);
+    expect(text(entries, 'src/pages/index.astro')).toContain('<div id="bar" slot="after-0">Older posts</div>');
+    expect(text(entries, 'src/pages/a/index.astro')).not.toContain('slot=');
+  });
+
   it('collects background images as assets', () => {
     const ir = makeIr([{ tag: 'body', children: [1] }, { tag: 'div', style: { 'background-image': six('url("https://ex.com/bg.jpg")') } }]);
     expect(collectAssetUrls([{ ...ir, assets: ['https://ex.com/a.png', 'data:x'] }])).toEqual(['https://ex.com/a.png', 'https://ex.com/bg.jpg']);

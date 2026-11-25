@@ -97,6 +97,12 @@ describe('buildCollections', () => {
     expect(five.files['src/content/posts/five.mdx']).toBeUndefined();
   });
 
+  it('a page with parts of its own beside the site’s wrappers (slots the route can’t fill) stays a page', () => {
+    const { entries: kept, files: out } = buildCollections([...pages.slice(0, 3), { ...post('four', 'Four', 'June 1, 2025', ['g'], ['one']), beside: true }]);
+    expect([...kept].sort()).toEqual([0, 1, 2]);
+    expect(out['src/content/posts/four.mdx']).toBeUndefined();
+  });
+
   it('date permalinks (/2002/06/slug/) across years are one collection, its route the dates themselves', () => {
     const dated = [['2002/06/one', 'One'], ['2002/07/two', 'Two'], ['2003/01/three', 'Three']].map(([path, title], i) =>
       ({ ...post(title.toLowerCase(), title, `May ${i + 1}, 2025`, ['x'], []), route: `/${path}/` }));

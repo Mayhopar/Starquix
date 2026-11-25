@@ -18,7 +18,9 @@ import BLOG_SLOT from '../../../../preview-template/src/components/library/BlogS
 import type { WpIr } from './types';
 
 type Node = OutNode | string;
-export interface SitePage { route: string; head: WpIr['head']; bodyClasses: string[]; active: string; content: Node[] }
+export interface SitePage { route: string; head: WpIr['head']; bodyClasses: string[]; active: string; content: Node[];
+  /** It has parts of its own beside the site's wrappers (layout slots): a page, not an entry. */
+  beside?: boolean }
 /** A Blog list on a page: its query (blogBinding's canonical shapes) and the card it renders. */
 export interface Slot { collection: string; sort: BlogSort | null; limit: number | null; filter: { field: string; not?: boolean } | null; card: string }
 
@@ -128,7 +130,8 @@ export function buildCollections(pages: SitePage[]): { files: Record<string, str
   pages.forEach((p, i) => {
     const segs = p.route.split('/').filter(Boolean);
     const key = /^\d+$/.test(segs[0] ?? '') ? '' : segs[0];
-    if (segs.length >= 2) groups.set(key, [...(groups.get(key) ?? []), i]);
+    // shortcut: a route can't fill a layout slot per entry; slot parts in entry data when a site needs it.
+    if (segs.length >= 2 && !p.beside) groups.set(key, [...(groups.get(key) ?? []), i]);
   });
   const taken = new Set<string>(); // collection names
 

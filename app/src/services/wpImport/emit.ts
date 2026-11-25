@@ -37,12 +37,16 @@ const usesActive = (nodes: Array<OutNode | string>): boolean =>
   nodes.some((n) => typeof n !== 'string' && (!!n.expr || usesActive(n.children)));
 const el = (tag: string, expr?: Record<string, string>): OutNode => ({ tag, attrs: {}, classes: [], children: [], ...(expr ? { expr } : {}) });
 
-/** The site layout: <head>, the page column's wrappers, header and footer components around the page's <slot />. */
+/** The site layout: <head>, the page column's wrappers, header and footer components around the page's <slot />, and a
+ * named slot beside a wrapper where some page has parts of its own there. */
 function layoutSource(site: Site): string {
   const header = site.header.length ? [el('SiteHeader', usesActive(site.header) ? { active: 'active' } : undefined)] : [];
   const footer = site.footer.length ? [el('SiteFooter', usesActive(site.footer) ? { active: 'active' } : undefined)] : [];
+  const named = new Set(site.pages.flatMap((p) => Object.keys(p.slots)));
+  const slot = (name: string): OutNode[] => (named.has(name) ? [{ ...el('slot'), attrs: { name } }] : []);
   let column: Array<OutNode | string> = [...header, el('slot'), ...footer];
-  for (const w of [...site.frame].reverse()) column = [{ ...w, children: column }];
+  for (let d = site.frame.length - 1; d >= 0; d--)
+    column = [...slot(`before-${d}`), { ...site.frame[d], children: column }, ...slot(`after-${d}`)];
   return `---
 import '../styles/wp-fonts.css';
 import '../styles/wp-base.css';
@@ -139,7 +143,8 @@ function renderPage(ir: WpIr, bodyClasses: string[], page: Site['pages'][number]
   const props = `title={${JSON.stringify(ir.head.title)}} description={${JSON.stringify(ir.head.description)}} `
     + `lang={${JSON.stringify(ir.head.lang)}} meta={${JSON.stringify(ir.head.meta)}} bodyClass={${JSON.stringify(bodyClasses.join(' '))}}`
     + (page.active ? ` active={${JSON.stringify(page.active)}}` : '');
-  const inner = page.content.map((c) => (typeof c === 'string' ? `  ${textOut(c)}` : renderNode(c, 1))).join('\n');
+  const beside = Object.entries(page.slots).flatMap(([slot, nodes]) => nodes.map((n) => ({ ...n, attrs: { ...n.attrs, slot } })));
+  const inner = [...page.content, ...beside].map((c) => (typeof c === 'string' ? `  ${textOut(c)}` : renderNode(c, 1))).join('\n');
   const own = uses.map((c) => `import ${c} from '${up}components/${c}.astro';\n`).join('');
   return `---\nimport SiteLayout from '${up}layouts/SiteLayout.astro';\n${own}---\n<SiteLayout ${props}>\n${inner}\n</SiteLayout>\n`;
 }
@@ -190,7 +195,7 @@ export function buildProject(pages: CapturedPage[], assets: CapturedAsset[], fon
   if (site.header.length) text('src/components/SiteHeader.astro', componentSource(site.header));
   if (site.footer.length) text('src/components/SiteFooter.astro', componentSource(site.footer));
   const collections = buildCollections(decoded.map((d, k) => ({ route: d.route, head: d.page.ir.head, bodyClasses: d.body.classes,
-    active: site.pages[k].active, content: site.pages[k].content })));
+    active: site.pages[k].active, content: site.pages[k].content, beside: Object.keys(site.pages[k].slots).length > 0 })));
   for (const [path, body] of Object.entries(collections.files)) text(path, body);
   // Pages that stay pages: their entry lists became Blog lists (collections), their repeated blocks components.
   const standalone = decoded.flatMap((d, k) => (collections.entries.has(k) ? [] : [k]));

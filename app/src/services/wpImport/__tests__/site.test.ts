@@ -42,4 +42,14 @@ describe('splitSite', () => {
     expect([site.header, site.footer]).toEqual([[], []]);
     expect(site.pages[0].content.map((c) => (c as OutNode).tag)).toEqual(['nav', 'main', 'footer']);
   });
+
+  it('parts only some pages have beside the column (an infinite-scroll bar) are theirs, in a named slot there', () => {
+    const home = page('a');
+    const bar = el('div', ['fixed'], ['Older posts'], { id: 'infinite-footer' });
+    home.children = [el('span', ['sr-only'], [], { id: 'aria' }), ...home.children, bar];
+    const site = splitSite(at([home, page('b'), page('c')]));
+    expect(site.frame.map((n) => n.tag)).toEqual(['div']);
+    expect([site.header.map((n) => n.tag), site.footer.map((n) => n.tag)]).toEqual([['nav'], ['footer']]);
+    expect(site.pages.map((p) => p.slots)).toEqual([{ 'before-0': [home.children[0]], 'after-0': [bar] }, {}, {}]);
+  });
 });
