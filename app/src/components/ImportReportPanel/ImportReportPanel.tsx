@@ -12,9 +12,10 @@ const where = ({ pages: p }: ReportItem) =>
 type Icon = IconComponent;
 const KIND_ICON: Record<ItemKind, Icon> = { motion: MotionIcon, scroll: ScrollIcon, click: CursorIcon, popup: PopupIcon, form: FormIcon, differs: CompareIcon };
 /** A row action, shown on hover unless `name` is absent (the header's): `title` names it, `name` says on what. */
-/** The 24px round chip a group's icon (or the comparison's spinner) sits on: one column, one left edge for titles. */
-const chip = (node: React.ReactNode): RowSlotSpec => ({ type: 'custom', unboxed: true,
-  node: <span className="flex items-center justify-center w-6 h-6 rounded-full bg-bg-selected">{node}</span> });
+/** The 24px column a group's icon sits in, on a round chip (the comparison's spinner: centred in it, no chip) — one
+ *  left edge for every title. */
+const chip = (node: React.ReactNode, round = true): RowSlotSpec => ({ type: 'custom', unboxed: true,
+  node: <span className={`flex items-center justify-center w-6 h-6 rounded-full ${round ? 'bg-bg-selected' : ''}`}>{node}</span> });
 const action = (title: string, name: string | null, Glyph: Icon, onClick: () => void, disabled = false): RowSlotSpec => ({
   type: 'custom', unboxed: true, showOnHover: name !== null,
   node: <Button variant="ghost" size="sm" iconOnly aria-label={name ? `${title}: ${name}` : title} title={title}
@@ -91,7 +92,7 @@ export const ImportReportPanel: React.FC<Props> = ({ report, previewUrl, onCompa
       <div className="flex-1 overflow-y-auto scrollbar-thin px-1 pb-1">
         {failure && <OperationNotice title={failure} />}
         {missing && <OperationNotice title={`“${missing}” isn’t on the page any more.`} />}
-        {progress && <Row size="sm" className="pl-2 pr-1 py-1" title="Comparing with the live site…" left={[chip(<Spinner />)]}
+        {progress && <Row size="sm" className="pl-2 pr-1 py-1" title="Comparing with the live site…" left={[chip(<Spinner />, false)]}
           rightText={`${progress[0]} / ${progress[1]}`} hover={false} />}
         {report.items.length === 0 && !pages.length && !progress && (
           <EmptyState title="Nothing needs AI" {...(previewUrl ? { action: { label: 'Compare with live site', onClick: compare } } : {})} />
