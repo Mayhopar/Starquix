@@ -25,6 +25,8 @@ contextBridge.exposeInMainWorld('sqDesktop', {
     },
   },
   exists: id => ipcRenderer.invoke('sq:exists', id),
+  /** Coding agents the user is signed in to: { claude, codex } (desktop/src/agent-status.mjs). */
+  agentsSignedIn: () => ipcRenderer.invoke('sq:agents-signed-in'),
   /** WordPress import (experiment): discover pages, capture one page as IR, fetch assets / fonts, compare a copy with the live page. */
   wpImport: {
     discover: url => ipcRenderer.invoke('sq:wp-discover', url),
@@ -46,6 +48,8 @@ contextBridge.exposeInMainWorld('sqDesktop', {
     attach: (id, lease) => ipcRenderer.invoke('sq:terminal-attach', id, lease),
     input: (id, lease, data) => ipcRenderer.invoke('sq:terminal-input', id, lease, data),
     resize: (id, lease, cols, rows) => ipcRenderer.invoke('sq:terminal-resize', id, lease, cols, rows),
+    /** The shell is at its prompt (nothing runs in front of it). */
+    idle: (id, lease) => ipcRenderer.invoke('sq:terminal-idle', id, lease),
     onOutput: callback => {
       const listener = (_event, id, data) => callback(id, data);
       ipcRenderer.on('sq:terminal-output', listener);

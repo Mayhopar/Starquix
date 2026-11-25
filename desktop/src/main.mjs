@@ -19,6 +19,7 @@ import { createSessions, validateSender, requestPath, responseBytes } from './ip
 import { createQuitFlush, ignoreVetoWhileLeaving } from './quit-flush.mjs';
 import { createMcpHost } from './agents.mjs';
 import { createTerminals, shellSpec } from './terminal.mjs';
+import { agentsSignedIn } from './agent-status.mjs';
 import { createWatchers } from './watch.mjs';
 import { installCrashLog } from './crash-log.mjs';
 import { createUpdateCheck, feedUrl } from './update-check.mjs';
@@ -71,7 +72,8 @@ const terminals = createTerminals({
     // Windows: Node never runs the .cmd launcher without a shell — run what an agent's MCP config runs.
     if (mcpHost.server) execFile(mcpHost.server.command, [...mcpHost.server.args, 'tools'], { env: { ...process.env, ...mcpHost.server.env }, windowsHide: true }, () => {});
     else execFile(mcpHost.launcher, ['tools'], () => {});
-    return require('node-pty').spawn(s.file, s.args, { name: 'xterm-256color', cols, rows, cwd, env: s.env }); },
+    return Object.assign(require('node-pty').spawn(s.file, s.args, { name: 'xterm-256color', cols, rows, cwd, env: s.env }),
+      { shell: path.basename(s.file).replace(/\.exe$/i, '') }); },
   emit: (channel, ...args) => { if (win && !win.isDestroyed()) win.webContents.send(`sq:${channel}`, ...args); },
 });
 // Agent multiplayer (2026-11-08): the open project is watched for outside edits whether or not its terminal is open.
@@ -215,6 +217,10 @@ handle('terminal-attach', async (id, lease) => { const owner = sessions.get(id, 
   return terminals.attach(id, projectDirFor(projectsRoot, id)); });
 handle('terminal-input', (id, lease, data) => { sessions.get(id, lease); terminals.input(id, data); });
 handle('terminal-resize', (id, lease, cols, rows) => { sessions.get(id, lease); terminals.resize(id, cols, rows); });
+handle('terminal-idle', (id, lease) => { sessions.get(id, lease); return terminals.idle(id); });
+// Which coding agents the user is signed in to (import report: "Send to Claude Code / Codex"); asked at most once a minute.
+let signedIn = null;
+handle('agents-signed-in', () => (signedIn ??= agentsSignedIn().finally(() => setTimeout(() => { signedIn = null; }, 60_000))));
 handle('abort', (id, lease, requestId) => { sessions.get(id, lease).requests.get(requestId)?.abort(); });
 const HEADERS = ['accept', 'content-type', 'cache-control', 'x-sq-mutation-session', 'x-sq-mutation-id'];
 handle('fetch', async (id, lease, requestId, kind, route, init) => {

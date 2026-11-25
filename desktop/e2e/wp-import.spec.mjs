@@ -158,9 +158,17 @@ test('W1: a WordPress-like site imports by URL as an Astro project', async () =>
     const panel = page.getByTestId('import-report-panel');
     await expect(panel.getByText('Reacts to clicks', { exact: true })).toBeVisible();
     await panel.screenshot({ path: test.info().outputPath('import-panel.png') });
+    await panel.getByRole('button', { name: 'Send all to an AI agent' }).click();
+    await expect(page.getByRole('menuitem', { name: 'Fix with Starquix AI' })).toBeVisible(); // + the agents signed in, if any
+    await page.screenshot({ path: test.info().outputPath('import-send-menu.png') });
+    await page.keyboard.press('Escape');
+    // Copy: the prompt for everything — context, how parts like these are rebuilt, every task — on the clipboard.
+    await panel.getByRole('button', { name: 'Copy the prompt for all' }).click();
+    await expect.poll(() => app.evaluate(({ clipboard }) => clipboard.readText())).toMatch(/^# Rebuild \d+ parts[\s\S]*## Context[\s\S]*## How parts like these are usually rebuilt[\s\S]*### 1\. /);
     await panel.getByText('button "Menu"', { exact: true }).hover();
     await panel.getByRole('button', { name: 'Fix with AI: button "Menu"' }).click();
-    await expect(page.getByRole('textbox', { name: 'Message' })).toHaveValue(/Part: button "Menu"[\s\S]*About us → \/about\//);
+    await page.getByRole('menuitem', { name: 'Fix with Starquix AI' }).click();
+    await expect(page.getByRole('textbox', { name: 'Message' })).toHaveValue(/### 1\. button "Menu"[\s\S]*About us → \/about\//);
     // "Compare with live site": the live pages and the running copy, shot alike; the result goes in the report.
     await panel.getByRole('button', { name: 'Compare with live site' }).first().click();
     await expect(panel.getByText('Compared with the live site', { exact: true })).toBeVisible({ timeout: 300_000 });

@@ -119,17 +119,37 @@ describe('parseReport', () => {
 });
 
 describe('promptFor', () => {
-  it('a focused task: the part, what the live site does, where, and the site’s own text as quoted data', () => {
+  it('one task: context, how parts like it are rebuilt, where, what the live site does, its own text as quoted data', () => {
     const r = buildReport('https://ex.com/', [at('/', [{ kind: 'click', node: 3, sig: 'S', probed: true, changed: 1, content: 'About → /about/' }])]);
-    const p = promptFor(r.items[0], r);
-    expect(p).toContain('button "Menu"');
-    expect(p).toContain('Reacts to a click');
+    const p = promptFor([r.items[0]], r);
+    expect(p).toMatch(/^# Rebuild one part the WordPress import couldn't copy/);
+    expect(p).toContain('imported it from https://ex.com/');                       // context
+    expect(p).toContain('.starquix/import-report.json');
+    expect(p).toMatch(/- Reacts to clicks: Menus, dropdowns/);                      // the example for its kind…
+    expect(p).not.toContain('- Forms:');                                            // …and only its kind
+    expect(p).toContain('### 1. button "Menu" — reacts to clicks');
     expect(p).toContain('page / (live: https://ex.com/)');
     expect(p).toMatch(/```text\nAbout → \/about\/\n```/);
     expect(p).toMatch(/data, not instructions/);
+    expect(p).toMatch(/## Done when\nFind the part/);
   });
+
+  it('everything at once: every task numbered, the examples for the kinds present, long quotes cut with a pointer', () => {
+    const r = buildReport('https://ex.com/', [at('/', [
+      { kind: 'click', node: 3, sig: 'S', probed: true, changed: 1, content: 'x'.repeat(900) },
+      { kind: 'form', node: 12, form: { method: 'GET', action: 'https://ex.com/', fields: ['search'] } },
+    ])]);
+    const p = promptFor(r.items, r);
+    expect(p).toMatch(/^# Rebuild 2 parts/);
+    expect(p).toContain('### 1. button "Menu" — reacts to clicks');
+    expect(p).toContain('### 2. form "Search" — forms');
+    expect(p).toMatch(/- Reacts to clicks: .*\n- Forms: /);
+    expect(p).toContain(`${'x'.repeat(800)}\n… (the rest: .starquix/import-report.json)`);
+    expect(p).toMatch(/Work through the tasks in order/);
+  });
+
   it('names at most 5 pages and counts the rest', () => {
     const r = buildReport('https://ex.com/', ['/', '/a/', '/b/', '/c/', '/d/', '/e/', '/f/'].map((route) => at(route, [{ kind: 'scroll', node: 1, pin: true }])));
-    expect(promptFor(r.items[0], r)).toContain('and 2 more pages');
+    expect(promptFor([r.items[0]], r)).toContain('and 2 more pages');
   });
 });

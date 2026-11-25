@@ -713,8 +713,8 @@ export function LeftSidebar({ previewUrl = null }: { previewUrl?: string | null 
                 <ElementsTree dynamicIndex={dynamicIndex} />
               </div>
             ) : activeLayersTab === 'import' && importReport.state.status === 'ready' ? (
-              <ImportReportPanel report={importReport.state.report} previewUrl={previewUrl} onCompare={importReport.compare}
-                progress={importReport.progress} failure={importReport.failure} />
+              <ImportReportPanel report={importReport.state.report} projectId={projectId!} previewUrl={previewUrl} onCompare={importReport.compare}
+                progress={importReport.progress} failure={importReport.failure} agents={importReport.agents} />
             ) : activeLayersTab === 'import' ? (
               <div className="p-1"><OperationNotice title="The import report can’t be read." /></div>
             ) : (

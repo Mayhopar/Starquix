@@ -691,19 +691,21 @@ export function registerProjectFsRoutes(server, opts) {
     }
   });
 
-  // ── the WordPress import's report (docs/plans/2026-11-25-wordpress-import-needs-ai-ledger.md): what the copy doesn't
-  // do yet, rewritten whole by "Compare with live site"; last-write-wins, like the folders manifest ──
+  // ── the WordPress import's files (docs/plans/2026-11-25-wordpress-import-needs-ai-ledger.md), whole, last-write-wins
+  // like the folders manifest: the report "Compare with live site" rewrites, and the task handed to a coding agent ──
+  const IMPORT_FILES = { 'import-report.json': text => { JSON.parse(text); }, 'ai-task.md': () => {} };
   use('import-report', async (req, res, next) => {
     if (req.method !== 'POST') return next();
     try {
       const body = await readBody(req);
       const dir = resolveRoot(req, body);
       if (!dir || !existsSync(dir)) return json(res, 400, { error: 'unknown project folder' });
-      if (typeof body.text !== 'string' || body.text.length > 5_000_000) return json(res, 400, { error: 'invalid report' });
-      try { JSON.parse(body.text); } catch { return json(res, 400, { error: 'invalid report' }); }
+      const name = body.name ?? 'import-report.json';
+      if (!Object.hasOwn(IMPORT_FILES, name) || typeof body.text !== 'string' || body.text.length > 5_000_000) return json(res, 400, { error: 'invalid file' });
+      try { IMPORT_FILES[name](body.text); } catch { return json(res, 400, { error: 'invalid file' }); }
       mkdirSync(path.join(dir, '.starquix'), { recursive: true });
-      writeFileAtomic(path.join(dir, '.starquix', 'import-report.json'), body.text);
-      changed(['.starquix/import-report.json']);
+      writeFileAtomic(path.join(dir, '.starquix', name), body.text);
+      changed([`.starquix/${name}`]);
       return json(res, 200, { success: true });
     } catch (error) {
       json(res, 500, { error: msg(error) });

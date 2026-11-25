@@ -49,7 +49,7 @@ vi.mock('@/utils/serverMode', () => ({
 }));
 vi.mock('./AISettings', () => ({ AISettings: () => null }));
 vi.mock('./AISettingsButton', () => ({ AISettingsButton: () => null }));
-vi.mock('@/components/Terminal/TerminalView', () => ({ TerminalView: () => null }));
+vi.mock('@/components/Terminal/TerminalView', () => ({ TerminalView: () => <div data-testid="terminal-view" /> }));
 
 const send = (prompt: unknown) => act(() => { window.dispatchEvent(new CustomEvent('sq:ai-prompt', { detail: { prompt } })); });
 const composer = () => screen.getByRole('textbox', { name: 'Message' }) as HTMLTextAreaElement;
@@ -80,5 +80,11 @@ describe('Footer: a task handed to the agent', () => {
     send(42);
     send('  ');
     expect(setActiveTool).not.toHaveBeenCalled();
+  });
+
+  it('a task sent to a coding agent opens the Terminal', async () => {
+    render(<Footer projectId="browser_test" onOpenModal={vi.fn()} onExport={vi.fn()} onDeploy={vi.fn()} onHome={vi.fn()} />);
+    act(() => { window.dispatchEvent(new CustomEvent('sq:open-terminal')); });
+    await waitFor(() => expect(screen.getByTestId('terminal-view')).toBeTruthy());
   });
 });

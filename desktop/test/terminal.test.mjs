@@ -186,3 +186,20 @@ it('lifetime: release kills after the grace unless reopened; another project kil
   expect(ptys.slice(2).map(p => p.killed)).toEqual([1, 1]);
   expect(events.some(e => String(e[2]).includes('process exited'))).toBe(false);
 });
+
+it('idle: true only while the shell itself is in front: not before it starts, never on Windows (unknown there)', () => {
+  const { t } = rig({ spawnPty: cwd => Object.assign(fakePty(cwd), { shell: 'zsh', process: 'zsh' }) });
+  expect(t.idle('p1', 'darwin')).toBe(false); // no shell yet
+  t.attach('p1', '/x');
+  expect(t.idle('p1', 'darwin')).toBe(true);
+  expect(t.idle('p1', 'win32')).toBe(false);
+});
+it('idle: a program in front of the shell (an agent running) is not idle', () => {
+  let fake;
+  const { t } = rig({ spawnPty: cwd => (fake = Object.assign(fakePty(cwd), { shell: 'zsh', process: 'zsh' })) });
+  t.attach('p1', '/x');
+  fake.process = 'claude';
+  expect(t.idle('p1', 'darwin')).toBe(false);
+  fake.process = 'zsh';
+  expect(t.idle('p1', 'darwin')).toBe(true);
+});

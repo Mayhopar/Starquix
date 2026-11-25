@@ -514,6 +514,13 @@ export function Footer({ projectId, onOpenModal, addOpen = false, onCloseAdd, on
     return () => window.removeEventListener('sq:ai-prompt', onPrompt);
   }, [openAi]);
 
+  // A task handed to a coding agent in the Terminal (the import report's "Send to Claude Code / Codex"): it opens there.
+  useEffect(() => {
+    const onTerminal = () => { if (addOpen) onCloseAdd?.(); setCollapsed(false); setActiveTab('terminal'); setActiveTool('select'); };
+    window.addEventListener('sq:open-terminal', onTerminal);
+    return () => window.removeEventListener('sq:open-terminal', onTerminal);
+  }, [addOpen, onCloseAdd, setActiveTool]);
+
   // Typed while the agent works: Enter queues it (one slot, a second Enter adds a line).
   const [queued, setQueued] = useState<string | null>(null);
   const handleSubmit = useCallback(() => {

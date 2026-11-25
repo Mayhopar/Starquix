@@ -15,8 +15,17 @@ const report: ImportReport = { version: 1, site: 'https://ex.com/', pages: ['/',
   { kind: 'motion', what: 'div "Slide one"', detail: { changes: ['class'] }, pages: ['/'] },
   { kind: 'click', what: 'button "Menu"', detail: {}, content: 'About → /about/', pages: ['/', '/about/'] },
 ] };
+const { handOff } = vi.hoisted(() => ({ handOff: vi.fn(async (_t: string, _p: string, _id: string) => 'started') }));
+vi.mock('./handOff', async (original) => ({ ...(await original<typeof import('./handOff')>()), handOff }));
+
 const panel = (props: Partial<React.ComponentProps<typeof ImportReportPanel>> = {}) =>
-  render(<ImportReportPanel report={report} previewUrl="http://127.0.0.1:4321" onCompare={vi.fn()} progress={null} failure={null} {...props} />);
+  render(<ImportReportPanel report={report} projectId="p1" previewUrl="http://127.0.0.1:4321" onCompare={vi.fn()} progress={null}
+    failure={null} agents={{ claude: true, codex: false }} {...props} />);
+let clipboard = '';
+beforeEach(() => {
+  handOff.mockClear(); clipboard = '';
+  Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: vi.fn(async (t: string) => { clipboard = t; }) } });
+});
 
 describe('ImportReportPanel', () => {
   it('lists the items under what they do, with where they are', () => {
@@ -27,31 +36,59 @@ describe('ImportReportPanel', () => {
     expect(screen.queryByText('Forms')).toBeNull(); // a kind with no items has no header
     expect(screen.getByText('button "Menu"')).toBeTruthy();
     expect(screen.getByText('2 pages')).toBeTruthy();
-    expect(screen.getAllByText('/').length).toBe(1);
   });
 
-  it('Fix with AI hands the item’s task to the agent', () => {
-    const got = vi.fn();
-    window.addEventListener('sq:ai-prompt', (e) => got((e as CustomEvent).detail.prompt));
+  it('Copy puts the prompt for everything on the clipboard', async () => {
+    panel();
+    fireEvent.click(screen.getByRole('button', { name: 'Copy the prompt for all' }));
+    await waitFor(() => expect(clipboard).toBe(promptFor(report.items, report)));
+    expect(screen.getByText('Copied')).toBeTruthy();
+  });
+
+  it('Send offers Starquix AI and the agents the user is signed in to, and hands everything to the one picked', async () => {
+    panel();
+    fireEvent.click(screen.getByRole('button', { name: 'Send all to an AI agent' }));
+    expect(screen.getByText('Fix with Starquix AI')).toBeTruthy();
+    expect(screen.getByText('Send to Claude Code')).toBeTruthy();
+    expect(screen.queryByText('Send to Codex')).toBeNull(); // not signed in
+    fireEvent.click(screen.getByText('Send to Claude Code'));
+    await waitFor(() => expect(handOff).toHaveBeenCalledWith('claude', promptFor(report.items, report), 'p1'));
+    expect(await screen.findByText('Claude Code started in the Terminal.')).toBeTruthy();
+  });
+
+  it('one item: its menu copies its prompt or hands it over', async () => {
     panel();
     fireEvent.click(screen.getByRole('button', { name: 'Fix with AI: button "Menu"' }));
-    expect(got).toHaveBeenCalledWith(promptFor(report.items[1], report));
+    fireEvent.click(screen.getByText('Copy prompt'));
+    await waitFor(() => expect(clipboard).toBe(promptFor([report.items[1]], report)));
+    fireEvent.click(screen.getByRole('button', { name: 'Fix with AI: button "Menu"' }));
+    fireEvent.click(screen.getByText('Fix with Starquix AI'));
+    await waitFor(() => expect(handOff).toHaveBeenCalledWith('starquix', promptFor([report.items[1]], report), 'p1'));
+  });
+
+  it('a busy Terminal says what to do instead', async () => {
+    handOff.mockResolvedValueOnce('copied');
+    panel();
+    fireEvent.click(screen.getByRole('button', { name: 'Send all to an AI agent' }));
+    fireEvent.click(screen.getByText('Send to Claude Code'));
+    expect(await screen.findByText('The Terminal is busy.')).toBeTruthy();
   });
 
   it('compares once the preview runs; shows progress, a failure, and each page’s result', () => {
     const onCompare = vi.fn();
-    const { rerender } = panel({ previewUrl: null, onCompare });
+    const props = { report, projectId: 'p1', onCompare, agents: { claude: false, codex: false } };
+    const { rerender } = render(<ImportReportPanel {...props} previewUrl={null} progress={null} failure={null} />);
     expect((screen.getByRole('button', { name: 'Compare with live site' }) as HTMLButtonElement).disabled).toBe(true);
-    rerender(<ImportReportPanel report={report} previewUrl="http://127.0.0.1:4321" onCompare={onCompare} progress={null} failure={null} />);
+    rerender(<ImportReportPanel {...props} previewUrl="http://127.0.0.1:4321" progress={null} failure={null} />);
     fireEvent.click(screen.getByRole('button', { name: 'Compare with live site' }));
     expect(onCompare).toHaveBeenCalledWith('http://127.0.0.1:4321');
-    rerender(<ImportReportPanel report={report} previewUrl="http://127.0.0.1:4321" onCompare={onCompare} progress={[1, 3]} failure="Comparing needs the desktop app." />);
+    rerender(<ImportReportPanel {...props} previewUrl="http://127.0.0.1:4321" progress={[1, 3]} failure="Comparing needs the desktop app." />);
     expect(screen.getByText('1 / 3')).toBeTruthy();
     expect(screen.getByText('Couldn’t compare with the live site.')).toBeTruthy();
     expect((screen.getByRole('button', { name: 'Compare with live site' }) as HTMLButtonElement).disabled).toBe(true); // one run at a time
     const compared = { ...report, compare: { pages: [{ route: '/', widths: [{ width: 375, mismatch: 0.021 }, { width: 1440, mismatch: 0.004 }] },
       { route: '/about/', error: 'Couldn’t compare: timeout' }] } };
-    rerender(<ImportReportPanel report={compared} previewUrl="http://127.0.0.1:4321" onCompare={onCompare} progress={null} failure={null} />);
+    rerender(<ImportReportPanel {...props} report={compared} previewUrl="http://127.0.0.1:4321" progress={null} failure={null} />);
     expect(screen.getByText('2.1 %')).toBeTruthy();
     expect(screen.getByText('Failed')).toBeTruthy();
   });
@@ -60,6 +97,7 @@ describe('ImportReportPanel', () => {
     const onCompare = vi.fn();
     panel({ report: { ...report, items: [] }, onCompare });
     expect(screen.getByText('Nothing needs AI')).toBeTruthy();
+    expect(screen.queryByText('Fix all with AI')).toBeNull();
     fireEvent.click(screen.getAllByRole('button', { name: 'Compare with live site' })[1]);
     expect(onCompare).toHaveBeenCalled();
   });

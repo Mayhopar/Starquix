@@ -80,6 +80,7 @@ export function createTerminals({ spawnPty, emit, graceMs = 30_000 }) {
     let pty;
     try { pty = spawnPty(s.dir, s.cols, s.rows); } catch (error) { print(id, s, `\r\n[terminal unavailable: ${error?.message ?? error}]\r\n`); return; }
     s.pty = pty;
+    s.shell = pty.shell; // the shell's process name (spawnPty sets it): what runs in front when nothing else does
     pty.onData(data => { if (s.pty === pty) print(id, s, data); });
     pty.onExit(({ exitCode }) => {
       if (s.pty !== pty) return; // a deliberate kill is silent
@@ -108,6 +109,12 @@ export function createTerminals({ spawnPty, emit, graceMs = 30_000 }) {
       const s = shells.get(id); if (!s || typeof data !== 'string') return;
       if (s.pty) s.pty.write(data);
       else if (data.includes('\r')) start(id, s); // restart after exit; that keystroke is not replayed
+    },
+    /** The shell is at its prompt: nothing runs in front of it (node-pty names the foreground process). Windows: node-pty
+     *  names only the shell there, so it's never known — false. */
+    idle(id, platform = process.platform) {
+      const s = shells.get(id);
+      return !!s?.pty && platform !== 'win32' && !!s.shell && s.pty.process === s.shell;
     },
     resize(id, cols, rows) {
       const ok = n => Number.isInteger(n) && n > 0 && n <= 1000;
