@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { CheckIcon, CompareIcon, CopyIcon, CursorIcon, FormIcon, MotionIcon, PageIcon, PopupIcon, ScrollIcon, UndoIcon, type IconComponent } from '@/assets/icons';
-import { Button, EmptyState, OperationNotice, Row, type RowSlotSpec } from '@/components/ui';
+import { Button, EmptyState, OperationNotice, Row, Spinner, type RowSlotSpec } from '@/components/ui';
 import { describe, itemId, KIND_LABEL, KIND_ORDER, plainName, promptFor, type ImportReport, type ItemKind, type ReportItem } from '@/services/wpImport/report';
 import { useRevealPart } from './useRevealPart';
 
@@ -12,6 +12,9 @@ const where = ({ pages: p }: ReportItem) =>
 type Icon = IconComponent;
 const KIND_ICON: Record<ItemKind, Icon> = { motion: MotionIcon, scroll: ScrollIcon, click: CursorIcon, popup: PopupIcon, form: FormIcon, differs: CompareIcon };
 /** A row action, shown on hover unless `name` is absent (the header's): `title` names it, `name` says on what. */
+/** The 24px round chip a group's icon (or the comparison's spinner) sits on: one column, one left edge for titles. */
+const chip = (node: React.ReactNode): RowSlotSpec => ({ type: 'custom', unboxed: true,
+  node: <span className="flex items-center justify-center w-6 h-6 rounded-full bg-bg-selected">{node}</span> });
 const action = (title: string, name: string | null, Glyph: Icon, onClick: () => void, disabled = false): RowSlotSpec => ({
   type: 'custom', unboxed: true, showOnHover: name !== null,
   node: <Button variant="ghost" size="sm" iconOnly aria-label={name ? `${title}: ${name}` : title} title={title}
@@ -61,8 +64,7 @@ export const ImportReportPanel: React.FC<Props> = ({ report, previewUrl, onCompa
   const group = (id: string, title: string, Glyph: Icon, count: number, rows: React.ReactNode) => (
     <Row key={id} size="sm" className="pl-2 pr-1 py-1" title={title} rightText={String(count)}
       expandable expanded={!closed.has(id)} onExpandChange={() => toggle(id)}
-      left={[{ type: 'custom', unboxed: true, node: <span className="flex items-center justify-center w-6 h-6 rounded-full bg-bg-selected">
-        <Glyph className="w-4 h-4" /></span> }]}>
+      left={[chip(<Glyph className="w-4 h-4" />)]}>
       {rows}
     </Row>
   );
@@ -89,7 +91,7 @@ export const ImportReportPanel: React.FC<Props> = ({ report, previewUrl, onCompa
       <div className="flex-1 overflow-y-auto scrollbar-thin px-1 pb-1">
         {failure && <OperationNotice title={failure} />}
         {missing && <OperationNotice title={`“${missing}” isn’t on the page any more.`} />}
-        {progress && <Row size="sm" className="px-2" title="Comparing with the live site…" left={[{ type: 'spinner' }]}
+        {progress && <Row size="sm" className="pl-2 pr-1 py-1" title="Comparing with the live site…" left={[chip(<Spinner />)]}
           rightText={`${progress[0]} / ${progress[1]}`} hover={false} />}
         {report.items.length === 0 && !pages.length && !progress && (
           <EmptyState title="Nothing needs AI" {...(previewUrl ? { action: { label: 'Compare with live site', onClick: compare } } : {})} />

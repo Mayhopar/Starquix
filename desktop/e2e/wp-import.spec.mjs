@@ -177,6 +177,8 @@ test('W1: a WordPress-like site imports by URL as an Astro project', async () =>
     await expect(panel.getByText('Resolved', { exact: true })).toBeVisible();
     // "Compare with live site": the live pages and the running copy, shot alike; the result goes in the report.
     await panel.getByRole('button', { name: 'Compare with live site' }).first().click();
+    await expect(panel.getByText('Comparing with the live site…', { exact: true })).toBeVisible();
+    await panel.screenshot({ path: test.info().outputPath('import-panel-comparing.png') });
     await expect(panel.getByText('Compared with the live site', { exact: true })).toBeVisible({ timeout: 300_000 });
     await expect(panel.getByText(/^\d+\.\d %$/).first()).toBeVisible();
     await panel.screenshot({ path: test.info().outputPath('import-panel-compared.png') });
