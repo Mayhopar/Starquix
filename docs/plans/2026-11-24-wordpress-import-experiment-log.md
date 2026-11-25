@@ -209,3 +209,13 @@ page, red test first, fixed in the shared mechanism; eidel 15 sampled pages stay
 
 Results (375 / 768 / 1440): eidel 15 sampled 0.0 %; ma.tt posts 0.3–1.4 % (now a collection), home 0.7/5.0/18.8 %;
 wpbakery unchanged (0.0–8.7 %, /out/ is a JS redirect); elementor.com unchanged (home 25/17/32 %, ±0.6 % hero-video noise).
+
+Simplify pass on pass 2 (four reviewers):
+- Applied: lists plan, then apply() (no snapshots; a list not kept writes nothing); id→index maps; interned block shapes
+  and sizes in one bottom-up pass (was a whole-subtree string per node); the editor's own `cardEmitOptions`,
+  `valueExpr`/`markupForm` and `camel`; `cardNameFor`; one `fresh()`; text beside inline markup → `<tag>Html` override;
+  only a page's only element counts as "the page"; one Blog list can't overwrite another's same-day times.
+- Not done (noted): dates from `<time datetime>` (needs a capture attribute); OWN_PARTS counted once; RAW suffix scheme
+  folded into the hash.
+- Result: every compared page unchanged on all four sites; wpbakery components 4 → 6. Gate: desktop 463, app 9938,
+  0 failed; e2e green.
