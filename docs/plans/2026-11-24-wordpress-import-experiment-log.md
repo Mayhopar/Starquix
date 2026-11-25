@@ -265,3 +265,25 @@ at `<body>`, where no first/last child is shared.
 - Not verified: how the editor's Layers/selection treat the slot-filling elements (rendering is Astro's own).
 - Seen, not fixed: elementor.com and wpbakery still get no header/footer — one page without the chrome
   (`/affiliates/signup/`, `/support/` are landing pages) and a body tail in another order; chrome must be on every page.
+
+## The "needs AI" report (issue #13, report half)
+
+Design ledger with every case and the results: `2026-11-25-wordpress-import-needs-ai-ledger.md`. In short:
+- **Observed, not recognised.** During capture one MutationObserver records what changes by itself (a 5.5 s still
+  wait, or repeatedly while settling), with scrolling (at 2+ positions; or a screen of content arriving — infinite
+  scroll), endless animations, GSAP pins let go, overlays removed, cookie banners answered, forms. Then clicks are
+  probed (ARIA toggles, buttons outside forms, `href="#"`) at the widest and narrowest width; non-GET requests are
+  cancelled (the live site is never written to); what moves by itself, or changed after several different clicks, is
+  no click's doing. Each click's revealed text and links are kept (dropdown links, FAQ answers the copy drops).
+- **Report** (`.starquix/import-report.json`): one item per thing across pages; a widget's parts/controls are one
+  item. Data only; `describe()`/`promptFor()` word it.
+- **Compare with live site**: live and copy shot alike at 375/768/1440, areas that differ named by the copy's element.
+- **Editor**: Import tab beside Layers/SEO; "Fix with AI" puts the task in the composer (never sends).
+Results: eidel 4 items (search palette on 119 pages, calculator, 2 forms); ma.tt 6 (infinite scroll, Jetpack bar,
+menu, comment toggle, 2 forms); wpbakery 3; Elementor 21 (menu, dropdowns, sliders, FAQs with their answers, tabs,
+video pause, popup, Cookiebot, 2 forms) — from 70 before widgets were grouped. Pixels unchanged on all 4 sites.
+Capture cost: eidel 5.0 → 6.2 s/page, ma.tt 7.1 → ~11, wpbakery 9.9 → 14.3, Elementor 18.9 → ~36 (many controls).
+Review fixes on the way: a nested-fold crash (would fail the import), typed data instead of a string mini-format,
+compare results written through the project route (the local DB alone never reached disk).
+Open: hover looks (`:hover`) aren't copied or reported; Elementor capture time; a carousel's text can still enter a
+click's content when it sits in the same widget.
