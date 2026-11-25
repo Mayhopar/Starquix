@@ -133,6 +133,13 @@ Detection is by **observation** (what changed, when), not by recognising plugins
     does, and pans the canvas so it sits a quarter down (zoom kept). Not found (edited since the import, or a part
     the copy left out like a popup — those rows aren't clickable): the panel says it isn't on the page any more.
 
+40. **A checklist** (user: "like a checklist — take me to the page, I see it's broken or not, and resolve it"): every
+    row has a tick (done: fixed, or fine as it is), saved in the report at once (a failed save puts it back and says
+    so; a compare run keeps ticks made meanwhile); the header counts done/all; Copy prompt carries only what's left
+    (nothing left: disabled). Sections are the DesignBar's: medium rows that fold, with "N left" or "Done" — set apart
+    from the small part rows. A click on a part always opens its page; then selects it when the copy has it. Reports
+    from before parts were recorded read the part back from the label (`tag#id`, `tag "words…"`).
+
 ## Data, not words
 
 IR findings and report items are typed data (`changes`, `loop`, `pin`, `source`, `form`, `probed`/`changed`, `widths`);

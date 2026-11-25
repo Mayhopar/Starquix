@@ -162,9 +162,13 @@ test('W1: a WordPress-like site imports by URL as an Astro project', async () =>
     await panel.getByRole('button', { name: 'Copy prompt' }).click();
     await expect.poll(() => app.evaluate(({ clipboard }) => clipboard.readText())).toMatch(/^# Rebuild \d+ parts[\s\S]*## Context[\s\S]*## How parts like these are usually rebuilt[\s\S]*### 1\. /);
     await expect(panel.getByRole('button', { name: /send/i })).toHaveCount(0);
-    // A row shows its part on the canvas: selected, the way a Layers click selects it.
+    // A checklist: a click on a part opens its page with it selected (the way a Layers click selects it); a tick says
+    // it's done — saved in the report, and out of the prompt.
     await panel.getByText('Menu', { exact: true }).click();
     await expect(page.getByTestId('design-bar-heading')).toHaveText(/button/i, { timeout: 20_000 });
+    await panel.getByLabel('Done: Menu').click();
+    await expect.poll(async () => JSON.parse(await fs.readFile(path.join(dir, '.starquix/import-report.json'), 'utf8'))
+      .items.find(i => i.what === 'button "Menu"')?.done, { timeout: 20_000 }).toBe(true);
     await page.screenshot({ path: test.info().outputPath('import-row-selected.png') });
     // "Compare with live site": the live pages and the running copy, shot alike; the result goes in the report.
     await panel.getByRole('button', { name: 'Compare with live site' }).first().click();

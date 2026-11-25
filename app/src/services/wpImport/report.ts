@@ -36,6 +36,8 @@ export interface ReportItem {
   content?: string;
   /** Routes of the pages that have it. */
   pages: string[];
+  /** Ticked off in the editor's checklist: fixed, or fine as it is. */
+  done?: boolean;
 }
 /** The last "Compare with live site": per page compared, the share of pixels that differ at each width. */
 export interface CompareResult {
@@ -71,19 +73,33 @@ function firstText(ir: WpIr, i: number, max = 40): string {
   walk(i);
   return out;
 }
-function partOf(ir: WpIr, i: number): Part {
+function partAt(ir: WpIr, i: number): Part {
   const n = ir.nodes[i]!;
   const name = (n.attrs['aria-label']?.trim() || firstText(ir, i, 80)).replace(/\s+/g, ' ').trim().slice(0, 80);
   return { tag: n.tag, ...(n.attrs.id ? { id: n.attrs.id } : {}), ...(name ? { name } : {}) };
 }
 /** An item about node i: what it is called and where it is. */
-const at = (ir: WpIr, i: number) => { const part = partOf(ir, i); return { what: partLabel(part), part }; };
+const at = (ir: WpIr, i: number) => { const part = partAt(ir, i); return { what: partLabel(part), part }; };
 
 const NOUN: Record<string, string> = { a: 'Link', button: 'Button', div: 'Block', form: 'Form', header: 'Header', footer: 'Footer',
   img: 'Image', li: 'Item', nav: 'Menu', p: 'Paragraph', section: 'Section', span: 'Text', ul: 'List', video: 'Video' };
+/** Where the item's part is: what the import recorded, else read back from its label (`tag#id`, `tag "words…"`) — a
+ *  report from before parts were recorded. Undefined for what the copy left out (a popup, a cookie banner). */
+export function partOf(item: ReportItem): Part | undefined {
+  if (item.part) return item.part;
+  if (item.kind === 'popup') return undefined;
+  const m = /^([a-z][a-z0-9-]*)(?:#(\S+))?(?: "(.*)")?$/.exec(item.what);
+  if (!m) return undefined;
+  const name = m[3]?.replace(/…$/, '');
+  return { tag: m[1], ...(m[2] ? { id: m[2] } : {}), ...(name ? { name } : {}) };
+}
+
+/** An item's identity in the checklist (kind and label: the same across saves). */
+export const itemId = (item: ReportItem) => `${item.kind}\n${item.what}`;
+
 /** The part's name in plain words, for the editor's list: its own words, else its id read as words, else what it is. */
 export function plainName(item: ReportItem): string {
-  const p = item.part;
+  const p = partOf(item);
   if (!p) return item.what;
   if (p.name) return clip(p.name, 48);
   const id = p.id?.split(/[-_\s]+/).filter((w) => w && !/\d/.test(w)).join(' ');
@@ -213,7 +229,8 @@ export function parseReport(text: string): ImportReport | null {
   if (!o || typeof o !== 'object' || o.version !== 1 || !isStr(o.site) || !strings(o.pages) || !Array.isArray(o.items)) return null;
   const items = o.items.filter((i) => KIND_ORDER.includes(i?.kind));
   const isPart = (p: Part | undefined) => p === undefined || (!!p && isStr(p.tag) && (p.id === undefined || isStr(p.id)) && (p.name === undefined || isStr(p.name)));
-  if (!items.every((i) => isStr(i.what) && isPart(i.part) && isDetail(i.detail) && (i.content === undefined || isStr(i.content)) && strings(i.pages))) return null;
+  if (!items.every((i) => isStr(i.what) && isPart(i.part) && isDetail(i.detail) && (i.content === undefined || isStr(i.content))
+    && strings(i.pages) && (i.done === undefined || typeof i.done === 'boolean'))) return null;
   const c = o.compare;
   const compare = c && Array.isArray(c.pages) && c.pages.every((p) => isStr(p?.route) && (p.error === undefined || isStr(p.error))
     && (p.widths === undefined || (Array.isArray(p.widths) && p.widths.every((w) => Number.isFinite(w?.width) && Number.isFinite(w.mismatch)))))

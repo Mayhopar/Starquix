@@ -714,7 +714,7 @@ export function LeftSidebar({ previewUrl = null }: { previewUrl?: string | null 
               </div>
             ) : activeLayersTab === 'import' && importReport.state.status === 'ready' ? (
               <ImportReportPanel report={importReport.state.report} previewUrl={previewUrl} onCompare={importReport.compare}
-                progress={importReport.progress} failure={importReport.failure} />
+                onDone={(item, done) => void importReport.setDone(item, done)} progress={importReport.progress} failure={importReport.failure} />
             ) : activeLayersTab === 'import' ? (
               <div className="p-1"><OperationNotice title="The import report can’t be read." /></div>
             ) : (

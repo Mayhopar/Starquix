@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { buildReport, describe as say, parseReport, plainName, promptFor, type ImportReport, type ReportItem } from '../report';
+import { buildReport, describe as say, parseReport, partOf, plainName, promptFor, type ImportReport, type ReportItem } from '../report';
 import type { IrFinding, WpIr } from '../types';
 import { makeIr } from './fixtures';
 
@@ -114,6 +114,14 @@ describe('plainName (the editor list)', () => {
     expect(plainName(item({ tag: 'marquee' }))).toBe('marquee');
     expect(plainName({ ...item(), what: 'Subscribe now' })).toBe('Subscribe now'); // left out of the copy: its words
   });
+  it('a report from before parts were recorded: the part is read back from its label; a popup has none', () => {
+    const old = (what: string, kind: ReportItem['kind'] = 'click'): ReportItem => ({ kind, what, detail: {}, pages: ['/'] });
+    expect(partOf(old('button#menu-toggle-938'))).toEqual({ tag: 'button', id: 'menu-toggle-938' });
+    expect(partOf(old('div "Products Open Products Agency Enterpr…"'))).toEqual({ tag: 'div', name: 'Products Open Products Agency Enterpr' });
+    expect(partOf(old('div'))).toEqual({ tag: 'div' });
+    expect(partOf(old('Subscribe now', 'popup'))).toBeUndefined();
+    expect(partOf(old('The area 1200 px down', 'differs'))).toBeUndefined();
+  });
   it('every item knows where it is: tag, id, name', () => {
     const r = buildReport('https://ex.com/', [at('/', [{ kind: 'scroll', node: 4, changes: ['content'] }, { kind: 'motion', node: 6, changes: ['style'] }])]);
     expect(r.items.map((i) => i.part)).toEqual([{ tag: 'div', name: 'One Two' }, { tag: 'section', id: 'hero', name: 'One Two' }]);
@@ -121,6 +129,13 @@ describe('plainName (the editor list)', () => {
 });
 
 describe('parseReport', () => {
+  it('keeps a checklist tick; a tick that isn’t true/false is not a report', () => {
+    const r = buildReport('https://ex.com/', [at('/', [{ kind: 'popup', what: 'Hi', source: 'overlay' }])]);
+    const ticked = { ...r, items: [{ ...r.items[0], done: true }] };
+    expect(parseReport(JSON.stringify(ticked))?.items[0].done).toBe(true);
+    expect(parseReport(JSON.stringify({ ...r, items: [{ ...r.items[0], done: 'yes' }] }))).toBeNull();
+  });
+
   it('reads what buildReport writes; anything else is null', () => {
     const r = buildReport('https://ex.com/', [at('/', [{ kind: 'popup', what: 'Hi', source: 'overlay' }])]);
     expect(parseReport(JSON.stringify(r))).toEqual(r);
