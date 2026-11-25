@@ -178,3 +178,34 @@ fixed while scrolling. `unpin()` (extract.mjs) runs in the page's world before s
 Open:
 - Scroll-driven states (elementor.com hero pinned by GSAP after scrolling back to top): the copy keeps it fixed.
 - wpbakery `/out/` redirects by JS (not comparable); ma.tt home at 1440 (18.8 %) not diagnosed.
+
+## Pass 2 — collections everywhere, cards, Blog lists, components
+
+Plan and editor constraints: `2026-11-24-wordpress-import-structure-design.md` (Pass 2 plan). Each rule found on a real
+page, red test first, fixed in the shared mechanism; eidel 15 sampled pages stayed 0.0 % after every step.
+
+- **Every post an entry.** A part only one page has (a ToC box, a hero) was an "outlier" that pushed the page out of the
+  collection; now it is that entry's own optional HTML. A page with more than two such parts is designed differently and
+  stays a page (eidel's germany-s-exit-tax topic: 21). eidel 96 → 100 posts, 12 → 13 topics. Also: a long layout with a
+  one-page part was misread as prose (whole article → body, all fields lost) — only parts a few pages share signal prose.
+- **Relationships are slug lists** (user's call; the editor has no `reference()`). A list in an entry whose items link to
+  another collection's entries stores their ids (`relatedPosts: ["a","b"]`); what it shows of each (title, date, excerpt —
+  the same in every list, checked) becomes that entry's own field; one `<Collection>Card` renders an item (shared when
+  the markup is the same). eidel: posts gained `date`, `cardText`, `show`; topics hold `posts: [ids]`.
+- **First/last looks are CSS, as on the site** (user: "a separator is a CSS rule"): shared classes plain, the others'
+  under `[&:not(:last-child)]:`, the edge item's under `last:` (through the Blog list wrapper:
+  `[[data-sq-post-slug]:last-child>&]:`); raw `wpx-` classes take the same variants as suffixes. No position props left.
+- **Page lists → the editor's Blog list.** A plain-div list of one collection's entries in an order the editor can query
+  (one of four sorts, a limit, a yes/no filter) becomes `<BlogSlot>` + card, bound by blogBinding's own `emitBlogBinding`
+  (the editor parses it back: `posts, date-desc, custom: false`). Same-day posts keep the site's order: their dates get
+  times in it (the day shown is unchanged). eidel `/posts` (100 posts) is a Blog list; home lists (posts per topic) are
+  not queryable and stay.
+- **Repeated blocks → components** with the editor's override props (`{Astro.props.h2Text ?? "…"}`, img src/alt;
+  instances `h2Text={"…"}`), a page's top-level content excepted. wpbakery 4, elementor.com 19; rendering identical
+  (elementor home built with and without: 0.0 % apart).
+- Found on the way: ma.tt posts weren't a collection (whitespace between inline-block nav items was dropped → no rebuild)
+  → items keep their separator; date permalinks (/2002/06/…) grouped per year, each named `items` → one `posts`
+  collection at the root (`[...slug]`); prose CSS `@apply`'d raw classes (build error) → their own declarations.
+
+Results (375 / 768 / 1440): eidel 15 sampled 0.0 %; ma.tt posts 0.3–1.4 % (now a collection), home 0.7/5.0/18.8 %;
+wpbakery unchanged (0.0–8.7 %, /out/ is a JS redirect); elementor.com unchanged (home 25/17/32 %, ±0.6 % hero-video noise).

@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { inferTemplate, instantiate, type TChild } from '../template';
+import { fits, inferTemplate, instantiate, type TChild } from '../template';
 import type { OutNode } from '../decode';
 
 const el = (tag: string, children: Array<OutNode | string> = [], attrs: Record<string, string> = {}, classes: string[] = []): OutNode =>
@@ -96,6 +96,13 @@ describe('inferTemplate', () => {
     const opt = find(t.root, 'opt');
     expect(opt).toMatchObject({ k: 'opt' });
     expect(t.entries.map((e) => e.values[(opt as { field: string }).field])).toEqual([true, false, true]);
+  });
+
+  it('items separated by whitespace (inline-block chips) keep it between them', () => {
+    const chips = (n: number) => [el('ul', Array.from({ length: n }, (_, i) => [el('li', [`c${n}${i}`], {}, ['inline-block']), ' ']).flat().slice(0, -1))];
+    const tt = inferTemplate([3, 2, 4].map((n) => ({ route: `/c${n}/`, content: chips(n) })))!;
+    expect(find(tt.root, 'items')).toMatchObject({ sep: ' ' });
+    [3, 2, 4].forEach((n, k) => expect(fits(tt, k, `/c${n}/`, chips(n))).toBe(true));
   });
 
   it('pages that share nothing have no template', () => {

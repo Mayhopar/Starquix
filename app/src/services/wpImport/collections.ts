@@ -118,11 +118,15 @@ export function buildCollections(pages: SitePage[]): { files: Record<string, str
   pages: Map<number, { content: Node[]; slots: Slot[] }> } {
   const files: Record<string, string> = {};
   const entries = new Set<number>();
+  // A URL group: the pages under one first segment (/posts/…); date permalinks (/2002/06/…) are one group whatever the
+  // year, at the site's root ('' segment), its ids the dated paths.
   const groups = new Map<string, number[]>();
   pages.forEach((p, i) => {
     const segs = p.route.split('/').filter(Boolean);
-    if (segs.length >= 2) groups.set(segs[0], [...(groups.get(segs[0]) ?? []), i]);
+    const key = /^\d+$/.test(segs[0] ?? '') ? '' : segs[0];
+    if (segs.length >= 2) groups.set(key, [...(groups.get(key) ?? []), i]);
   });
+  const taken = new Set<string>(); // collection names
 
   // 1. Each URL group's template and entries.
   const built: Built[] = [];
@@ -141,7 +145,9 @@ export function buildCollections(pages: SitePage[]): { files: Record<string, str
       [idx, t] = [keep, null];
     }
     if (!t || idx.length < MIN_ENTRIES) continue;
-    const name = camelId(segment);
+    let name = segment ? camelId(segment) : 'posts';
+    for (let k = 2; taken.has(name); k++) name = `${segment ? camelId(segment) : 'posts'}${k}`;
+    taken.add(name);
     const group = idx.map((i) => pages[i]);
     idx.forEach((i) => entries.add(i));
 
@@ -165,14 +171,15 @@ export function buildCollections(pages: SitePage[]): { files: Record<string, str
       + `meta={${JSON.stringify(first.head.meta)}} bodyClass={${JSON.stringify(first.bodyClasses.join(' '))}}`
       + (first.active ? ` active={${JSON.stringify(first.active)}}` : '');
     built.push({ segment, name, Name: pascal(name), t, fields, values, layoutProps, group, links: new Map(),
-      ids: group.map((p) => p.route.split('/').filter(Boolean).slice(1).join('/')) });
+      ids: group.map((p) => p.route.split('/').filter(Boolean).slice(segment ? 1 : 0).join('/')) });
   }
 
   // 2. A list whose items link to another collection's entries holds their slugs: what it shows of an entry (the same in
   //    every list) is that entry's own field, and one card renders it. Kept only when every link is an entry and every
   //    entry shows alike everywhere — so each list renders exactly what was captured.
   const cardMarkup = new Map<string, string>(); // card name → markup
-  const idOf = (b: Built, href: string) => href.startsWith(`/${b.segment}/`) && href.endsWith('/') ? href.slice(b.segment.length + 2, -1) : '';
+  const base = (b: Built) => (b.segment ? `/${b.segment}/` : '/');
+  const idOf = (b: Built, href: string) => href.startsWith(base(b)) && href.endsWith('/') ? href.slice(base(b).length, -1) : '';
   /** `records`: each owner's values (an entry's, or the one page's); the list's ids per owner, or null. A card other
    *  than the collection's first is named after `variant` (the list's name, or the page's). */
   const linkList = (node: Extract<TChild, { k: 'items' }>, records: Array<Record<string, unknown>>, kinds: FieldDef[], wrapped: boolean,
@@ -195,7 +202,7 @@ export function buildCollections(pages: SitePage[]): { files: Record<string, str
       }
     });
     if (!alike) return null;
-    const bind = new Map<string, string>([[link, `\`/${target.segment}/\${post.id}/\``]]);
+    const bind = new Map<string, string>([[link, `\`${base(target)}\${post.id}/\``]]);
     for (const f of own) {
       if (f === link) continue;
       // An entry's field fits when it agrees wherever both have a value (another list may have filled only some entries).
@@ -300,7 +307,9 @@ export function buildCollections(pages: SitePage[]): { files: Record<string, str
     const components: string[] = [];
     const items = (node: Extract<TChild, { k: 'items' }>) => {
       const linked = links.get(node.field);
-      if (linked) return `post.data.${node.field}.map((id) => <${linked.card} post={${linked.target.name}ById.get(id)} />)`;
+      // Whitespace between the items (inline-block chips) goes between them.
+      const each = (jsx: string) => (node.sep ? `<>{i > 0 && ${JSON.stringify(node.sep)}}${jsx}</>` : jsx);
+      if (linked) return `post.data.${node.field}.map((id${node.sep ? ', i' : ''}) => ${each(`<${linked.card} post={${linked.target.name}ById.get(id)} />`)})`;
       const Comp = `${Name}${pascal(node.field)}Item`;
       const own = itemFields(node.item);
       const prop = (f: string) => camelId(f.slice(node.field.length)) || 'value';
@@ -314,14 +323,14 @@ export function buildCollections(pages: SitePage[]): { files: Record<string, str
         : `${markup}\n`;
       components.push(Comp);
       return own.length
-        ? `post.data.${own[0]}.map((_, i) => <${Comp} ${own.map((f) => `${prop(f)}={post.data.${f}[i]}`).join(' ')} />)`
+        ? `post.data.${own[0]}.map((_, i) => ${each(`<${Comp} ${own.map((f) => `${prop(f)}={post.data.${f}[i]}`).join(' ')} />`)})`
         : `<${Comp} />`;
     };
     const body = t.root.map((c) => toOut(c, (f) => `post.data.${f}`, items, scope));
-    const up = '../../';
+    const up = segment ? '../../' : '../';
     const cards = [...new Set([...links.values()].map((l) => l.card))];
     const lookups = [...new Set([...links.values()].map((l) => l.target.name))];
-    const route = `src/pages/${segment}/${ids.some((id) => id.includes('/')) ? '[...slug]' : '[slug]'}.astro`;
+    const route = `src/pages/${segment ? `${segment}/` : ''}${ids.some((id) => id.includes('/')) ? '[...slug]' : '[slug]'}.astro`;
     files[route] = `---
 import { getCollection, render } from 'astro:content';
 import SiteLayout from '${up}layouts/SiteLayout.astro';

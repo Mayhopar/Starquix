@@ -10,6 +10,7 @@ import { escapeAstroBraces } from '../../../../preview-template/src/plugins/sq-p
 import { decodePage, type OutNode } from './decode';
 import { splitSite, type Site } from './site';
 import { bindSlots, buildCollections } from './collections';
+import { extractComponents } from './components';
 import { RAW_CLASS, rawCss } from './classes';
 import type { WpIr } from './types';
 
@@ -133,13 +134,14 @@ export function renderNode(n: OutNode, depth: number, inline = false): string {
   return flow ? `${pad}<${n.tag}${attrs}>${inner}</${n.tag}>` : `${pad}<${n.tag}${attrs}>\n${inner}\n${pad}</${n.tag}>`;
 }
 
-function renderPage(ir: WpIr, bodyClasses: string[], page: Site['pages'][number], path: string): string {
+function renderPage(ir: WpIr, bodyClasses: string[], page: Site['pages'][number], path: string, uses: string[] = []): string {
   const up = '../'.repeat(path.split('/').length - 2);
   const props = `title={${JSON.stringify(ir.head.title)}} description={${JSON.stringify(ir.head.description)}} `
     + `lang={${JSON.stringify(ir.head.lang)}} meta={${JSON.stringify(ir.head.meta)}} bodyClass={${JSON.stringify(bodyClasses.join(' '))}}`
     + (page.active ? ` active={${JSON.stringify(page.active)}}` : '');
   const inner = page.content.map((c) => (typeof c === 'string' ? `  ${textOut(c)}` : renderNode(c, 1))).join('\n');
-  return `---\nimport SiteLayout from '${up}layouts/SiteLayout.astro';\n---\n<SiteLayout ${props}>\n${inner}\n</SiteLayout>\n`;
+  const own = uses.map((c) => `import ${c} from '${up}components/${c}.astro';\n`).join('');
+  return `---\nimport SiteLayout from '${up}layouts/SiteLayout.astro';\n${own}---\n<SiteLayout ${props}>\n${inner}\n</SiteLayout>\n`;
 }
 
 function borderBoxSite(pages: CapturedPage[]): boolean {
@@ -190,12 +192,18 @@ export function buildProject(pages: CapturedPage[], assets: CapturedAsset[], fon
   const collections = buildCollections(decoded.map((d, k) => ({ route: d.route, head: d.page.ir.head, bodyClasses: d.body.classes,
     active: site.pages[k].active, content: site.pages[k].content })));
   for (const [path, body] of Object.entries(collections.files)) text(path, body);
-  decoded.forEach((d, k) => {
-    if (collections.entries.has(k)) return;
-    // A page whose entry lists became Blog lists: its BlogSlots, bound by the editor's own writer.
-    const slotted = collections.pages.get(k);
-    const source = renderPage(d.page.ir, d.body.classes, slotted ? { ...site.pages[k], content: slotted.content } : site.pages[k], d.path);
-    text(d.path, slotted ? bindSlots(source, slotted.slots, '../'.repeat(d.path.split('/').length - 2)) : source);
+  // Pages that stay pages: their entry lists became Blog lists (collections), their repeated blocks components.
+  const standalone = decoded.flatMap((d, k) => (collections.entries.has(k) ? [] : [k]));
+  const taken = new Set([...files.keys()].flatMap((f) => f.match(/^src\/components\/(?:.*\/)?([\w$]+)\.astro$/)?.slice(1) ?? []));
+  const blocks = extractComponents(standalone.map((k) => ({ route: decoded[k].route,
+    content: collections.pages.get(k)?.content ?? site.pages[k].content })), taken);
+  for (const [path, body] of Object.entries(blocks.files)) text(path, body);
+  standalone.forEach((k, i) => {
+    const d = decoded[k];
+    const slots = collections.pages.get(k)?.slots;
+    const source = renderPage(d.page.ir, d.body.classes, { ...site.pages[k], content: blocks.contents[i] }, d.path, blocks.imports[i]);
+    // Blog lists: bound by the editor's own writer.
+    text(d.path, slots ? bindSlots(source, slots, '../'.repeat(d.path.split('/').length - 2)) : source);
   });
   // Raw classes in use anywhere (pages, layout, components, entries) → their CSS.
   const used = [...files.values()].flatMap((b) => new TextDecoder().decode(b).match(RAW_CLASS) ?? []);

@@ -81,17 +81,20 @@ export const RAW_CLASS = /\bwpx-[0-9a-f]{8}(?:-(?:sm|md|lg|xl|2xl))?(?:-w?(?:not
 const RAW_PARTS = /^(wpx-[0-9a-f]{8})(?:-(sm|md|lg|xl|2xl))?(?:-(w?)(not)?(first|last))?$/;
 export const rawDecl = (cls: string) => RAW.get(cls.match(RAW_PARTS)?.[1] ?? '');
 const MIN: Record<string, number> = { sm: 640, md: 768, lg: 1024, xl: 1280, '2xl': 1536 };
+/** A raw class's CSS for `selector` (its own class by default): its breakpoint a media query, its list position a
+ *  structural selector. null for a class that isn't raw. */
+export function rawRule(cls: string, selector = `.${cls}`): string | null {
+  const d = rawDecl(cls);
+  if (!d) return null;
+  const [, , bp, wrapped, not, at] = cls.match(RAW_PARTS)!;
+  const child = at ? (not ? `:not(:${at}-child)` : `:${at}-child`) : '';
+  const rule = `${!at ? selector : wrapped ? `[data-sq-post-slug]${child} > ${selector}` : `${selector}${child}`} { ${d.prop}: ${d.value}; }`;
+  return bp ? `@media (min-width: ${MIN[bp]}px) { ${rule} }` : rule;
+}
 /** CSS for the raw classes in use (`wpx-…` at base, `wpx-…-md` from md up), smallest breakpoint first. */
 export function rawCss(used: Iterable<string>): string {
   const order = (c: string) => MIN[c.match(RAW_PARTS)?.[2] ?? ''] ?? 0;
-  return [...new Set(used)].filter((c) => rawDecl(c)).sort((a, b) => order(a) - order(b)).map((c) => {
-    const d = rawDecl(c)!;
-    const [, , , wrapped, not, at] = c.match(RAW_PARTS)!;
-    const child = at ? (not ? `:not(:${at}-child)` : `:${at}-child`) : '';
-    const selector = !at ? `.${c}` : wrapped ? `[data-sq-post-slug]${child} > .${c}` : `.${c}${child}`;
-    const rule = `${selector} { ${d.prop}: ${d.value}; }`;
-    return order(c) ? `@media (min-width: ${order(c)}px) { ${rule} }` : rule;
-  }).join('\n') + '\n';
+  return [...new Set(used)].filter((c) => rawDecl(c)).sort((a, b) => order(a) - order(b)).map((c) => rawRule(c)).join('\n') + '\n';
 }
 
 /** An item look only the first or last of a list has, said as the site's CSS says it: the classes both looks share,

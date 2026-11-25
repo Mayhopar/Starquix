@@ -9,6 +9,7 @@ import type { PhrasingContent, Root, RootContent } from 'mdast';
 import type { MdxJsxAttribute } from 'mdast-util-mdx-jsx';
 import { mdxParser, stringifyBlockMdast } from '@/postmodel/postModel';
 import type { OutNode } from './decode';
+import { rawDecl, rawRule } from './classes';
 
 type Node = OutNode | string;
 const INLINE = new Set(['a', 'strong', 'em', 'code', 'img', 'br']);
@@ -32,8 +33,12 @@ export function proseRules(bodies: Node[][]): Map<string, string[]> {
 }
 
 export function proseCss(scope: string, rules: Map<string, string[]>): string {
-  const lines = [...rules].filter(([, c]) => c.length)
-    .map(([k, c]) => `:where(.${scope}) :where(${k}):not([class]) { @apply ${c.join(' ')}; }`);
+  // Tailwind classes by @apply; a value only a raw class carries (classes.ts) is its own declaration (@apply can't).
+  const lines = [...rules].filter(([, c]) => c.length).flatMap(([k, c]) => {
+    const selector = `:where(.${scope}) :where(${k}):not([class])`;
+    const tailwind = c.filter((x) => !rawDecl(x));
+    return [...(tailwind.length ? [`${selector} { @apply ${tailwind.join(' ')}; }`] : []), ...c.flatMap((x) => rawRule(x, selector) ?? [])];
+  });
   return `/* WordPress import: the look of Markdown elements in this collection's bodies (their most common classes). */\n${lines.join('\n')}\n`;
 }
 

@@ -97,6 +97,24 @@ describe('buildCollections', () => {
     expect(five.files['src/content/posts/five.mdx']).toBeUndefined();
   });
 
+  it('date permalinks (/2002/06/slug/) across years are one collection, its route the dates themselves', () => {
+    const dated = [['2002/06/one', 'One'], ['2002/07/two', 'Two'], ['2003/01/three', 'Three']].map(([path, title], i) =>
+      ({ ...post(title.toLowerCase(), title, `May ${i + 1}, 2025`, ['x'], []), route: `/${path}/` }));
+    const out = buildCollections(dated);
+    expect([...out.entries].sort()).toEqual([0, 1, 2]);
+    expect(out.files['src/content/posts/2003/01/three.mdx']).toBeDefined();
+    expect(out.files['src/pages/[...slug].astro']).toContain("const posts = await getCollection('posts');");
+    expect(out.files['src/content.config.ts']).toContain("base: './src/content/posts'");
+  });
+
+  it('items with whitespace between them render it between them', () => {
+    const spaced = pages.slice(0, 3).map((p) => ({ ...p, content: [el('nav', [el('a', ['x'], { href: '/x/' }), ' ', el('a', ['y'], { href: '/y/' })])] }));
+    spaced[1].content = [el('nav', [el('a', ['z'], { href: '/z/' })])];
+    const out = buildCollections(spaced);
+    expect([...out.entries].sort()).toEqual([0, 1, 2]);
+    expect(out.files['src/pages/posts/[slug].astro']).toMatch(/\.map\(\(_, i\) => <>\{i > 0 && " "\}<Posts\w+Item /);
+  });
+
   it('a list item that links outside the collections is a component with props', () => {
     expect(files['src/components/Posts/PostsTagsItem.astro']).toBe([
       '---', 'interface Props { link?: string; title?: string }', 'const { link, title } = Astro.props;', '---',

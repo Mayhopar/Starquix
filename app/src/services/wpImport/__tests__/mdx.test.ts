@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { proseRules, proseCss, toMdx } from '../mdx';
+import { classFor } from '../classes';
 import type { OutNode } from '../decode';
 
 const el = (tag: string, classes: string[], children: Array<OutNode | string> = [], attrs: Record<string, string> = {}): OutNode =>
@@ -58,6 +59,15 @@ describe('prose', () => {
 
   it('JSX keeps multi-line text as an expression, so the block stays one line and Markdown never reads it', () => {
     expect(toMdx([el('pre', ['odd'], ['- a\n- b'])], rules)).toBe('<pre class="odd">{"- a\\n- b"}</pre>\n');
+  });
+
+  it('a value Tailwind can’t carry (a raw class) is its own declaration in the rule, never @apply', () => {
+    const raw = classFor('font-family', `"A B", 'C'`);
+    const css = proseCss('wp-prose-posts', new Map([['p', ['mt-[16px]', raw, `${raw}-md`]]]));
+    expect(css).toContain(':where(.wp-prose-posts) :where(p):not([class]) { @apply mt-[16px]; }');
+    expect(css).toContain(`:where(.wp-prose-posts) :where(p):not([class]) { font-family: "A B", 'C'; }`);
+    expect(css).toContain(`@media (min-width: 768px) { :where(.wp-prose-posts) :where(p):not([class]) { font-family: "A B", 'C'; } }`);
+    expect(css).not.toContain('@apply wpx-');
   });
 
   it('the rules become CSS for Markdown elements only (an element with a class keeps its own look)', () => {

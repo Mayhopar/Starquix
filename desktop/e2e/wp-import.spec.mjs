@@ -81,7 +81,11 @@ test('W1: a WordPress-like site imports by URL as an Astro project', async () =>
       { timeout: BOOT }).toContain('.pt-\\[80px\\]');
 
     const dir = path.join(temp, 'projects', id);
-    const home = await fs.readFile(path.join(dir, 'src/pages/index.astro'), 'utf8');
+    // The home page's markup: the page and the components it places (a block it shares with /about/ is one).
+    const homePage = await fs.readFile(path.join(dir, 'src/pages/index.astro'), 'utf8');
+    const placed = [...homePage.matchAll(/^import \w+ from '\.\.\/components\/([\w/]+)\.astro';$/gm)].map((m) => m[1]);
+    const home = [homePage, ...await Promise.all(placed.map((c) => fs.readFile(path.join(dir, `src/components/${c}.astro`), 'utf8')))].join('\n');
+    expect(placed.length).toBeGreaterThan(0); // the hero and the row both pages have
     expect(home).toMatch(/<SiteLayout[^>]*>\s*<section/);           // the three Elementor wrappers collapsed
     expect(home).toContain('text-[32px]');                        // mobile-first heading size…
     expect(home).toContain('md:text-[48px]');                     // …overridden from tablet up

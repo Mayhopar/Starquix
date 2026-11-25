@@ -15,14 +15,14 @@ export type TChild =
   | { k: 'el'; node: OutNode; attrFields: Record<string, string>; children: TChild[]; active?: { on: string; normal: string };
       /** A look only the first or last item of a list has. */ edge?: { at: 'first' | 'last'; on: string; normal: string } }
   | { k: 'opt'; field: string; child: TChild }
-  | { k: 'items'; field: string; item: TChild }
+  | { k: 'items'; field: string; item: TChild; /** Whitespace between the items (inline-block chips), when they have it. */ sep?: string }
   | { k: 'body' }
   | { k: 'html'; field: string };
 export interface Entry { values: Record<string, unknown>; body: Array<OutNode | string> }
 export interface Template { root: TChild[]; fields: FieldDef[]; entries: Entry[]; /** Pages designed differently (many parts of their own). */ outliers: number[] }
 
 type Node = OutNode | string;
-type Raw = { k: 'region'; id: number } | { k: 'rawItems'; ctx: Ctx; owner: number[]; item: Raw | TChild; region: number };
+type Raw = { k: 'region'; id: number } | { k: 'rawItems'; ctx: Ctx; owner: number[]; item: Raw | TChild; region: number; sep?: string };
 interface RawField { id: string; kind: Kind; values: unknown[]; hint: string }
 
 class Ctx {
@@ -165,7 +165,13 @@ function alignChildren(ctx: Ctx, lists: Node[][], rows: number[], hint: string):
     const item = alignSlot(ictx, items, items.map((_, j) => j), hint);
     // Also a region: an all-<p> article is "alike items" too, and the list with the most text is the body.
     const prose = PROSE.has((items[0] as OutNode).tag);
-    if (item) return [{ k: 'rawItems', ctx: ictx, owner, item, region: (region(ctx, lists, rows, prose) as { id: number }).id }];
+    // Whitespace that renders (decode keeps only that) between the items, the same everywhere, is kept between them;
+    // whitespace anywhere else makes it no plain list.
+    const gaps = lists.flatMap((l) => l.filter(isWs)) as string[];
+    const between = lists.every((l) => l.length % 2 === 1 && l.every((c, i) => (i % 2 === 1) === isWs(c)));
+    const sep = gaps.length && between && gaps.every((g) => g === gaps[0]) ? gaps[0] : undefined;
+    if (item && (!gaps.length || sep !== undefined))
+      return [{ k: 'rawItems', ctx: ictx, owner, item, region: (region(ctx, lists, rows, prose) as { id: number }).id, ...(sep ? { sep } : {}) }];
   }
   if (keys.every((k) => k.join('\n') === keys[0].join('\n'))) {
     const out: Array<TChild | Raw> = [];
@@ -317,7 +323,7 @@ export function inferTemplate(input: Array<{ route: string; content: Node[] }>):
         const per = (f: RawField) => pages.map((_, r) => f.values.filter((_v, j) => t.owner[j] === r)
           .map((v) => (v === undefined ? (f.kind === 'boolean' ? false : '') : v)));
         const item = finish(t.item, t.ctx, false, items, per);
-        return { k: 'items', field: items, item };
+        return { k: 'items', field: items, item, ...(t.sep ? { sep: t.sep } : {}) };
       }
       default: return t;
     }
@@ -353,7 +359,7 @@ export function instantiate(t: Template, k: number, route: string): Node[] {
           : x.k === 'el' ? [...Object.values(x.attrFields), ...x.children.flatMap(own)] : []);
         const lists = own(c.item);
         const n = lists.length ? (values[lists[0]] as unknown[] | undefined)?.length ?? 0 : 0;
-        return Array.from({ length: n }, (_, i) => out(c.item, (f) => (values[f] as unknown[] | undefined)?.[i], [i, n])).flat();
+        return Array.from({ length: n }, (_, i) => [...(i > 0 && c.sep ? [c.sep] : []), ...out(c.item, (f) => (values[f] as unknown[] | undefined)?.[i], [i, n])]).flat();
       }
       case 'body': return body;
       case 'html': { const v = get(c.field); return Array.isArray(v) ? (v as Node[]) : []; }
