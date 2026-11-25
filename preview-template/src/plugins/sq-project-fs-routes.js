@@ -691,9 +691,9 @@ export function registerProjectFsRoutes(server, opts) {
     }
   });
 
-  // ── the WordPress import's files (docs/plans/2026-11-25-wordpress-import-needs-ai-ledger.md), whole, last-write-wins
-  // like the folders manifest: the report "Compare with live site" rewrites, and the task handed to a coding agent ──
-  const IMPORT_FILES = { 'import-report.json': text => { JSON.parse(text); }, 'ai-task.md': () => {} };
+  // ── the WordPress import's report (docs/plans/2026-11-25-wordpress-import-needs-ai-ledger.md), whole, last-write-wins
+  // like the folders manifest: "Compare with live site" rewrites it ──
+  const IMPORT_FILES = { 'import-report.json': text => { JSON.parse(text); } };
   use('import-report', async (req, res, next) => {
     if (req.method !== 'POST') return next();
     try {

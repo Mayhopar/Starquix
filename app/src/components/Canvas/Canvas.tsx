@@ -452,6 +452,21 @@ export function Canvas({ activeDragId, isReorderPending, localInstance, runtimeF
     scheduleFlush();
   }, [scheduleTransformUpdate, scheduleFlush]);
 
+  // Bring a part of the page into view (the import report's rows): its top a quarter down the canvas, zoom kept.
+  // `top` is in the page's own pixels; where the frame sits on screen is measured, so any pan or zoom is taken in.
+  useEffect(() => {
+    const handler = (e: Event) => {
+      const top = (e as CustomEvent<{ top?: number }>).detail?.top;
+      const canvas = canvasRef.current, frame = iframeRef?.current;
+      if (isPreview || typeof top !== 'number' || !canvas || !frame) return;
+      const frameTop = frame.getBoundingClientRect().top - canvas.getBoundingClientRect().top;
+      const y = positionRef.current.y + canvas.clientHeight / 4 - (frameTop + top * scaleRef.current);
+      applyView({ scale: scaleRef.current, x: positionRef.current.x, y });
+    };
+    window.addEventListener('sq:canvas-reveal', handler);
+    return () => window.removeEventListener('sq:canvas-reveal', handler);
+  }, [applyView, iframeRef, isPreview]);
+
   // Single listener for 'sq:zoom-command' (keyboard shortcuts + ZoomChip menu).
   useEffect(() => {
     const handler = (e: Event) => {

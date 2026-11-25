@@ -41,11 +41,8 @@ export interface SqDesktop {
     attach(id: string, lease: string): Promise<string>;
     input(id: string, lease: string, data: string): Promise<void>;
     resize(id: string, lease: string, cols: number, rows: number): Promise<void>;
-    idle(id: string, lease: string): Promise<boolean>;
     onOutput(callback: (id: string, data: string) => void): () => void;
   };
-  /** Coding agents the user is signed in to (desktop/src/agent-status.mjs). */
-  agentsSignedIn?(): Promise<{ claude: boolean; codex: boolean }>;
   onDiskChanged(callback: (id: string, change: DiskChange) => void): () => void;
   /** Quit / window-close handshake (desktop/src/quit-flush.mjs): main asks the editor to push what it holds and accept it. */
   onFlushForQuit?(callback: () => void): () => void;
@@ -233,16 +230,11 @@ export function createDesktopDriver(getApi: () => SqDesktop) {
       attach: (id: string): Promise<string> => withOwner(id, b => getApi().terminal.attach(b.id, b.lease)),
       input: (id: string, data: string): Promise<void> => withOwner(id, b => getApi().terminal.input(b.id, b.lease, data)),
       resize: (id: string, cols: number, rows: number): Promise<void> => withOwner(id, b => getApi().terminal.resize(b.id, b.lease, cols, rows)),
-      /** The shell is at its prompt: a command typed now runs (false when unknown, e.g. Windows). */
-      idle: (id: string): Promise<boolean> => withOwner(id, b => getApi().terminal.idle(b.id, b.lease)),
       onOutput: (callback: (id: string, data: string) => void): (() => void) => getApi().terminal.onOutput(callback),
     },
-    /** { claude, codex }: signed in; none outside the desktop app. */
-    agentsSignedIn: (): Promise<{ claude: boolean; codex: boolean }> => getApi().agentsSignedIn?.() ?? Promise.resolve({ claude: false, codex: false }),
     async close(): Promise<void> { const b = latest; if (b) { b.claimed = false; await retire(b); } off?.(); off = null; },
   } satisfies LocalInstanceDriver & { close(): Promise<void>; fetchDocument(route: string, init?: RequestInit): Promise<Response>;
-    git(id: string, op: string, args?: Record<string, unknown>): Promise<unknown>; remirror(id: string): Promise<void>; terminal: object;
-    agentsSignedIn(): Promise<{ claude: boolean; codex: boolean }> };
+    git(id: string, op: string, args?: Record<string, unknown>): Promise<unknown>; remirror(id: string): Promise<void>; terminal: object };
   return driver;
 }
 

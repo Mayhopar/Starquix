@@ -114,23 +114,24 @@ Detection is by **observation** (what changed, when), not by recognising plugins
     the behavior in the project's own markup, keeping the look.
 35. **Unknown keys in the file** → ignored (forward-compatible), unknown kinds skipped.
 
-## Hand-off (user, 2026-11-25: a prompt for everything, with context and examples; Copy; send to Claude or Codex)
+## The panel (user, 2026-11-25: "just copy prompt — don't send anything anywhere"; "connect the word to the element")
 
-36. **One prompt builder** (`promptFor(items, report)`) for one item or all: context (what the import copied and didn't,
-    where pages/layout/components/collections live, keep the exact classes, the report file), "how parts like these are
-    usually rebuilt" — examples only for the kinds present — then each task (part, live pages, what the live site does,
-    its revealed text quoted as data), and "done when" (check at 375/768/1440, list changes and open decisions). With
-    many tasks, each quote is cut at 800 chars and points to the report file.
-37. **Copy** ("Fix all" row, and each row's menu): the prompt on the clipboard; the button says "Copied".
-38. **Send** (menu): Starquix AI always; Claude Code / Codex only when that CLI says it's signed in (`claude auth
-    status` JSON `loggedIn`, `codex login status` — asked in the user's own shell with their profile, both output
-    streams, 10 s timeout, cached a minute; credentials never read). Not installed / no answer / signed out: not offered.
-39. **Send to an agent:** the prompt is saved as `.starquix/ai-task.md` (project route, allow-listed name), the
-    Terminal opens, and — only if the shell is at its prompt (node-pty's foreground process is the shell; unknown on
-    Windows → treated as busy) — `⌃U` + `claude|codex "Read .starquix/ai-task.md and do what it asks."` + Enter. A shell
-    just started gets 3 s to reach its prompt. Busy (an agent running may be waiting on a permission an Enter would
-    answer): nothing typed; the line is copied and the panel says to paste it. A failed save: nothing opens or is typed;
-    the panel says it couldn't hand the task over.
+36. **One prompt builder** (`promptFor(items, report)`): context (what the import copied and didn't, where pages /
+    layout / components / collections live, keep the exact classes, the report file), "how parts like these are usually
+    rebuilt" — examples only for the kinds present — then each task (part, live pages, what the live site does, its
+    revealed text quoted as data), and "done when" (check at 375/768/1440, list changes and open decisions). With many
+    tasks each quote is cut at 800 chars and points to the report file.
+37. **Copy prompt** (the panel header, the only AI action): the prompt for everything on the clipboard; the button says
+    "Copied". Nothing is sent anywhere (Send to Claude Code / Codex / Starquix AI was built and removed on request).
+38. **Names**: each row says the part in plain words — its own words, else its id read as words (`menu-toggle-938` →
+    "Menu toggle"), else what it is (`nav` → "Menu"); the technical label (`button#menu-toggle-938`) stays in the
+    prompt, where an agent searches with it.
+39. **A row shows its part on the canvas**: every item keeps where it is (`part`: tag, id, name). A click opens its first
+    page (the editor's routes have no trailing slash), waits for the canvas to scan it (15 s), asks the canvas
+    (bridge `FIND_ELEMENT`: the id, else the first element of that tag whose words — whitespace ignored — start with the
+    name, or whose aria-label is it; always answers, null when absent; 3 s), selects the key the way a Layers click
+    does, and pans the canvas so it sits a quarter down (zoom kept). Not found (edited since the import, or a part
+    the copy left out like a popup — those rows aren't clickable): the panel says it isn't on the page any more.
 
 ## Data, not words
 

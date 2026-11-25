@@ -22,10 +22,15 @@ export interface ItemDetail {
   form?: { method: string; action: string; fields: string[] };
   widths?: number[];
 }
+/** A part of the page, the way the editor finds it on the canvas: its tag, its id, its name (aria-label, else its first
+ *  words). */
+export interface Part { tag: string; id?: string; name?: string }
 export interface ReportItem {
   kind: ItemKind;
   /** The part, as a visitor sees it: `button "Menu"`, `section#hero`, a popup's text. */
   what: string;
+  /** Where it is in the copy (absent for what the copy left out: a popup). */
+  part?: Part;
   detail: ItemDetail;
   /** Text and links the live site showed (a click's result): quoted to the agent as data. */
   content?: string;
@@ -66,10 +71,25 @@ function firstText(ir: WpIr, i: number, max = 40): string {
   walk(i);
   return out;
 }
-const labelOf = (ir: WpIr, i: number) => {
+function partOf(ir: WpIr, i: number): Part {
   const n = ir.nodes[i]!;
-  return partLabel({ tag: n.tag, id: n.attrs.id, name: n.attrs['aria-label']?.trim() || firstText(ir, i) });
-};
+  const name = (n.attrs['aria-label']?.trim() || firstText(ir, i, 80)).replace(/\s+/g, ' ').trim().slice(0, 80);
+  return { tag: n.tag, ...(n.attrs.id ? { id: n.attrs.id } : {}), ...(name ? { name } : {}) };
+}
+/** An item about node i: what it is called and where it is. */
+const at = (ir: WpIr, i: number) => { const part = partOf(ir, i); return { what: partLabel(part), part }; };
+
+const NOUN: Record<string, string> = { a: 'Link', button: 'Button', div: 'Block', form: 'Form', header: 'Header', footer: 'Footer',
+  img: 'Image', li: 'Item', nav: 'Menu', p: 'Paragraph', section: 'Section', span: 'Text', ul: 'List', video: 'Video' };
+/** The part's name in plain words, for the editor's list: its own words, else its id read as words, else what it is. */
+export function plainName(item: ReportItem): string {
+  const p = item.part;
+  if (!p) return item.what;
+  if (p.name) return clip(p.name, 48);
+  const id = p.id?.split(/[-_\s]+/).filter((w) => w && !/\d/.test(w)).join(' ');
+  if (id) return id[0].toUpperCase() + id.slice(1);
+  return NOUN[p.tag] ?? p.tag;
+}
 
 // ── grouping ────────────────────────────────────────────────────────────────────────────────────────────────────────
 
@@ -133,8 +153,8 @@ function pageItems(ir: WpIr, clicks: Map<string, IrFinding>): PageItem[] {
     return group(ir, m, 2, merge);
   };
   const motion = nodesOf('motion');
-  for (const [i, detail] of motion) out.push({ kind: 'motion', what: labelOf(ir, i), detail });
-  for (const [i, detail] of nodesOf('scroll', new Set(motion.keys()))) out.push({ kind: 'scroll', what: labelOf(ir, i), detail });
+  for (const [i, detail] of motion) out.push({ kind: 'motion', ...at(ir, i), detail });
+  for (const [i, detail] of nodesOf('scroll', new Set(motion.keys()))) out.push({ kind: 'scroll', ...at(ir, i), detail });
   // Clicks: the controls of one widget are one item, with everything they showed (an FAQ's answers, a menu's links).
   const controls = new Map<number, string[]>();
   for (const f of findings) {
@@ -143,14 +163,14 @@ function pageItems(ir: WpIr, clicks: Map<string, IrFinding>): PageItem[] {
   }
   for (const [i, shown] of group(ir, controls, 3, union)) {
     const content = clip(shown.join('\n'), MAX_CONTENT);
-    out.push({ kind: 'click', what: labelOf(ir, i), detail: {}, ...(content ? { content } : {}) });
+    out.push({ kind: 'click', ...at(ir, i), detail: {}, ...(content ? { content } : {}) });
   }
   for (const f of findings) {
     if (f.kind === 'popup' && f.source) {
       const what = f.source === 'consent' ? (f.what ? `Cookie banner (${f.what})` : 'Cookie banner') : f.what || 'A popup';
       out.push({ kind: 'popup', what, detail: { source: f.source } });
     } else if (f.kind === 'form' && f.node !== undefined && f.form) {
-      out.push({ kind: 'form', what: labelOf(ir, f.node), detail: { form: { ...f.form, action: sitePath(f.form.action) } } });
+      out.push({ kind: 'form', ...at(ir, f.node), detail: { form: { ...f.form, action: sitePath(f.form.action) } } });
     }
   }
   return out.slice(0, MAX_PER_PAGE);
@@ -192,7 +212,8 @@ export function parseReport(text: string): ImportReport | null {
   const o = r as ImportReport;
   if (!o || typeof o !== 'object' || o.version !== 1 || !isStr(o.site) || !strings(o.pages) || !Array.isArray(o.items)) return null;
   const items = o.items.filter((i) => KIND_ORDER.includes(i?.kind));
-  if (!items.every((i) => isStr(i.what) && isDetail(i.detail) && (i.content === undefined || isStr(i.content)) && strings(i.pages))) return null;
+  const isPart = (p: Part | undefined) => p === undefined || (!!p && isStr(p.tag) && (p.id === undefined || isStr(p.id)) && (p.name === undefined || isStr(p.name)));
+  if (!items.every((i) => isStr(i.what) && isPart(i.part) && isDetail(i.detail) && (i.content === undefined || isStr(i.content)) && strings(i.pages))) return null;
   const c = o.compare;
   const compare = c && Array.isArray(c.pages) && c.pages.every((p) => isStr(p?.route) && (p.error === undefined || isStr(p.error))
     && (p.widths === undefined || (Array.isArray(p.widths) && p.widths.every((w) => Number.isFinite(w?.width) && Number.isFinite(w.mismatch)))))

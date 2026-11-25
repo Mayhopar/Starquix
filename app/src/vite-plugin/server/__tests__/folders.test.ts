@@ -111,10 +111,8 @@ describe('/__sq/local/import-report', () => {
     expect(await readFile(path.join(userDir, '.starquix', 'import-report.json'), 'utf-8')).toBe(report);
   });
 
-  it('writes the task handed to a coding agent as .starquix/ai-task.md; no other name', async () => {
-    expect((await call('/__sq/local/import-report', 'POST', { path: userDir, name: 'ai-task.md', text: '# Rebuild' })).status()).toBe(200);
-    expect(await readFile(path.join(userDir, '.starquix', 'ai-task.md'), 'utf-8')).toBe('# Rebuild');
-    for (const name of ['folders.json', '../evil.md', 'constructor']) {
+  it('writes only the report: no other name', async () => {
+    for (const name of ['ai-task.md', 'folders.json', '../evil.md', 'constructor']) {
       expect((await call('/__sq/local/import-report', 'POST', { path: userDir, name, text: '{}' })).status()).toBe(400);
     }
   });

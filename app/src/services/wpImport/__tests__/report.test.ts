@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { buildReport, describe as say, parseReport, promptFor, type ImportReport } from '../report';
+import { buildReport, describe as say, parseReport, plainName, promptFor, type ImportReport, type ReportItem } from '../report';
 import type { IrFinding, WpIr } from '../types';
 import { makeIr } from './fixtures';
 
@@ -102,6 +102,21 @@ describe('buildReport', () => {
     const pin = { kind: 'scroll', node: 1, pin: true } as const;
     const r = buildReport('https://ex.com/', [at('/', [{ kind: 'scroll', node: 13, changes: ['class'] }]), at('/a/', [pin]), at('/b/', [pin])]);
     expect(items(r)).toEqual(['scroll | header "Menu" | Stays pinned while the page scrolls | /a/ /b/', 'scroll | p "Bye" | Changes as the page scrolls (class) | /']);
+  });
+});
+
+describe('plainName (the editor list)', () => {
+  const item = (part?: ReportItem['part']): ReportItem => ({ kind: 'click', what: 'x', ...(part ? { part } : {}), detail: {}, pages: ['/'] });
+  it('the part’s own words; else its id read as words; else what it is', () => {
+    expect(plainName(item({ tag: 'div', name: 'Products Open Products' }))).toBe('Products Open Products');
+    expect(plainName(item({ tag: 'button', id: 'menu-toggle-938' }))).toBe('Menu toggle');
+    expect(plainName(item({ tag: 'nav' }))).toBe('Menu');
+    expect(plainName(item({ tag: 'marquee' }))).toBe('marquee');
+    expect(plainName({ ...item(), what: 'Subscribe now' })).toBe('Subscribe now'); // left out of the copy: its words
+  });
+  it('every item knows where it is: tag, id, name', () => {
+    const r = buildReport('https://ex.com/', [at('/', [{ kind: 'scroll', node: 4, changes: ['content'] }, { kind: 'motion', node: 6, changes: ['style'] }])]);
+    expect(r.items.map((i) => i.part)).toEqual([{ tag: 'div', name: 'One Two' }, { tag: 'section', id: 'hero', name: 'One Two' }]);
   });
 });
 

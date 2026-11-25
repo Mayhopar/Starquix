@@ -708,6 +708,7 @@ export type IframeToParentMessage =
   | BgImagePreviewMessage
   | ElementSectionHtmlMessage
   | ElementCopyHtmlMessage
+  | ElementFoundMessage
   | LayoutVerifiedMessage;
 
 // --- Discriminated Union Messages (Parent -> Iframe) ---
@@ -954,6 +955,17 @@ export interface ElementCopyHtmlMessage {
   timestamp: number;
 }
 
+/** Import report: find a part on the page by its id, else by its tag and first words → its key. */
+export interface FindElementMessage {
+  type: 'FIND_ELEMENT';
+  payload: { requestId: string; tag: string; id?: string; name?: string };
+}
+export interface ElementFoundMessage {
+  type: 'ELEMENT_FOUND';
+  payload: { requestId: string; key: string | null };
+  timestamp: number;
+}
+
 export interface RequestLocalRouteMessage { type: 'REQUEST_LOCAL_ROUTE'; payload: { requestId: string } }
 export interface RequestLocalScanMessage { type: 'REQUEST_LOCAL_SCAN'; payload: { href: string; documentId?: string } }
 export interface LocalRouteResultMessage { type: 'LOCAL_ROUTE_RESULT'; payload: { requestId: string; href: string; documentId?: string } }
@@ -1000,6 +1012,7 @@ export type ParentToIframeMessage =
   | SetAIActiveHighlightsMessage
   | GetElementSectionHtmlMessage
   | GetElementCopyHtmlMessage
+  | FindElementMessage
   | VerifyLayoutMessage
   | { type: 'SET_VARIABLES_CSS'; payload: { css: string } }
   | SetFontsCssMessage;

@@ -41,9 +41,10 @@ export async function compareWithLive(report: ImportReport, previewUrl: string,
       const shots = await wp.compare(new URL(route, report.site).href, new URL(route, previewUrl).href, COMPARE_WIDTHS);
       rows.push({ route, widths: shots.map((s) => ({ width: s.width, mismatch: round(s.mismatch), ...(s.capped ? { capped: true } : {}) })) });
       for (const s of shots) for (const a of s.areas) {
-        const what = a.part ? partLabel(a.part) : `The area ${a.y} px down`;
+        const part = a.part ? { tag: a.part.tag, ...(a.part.id ? { id: a.part.id } : {}), ...(a.part.name ? { name: a.part.name } : {}) } : undefined;
+        const what = part ? partLabel(part) : `The area ${a.y} px down`;
         const key = `${route}\n${what}`;
-        const item = areas.get(key) ?? areas.set(key, { kind: 'differs', what, detail: { widths: [] }, pages: [route] }).get(key)!;
+        const item = areas.get(key) ?? areas.set(key, { kind: 'differs', what, ...(part ? { part } : {}), detail: { widths: [] }, pages: [route] }).get(key)!;
         if (!item.detail.widths!.includes(s.width)) item.detail.widths!.push(s.width);
       }
     } catch (error) {

@@ -153,22 +153,19 @@ test('W1: a WordPress-like site imports by URL as an Astro project', async () =>
     expect(item('click', /Like/)).toBeUndefined();                                          // its POST was cancelled: no effect…
     expect(writes).toBe(0);                                                                 // …and the live site was never written to
 
-    // The editor's Import tab lists them; "Fix with AI" puts an item's task in the AI composer (not sent).
+    // The editor's Import tab lists them by name; a click shows one on the canvas; Copy prompt hands them all to an agent.
     await page.getByRole('tab', { name: 'Import', exact: true }).click();
     const panel = page.getByTestId('import-report-panel');
     await expect(panel.getByText('Reacts to clicks', { exact: true })).toBeVisible();
     await panel.screenshot({ path: test.info().outputPath('import-panel.png') });
-    await panel.getByRole('button', { name: 'Send all to an AI agent' }).click();
-    await expect(page.getByRole('menuitem', { name: 'Fix with Starquix AI' })).toBeVisible(); // + the agents signed in, if any
-    await page.screenshot({ path: test.info().outputPath('import-send-menu.png') });
-    await page.keyboard.press('Escape');
-    // Copy: the prompt for everything — context, how parts like these are rebuilt, every task — on the clipboard.
-    await panel.getByRole('button', { name: 'Copy the prompt for all' }).click();
+    // Copy prompt: one prompt for everything — context, how parts like these are rebuilt, every task — and no sending.
+    await panel.getByRole('button', { name: 'Copy prompt' }).click();
     await expect.poll(() => app.evaluate(({ clipboard }) => clipboard.readText())).toMatch(/^# Rebuild \d+ parts[\s\S]*## Context[\s\S]*## How parts like these are usually rebuilt[\s\S]*### 1\. /);
-    await panel.getByText('button "Menu"', { exact: true }).hover();
-    await panel.getByRole('button', { name: 'Fix with AI: button "Menu"' }).click();
-    await page.getByRole('menuitem', { name: 'Fix with Starquix AI' }).click();
-    await expect(page.getByRole('textbox', { name: 'Message' })).toHaveValue(/### 1\. button "Menu"[\s\S]*About us → \/about\//);
+    await expect(panel.getByRole('button', { name: /send/i })).toHaveCount(0);
+    // A row shows its part on the canvas: selected, the way a Layers click selects it.
+    await panel.getByText('Menu', { exact: true }).click();
+    await expect(page.getByTestId('design-bar-heading')).toHaveText(/button/i, { timeout: 20_000 });
+    await page.screenshot({ path: test.info().outputPath('import-row-selected.png') });
     // "Compare with live site": the live pages and the running copy, shot alike; the result goes in the report.
     await panel.getByRole('button', { name: 'Compare with live site' }).first().click();
     await expect(panel.getByText('Compared with the live site', { exact: true })).toBeVisible({ timeout: 300_000 });

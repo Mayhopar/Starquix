@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { db } from '@/db';
-import { desktopDriver, isDesktop } from '@/services/desktopDriver';
 import { projectFileId } from '@/db/projectFiles';
 import { compareWithLive, pagesToCompare } from '@/services/wpImport/compare';
 import { parseReport, REPORT_FILE, serializeReport, type ImportReport } from '@/services/wpImport/report';
@@ -22,15 +21,6 @@ export function useImportReport(projectId: string | null) {
   const [progress, setProgress] = useState<[number, number] | null>(null);
   const [failure, setFailure] = useState<string | null>(null);
   const stop = useRef<AbortController | null>(null);
-  const [agents, setAgents] = useState({ claude: false, codex: false });
-  const ready = state.status === 'ready';
-  // The coding agents a task can be sent to (signed in, asked of each CLI); none outside the desktop app.
-  useEffect(() => {
-    if (!ready || !isDesktop()) return undefined;
-    let live = true;
-    desktopDriver.agentsSignedIn().then((a) => { if (live) setAgents(a); }).catch(() => {});
-    return () => { live = false; };
-  }, [ready]);
 
   useEffect(() => {
     let live = true;
@@ -66,5 +56,5 @@ export function useImportReport(projectId: string | null) {
     }
   }, [projectId, state]);
 
-  return { state, compare, progress, failure, agents };
+  return { state, compare, progress, failure };
 }

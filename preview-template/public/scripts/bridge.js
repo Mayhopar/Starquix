@@ -3024,6 +3024,7 @@ IFrameBridge.prototype.toggleDesignModeListeners = function(add) {
     this._handlers['SIMULATE_CLICK'] = function(p) { self.handleSimulateClick(p); };
     this._handlers['SIMULATE_HOVER'] = function(p) { self.handleSimulateHover(p); };
     this._handlers['PICK_ELEMENT_AT_POINT'] = function(p) { self.handlePickElementAtPoint(p); };
+    this._handlers['FIND_ELEMENT'] = function(p) { self.handleFindElement(p); };
     this._handlers['SET_ELEMENT_STYLE'] = function(p) { self.handleSetElementStyle(p); };
 
 
@@ -6380,6 +6381,25 @@ IFrameBridge.prototype.handleSetAIActiveHighlights = function(payload) {
     // re-measures, which is what keeps them fresh as commits move sections.
     this.sendToParent({ type: 'AI_ACTIVE_RECTS', payload: { rects: rects } });
     return resolved;
+  };
+
+/** Import report: the part on this page with that id, else the first element with that tag whose words start with
+ *  its name (whitespace ignored: an import's words and the rendered text break lines differently) → its key. Always
+ *  replies, key null when nothing matches. */
+IFrameBridge.prototype.handleFindElement = function(payload) {
+    if (!payload || !payload.requestId) return;
+    var squeeze = function(s) { return (s || '').replace(/\s+/g, ''); };
+    var found = payload.id ? document.getElementById(payload.id) : null;
+    var name = squeeze(payload.name);
+    if (!found && payload.tag && name) {
+      var all = document.getElementsByTagName(payload.tag);
+      for (var i = 0; i < all.length && !found; i++) {
+        if (squeeze(all[i].getAttribute('aria-label')) === name || squeeze(all[i].textContent).indexOf(name) === 0) found = all[i];
+      }
+    }
+    var key = null; // its own key, else the nearest ancestor's (an element the editor doesn't track)
+    for (var el = found; el && !key && el !== document.body; el = el.parentElement) key = this.getElementKey(el);
+    this.sendToParent({ type: 'ELEMENT_FOUND', payload: { requestId: payload.requestId, key: key || null } });
   };
 
 IFrameBridge.prototype.handlePickElementAtPoint = function(payload) {
