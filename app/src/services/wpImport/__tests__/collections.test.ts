@@ -128,7 +128,8 @@ describe('buildCollections', () => {
     expect(JSON.stringify(page.content)).toContain('"tag":"BlogSlot"');
     expect(withBlog.files['src/components/PostsBlogCard.astro']).toContain(
       '<a class="row [[data-sq-post-slug]:not(:last-child)>&]:line" href={`/posts/${post.id}/`}>{post.data.cardTitle}</a>');
-    const source = bindSlots(`---\nimport SiteLayout from '../../layouts/SiteLayout.astro';\n---\n${renderNode(page.content[0] as OutNode, 0)}\n`, page.slots, '../../');
+    const source = bindSlots(`---\nimport SiteLayout from '../../layouts/SiteLayout.astro';\n---\n${renderNode(page.content[0] as OutNode, 0)}\n`, page.slots, 'src/pages/blog/index.astro',
+      (f) => withBlog.files[f] ?? null);
     expect(parseBlogBindings(source)[0]).toMatchObject({ collection: 'posts', sort: 'date-desc', limit: null, custom: false });
     expect(source).toContain('<div class="contents" data-sq-post-slug={post.id}><PostsBlogCard post={post} /></div>');
     expect(source).toContain("import BlogSlot from '../../components/BlogSlot.astro';");

@@ -98,7 +98,8 @@ function freshName(base: string, source: string): string {
 }
 
 const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
-const camel = (s: string) => s.replace(/[^A-Za-z0-9]+(.)?/g, (_, c: string | undefined) => (c ? c.toUpperCase() : '')).replace(/^[A-Z]/, c => c.toLowerCase());
+/** A prop name's camel case (`my-el` → `myEl`): the importer names its props the same way (services/wpImport/components). */
+export const camel = (s: string) => s.replace(/[^A-Za-z0-9]+(.)?/g, (_, c: string | undefined) => (c ? c.toUpperCase() : '')).replace(/^[A-Z]/, c => c.toLowerCase());
 const componentName = (file: string) => camel(file.split('/').pop()!.replace(/\.astro$/, '')) || 'part';
 const FRONTMATTER = /^(\s*---\r?\n)([\s\S]*?)(\r?\n---)/;
 const lineCount = (s: string) => s.split('\n').length;

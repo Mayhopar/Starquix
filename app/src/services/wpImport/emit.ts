@@ -77,7 +77,7 @@ function componentSource(nodes: OutNode[]): string {
 const escape = (s: string) => escapeAstroBraces(escapeHtml(s));
 // The capture collapses whitespace except where white-space keeps it (pre, pre-line): such text goes out as a string
 // expression, which Astro's HTML compression leaves alone.
-const textOut = (s: string) => (/\n| {2}/.test(s) ? `{${JSON.stringify(s)}}` : escape(s));
+export const textOut = (s: string) => (/\n| {2}/.test(s) ? `{${JSON.stringify(s)}}` : escape(s));
 
 function hash(text: string): string {
   let h = 0x811c9dc5;
@@ -203,7 +203,7 @@ export function buildProject(pages: CapturedPage[], assets: CapturedAsset[], fon
     const slots = collections.pages.get(k)?.slots;
     const source = renderPage(d.page.ir, d.body.classes, { ...site.pages[k], content: blocks.contents[i] }, d.path, blocks.imports[i]);
     // Blog lists: bound by the editor's own writer.
-    text(d.path, slots ? bindSlots(source, slots, '../'.repeat(d.path.split('/').length - 2)) : source);
+    text(d.path, slots ? bindSlots(source, slots, d.path, (f) => (files.has(f) ? new TextDecoder().decode(files.get(f)) : null)) : source);
   });
   // Raw classes in use anywhere (pages, layout, components, entries) → their CSS.
   const used = [...files.values()].flatMap((b) => new TextDecoder().decode(b).match(RAW_CLASS) ?? []);

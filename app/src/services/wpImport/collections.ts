@@ -9,8 +9,11 @@ import { edgeClasses } from './classes';
 import { renderNode } from './emit';
 import { proseCss, proseRules, toMdx } from './mdx';
 import { OWN_PARTS, fits, inferTemplate, type FieldDef, type Kind, type TChild, type Template } from './template';
-import { emitBlogBinding, UNBOUND, type BlogSort } from '@/utils/blogBinding';
-import { CARD_FILE, DEFAULT_CARD } from '@/utils/cardFields';
+import { emitBlogBinding, importStatementRe, insertAfterLastImport, replaceFrontmatter, UNBOUND, type BlogSort } from '@/utils/blogBinding';
+import { cardEmitOptions } from '@/utils/cardAssignment';
+import { CARD_FILE, DEFAULT_CARD, cardNameFor } from '@/utils/cardFields';
+import { importSpecifierFor } from '@/utils/localStructural';
+import { fresh } from './names';
 import BLOG_SLOT from '../../../../preview-template/src/components/library/BlogSlot.astro?raw';
 import type { WpIr } from './types';
 
@@ -108,7 +111,7 @@ ${markup}
 
 interface Built {
   segment: string; name: string; Name: string; t: Template; fields: FieldDef[]; values: Array<Record<string, unknown>>;
-  ids: string[]; group: SitePage[]; layoutProps: string;
+  ids: string[]; /** id → its index in ids / values. */ index: Map<string, number>; layoutProps: string;
   /** Lists (by name) that show other entries: whose, and the card that renders one. */
   links: Map<string, { target: Built; card: string }>;
 }
@@ -145,8 +148,7 @@ export function buildCollections(pages: SitePage[]): { files: Record<string, str
       [idx, t] = [keep, null];
     }
     if (!t || idx.length < MIN_ENTRIES) continue;
-    let name = segment ? camelId(segment) : 'posts';
-    for (let k = 2; taken.has(name); k++) name = `${segment ? camelId(segment) : 'posts'}${k}`;
+    const name = fresh(segment ? camelId(segment) : 'posts', (n) => taken.has(n));
     taken.add(name);
     const group = idx.map((i) => pages[i]);
     idx.forEach((i) => entries.add(i));
@@ -170,8 +172,9 @@ export function buildCollections(pages: SitePage[]): { files: Record<string, str
     const layoutProps = `title={${titleExpr}} description={${description}} lang={${JSON.stringify(first.head.lang)}} `
       + `meta={${JSON.stringify(first.head.meta)}} bodyClass={${JSON.stringify(first.bodyClasses.join(' '))}}`
       + (first.active ? ` active={${JSON.stringify(first.active)}}` : '');
-    built.push({ segment, name, Name: pascal(name), t, fields, values, layoutProps, group, links: new Map(),
-      ids: group.map((p) => p.route.split('/').filter(Boolean).slice(segment ? 1 : 0).join('/')) });
+    const ids = group.map((p) => p.route.split('/').filter(Boolean).slice(segment ? 1 : 0).join('/'));
+    built.push({ segment, name, Name: pascal(name), t, fields, values, layoutProps, links: new Map(), ids,
+      index: new Map(ids.map((id, k) => [id, k])) });
   }
 
   // 2. A list whose items link to another collection's entries holds their slugs: what it shows of an entry (the same in
@@ -180,21 +183,23 @@ export function buildCollections(pages: SitePage[]): { files: Record<string, str
   const cardMarkup = new Map<string, string>(); // card name → markup
   const base = (b: Built) => (b.segment ? `/${b.segment}/` : '/');
   const idOf = (b: Built, href: string) => href.startsWith(base(b)) && href.endsWith('/') ? href.slice(base(b).length, -1) : '';
-  /** `records`: each owner's values (an entry's, or the one page's); the list's ids per owner, or null. A card other
-   *  than the collection's first is named after `variant` (the list's name, or the page's). */
+  /** `records`: each owner's values (an entry's, or the one page's). The list's target, its ids per owner, and apply():
+   *  write what it shows into the target's fields and its card (named after `variant` unless it is the first). Nothing
+   *  is written before apply(), so a list not kept leaves no trace. */
   const linkList = (node: Extract<TChild, { k: 'items' }>, records: Array<Record<string, unknown>>, kinds: FieldDef[], wrapped: boolean,
     variant = node.field) => {
     const link = firstHref(node.item);
     if (!link) return null;
     const own = itemFields(node.item);
     const hrefs = records.flatMap((v) => (v[link] as string[] | undefined) ?? []);
-    const target = built.find((b) => hrefs.length > 0 && hrefs.every((h) => b.ids.includes(idOf(b, h))));
+    const target = built.find((b) => hrefs.length > 0 && hrefs.every((h) => b.index.has(idOf(b, h))));
     if (!target) return null;
-    const shown = new Map<string, Record<string, unknown>>();
+    const shown = new Map<number, Record<string, unknown>>(); // entry index → field → what the list shows
     let alike = true;
     for (const v of records) ((v[link] as string[] | undefined) ?? []).forEach((h, i) => {
-      const rec = shown.get(idOf(target, h)) ?? {};
-      shown.set(idOf(target, h), rec);
+      const k = target.index.get(idOf(target, h))!;
+      const rec = shown.get(k) ?? {};
+      shown.set(k, rec);
       for (const f of own) {
         const x = norm((v[f] as unknown[] | undefined)?.[i]);
         if (f in rec && JSON.stringify(rec[f]) !== JSON.stringify(x)) alike = false;
@@ -203,44 +208,39 @@ export function buildCollections(pages: SitePage[]): { files: Record<string, str
     });
     if (!alike) return null;
     const bind = new Map<string, string>([[link, `\`${base(target)}\${post.id}/\``]]);
+    const writes: Array<{ f: string; g: string; def?: FieldDef }> = [];
+    const has = (n: string) => target.fields.some((x) => x.name === n) || writes.some((w) => w.g === n);
     for (const f of own) {
       if (f === link) continue;
       // An entry's field fits when it agrees wherever both have a value (another list may have filled only some entries).
-      const at = (id: string, g: string) => norm(target.values[target.ids.indexOf(id)][g]);
-      const fitsField = (g: string) => [...shown].every(([id, rec]) => at(id, g) === undefined || JSON.stringify(at(id, g)) === JSON.stringify(rec[f]))
-        && [...shown].some(([id, rec]) => rec[f] !== undefined && JSON.stringify(at(id, g)) === JSON.stringify(rec[f]));
+      const at = (k: number, g: string) => JSON.stringify(norm(target.values[k][g]));
+      const fitsField = (g: string) => [...shown].every(([k, rec]) => target.values[k][g] === undefined || at(k, g) === JSON.stringify(rec[f]))
+        && [...shown].some(([k, rec]) => rec[f] !== undefined && at(k, g) === JSON.stringify(rec[f]));
       const prop = camelId(f.slice(node.field.length)) || 'value';
-      let g = [prop, ...target.fields.map((x) => x.name)].find((n) => target.fields.some((x) => x.name === n) && fitsField(n));
-      if (g) {
-        for (const [id, rec] of shown) if (rec[f] !== undefined) target.values[target.ids.indexOf(id)][g] = rec[f];
-        const def = target.fields.find((x) => x.name === g)!;
-        def.optional = target.values.some((v) => v[g!] === undefined);
-      } else {
-        g = target.fields.some((x) => x.name === prop) ? `card${pascal(prop)}` : prop;
-        for (let k = 2; target.fields.some((x) => x.name === g); k++) g = `card${pascal(prop)}${k}`;
-        target.fields.push({ name: g, kind: kinds.find((x) => x.name === f)?.of ?? 'text',
-          optional: target.ids.some((id) => shown.get(id)?.[f] === undefined) });
-        for (const [id, rec] of shown) if (rec[f] !== undefined) target.values[target.ids.indexOf(id)][g] = rec[f];
-      }
-      bind.set(f, `post.data.${g}`);
+      const g = [prop, ...target.fields.map((x) => x.name)].find((n) => target.fields.some((x) => x.name === n) && fitsField(n));
+      const made = g ?? fresh(has(prop) ? `card${pascal(prop)}` : prop, has);
+      writes.push({ f, g: made, ...(g ? {} : { def: { name: made, kind: kinds.find((x) => x.name === f)?.of ?? 'text', optional: true } }) });
+      bind.set(f, `post.data.${made}`);
     }
     const markup = renderNode(toOut(node.item, (f) => bind.get(f)!, () => '', undefined, wrapped) as OutNode, 0);
-    // The card is written when the list is kept (card()): an attempt that isn't leaves no file behind.
-    const card = () => {
-      let name = [...cardMarkup].find(([c, m]) => m === markup && c.startsWith(target.Name))?.[0];
-      if (!name) {
-        name = cardMarkup.has(`${target.Name}Card`) ? `${target.Name}${pascal(variant)}Card` : `${target.Name}Card`;
-        cardMarkup.set(name, markup);
-        files[`src/components/${name}.astro`] = cardSource(target.name, markup);
-      }
-      return name;
+    /** What the list shows of each entry, written into `values` (the target's, or a copy to try a query on). */
+    const put = (values: Array<Record<string, unknown>>) => {
+      for (const { f, g } of writes) for (const [k, rec] of shown) if (rec[f] !== undefined) values[k][g] = rec[f];
     };
-    return { target, card, own, ids: records.map((v) => ((v[link] as string[] | undefined) ?? []).map((h) => idOf(target, h))) };
-  };
-  /** Entries' fields as they are now; `restore` puts them back (a list not kept). */
-  const snapshot = () => {
-    const saved = built.map((b) => ({ fields: b.fields.map((f) => ({ ...f })), values: b.values.map((v) => ({ ...v })) }));
-    return () => built.forEach((b, i) => { b.fields = saved[i].fields; b.values = saved[i].values; });
+    const apply = () => {
+      for (const { def } of writes) if (def) target.fields.push(def);
+      put(target.values);
+      for (const { g } of writes) target.fields.find((x) => x.name === g)!.optional = target.values.some((v) => v[g] === undefined);
+      const first = cardNameFor(target.name);
+      let card = [...cardMarkup].find(([c, m]) => m === markup && c.startsWith(target.Name))?.[0];
+      if (!card) {
+        card = cardMarkup.has(first) ? `${first.replace(/Card$/, '')}${pascal(variant)}Card` : first;
+        cardMarkup.set(card, markup);
+        files[`src/components/${card}.astro`] = cardSource(target.name, markup);
+      }
+      return card;
+    };
+    return { target, put, apply, own, ids: records.map((v) => ((v[link] as string[] | undefined) ?? []).map((h) => idOf(target, h))) };
   };
   for (const a of built) for (const node of itemsOf(a.t.root)) {
     const linked = linkList(node, a.values, a.fields, false);
@@ -253,36 +253,40 @@ export function buildCollections(pages: SitePage[]): { files: Record<string, str
       v[node.field] = linked.ids[k];
       linked.own.forEach((f) => delete v[f]);
     });
-    a.links.set(node.field, { target: linked.target, card: linked.card() });
+    a.links.set(node.field, { target: linked.target, card: linked.apply() });
   }
 
   // 2b. On a page, a list of one collection's entries in an order the editor can query (blogBinding: a yes/no filter, one
   //     of four sorts, a limit) is that collection's Blog list: a BlogSlot whose cards render the entries. Only a plain
-  //     <div> list (the BlogSlot's own posts box is one); anything else stays as it is.
+  //     <div> of one kind of item (the BlogSlot's own posts box is a div); anything else stays as it is.
   const slotted = new Map<number, { content: Node[]; slots: Slot[] }>();
-  pages.forEach((page, k) => {
+  if (built.length) pages.forEach((page, k) => {
     if (entries.has(k)) return;
     const slots: Slot[] = [];
     const visit = (n: Node): Node => {
       if (typeof n === 'string') return n;
       const slot = n.tag === 'div' && !Object.keys(n.attrs).length && !n.expr ? blogList(n) : null;
-      if (slot) { slots.push(slot); return slotNode(n, slots.length); }
+      if (slot) { slots.push(slot); return slotNode(n); }
       return { ...n, children: n.children.map(visit) };
     };
     const blogList = (box: OutNode): Slot | null => {
       const kids = box.children.filter((c) => typeof c !== 'string' || c.trim());
-      if (kids.length < 2 || kids.some((c) => typeof c === 'string')) return null;
+      if (kids.length < 2 || kids.some((c) => typeof c === 'string' || c.tag !== (kids[0] as OutNode).tag)) return null;
       const t = inferTemplate([{ route: page.route, content: [box] }]);
       const [root] = t?.root.filter((c) => c.k !== 'lit' || c.s.trim()) ?? [];
       const node = root?.k === 'el' && root.children.filter((c) => c.k !== 'lit' || c.s.trim()).length === 1 ? root.children.find((c) => c.k === 'items') : undefined;
       if (!t || node?.k !== 'items' || itemsOf([node.item]).length) return null;
-      const restore = snapshot();
       const linked = linkList(node, [t.entries[0].values], t.fields, true, page.route.split('/').filter(Boolean).join('-') || 'home');
-      const query = linked && queryOf(linked.target, linked.ids[0]);
-      if (!linked || !query) { restore(); return null; }
+      if (!linked) return null;
+      // The query is matched on the entries as they'd be with this list's facts in (a date only it shows, say).
+      const values = linked.target.values.map((v) => ({ ...v }));
+      linked.put(values);
+      const query = queryOf(linked.target.ids, values, linked.target.fields, linked.ids[0]);
+      if (!query) return null;
       const { times, ...binding } = query;
-      for (const [id, at] of times) linked.target.values[linked.target.ids.indexOf(id)].date = at;
-      return { collection: linked.target.name, ...binding, card: linked.card() };
+      const name = linked.apply();
+      for (const [id, at] of times) linked.target.values[linked.target.index.get(id)!].date = at;
+      return { collection: linked.target.name, ...binding, card: name };
     };
     const content = page.content.map(visit);
     if (slots.length) slotted.set(k, { content, slots });
@@ -369,10 +373,11 @@ const clock = (s: number) => [s / 3600, (s / 60) % 60, s % 60].map((x) => String
 /** The query (blogBinding's canonical shapes) whose result is exactly `ids`, in order — or null. Entries of one day in
  *  the list are in the site's order (it knows their times; the page shows the day): their dates get times in that order
  *  (`times`), so the date sort reproduces it. Any other tie (getCollection's own order would decide) is no answer. */
-function queryOf(target: Built, ids: string[]): (Omit<Slot, 'collection' | 'card'> & { times: Map<string, string> }) | null {
-  const all = target.ids.map((id, k) => ({ id, data: target.values[k] }));
+function queryOf(entryIds: string[], values: Array<Record<string, unknown>>, fields: FieldDef[], ids: string[]):
+  (Omit<Slot, 'collection' | 'card'> & { times: Map<string, string> }) | null {
+  const all = entryIds.map((id, k) => ({ id, data: values[k] }));
   const pos = new Map(ids.map((id, i) => [id, i]));
-  const filters = [null, ...target.fields.filter((f) => f.kind === 'boolean').flatMap((f) => [{ field: f.name }, { field: f.name, not: true }])];
+  const filters = [null, ...fields.filter((f) => f.kind === 'boolean').flatMap((f) => [{ field: f.name }, { field: f.name, not: true }])];
   for (const filter of filters) {
     const kept = filter ? all.filter((e) => !!e.data[filter.field] !== !!filter.not) : all;
     for (const [sort, field, dir] of SORTS) {
@@ -380,8 +385,12 @@ function queryOf(target: Built, ids: string[]): (Omit<Slot, 'collection' | 'card
       const times = new Map<string, string>();
       if (field === 'date') {
         const days = new Map<string, typeof kept>();
-        for (const e of kept) days.set(e.data.date as string, [...(days.get(e.data.date as string) ?? []), e]);
-        for (const [day, group] of days) if (group.length > 1 && group.some((e) => pos.has(e.id)) && /^\d{4}-\d\d-\d\d$/.test(day)) {
+        for (const e of kept) {
+          const day = (e.data.date as string).slice(0, 10);
+          days.set(day, days.get(day)?.concat(e) ?? [e]);
+        }
+        // Only a day no list has timed yet: another Blog list's order stands (one that disagrees is no answer).
+        for (const [day, group] of days) if (group.length > 1 && group.some((e) => pos.has(e.id)) && group.every((e) => !(e.data.date as string).includes('T'))) {
           const order = [...group].sort((a, b) => (pos.get(a.id) ?? Infinity) - (pos.get(b.id) ?? Infinity) || (a.id < b.id ? -1 : 1));
           order.forEach((e, i) => times.set(e.id, `${day}T${clock(dir < 0 ? order.length - i : i + 1)}Z`));
         }
@@ -400,16 +409,20 @@ function queryOf(target: Built, ids: string[]): (Omit<Slot, 'collection' | 'card
 
 /** The bare BlogSlot standing where the list was: its posts box keeps the list's classes; the section and the
  *  pagination box have none (`contents`), so the cards lay out exactly as the list's items did. */
-function slotNode(box: OutNode, _n: number): OutNode {
+function slotNode(box: OutNode): OutNode {
   return { tag: 'BlogSlot', attrs: { sectionClass: 'contents', paginationClass: 'contents' }, classes: [], children: [],
     expr: { postsClass: JSON.stringify(box.classes.join(' ')) } };
 }
 
 /** The page's BlogSlots bound to their queries by the editor's own writer (utils/blogBinding), so the page is the
  *  canonical binding the editor reads back. `up`: the page's way back to src/. */
-export function bindSlots(source: string, slots: Slot[], up: string): string {
-  const withSlot = slots.length ? source.replace(/^---\n/, `---\nimport BlogSlot from '${up}components/BlogSlot.astro';\n`) : source;
-  return slots.reduce((src, slot, i) => emitBlogBinding(src, { ...UNBOUND, collection: slot.collection, sort: slot.sort, limit: slot.limit,
-    filter: slot.filter, pagination: { kind: 'none' }, href: null }, { cardImport: `${up}components/${slot.card}.astro`, cardLinks: true,
-    contentLayer: true }, i) ?? src, withSlot);
+export function bindSlots(source: string, slots: Slot[], pageFile: string, read: (file: string) => string | null): string {
+  const slotImport = `import BlogSlot from '${importSpecifierFor(pageFile, 'src/components/BlogSlot.astro')}';`;
+  const withSlot = slots.length && !importStatementRe('BlogSlot').test(source)
+    ? replaceFrontmatter(source, (body) => insertAfterLastImport(body, slotImport)) : source;
+  return slots.reduce((src, slot, i) => {
+    const card = `src/components/${slot.card}.astro`;
+    return emitBlogBinding(src, { ...UNBOUND, collection: slot.collection, sort: slot.sort, limit: slot.limit, filter: slot.filter,
+      pagination: { kind: 'none' }, href: null }, { ...cardEmitOptions(pageFile, card, read(card)), contentLayer: true }, i) ?? src;
+  }, withSlot);
 }

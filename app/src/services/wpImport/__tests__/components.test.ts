@@ -43,10 +43,19 @@ describe('extractComponents', () => {
     expect(out.imports).toEqual([['JoinUs'], ['JoinUs'], []]);
   });
 
-  it('a block whose differing text sits beside other content (not an element’s only text) stays as it is', () => {
-    const mixed = (t: string) => el('section', [el('p', [t, el('b', ['!'])]), el('div', [el('span', ['1']), el('span', ['2']), el('span', ['3'])])], {}, ['x']);
-    const kept = extractComponents([page('/', mixed('a')), page('/b/', mixed('b'))], new Set());
-    expect(Object.keys(kept.files)).toEqual([]);
+  it('differing text beside inline markup is the element’s markup override (<tag>Html), as the editor writes it', () => {
+    const mixed = (t: string) => el('section', [el('p', [t, el('b', ['!'], {}, ['x'])]), el('div', [el('span', ['1']), el('span', ['2']), el('span', ['3'])])], {}, ['x']);
+    const made = extractComponents([page('/', mixed('Hi')), page('/b/', mixed('Bye'))], new Set());
+    const [file] = Object.keys(made.files);
+    expect(made.files[file]).toContain('<p>{Astro.props.pHtml ? <Fragment set:html={Astro.props.pHtml} /> : <>Hi<b class="x">!</b></>}</p>');
+    expect((made.contents[1][0] as OutNode).children[0]).toMatchObject({ expr: { pHtml: JSON.stringify('Bye<b class="x">!</b>') } });
+  });
+
+  it('a block that is all a page has is the page, not a component; one of several is', () => {
+    const solo = extractComponents([{ route: '/', content: [cta('Join us', '/a.png')] }, { route: '/b/', content: [cta('Join us', '/a.png')] }], new Set());
+    expect(Object.keys(solo.files)).toEqual([]);
+    const two = extractComponents([{ route: '/', content: [cta('Join us', '/a.png'), el('p', ['x'])] }, { route: '/b/', content: [el('p', ['y']), cta('Join us', '/a.png')] }], new Set());
+    expect(Object.keys(two.files)).toEqual(['src/components/JoinUs.astro']);
   });
 
   it('a block whose text is only punctuation is named Block', () => {
