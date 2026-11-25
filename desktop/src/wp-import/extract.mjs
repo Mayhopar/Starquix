@@ -263,6 +263,11 @@ export function extractStructure(notVisual, shorthands, inherited, resolved) {
       description: document.querySelector('meta[name="description"]')?.content ?? '',
       lang: document.documentElement.lang || 'en',
       meta: [...document.querySelectorAll('meta[property^="og:"]')].map(m => ({ property: m.getAttribute('property'), content: m.content })),
+      // When the page says it was published, every way it says it, in order: Open Graph, schema.org JSON-LD, <time datetime>
+      // (the importer takes the first on the day the page shows: they differ in clock — UTC or the site's).
+      published: [document.querySelector('meta[property="article:published_time"]')?.content,
+        ...[...document.querySelectorAll('script[type="application/ld+json"]')].map(s => s.textContent.match(/"datePublished"\s*:\s*"([^"]+)"/)?.[1]),
+        ...[...document.querySelectorAll('time[datetime]')].map(t => t.getAttribute('datetime'))].filter(Boolean),
     },
     fonts: [...new Set([...document.fonts].filter(f => f.status === 'loaded').map(f => f.family.replace(/^["']|["']$/g, '')))],
     sheets: [...document.querySelectorAll('link[rel~="stylesheet"]')].map(l => l.href).filter(h => /^https?:/.test(h)),

@@ -112,6 +112,7 @@ ${markup}
 interface Built {
   segment: string; name: string; Name: string; t: Template; fields: FieldDef[]; values: Array<Record<string, unknown>>;
   ids: string[]; /** id → its index in ids / values. */ index: Map<string, number>; layoutProps: string;
+  /** Each entry's page head (its published time). */ heads: Array<WpIr['head']>;
   /** Lists (by name) that show other entries: whose, and the card that renders one. */
   links: Map<string, { target: Built; card: string }>;
 }
@@ -174,7 +175,7 @@ export function buildCollections(pages: SitePage[]): { files: Record<string, str
       + (first.active ? ` active={${JSON.stringify(first.active)}}` : '');
     const ids = group.map((p) => p.route.split('/').filter(Boolean).slice(segment ? 1 : 0).join('/'));
     built.push({ segment, name, Name: pascal(name), t, fields, values, layoutProps, links: new Map(), ids,
-      index: new Map(ids.map((id, k) => [id, k])) });
+      index: new Map(ids.map((id, k) => [id, k])), heads: group.map((p) => p.head) });
   }
 
   // 2. A list whose items link to another collection's entries holds their slugs: what it shows of an entry (the same in
@@ -255,6 +256,7 @@ export function buildCollections(pages: SitePage[]): { files: Record<string, str
     });
     a.links.set(node.field, { target: linked.target, card: linked.apply() });
   }
+  for (const b of built) timed(b, b.values);
 
   // 2b. On a page, a list of one collection's entries in an order the editor can query (blogBinding: a yes/no filter, one
   //     of four sorts, a limit) is that collection's Blog list: a BlogSlot whose cards render the entries. Only a plain
@@ -281,10 +283,12 @@ export function buildCollections(pages: SitePage[]): { files: Record<string, str
       // The query is matched on the entries as they'd be with this list's facts in (a date only it shows, say).
       const values = linked.target.values.map((v) => ({ ...v }));
       linked.put(values);
+      timed(linked.target, values);
       const query = queryOf(linked.target.ids, values, linked.target.fields, linked.ids[0]);
       if (!query) return null;
       const { times, ...binding } = query;
       const name = linked.apply();
+      timed(linked.target, linked.target.values);
       for (const [id, at] of times) linked.target.values[linked.target.index.get(id)!].date = at;
       return { collection: linked.target.name, ...binding, card: name };
     };
@@ -368,11 +372,24 @@ export const collections = { ${config.map((c) => c.match(/^const (\w+)/)![1]).jo
   return { files, entries, pages: slotted };
 }
 
+/** A post's `date` (a day) at the time its page says it was published — the first of the page's ways (Open Graph,
+ *  JSON-LD, <time datetime>) on its own clock on the day shown, so a UTC time of another day is passed over — written as
+ *  that wall clock (`23:30` of `-07:00` stays the 10th): the day shown never moves, same-day posts sort as published. */
+function timed(b: Built, values: Array<Record<string, unknown>>) {
+  if (!b.fields.some((f) => f.name === 'date' && f.kind === 'date')) return;
+  values.forEach((v, k) => {
+    if (typeof v.date !== 'string' || v.date.length !== 10) return;
+    const clock = (b.heads[k]?.published ?? []).map((p) => p.match(/^(\d{4}-\d\d-\d\d)T(\d\d:\d\d)(:\d\d)?/)).find((m) => m?.[1] === v.date);
+    if (clock) v.date = `${clock[1]}T${clock[2]}${clock[3] ?? ':00'}Z`;
+  });
+}
+
 const SORTS: Array<[BlogSort, 'date' | 'title', 1 | -1]> = [['date-desc', 'date', -1], ['date-asc', 'date', 1], ['title-asc', 'title', 1], ['title-desc', 'title', -1]];
 const clock = (s: number) => [s / 3600, (s / 60) % 60, s % 60].map((x) => String(Math.floor(x)).padStart(2, '0')).join(':');
-/** The query (blogBinding's canonical shapes) whose result is exactly `ids`, in order — or null. Entries of one day in
- *  the list are in the site's order (it knows their times; the page shows the day): their dates get times in that order
- *  (`times`), so the date sort reproduces it. Any other tie (getCollection's own order would decide) is no answer. */
+/** The query (blogBinding's canonical shapes) whose result is exactly `ids`, in order — or null. Entries of one day
+ *  whose pages say no time (timed() found none) are in the site's order all the same: their dates get times in the
+ *  list's order (`times`), so the date sort reproduces it — an order, not a time anyone published. Any other tie
+ *  (getCollection's own order would decide) is no answer. */
 function queryOf(entryIds: string[], values: Array<Record<string, unknown>>, fields: FieldDef[], ids: string[]):
   (Omit<Slot, 'collection' | 'card'> & { times: Map<string, string> }) | null {
   const all = entryIds.map((id, k) => ({ id, data: values[k] }));

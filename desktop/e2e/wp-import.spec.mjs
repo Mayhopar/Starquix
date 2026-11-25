@@ -40,6 +40,7 @@ fetch('/late.json').then(r => r.json()).then(j => document.querySelector('.col-b
 </script></body></html>`;
 
 const post = (title, body) => `<!doctype html><html lang="en"><head><title>${title} - Blog</title><meta name="description" content="${title} summary">
+<meta property="article:published_time" content="2025-05-0${body.length}T21:45:00-07:00">
 <style>body { margin: 0; font-family: Arial, sans-serif; } article { max-width: 640px; margin: 0 auto; } article p { margin: 12px 0; color: rgb(51, 51, 51); }</style>
 </head><body><article><h1>${title}</h1><time>${body.length} May 2025</time><div class="body">${body.map(t => `<p>${t}</p>`).join('')}</div></article></body></html>`;
 
@@ -106,6 +107,7 @@ test('W1: a WordPress-like site imports by URL as an Astro project', async () =>
     // Posts are a collection: entries + one route in the editor's shape.
     expect(await fs.readFile(path.join(dir, 'src/content.config.ts'), 'utf8')).toContain("base: './src/content/posts'");
     const entry = await fs.readFile(path.join(dir, 'src/content/posts/a.mdx'), 'utf8');
+    expect(entry).toMatch(/^date: 2025-05-02T21:45:00Z$/m);              // the time its page says it was published (site clock)
     expect(entry).toContain('title: "Post A"');
     expect(entry).toContain('One \\{x}');
     expect(await fs.readFile(path.join(dir, 'src/pages/posts/[slug].astro'), 'utf8')).toContain('<Content />');

@@ -148,6 +148,20 @@ describe('buildCollections', () => {
     expect(out.files['src/content/posts/three.mdx']).toMatch(/^date: 2025-05-09$/m);
   });
 
+  it('a post’s own published time (article:published_time, JSON-LD) orders same-day posts; the day shown stays the site’s', () => {
+    const at = (p: ReturnType<typeof post>, ...published: string[]) => ({ ...p, head: { ...p.head, published } });
+    const sameDay = [at(post('one', 'One', 'May 10, 2025', ['a'], ['two']), '2025-05-10T08:15:00+02:00'),
+      // Open Graph in UTC (the 11th), the page's <time datetime> on the site's clock (the 10th, the day shown): the latter
+      at(post('two', 'Two', 'May 10, 2025', ['b'], ['one']), '2025-05-11T06:30:00+00:00', '2025-05-10T23:30:00-07:00'),
+      at(post('three', 'Three', 'May 9, 2025', ['c'], ['one']), '2025-05-09')];
+    const list = { ...blog, content: [el('main', [el('div', ['two', 'one', 'three'].map((s, i) => card(s, i === 2)), {}, ['grid'])])] };
+    const out = buildCollections([...sameDay, list]);
+    expect(out.pages.get(3)?.slots[0]).toMatchObject({ sort: 'date-desc', limit: null });
+    expect(out.files['src/content/posts/two.mdx']).toMatch(/^date: 2025-05-10T23:30:00Z$/m); // the site's wall clock
+    expect(out.files['src/content/posts/one.mdx']).toMatch(/^date: 2025-05-10T08:15:00Z$/m);
+    expect(out.files['src/content/posts/three.mdx']).toMatch(/^date: 2025-05-09$/m); // a day without a time stays a day
+  });
+
   it('a page list in no order the editor can query stays as it is', () => {
     const shuffled = { ...blog, content: [el('main', [el('div', ['two', 'one', 'three'].map((s, i) => card(s, i === 2)), {}, ['grid'])])] };
     const out = buildCollections([...pages, shuffled]);

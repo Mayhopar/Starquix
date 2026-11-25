@@ -20,7 +20,10 @@ export interface IrNode {
 }
 export interface WpIr {
   url: string;
-  head: { title: string; description: string; lang: string; meta: Array<{ property: string; content: string }> };
+  head: { title: string; description: string; lang: string; meta: Array<{ property: string; content: string }>;
+    /** When the page says it was published, every way it says it, in order (article:published_time, JSON-LD
+     *  datePublished, <time datetime>), as written. */
+    published?: string[] };
   ranges: IrRange[];
   defaults: Record<string, Record<string, string>>;
   /** Per defaults key: props whose UA value depends on the context — inherited ones the UA sets on the element itself
@@ -51,7 +54,7 @@ export function parseIr(value: unknown): WpIr {
   if (!ir || typeof ir !== 'object' || !isStr(ir.url)) fail('url');
   const h = ir.head;
   if (!h || !isStr(h.title) || !isStr(h.description) || !isStr(h.lang) || !Array.isArray(h.meta)
-    || !h.meta.every((m) => isStr(m?.property) && isStr(m?.content))) fail('head');
+    || !h.meta.every((m) => isStr(m?.property) && isStr(m?.content)) || (h.published !== undefined && !(Array.isArray(h.published) && h.published.every(isStr)))) fail('head');
   if (!Array.isArray(ir.ranges) || ir.ranges.length === 0 || !ir.ranges.every((r) => BPS.has(r?.bp) && Number.isFinite(r.width))) fail('ranges');
   const samples = ir.ranges.length;
   if (!ir.defaults || typeof ir.defaults !== 'object' || !Object.values(ir.defaults).every(isStrings)) fail('defaults');

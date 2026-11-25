@@ -219,3 +219,15 @@ Simplify pass on pass 2 (four reviewers):
   folded into the hash.
 - Result: every compared page unchanged on all four sites; wpbakery components 4 → 6. Gate: desktop 463, app 9938,
   0 failed; e2e green.
+
+## Exact post times
+
+- The capture keeps every way a page says it was published, in order: `article:published_time`, JSON-LD `datePublished`,
+  `<time datetime>` (`head.published`). A post's `date` (the day it shows) takes the first of them on that same day, as
+  that wall clock (`23:30` of `-07:00` stays the 10th): Open Graph is often UTC, so an evening post's UTC time falls on
+  the next day and is passed over for the page's own `<time datetime>` (WordPress prints it in the site's time zone).
+- The list-order times stay only as the fallback for a day no page times: eidel publishes days only (JSON-LD
+  `datePublished: "2026-09-07"`, no `<time>`, no sitemap `lastmod`), so its /posts Blog list still relies on it.
+- ma.tt: times captured (`2002-06-16T23:57:37-07:00` from `<time datetime>`), but its posts have no `date` field yet —
+  the article alignment falls back to one body region (posts differ in comments / related / share) → title and date sit
+  in the MDX body. Open: template quality for that theme.
