@@ -105,6 +105,54 @@ describe('inferTemplate', () => {
     [3, 2, 4].forEach((n, k) => expect(fits(tt, k, `/c${n}/`, chips(n))).toBe(true));
   });
 
+  it('siblings in the same tag order align by place, a look that differs on every page is a class field (a script-set offset)', () => {
+    const page = (n: number, title: string) => [el('main', [el('span', [], {}, [`bottom-[${n}px]`]), el('h1', [title]), el('p', [`text ${n}`])])];
+    const tt = inferTemplate([[3849, 'One'], [2932, 'Two'], [1382, 'Three']].map(([n, title], i) => ({ route: `/p${i}/`, content: page(n as number, title as string) })))!;
+    expect(tt.fields.map((f) => f.name)).toEqual(expect.arrayContaining(['title']));
+    expect(tt.entries.map((e) => e.values.title)).toEqual(['One', 'Two', 'Three']);
+    [[3849, 'One'], [2932, 'Two'], [1382, 'Three']].forEach(([n, title], k) => expect(fits(tt, k, `/p${k}/`, page(n as number, title as string))).toBe(true));
+  });
+
+  it('look-alike siblings built differently, in the same order on every page (entry meta: date, categories), align by place', () => {
+    const meta = (date: string, cats: string[]) => [el('footer', [el('span', [el('a', [el('time', [date])], { href: '/x/' })], {}, ['m']),
+      el('span', cats.map((c) => el('a', [c], { href: `/c/${c}/` })), {}, ['m'])])];
+    const pages = [['June 16, 2002', ['news']], ['June 17, 2002', ['news', 'misc']], ['June 21, 2002', ['misc']]] as const;
+    const tt = inferTemplate(pages.map(([d, c], i) => ({ route: `/p${i}/`, content: meta(d, [...c]) })))!;
+    expect(tt.entries.map((e) => e.values.date)).toEqual(['2002-06-16', '2002-06-17', '2002-06-21']);
+    pages.forEach(([d, c], k) => expect(fits(tt, k, `/p${k}/`, meta(d, [...c]))).toBe(true));
+    // A part some pages lack (tags) keeps the layout: the date stays a field.
+    const tags = (d: string, t: string[]) => [el('footer', [...(meta(d, ['x'])[0] as OutNode).children,
+      ...(t.length ? [el('span', t.map((x) => el('b', [x])), {}, ['m'])] : [])])];
+    const tt2 = inferTemplate([['June 1, 2002', ['a']], ['June 2, 2002', ['b', 'c']], ['June 3, 2002', []], ['June 4, 2002', ['d']]]
+      .map(([d, t], i) => ({ route: `/q${i}/`, content: tags(d as string, t as string[]) })))!;
+    expect(tt2.entries.map((e) => e.values.date)).toEqual(['2002-06-01', '2002-06-02', '2002-06-03', '2002-06-04']);
+  });
+
+  it('inside list items, look-alike parts stay per-item HTML (comment cards don’t become a field per place)', () => {
+    const card = (i: number) => el('li', [el('div', [el('span', [el('a', [`a${i}`], { href: `/u/${i}/` })], {}, ['m']),
+      el('span', i % 2 ? [el('b', [`x${i}`])] : [`t${i}`, el('i', ['!'])], {}, ['m'])])], {}, ['c']);
+    const page = (n: number, o: number) => [el('ul', Array.from({ length: n }, (_, i) => card(i + o)))];
+    const tt = inferTemplate([[3, 0], [2, 5], [4, 9]].map(([n, o], i) => ({ route: `/k${i}/`, content: page(n, o) })))!;
+    const spans = (t: TChild): number => (t.k === 'el' ? (t.node.tag === 'span' ? 1 : 0) + t.children.reduce((n, c) => n + spans(c), 0) : t.k === 'opt' ? spans(t.child) : 0);
+    expect(spans((find(tt.root, 'items') as { item: TChild }).item)).toBe(0); // the parts are the card's own HTML
+    [[3, 0], [2, 5], [4, 9]].forEach(([n, o], k) => expect(fits(tt, k, `/k${k}/`, page(n, o))).toBe(true));
+  });
+
+  it('a list of unlike items of varying length (comments) stays a list: no page drops out for having many', () => {
+    const comment = (i: number) => el('li', i % 2 ? [el('p', [`c${i}`])] : [el('p', [`c${i}`]), el('ul', [el('li', [`r${i}`])])], {}, ['c']);
+    const page = (n: number) => [el('ol', Array.from({ length: n }, (_, i) => comment(i)))];
+    const tt = inferTemplate([7, 3, 1].map((n, i) => ({ route: `/r${i}/`, content: page(n) })))!;
+    expect(tt.outliers).toEqual([]);
+    expect(find(tt.root, 'items')).toBeDefined();
+  });
+
+  it('items with the same text between them (", ") are a list with that separator', () => {
+    const cats = (cs: string[]) => [el('span', cs.flatMap((c, i) => [...(i ? [', '] : []), el('a', [c], { href: `/c/${c}/` })]))];
+    const tt = inferTemplate([['a', 'b'], ['c'], ['d', 'e', 'f']].map((cs, i) => ({ route: `/s${i}/`, content: cats(cs) })))!;
+    expect(find(tt.root, 'items')).toMatchObject({ sep: ', ' });
+    [['a', 'b'], ['c'], ['d', 'e', 'f']].forEach((cs, k) => expect(fits(tt, k, `/s${k}/`, cats(cs))).toBe(true));
+  });
+
   it('pages that share nothing have no template', () => {
     expect(inferTemplate([[el('div', ['a'])], [el('table', ['b'])], [el('form', ['c'])]].map((content, i) => ({ route: `/${i}/`, content })))).toBeNull();
   });

@@ -152,28 +152,45 @@ function alignChildren(ctx: Ctx, lists: Node[][], rows: number[], hint: string):
   // Alike siblings are a list of items, whatever their counts: exactly alike (tag + classes) and two or more somewhere;
   // or one tag with one class list for at least half of them (an active chip, a different last card) and two or more on
   // most pages. A header of unlike divs is not a list.
-  const items = lists.flatMap((l) => l.filter((c) => !isWs(c)));
+  const elsOf = (l: Node[]) => l.filter((c): c is OutNode => typeof c !== 'string');
+  const items = lists.flatMap(elsOf);
   const kinds = items.reduce((m, c) => m.set(keyOf(c), (m.get(keyOf(c)) ?? 0) + 1), new Map<string, number>());
-  const counts = lists.map((l) => l.filter((c) => !isWs(c)).length);
+  const counts = lists.map((l) => elsOf(l).length);
   const alike = kinds.size === 1 ? counts.some((n) => n > 1)
     : Math.max(...kinds.values()) * 2 >= items.length && counts.filter((n) => n > 1).length * 2 >= counts.length;
-  if (items.length > 0 && items.every((c) => typeof c !== 'string') && new Set(items.map((c) => (c as OutNode).tag)).size === 1
-    && alike && lists.every((l) => l.every((c) => typeof c !== 'string' || isWs(c)))) {
-    const owner = lists.flatMap((l, i) => l.filter((c) => !isWs(c)).map(() => rows[i]));
-    const pos = lists.flatMap((l) => { const n = l.filter((c) => !isWs(c)).length; return Array.from({ length: n }, (_, j): [number, number] => [j, n]); });
+  // Text between the items — whitespace that renders (decode keeps only that) or a ", " — the same between every two of
+  // them, is kept between them (their separator); text anywhere else makes it no plain list.
+  const texts = lists.flatMap((l) => l.filter((c): c is string => typeof c === 'string'));
+  const between = lists.every((l) => l.length % 2 === 1 && l.every((c, i) => (i % 2 === 1) === (typeof c === 'string')));
+  const sep = texts.length && between && texts.every((g) => g === texts[0]) ? texts[0] : undefined;
+  if (items.length > 0 && new Set(items.map((c) => c.tag)).size === 1 && alike && (!texts.length || sep !== undefined)) {
+    const owner = lists.flatMap((l, i) => elsOf(l).map(() => rows[i]));
+    const pos = lists.flatMap((l) => { const n = elsOf(l).length; return Array.from({ length: n }, (_, j): [number, number] => [j, n]); });
     const ictx = new Ctx(items.length, owner.map((r) => ctx.routes[r]), pos, (row) => ({ ctx, row: owner[row] }));
     const item = alignSlot(ictx, items, items.map((_, j) => j), hint);
     // Also a region: an all-<p> article is "alike items" too, and the list with the most text is the body.
-    const prose = PROSE.has((items[0] as OutNode).tag);
-    // Whitespace that renders (decode keeps only that) between the items, the same everywhere, is kept between them;
-    // whitespace anywhere else makes it no plain list.
-    const gaps = lists.flatMap((l) => l.filter(isWs)) as string[];
-    const between = lists.every((l) => l.length % 2 === 1 && l.every((c, i) => (i % 2 === 1) === isWs(c)));
-    const sep = gaps.length && between && gaps.every((g) => g === gaps[0]) ? gaps[0] : undefined;
-    if (item && (!gaps.length || sep !== undefined))
+    const prose = PROSE.has(items[0].tag);
+    // Items built differently inside (their template needs per-item HTML) whose places are a stable layout — the same
+    // order, every place on two pages or more, no page left out (entry meta: date, categories, tags) — aren't a list
+    // but parts: aligned by place below (on a page; inside list items, parts stay per-item HTML). A real list of varying
+    // length (comments) isn't a stable layout: it stays one.
+    const stable = () => {
+      if (keys.every((k) => k.join('\n') === keys[0].join('\n'))) return true;
+      const merge = mergeSlots(keys);
+      if (!merge || merge.outliers.length) return false;
+      const slots = Math.max(...merge.maps.flat()) + 1;
+      return Array.from({ length: slots }, (_, s) => merge.maps.filter((m) => m.includes(s)).length).every((n) => n >= 2);
+    };
+    if (item && !(!ctx.pos && ictx.regions.length > 0 && stable()))
       return [{ k: 'rawItems', ctx: ictx, owner, item, region: (region(ctx, lists, rows, prose) as { id: number }).id, ...(sep ? { sep } : {}) }];
   }
-  if (keys.every((k) => k.join('\n') === keys[0].join('\n'))) {
+  // The same elements in the same order: aligned by place. On a page (not inside list items), also when one element's
+  // look differs on every page (a script-set offset: a value per page, a class field) — never two recurring looks,
+  // which are two kinds of part.
+  const tags = lists.map((l) => l.map((c) => (typeof c === 'string' ? keyOf(c) : c.tag)).join('\n'));
+  const perPage = !ctx.pos && lists.length > 2 && tags.every((t) => t === tags[0])
+    && keys[0].every((_, i) => { const n = new Set(keys.map((k) => k[i])).size; return n === 1 || n === keys.length; });
+  if (keys.every((k) => k.join('\n') === keys[0].join('\n')) || perPage) {
     const out: Array<TChild | Raw> = [];
     for (let i = 0; i < keys[0].length; i++) {
       const c = alignSlot(ctx, lists.map((l) => l[i]), rows, hint);

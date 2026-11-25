@@ -231,3 +231,22 @@ Simplify pass on pass 2 (four reviewers):
 - ma.tt: times captured (`2002-06-16T23:57:37-07:00` from `<time datetime>`), but its posts have no `date` field yet —
   the article alignment falls back to one body region (posts differ in comments / related / share) → title and date sit
   in the MDX body. Open: template quality for that theme.
+
+## ma.tt's post template
+
+Its posts were a collection with almost nothing in fields (title and date in the MDX body). Three alignment rules, each
+found on the page, red test first:
+- A decorative `<span>` whose `bottom` offset a script sets from the page height (`bottom-[3849.34px]` on one post,
+  `2932.73px` on the next) made every post's `#main` look different → one body region. Siblings in the same tag order
+  now align by place when an element's look is the same everywhere or different on every page (a value per page →
+  a class field) — on a page, not inside list items.
+- The entry meta (date, categories, tags) is look-alike `<span>`s built differently, in a fixed order (tags on 6 of 7) —
+  it was taken as a list of per-item HTML. Unlike items whose places form a stable layout (every place on ≥ 2 pages, no
+  page left out) align by place; a real list of varying length (comments: 7, 3, 1) stays a list — on a page only:
+  inside list items (eidel's comment cards) the same rule exploded fields 17 → 77 and dropped 2 posts, so it doesn't
+  apply there.
+- Categories `Books, Economics, Politics`: the item separator is any text the same between every two items (`, `), not
+  only whitespace.
+Result: ma.tt posts have `title`, `date` (with the page's own `<time datetime>` clock), categories as a list; 7/7
+rebuild; pixels unchanged (one 0.1 % move at 768 was a screenshot flake — two re-shots back at 0.3 %). eidel unchanged:
+100 posts, 13 topics, Blog list, 0.0 %.
