@@ -6,12 +6,19 @@ describe('parseIr', () => {
   it('accepts a well-formed capture', () => {
     const ir = makeIr([{ tag: 'body', children: [1] }, { tag: 'p', children: ['Hi'] }]);
     expect(parseIr(ir)).toBe(ir);
+    expect(parseIr({ ...ir, findings: [{ kind: 'click', node: 1, sig: 'BUTTON||menu|Menu', probed: true, changed: 2 },
+      { kind: 'popup', what: 'Subscribe', source: 'overlay' }, { kind: 'form', node: 0, form: { method: 'GET', action: '/', fields: ['search'] } }] })).toBeTruthy();
   });
   it.each([
     ['no body first', { nodes: [null] }],
     ['a tag that is not a tag', { nodes: [{ ...makeIr([{ tag: 'body' }]).nodes[0], tag: 'x y' }] }],
     ['a child pointing backwards', { nodes: makeIr([{ tag: 'body', children: [0] }]).nodes }],
     ['a style with the wrong sample count', { nodes: makeIr([{ tag: 'body', style: { color: ['a'] } }]).nodes }],
+    ['a finding of an unknown kind', { findings: [{ kind: 'hover' }] }],
+    ['a finding pointing past the nodes', { findings: [{ kind: 'motion', node: 1, changes: ['class'] }] }],
+    ['a finding with oversized text', { findings: [{ kind: 'click', node: 0, probed: true, content: 'x'.repeat(2001) }] }],
+    ['a finding with a field of the wrong type', { findings: [{ kind: 'form', node: 0, form: { method: 'GET', action: '/', fields: 'search' } }] }],
+    ['too many findings', { findings: Array.from({ length: 501 }, () => ({ kind: 'form', node: 0 })) }],
   ])('rejects %s', (_name, patch) => {
     expect(() => parseIr({ ...makeIr([{ tag: 'body' }]), ...patch })).toThrow(/Bad capture/);
   });

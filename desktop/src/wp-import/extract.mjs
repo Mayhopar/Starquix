@@ -30,6 +30,7 @@ export async function settle() {
     await new Promise(r => setTimeout(r, 150));
   }
   scrollTo(0, 0);
+  await new Promise(r => setTimeout(r, 150)); // like every step: what reacts to the scroll back reacts now
   const pending = [...document.images].filter(img => !img.complete);
   await Promise.all(pending.map(img => new Promise(r => {
     img.addEventListener('load', r); img.addEventListener('error', r); setTimeout(r, 5000);
@@ -38,16 +39,20 @@ export async function settle() {
 }
 
 /** The page at rest, as a visitor reads it: open modal dialogs (popups, overlays — transient UI, not content) closed, the
- *  scroll lock they leave on <html>/<body> lifted, animations and transitions at their end. Runs before every sample. */
+ *  scroll lock they leave on <html>/<body> lifted, animations and transitions at their end. Runs before every sample.
+ *  Returns what each removed overlay says (its label, heading or text) for the import report. */
 export function steady() {
   globalThis.__sqObserver?.disconnect(); // capture.mjs quiet() is done counting DOM changes
+  const removed = [];
   for (const d of document.querySelectorAll('dialog[open], [aria-modal="true"], [role="dialog"], [role="alertdialog"]')) {
     const r = d.getBoundingClientRect(); // a closed one (hidden, or parked off-screen like an off-canvas menu) is left alone
     if (!d.checkVisibility({ opacityProperty: true, visibilityProperty: true })
       || r.right <= 0 || r.bottom <= 0 || r.left >= innerWidth || r.top >= innerHeight) continue;
     let overlay = d.matches(':modal') ? d : null; // a dialog in the page's flow is content; one on a fixed layer is an overlay
     for (let e = d; e && e !== document.body; e = e.parentElement) if (getComputedStyle(e).position === 'fixed') overlay = e;
-    overlay?.remove();
+    if (!overlay) continue;
+    removed.push((d.getAttribute('aria-label') || d.querySelector('h1, h2, h3, h4')?.innerText || d.innerText || '').replace(/\s+/g, ' ').trim().slice(0, 120));
+    overlay.remove();
   }
   // Locked = the page can't show its own length: the viewport (html's overflow, else body's) or body clips it, or a root is fixed.
   const html = document.documentElement, body = document.body;
@@ -79,13 +84,18 @@ export function steady() {
   for (const a of document.getAnimations()) {
     try { a.finish(); } catch { a.cancel(); } // an endless one (spinner, marquee) can't finish: it rests at its start
   }
+  return removed;
 }
 
 /** Scroll pins let go — GSAP ScrollTrigger's, the library most pinned sections are built with. A static page has no scroll
  *  timeline: a pinned section sits in its place in the flow, without the scroll room the pin added; animations keep their
  *  state. Runs in the PAGE's world (the library lives there), before every sample: a resize can pin again. */
 export function unpin() {
-  for (const t of window.ScrollTrigger?.getAll?.() ?? []) if (t.pin) t.kill(true, true); // revert the pin, keep the animation
+  for (const t of window.ScrollTrigger?.getAll?.() ?? []) {
+    if (!t.pin) continue;
+    t.pin.setAttribute?.('data-sq-pinned', ''); // for the import report (behavior.mjs collect): worlds share only the DOM
+    t.kill(true, true); // revert the pin, keep the animation
+  }
 }
 
 /** One sample at the current width: every numbered node's box and the props that differ from its UA default

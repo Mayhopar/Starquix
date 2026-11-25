@@ -9,6 +9,22 @@ export function urlList(value, max) {
   if (!Array.isArray(value) || value.length > max) throw new Error('Invalid URL list');
   return value.map(httpUrl);
 }
+/** Strings from the editor (click signatures it saw on earlier pages): count and length capped. */
+export function stringList(value, max, length) {
+  if (value === undefined) return [];
+  if (!Array.isArray(value) || value.length > max || !value.every(v => typeof v === 'string' && v.length <= length)) throw new Error('Invalid list');
+  return value;
+}
+/** capture()'s options: click signatures probed on earlier pages, and whether to wait still (motion). */
+export function captureOptions(value = {}) {
+  if (!value || typeof value !== 'object') throw new Error('Invalid capture options');
+  return { skip: stringList(value.skip, 2000, 300), still: value.still !== false };
+}
+/** Compare widths: 1–4 whole CSS widths a screen can have. */
+export function widthList(value) {
+  if (!Array.isArray(value) || value.length < 1 || value.length > 4 || !value.every(w => Number.isInteger(w) && w >= 200 && w <= 4000)) throw new Error('Invalid widths');
+  return value;
+}
 export function fontSources(list) {
   if (!Array.isArray(list) || list.length > 200) throw new Error('Invalid font sources');
   return list.map(fontSource);

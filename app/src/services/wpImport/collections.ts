@@ -119,19 +119,36 @@ interface Built {
   links: Map<string, { target: Built; card: string }>;
 }
 
+/** A route's URL group: the pages under one first segment (/posts/…); date permalinks (/2002/06/…) are one group whatever
+ *  the year ('' segment). null: a top-level page, a group of its own. */
+export function urlGroup(route: string): string | null {
+  const segs = route.split('/').filter(Boolean);
+  if (segs.length < 2) return null;
+  return /^\d+$/.test(segs[0]) ? '' : segs[0];
+}
+
+/** Per route, in order: true for a top-level page and for the first n pages of each URL group (one template). */
+export function firstOfGroups(routes: string[], n: number): boolean[] {
+  const seen = new Map<string, number>();
+  return routes.map((route) => {
+    const g = urlGroup(route);
+    if (g === null) return true;
+    seen.set(g, (seen.get(g) ?? 0) + 1);
+    return seen.get(g)! <= n;
+  });
+}
+
 export function buildCollections(pages: SitePage[]): { files: Record<string, string>; entries: Set<number>;
   /** Pages with Blog lists: their content (a BlogSlot where each list was) and the slots' queries. */
   pages: Map<number, { content: Node[]; slots: Slot[] }> } {
   const files: Record<string, string> = {};
   const entries = new Set<number>();
-  // A URL group: the pages under one first segment (/posts/…); date permalinks (/2002/06/…) are one group whatever the
-  // year, at the site's root ('' segment), its ids the dated paths.
+  // Date permalinks' group sits at the site's root, its ids the dated paths.
   const groups = new Map<string, number[]>();
   pages.forEach((p, i) => {
-    const segs = p.route.split('/').filter(Boolean);
-    const key = /^\d+$/.test(segs[0] ?? '') ? '' : segs[0];
+    const key = urlGroup(p.route);
     // shortcut: a route can't fill a layout slot per entry; slot parts in entry data when a site needs it.
-    if (segs.length >= 2 && !p.beside) groups.set(key, [...(groups.get(key) ?? []), i]);
+    if (key !== null && !p.beside) groups.set(key, [...(groups.get(key) ?? []), i]);
   });
   const taken = new Set<string>(); // collection names
 

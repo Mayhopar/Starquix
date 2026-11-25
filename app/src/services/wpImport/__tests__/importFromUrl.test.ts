@@ -29,6 +29,36 @@ describe('importFromUrl', () => {
     expect(entries.map((e) => e.path)).toContain('src/pages/index.astro');
   });
 
+  it('later pages skip clicks probed on earlier ones; the report goes in with the project', async () => {
+    const { importFilesTruthProject } = await import('@/services/projectImport/createFilesTruthProject');
+    vi.mocked(importFilesTruthProject).mockClear();
+    const urls = ['https://ex.com/', ...[1, 2, 3].map((i) => `https://ex.com/p${i}/`)];
+    const capture = vi.fn(async (url: string, _options?: { skip?: string[]; still?: boolean }) => {
+      await new Promise((r) => setTimeout(r, url === urls[0] ? 0 : 10)); // the home page finishes first
+      const ir = makeIr([{ tag: 'body', children: [1] }, { tag: 'button', children: ['Menu'] }]);
+      return { ...ir, url, findings: [{ kind: 'click', node: 1, sig: 'S', ...(url === urls[0] ? { probed: true, changed: 2 } : { probed: false }) }] };
+    });
+    (globalThis as { sqDesktop?: unknown }).sqDesktop = { wpImport: { discover: vi.fn(async () => urls), capture,
+      assets: vi.fn(async () => []), fonts: vi.fn(async () => ({ css: '', files: [] })) } };
+    await importFromUrl('https://ex.com/', 'Ex');
+    expect(capture.mock.calls.map(([, o]) => o?.skip)).toEqual([[], [], [], ['S']]);
+    const [, , metadata] = vi.mocked(importFilesTruthProject).mock.calls[0];
+    expect(metadata?.map((e) => e.path)).toEqual(['.starquix/import-report.json']);
+    const report = JSON.parse(new TextDecoder().decode(metadata![0].content));
+    expect(report.items).toEqual([{ kind: 'click', what: 'button "Menu"', detail: {}, pages: ['/', '/p1/', '/p2/', '/p3/'] }]);
+  });
+
+  it('waits still (what moves by itself) on top-level pages and the first 3 of each URL group', async () => {
+    const urls = ['https://ex.com/', 'https://ex.com/about/', ...'abcde'.split('').map((s) => `https://ex.com/posts/${s}/`)];
+    const capture = vi.fn(async (url: string, _options?: { skip?: string[]; still?: boolean }) =>
+      ({ ...makeIr([{ tag: 'body', children: [1] }, { tag: 'h1', children: [url] }]), url }));
+    (globalThis as { sqDesktop?: unknown }).sqDesktop = { wpImport: { discover: vi.fn(async () => urls), capture,
+      assets: vi.fn(async () => []), fonts: vi.fn(async () => ({ css: '', files: [] })) } };
+    await importFromUrl('https://ex.com/', 'Ex');
+    expect(capture.mock.calls.map(([url, o]) => `${new URL(url).pathname} ${o?.still}`)).toEqual(['/ true', '/about/ true',
+      '/posts/a/ true', '/posts/b/ true', '/posts/c/ true', '/posts/d/ false', '/posts/e/ false']);
+  });
+
   it('captures 3 pages at once and keeps the sitemap order', async () => {
     const { importFilesTruthProject } = await import('@/services/projectImport/createFilesTruthProject');
     vi.mocked(importFilesTruthProject).mockClear();

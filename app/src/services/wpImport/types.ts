@@ -18,6 +18,32 @@ export interface IrNode {
   /** Rendered [width, height] per range (inline SVG is sized from it). */
   box: Array<[number, number]>;
 }
+/** What the copy won't do, as observed on the live page (desktop behavior.mjs; docs/plans/2026-11-25-…-needs-ai-ledger.md). */
+export const FINDING_KINDS = ['motion', 'scroll', 'click', 'popup', 'form'] as const;
+export type FindingKind = typeof FINDING_KINDS[number];
+export interface IrFinding {
+  kind: FindingKind;
+  /** The element in this IR, when the copy has it. */
+  node?: number;
+  /** popup: what it says, or the consent tool's name ('' when only autoconsent's heuristics found the banner). */
+  what?: string;
+  /** motion, scroll: what changed — an attribute (`class`, `style`, `aria-expanded`…), `content` or `text`. */
+  changes?: string[];
+  /** motion: an animation that loops forever, by name ('' unnamed). */
+  loop?: string;
+  /** scroll: a scroll pin the capture let go. */
+  pin?: boolean;
+  /** popup: an overlay the capture removed, or a cookie banner it answered. */
+  source?: 'overlay' | 'consent';
+  /** form: where it sends what. */
+  form?: { method: string; action: string; fields: string[] };
+  /** click: the element's signature (the same on every page that has it); clicked here (true) or on another page; how
+   *  many elements the click changed; the text and links of what it showed. */
+  sig?: string;
+  probed?: boolean;
+  changed?: number;
+  content?: string;
+}
 export interface WpIr {
   url: string;
   head: { title: string; description: string; lang: string; meta: Array<{ property: string; content: string }>;
@@ -34,6 +60,8 @@ export interface WpIr {
   /** Props whose UA value is the text colour (currentcolor), as the capture measured them. */
   followsColor?: string[];
   nodes: Array<IrNode | null>;
+  /** Absent in captures that predate the report. */
+  findings?: IrFinding[];
   assets: string[];
   fontSources: { pageUrl: string; sheets: string[]; inlineCss: string; families: string[] };
 }
@@ -45,7 +73,18 @@ export const INHERITED = new Set(['color', 'font-family', 'font-size', 'font-wei
   'overflow-wrap', 'word-break', 'hyphens', 'list-style-position', 'text-underline-offset']);
 
 const BPS = new Set<unknown>(BREAKPOINT_ORDER);
-const isStr = (v: unknown): v is string => typeof v === 'string';
+const KINDS = new Set<unknown>(FINDING_KINDS);
+const MAX_FINDINGS = 500;
+const short = (v: unknown, max: number) => v === undefined || (typeof v === 'string' && v.length <= max);
+const shorts = (v: unknown, count: number, max: number) => Array.isArray(v) && v.length <= count && v.every((x) => short(x, max) && x !== undefined);
+const finding = (f: IrFinding, nodes: number) => KINDS.has(f?.kind)
+  && (f.node === undefined || (Number.isInteger(f.node) && f.node >= 0 && f.node < nodes))
+  && short(f.what, 200) && (f.changes === undefined || shorts(f.changes, 20, 40)) && short(f.loop, 100)
+  && (f.pin === undefined || typeof f.pin === 'boolean') && (f.source === undefined || f.source === 'overlay' || f.source === 'consent')
+  && (f.form === undefined || (short(f.form?.method, 10) && short(f.form.action, 300) && shorts(f.form.fields, 20, 40)))
+  && short(f.sig, 300) && (f.probed === undefined || typeof f.probed === 'boolean')
+  && (f.changed === undefined || (Number.isInteger(f.changed) && f.changed >= 0)) && short(f.content, 2000);
+export const isStr = (v: unknown): v is string => typeof v === 'string';
 const isStrings = (v: unknown) => !!v && typeof v === 'object' && Object.values(v).every(isStr);
 function fail(what: string): never { throw new Error(`Bad capture: ${what}`); }
 
@@ -73,6 +112,8 @@ export function parseIr(value: unknown): WpIr {
     if (n.raw !== undefined && !isStr(n.raw)) fail(`node ${i} raw`);
     if (n.ua !== undefined && !isStr(n.ua)) fail(`node ${i} ua`);
   });
+  if (ir.findings !== undefined && (!Array.isArray(ir.findings) || ir.findings.length > MAX_FINDINGS
+    || !ir.findings.every((f) => finding(f, ir.nodes.length)))) fail('findings');
   if (!Array.isArray(ir.assets) || !ir.assets.every(isStr)) fail('assets');
   const f = ir.fontSources;
   if (!f || !isStr(f.pageUrl) || !Array.isArray(f.sheets) || !isStr(f.inlineCss) || !Array.isArray(f.families)) fail('fontSources');

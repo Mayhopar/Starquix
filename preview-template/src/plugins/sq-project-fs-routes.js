@@ -691,6 +691,25 @@ export function registerProjectFsRoutes(server, opts) {
     }
   });
 
+  // ── the WordPress import's report (docs/plans/2026-11-25-wordpress-import-needs-ai-ledger.md): what the copy doesn't
+  // do yet, rewritten whole by "Compare with live site"; last-write-wins, like the folders manifest ──
+  use('import-report', async (req, res, next) => {
+    if (req.method !== 'POST') return next();
+    try {
+      const body = await readBody(req);
+      const dir = resolveRoot(req, body);
+      if (!dir || !existsSync(dir)) return json(res, 400, { error: 'unknown project folder' });
+      if (typeof body.text !== 'string' || body.text.length > 5_000_000) return json(res, 400, { error: 'invalid report' });
+      try { JSON.parse(body.text); } catch { return json(res, 400, { error: 'invalid report' }); }
+      mkdirSync(path.join(dir, '.starquix'), { recursive: true });
+      writeFileAtomic(path.join(dir, '.starquix', 'import-report.json'), body.text);
+      changed(['.starquix/import-report.json']);
+      return json(res, 200, { success: true });
+    } catch (error) {
+      json(res, 500, { error: msg(error) });
+    }
+  });
+
   // ── files-truth write-through: the journal + raw file reads ──
   use('changes', (req, res, next) => {
     if (req.method !== 'GET') return next();

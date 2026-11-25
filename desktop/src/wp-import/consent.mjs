@@ -20,13 +20,14 @@ const ACTING = new Set(['cmpDetected', 'openPopupDetected', 'runningOptOut', 'ru
 const FINISHED = new Set(['done', 'nothingDetected', 'failed']);
 
 /** Answers consent popups in a loaded page until stop(). busy() is true until it has looked twice (its second look, 500 ms
- *  after the first, adds the heuristics that find banners no rule names) and while it answers a popup. */
+ *  after the first, adds the heuristics that find banners no rule names) and while it answers a popup. found() names the
+ *  consent tools it detected (for the import report). */
 export function answerConsent(contents, world) {
   // Every snippet ends in a plain value: a function or promise result can't come back from the page (the call never settles).
   const isolated = code => contents.executeJavaScriptInIsolatedWorld(world, [{ code: `${code};0` }]);
   const send = message => isolated(`void Promise.resolve(globalThis.autoconsentReceiveMessage?.(${JSON.stringify(message)})).catch(() => {})`)
     .catch(() => {});
-  let lifecycle = '', looks = 0, stopped = false;
+  let lifecycle = '', looks = 0, stopped = false, cmps = [];
   const loop = (async () => {
     await isolated('globalThis.__sqConsent = []; globalThis.autoconsentSendMessage = m => { globalThis.__sqConsent.push(m); };');
     await isolated(files().script);
@@ -40,6 +41,8 @@ export function answerConsent(contents, world) {
         else if (m?.type === 'report' && m.mainFrame) {
           lifecycle = m.state?.lifecycle ?? lifecycle;
           looks = m.state?.findCmpAttempts ?? looks;
+          // A rule's name is the consent tool's (Complianz, OneTrust); the heuristics' (HEURISTIC-REJECT) names nothing.
+          if (Array.isArray(m.state?.detectedCmps) && m.state.detectedCmps.length) cmps = [...new Set(m.state.detectedCmps.map(c => (/^HEURISTIC/.test(c) ? '' : String(c))))];
         }
       }
       await delay(100);
@@ -48,5 +51,6 @@ export function answerConsent(contents, world) {
   return {
     busy: () => ACTING.has(lifecycle) || (looks < 2 && !FINISHED.has(lifecycle)),
     stop: () => { stopped = true; return loop; },
+    found: () => cmps,
   };
 }

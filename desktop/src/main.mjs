@@ -23,7 +23,7 @@ import { createWatchers } from './watch.mjs';
 import { installCrashLog } from './crash-log.mjs';
 import { createUpdateCheck, feedUrl } from './update-check.mjs';
 import { createWpCapture } from './wp-import/capture.mjs';
-import { httpUrl, urlList, fontSources } from './wp-import/validate.mjs';
+import { httpUrl, urlList, fontSources, captureOptions, widthList } from './wp-import/validate.mjs';
 import { execFile } from 'node:child_process';
 import { createRequire } from 'node:module';
 import os from 'node:os';
@@ -133,7 +133,8 @@ handle('status', (id, lease) => sessions.get(id, lease).instance?.state() ?? { p
 // WordPress import (experiment, docs/plans/2026-11-24-wordpress-import-design.md).
 const wp = createWpCapture();
 handle('wp-discover', url => wp.discover(httpUrl(url)));
-handle('wp-capture', url => wp.capture(httpUrl(url)));
+handle('wp-capture', (url, options) => wp.capture(httpUrl(url), captureOptions(options)));
+handle('wp-compare', (live, copy, widths) => wp.compare(httpUrl(live), httpUrl(copy), widthList(widths)));
 handle('wp-assets', urls => wp.assets(urlList(urls, 2000)));
 handle('wp-fonts', sources => wp.fonts(fontSources(sources)));
 // Versions + GitHub (docs/plans/2026-10-07-git-versions-design.md) and Cloudflare: each sign-in lives in userData,

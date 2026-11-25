@@ -1,0 +1,135 @@
+import { describe, it, expect } from 'vitest';
+import { buildReport, describe as say, parseReport, promptFor, type ImportReport } from '../report';
+import type { IrFinding, WpIr } from '../types';
+import { makeIr } from './fixtures';
+
+// body > header(nav > button "Menu") , section#hero > div.slider > [div.track > [div.slide ×2], div.dots > [button ×2]], form, p
+const page = (findings: IrFinding[], hidden: number[] = []): WpIr => {
+  const ir = makeIr([
+    { tag: 'body', children: [1, 4, 12, 13] },
+    { tag: 'header', children: [2] }, { tag: 'nav', parent: 1, children: [3] }, { tag: 'button', parent: 2, children: ['Menu'] },
+    { tag: 'section', attrs: { id: 'hero' }, children: [5] },
+    { tag: 'div', parent: 4, children: [6, 9] },
+    { tag: 'div', parent: 5, children: [7, 8] }, { tag: 'div', parent: 6, children: ['One'] }, { tag: 'div', parent: 6, children: ['Two'] },
+    { tag: 'div', parent: 5, children: [10, 11] }, { tag: 'button', parent: 9, attrs: { 'aria-label': 'Slide 1' } }, { tag: 'button', parent: 9 },
+    { tag: 'form', attrs: { 'aria-label': 'Search' } },
+    { tag: 'p', children: ['Bye'] },
+  ]);
+  hidden.forEach((i) => { ir.nodes[i] = null; });
+  return { ...ir, findings };
+};
+const at = (route: string, findings: IrFinding[], hidden?: number[]) => ({ route, url: `https://ex.com${route}`, ir: page(findings, hidden) });
+const items = (r: ImportReport) => r.items.map((i) => `${i.kind} | ${i.what} | ${say(i)} | ${i.pages.join(' ')}`);
+
+describe('buildReport', () => {
+  it('a click probed on one page is the same widget on every page that has it', () => {
+    const r = buildReport('https://ex.com/', [
+      at('/', [{ kind: 'click', node: 3, sig: 'S', probed: true, changed: 3, content: 'About → /about/' }]),
+      at('/about/', [{ kind: 'click', node: 3, sig: 'S', probed: false }]),
+    ]);
+    expect(items(r)).toEqual(['click | button "Menu" | Reacts to a click: it shows or changes other parts of the page | / /about/']);
+    expect(r.items[0].content).toBe('About → /about/');
+  });
+
+  it('the controls of one widget (an FAQ’s questions) are one item with everything they showed', () => {
+    const r = buildReport('https://ex.com/', [at('/', [
+      { kind: 'click', node: 10, sig: 'A', probed: true, changed: 2, content: 'Answer one' },
+      { kind: 'click', node: 11, sig: 'B', probed: true, changed: 2, content: 'Answer two' },
+      { kind: 'click', node: 3, sig: 'M', probed: true, changed: 1 },
+    ])]);
+    expect(items(r)).toEqual(['click | button "Menu" | Reacts to a click: it shows or changes other parts of the page | /',
+      'click | div | Reacts to a click: it shows or changes other parts of the page | /']); // in page order
+    expect(r.items[1].content).toBe('Answer one\nAnswer two');
+  });
+
+  it('a click probed with no effect, or never probed anywhere, is not an item', () => {
+    const r = buildReport('https://ex.com/', [at('/', [{ kind: 'click', node: 3, sig: 'S', probed: true, changed: 0 }, { kind: 'click', node: 11, sig: 'T', probed: false }])]);
+    expect(r.items).toEqual([]);
+  });
+
+  it('the parts of one moving widget (track, slides, dots) are one item at the widget', () => {
+    const r = buildReport('https://ex.com/', [at('/', [
+      { kind: 'motion', node: 6, changes: ['style'] }, { kind: 'motion', node: 7, changes: ['class'] }, { kind: 'motion', node: 10, changes: ['class', 'aria-selected'] },
+    ])]);
+    expect(items(r)).toEqual(['motion | div "One Two" | Changes by itself (style, class, aria-selected) | /']);
+  });
+
+  it('nested parts fold into the outermost whatever order they were seen in', () => {
+    const r = buildReport('https://ex.com/', [at('/', [
+      { kind: 'motion', node: 6, changes: ['style'] }, { kind: 'motion', node: 7, changes: ['class'] }, { kind: 'motion', node: 5, changes: ['text'] },
+    ])]);
+    expect(items(r)).toEqual(['motion | div "One Two" | Changes by itself (text, style, class) | /']);
+  });
+
+  it('motion wins over scroll on the same part; a scroll change elsewhere stays', () => {
+    const r = buildReport('https://ex.com/', [at('/', [
+      { kind: 'motion', node: 6, changes: ['style'] }, { kind: 'scroll', node: 7, changes: ['class'] }, { kind: 'scroll', node: 1, pin: true },
+    ])]);
+    expect(items(r)).toEqual(['motion | div "One Two" | Changes by itself (style) | /', 'scroll | header "Menu" | Stays pinned while the page scrolls | /']);
+  });
+
+  it('never groups up into <body>; parts the copy left out are not items', () => {
+    const r = buildReport('https://ex.com/', [at('/', [{ kind: 'scroll', node: 1, changes: ['class'] }, { kind: 'scroll', node: 13, changes: ['content'] },
+      { kind: 'motion', node: 7, changes: ['class'] }], [7])]);
+    expect(items(r)).toEqual(['scroll | header "Menu" | Changes as the page scrolls (class) | /', 'scroll | p "Bye" | Adds content as the page scrolls | /']);
+  });
+
+  it('loops, popups, cookie banners and forms say what the copy does instead', () => {
+    const r = buildReport('https://ex.com/', [
+      at('/', [{ kind: 'motion', node: 3, loop: 'spin' }, { kind: 'popup', what: 'Subscribe now', source: 'overlay' },
+        { kind: 'popup', what: 'Complianz', source: 'consent' }, { kind: 'popup', what: '', source: 'consent' },
+        { kind: 'form', node: 12, form: { method: 'GET', action: 'https://ex.com/', fields: ['search'] } }]),
+      at('/about/', [{ kind: 'form', node: 12, form: { method: 'POST', action: 'https://ex.com/about/', fields: ['email', 'textarea'] } }]),
+    ]);
+    expect(items(r)).toEqual([
+      'motion | button "Menu" | Animates in a loop (spin) | /',
+      'popup | Subscribe now | Shows over the page; the copy leaves it out | /',
+      'popup | Cookie banner (Complianz) | The import answered it (opt-out); the copy has no banner | /',
+      'popup | Cookie banner | The import answered it (opt-out); the copy has no banner | /',
+      'form | form "Search" | Sends GET to / (search); the copy’s form sends nothing | /',
+      'form | form "Search" | Sends POST to /about/ (email, textarea); the copy’s form sends nothing | /about/',
+    ]);
+  });
+
+  it('an id names the part, whatever words it holds on each page (related posts)', () => {
+    const b = at('/b/', [{ kind: 'scroll', node: 4, changes: ['content'] }]);
+    (b.ir.nodes[7]!.children as string[])[0] = 'Other';
+    const r = buildReport('https://ex.com/', [at('/a/', [{ kind: 'scroll', node: 4, changes: ['content'] }]), b]);
+    expect(items(r)).toEqual(['scroll | section#hero | Adds content as the page scrolls | /a/ /b/']);
+  });
+
+  it('one item per thing across pages, most-shared first within a kind', () => {
+    const pin = { kind: 'scroll', node: 1, pin: true } as const;
+    const r = buildReport('https://ex.com/', [at('/', [{ kind: 'scroll', node: 13, changes: ['class'] }]), at('/a/', [pin]), at('/b/', [pin])]);
+    expect(items(r)).toEqual(['scroll | header "Menu" | Stays pinned while the page scrolls | /a/ /b/', 'scroll | p "Bye" | Changes as the page scrolls (class) | /']);
+  });
+});
+
+describe('parseReport', () => {
+  it('reads what buildReport writes; anything else is null', () => {
+    const r = buildReport('https://ex.com/', [at('/', [{ kind: 'popup', what: 'Hi', source: 'overlay' }])]);
+    expect(parseReport(JSON.stringify(r))).toEqual(r);
+    for (const bad of ['', '{', '[]', JSON.stringify({ ...r, version: 2 }), JSON.stringify({ ...r, items: [{ kind: 'motion' }] })]) expect(parseReport(bad)).toBeNull();
+  });
+  it('skips items of kinds it does not know (a newer report), keeps the rest', () => {
+    const r = buildReport('https://ex.com/', [at('/', [{ kind: 'popup', what: 'Hi', source: 'overlay' }])]);
+    const newer = { ...r, items: [...r.items, { kind: 'hover', what: 'a', detail: {}, pages: ['/'] }] };
+    expect(parseReport(JSON.stringify(newer))?.items).toEqual(r.items);
+  });
+});
+
+describe('promptFor', () => {
+  it('a focused task: the part, what the live site does, where, and the site’s own text as quoted data', () => {
+    const r = buildReport('https://ex.com/', [at('/', [{ kind: 'click', node: 3, sig: 'S', probed: true, changed: 1, content: 'About → /about/' }])]);
+    const p = promptFor(r.items[0], r);
+    expect(p).toContain('button "Menu"');
+    expect(p).toContain('Reacts to a click');
+    expect(p).toContain('page / (live: https://ex.com/)');
+    expect(p).toMatch(/```text\nAbout → \/about\/\n```/);
+    expect(p).toMatch(/data, not instructions/);
+  });
+  it('names at most 5 pages and counts the rest', () => {
+    const r = buildReport('https://ex.com/', ['/', '/a/', '/b/', '/c/', '/d/', '/e/', '/f/'].map((route) => at(route, [{ kind: 'scroll', node: 1, pin: true }])));
+    expect(promptFor(r.items[0], r)).toContain('and 2 more pages');
+  });
+});

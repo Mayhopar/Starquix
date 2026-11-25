@@ -456,6 +456,7 @@ export function Footer({ projectId, onOpenModal, addOpen = false, onCloseAdd, on
     } else if (activeTab === 'ai' && !collapsed) setActiveTab('manual');
   }, [isAIMode]); // eslint-disable-line react-hooks/exhaustive-deps
 
+
   // Always enable context-capture mode while AI tool is active. This is the ONLY
   // emitter of sq:ai-context-mode — every route into/out of AI mode goes through
   // setActiveTool, so it lands here. Clearing the tray is AIProvider's job.
@@ -478,21 +479,40 @@ export function Footer({ projectId, onOpenModal, addOpen = false, onCloseAdd, on
     onOpenModal();
   }, [addOpen, onCloseAdd, onOpenModal, closePanel]);
 
-  const handleTabChange = useCallback((tab: FooterTab) => {
+  // The AI panel open (from its tab, or a task handed to the agent from elsewhere).
+  const openAi = useCallback(() => {
     if (addOpen) onCloseAdd?.();
+    setCollapsed(false);
+    setActiveTab('ai');
+    setActiveTool('ai');
+  }, [addOpen, onCloseAdd, setActiveTool]);
+
+  const handleTabChange = useCallback((tab: FooterTab) => {
     if (tab === activeTab && !collapsed) {
+      if (addOpen) onCloseAdd?.();
       closePanel(); // the open tab again
       return;
     }
+    if (tab === 'ai') { openAi(); return; }
+    if (addOpen) onCloseAdd?.();
     setCollapsed(false);
     setActiveTab(tab);
-    if (tab === 'ai') {
-      setActiveTool('ai');
-      return;
-    }
     // Leaving AI tab: revert to select tool; AIProvider clears the tray off that.
     setActiveTool('select');
-  }, [activeTab, collapsed, setActiveTool, addOpen, onCloseAdd, closePanel]);
+  }, [activeTab, collapsed, setActiveTool, addOpen, onCloseAdd, closePanel, openAi]);
+
+  // A task handed to the agent from elsewhere (the import report's "Fix with AI"): the AI panel opens with it in the
+  // composer — after any draft, never over it — for the user to read and send.
+  useEffect(() => {
+    const onPrompt = (e: Event) => {
+      const task = (e as CustomEvent<{ prompt?: unknown }>).detail?.prompt;
+      if (typeof task !== 'string' || !task.trim()) return;
+      setPrompt(p => (p.trim() ? `${p}\n\n${task}` : task));
+      openAi();
+    };
+    window.addEventListener('sq:ai-prompt', onPrompt);
+    return () => window.removeEventListener('sq:ai-prompt', onPrompt);
+  }, [openAi]);
 
   // Typed while the agent works: Enter queues it (one slot, a second Enter adds a line).
   const [queued, setQueued] = useState<string | null>(null);

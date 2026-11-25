@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { httpUrl, urlList, fontSources } from '../src/wp-import/validate.mjs';
+import { httpUrl, urlList, fontSources, stringList, captureOptions, widthList } from '../src/wp-import/validate.mjs';
 import { captureRanges } from '../src/wp-import/widths.mjs';
 
 describe('wp-import IPC validation', () => {
@@ -12,6 +12,20 @@ describe('wp-import IPC validation', () => {
     expect(fontSources([{ pageUrl: 'https://a.com/', sheets: ['https://a.com/s.css'], inlineCss: 1, families: ['A', 2] }]))
       .toEqual([{ pageUrl: 'https://a.com/', sheets: ['https://a.com/s.css'], inlineCss: '', families: ['A'] }]);
     expect(() => fontSources({ pageUrl: 'https://a.com/', sheets: [], inlineCss: '', families: [] })).toThrow();
+  });
+  it('click signatures: strings only, count and length capped; none is an empty list', () => {
+    expect(stringList(undefined, 2, 5)).toEqual([]);
+    expect(stringList(['a', 'b'], 2, 5)).toEqual(['a', 'b']);
+    for (const bad of [['a', 'b', 'c'], ['toolong'], [1], 'a', null]) expect(() => stringList(bad, 2, 5)).toThrow();
+  });
+  it('compare widths: 1 to 4 whole widths between 200 and 4000', () => {
+    expect(widthList([375, 768, 1440])).toEqual([375, 768, 1440]);
+    for (const bad of [[], [375, 768, 1024, 1440, 1920], [100], [375.5], '375', null]) expect(() => widthList(bad)).toThrow();
+  });
+  it('capture options: the still wait is on unless asked off', () => {
+    expect(captureOptions()).toEqual({ skip: [], still: true });
+    expect(captureOptions({ skip: ['S'], still: false })).toEqual({ skip: ['S'], still: false });
+    for (const bad of [null, 'x', { skip: 'S' }]) expect(() => captureOptions(bad)).toThrow();
   });
 });
 

@@ -875,7 +875,7 @@ function EditorContent({ projectId, onProjectMissing }: EditorContentProps) {
             preview so they ride over the fixed full-window iframe (z-40) as they
             go. motion-reduce respects the OS setting. */}
         <div className={`relative h-full flex-shrink-0 ${PREVIEW_SLIDE_TRANSITION} ${isPreview ? 'z-50 -translate-x-full' : ''}`}>
-          <LeftSidebar />
+          <LeftSidebar previewUrl={localInstance.status === 'running' ? localInstance.url ?? null : null} />
         </div>
         <Canvas
           activeDragId={activeDragId}
