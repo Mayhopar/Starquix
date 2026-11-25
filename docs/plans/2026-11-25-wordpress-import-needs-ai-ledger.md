@@ -157,9 +157,8 @@ Detection is by **observation** (what changed, when), not by recognising plugins
 43. **Item identity** = kind, label and (when recorded) size: a wrapper and the part it starts with share a label.
     The cross-page merge key keeps label only — the same header menu holds different words on different pages
     (keying on size split it into 5 items).
-44. **Spotlight**: a reveal dims everything around the selected part (black at 50 %, the Modal's dim, clipped by the
-    canvas) for 0.9 s, then fades out (0.7 s; no fade with reduced motion). The selection outline is 1 px yellow —
-    easy to miss on a busy page; the dim is visible on any colours.
+44. **Showing it = selecting it and scrolling to it**, as a Layers click does (user: "just selection and scroll to
+    the selection"). A dimming spotlight around the part was built and removed on request.
 45. **Layout** (user: "icon, text, number, chevron"; "fully rounded background on the icons"; "children to the
     right"): a group per kind — the kind's icon on a round chip (moves by itself: a box with speed lines; changes on
     scroll: a mouse; reacts to clicks: the cursor; popups: a window in a window; forms: a field with a caret; looks

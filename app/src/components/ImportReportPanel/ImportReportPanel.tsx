@@ -34,7 +34,7 @@ interface Props {
 }
 
 /** What the WordPress import couldn't copy, as a checklist (docs/plans/2026-11-25-wordpress-import-needs-ai-ledger.md):
- *  a group per kind, like folders in Layers. A click on a part opens its page with the part selected and spotlit; on
+ *  a group per kind, like folders in Layers. A click on a part opens its page with the part selected and in view; on
  *  hover, Copy prompt hands that part to an AI agent and Resolve files it under Resolved. The header copies a prompt for
  *  everything left. Also the last comparison of the copy with the live site. */
 export const ImportReportPanel: React.FC<Props> = ({ report, previewUrl, onCompare, onDone, progress, failure }) => {

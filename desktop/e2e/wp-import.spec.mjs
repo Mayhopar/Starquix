@@ -163,12 +163,11 @@ test('W1: a WordPress-like site imports by URL as an Astro project', async () =>
     await panel.getByRole('button', { name: 'Copy prompt for everything left' }).click();
     await expect.poll(() => app.evaluate(({ clipboard }) => clipboard.readText())).toMatch(/^# Rebuild \d+ parts[\s\S]*## Context[\s\S]*## How parts like these are usually rebuilt[\s\S]*### 1\. /);
     await expect(panel.getByRole('button', { name: /send/i })).toHaveCount(0);
-    // A checklist: a click on a part opens its page with it selected (the way a Layers click selects it) and spotlit;
+    // A checklist: a click on a part opens its page with it selected (the way a Layers click selects it) and in view;
     // Resolve (on hover) files it under Resolved — saved in the report, and out of the prompt.
     await panel.getByText('Menu', { exact: true }).click();
-    await expect(page.getByTestId('reveal-spotlight')).toHaveCount(1, { timeout: 20_000 });
-    await page.screenshot({ path: test.info().outputPath('import-row-selected.png') });
     await expect(page.getByTestId('design-bar-heading')).toHaveText(/button/i, { timeout: 20_000 });
+    await page.screenshot({ path: test.info().outputPath('import-row-selected.png') });
     await panel.getByText('Menu', { exact: true }).hover(); // (an element screenshot would drop the hover)
     await page.screenshot({ path: test.info().outputPath('import-panel-hover.png') });
     await panel.getByRole('button', { name: 'Resolve: Menu' }).click();
