@@ -151,5 +151,7 @@ describe('promptFor', () => {
   it('names at most 5 pages and counts the rest', () => {
     const r = buildReport('https://ex.com/', ['/', '/a/', '/b/', '/c/', '/d/', '/e/', '/f/'].map((route) => at(route, [{ kind: 'scroll', node: 1, pin: true }])));
     expect(promptFor([r.items[0]], r)).toContain('and 2 more pages');
+    const one = buildReport('https://ex.com/', ['/', '/a/', '/b/', '/c/', '/d/', '/e/'].map((route) => at(route, [{ kind: 'scroll', node: 1, pin: true }])));
+    expect(promptFor([one.items[0]], one)).toMatch(/and 1 more page(?!s)/);
   });
 });

@@ -249,7 +249,8 @@ export function promptFor(items: ReportItem[], report: ImportReport): string {
     ? `${text.slice(0, MAX_QUOTE)}\n… (the rest: .starquix/import-report.json)` : text);
   const task = (item: ReportItem, n: number) => {
     const [first, ...more] = item.pages;
-    const others = more.slice(0, 4).join(', ') + (more.length > 4 ? `, and ${more.length - 4} more pages` : '');
+    const rest = more.length - 4;
+    const others = more.slice(0, 4).join(', ') + (rest > 0 ? `, and ${rest} more page${rest > 1 ? 's' : ''}` : '');
     return [
       `### ${n}. ${item.what} — ${KIND_LABEL[item.kind].toLowerCase()}`,
       `- Where: page ${first} (live: ${live(first)})${others ? `; also on ${others}` : ''}`,
