@@ -22,7 +22,8 @@ const MAX_FINDINGS = 500;
 const MAX_SHOT = 16_000; // px: a compare shot stops there (and says so)
 const withTimeout = (promise, ms) => Promise.race([promise, new Promise((_, reject) => setTimeout(() => reject(new Error('timeout')), ms))]);
 
-export function createWpCapture() {
+/** maxPages: how many pages an import takes from the sitemap (discover.mjs's 500 unless set). */
+export function createWpCapture({ maxPages } = {}) {
   let ses = null;
   const inflight = new Map(); // webContents id → ids of its requests in flight
   const probing = new Set(); // webContents ids whose clicks are being probed: they may only read the site
@@ -227,7 +228,7 @@ export function createWpCapture() {
   }
 
   return {
-    discover: url => discoverPages(url, fetchText),
+    discover: url => discoverPages(url, fetchText, maxPages),
     capture,
     compare,
     async assets(urls) {

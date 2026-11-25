@@ -133,7 +133,8 @@ handle('stop', (id, lease) => sessions.stop(id, lease));
 handle('snapshot', async (id, lease) => { const owner = sessions.get(id, lease); await owner.ready; return projects.snapshot(id); });
 handle('status', (id, lease) => sessions.get(id, lease).instance?.state() ?? { phase: 'starting' });
 // WordPress import (experiment, docs/plans/2026-11-24-wordpress-import-design.md).
-const wp = createWpCapture();
+// SQ_WP_MAX_PAGES: an import of a big site takes only its first N pages (trying the importer on a 500-page site).
+const wp = createWpCapture({ maxPages: Number(process.env.SQ_WP_MAX_PAGES) || undefined });
 handle('wp-discover', url => wp.discover(httpUrl(url)));
 handle('wp-capture', (url, options) => wp.capture(httpUrl(url), captureOptions(options)));
 handle('wp-compare', (live, copy, widths) => wp.compare(httpUrl(live), httpUrl(copy), widthList(widths)));
