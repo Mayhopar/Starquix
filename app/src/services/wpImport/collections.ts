@@ -6,19 +6,25 @@
  */
 import type { OutNode } from './decode';
 import { edgeClasses } from './classes';
+import { toHtml } from './decode';
 import { renderNode } from './emit';
 import { proseCss, proseRules, toMdx } from './mdx';
-import { OWN_PARTS, fits, inferTemplate, type FieldDef, type Kind, type TChild, type Template } from './template';
+import { OWN_PARTS, fits, inferTemplate, instantiate, withMarkup, type FieldDef, type Kind, type TChild, type Template } from './template';
+import { POST_KEYS } from '@/store/seo/headSeo';
 import { emitBlogBinding, importStatementRe, insertAfterLastImport, replaceFrontmatter, UNBOUND, type BlogSort } from '@/utils/blogBinding';
 import { cardEmitOptions } from '@/utils/cardAssignment';
 import { CARD_FILE, DEFAULT_CARD, cardNameFor } from '@/utils/cardFields';
 import { importSpecifierFor } from '@/utils/localStructural';
 import { fresh } from './names';
 import BLOG_SLOT from '../../../../preview-template/src/components/library/BlogSlot.astro?raw';
+import type { PageSeo } from './head';
 import type { WpIr } from './types';
 
 type Node = OutNode | string;
-export interface SitePage { route: string; head: WpIr['head']; bodyClasses: string[]; active: string; content: Node[];
+export interface SitePage { route: string; /** Its sitemap type (post, page, product…), when the sitemap said. */ type?: string | null;
+  head: WpIr['head']; /** Its SEO beyond title and description (head.ts). */ seo?: PageSeo;
+  /** What the layout takes from this page besides its SEO (language, body classes, the active link), as attributes. */ attrs?: string;
+  content: Node[];
   /** It has parts of its own beside the site's wrappers (layout slots): a page, not an entry. */
   beside?: boolean }
 /** A Blog list on a page: its query (blogBinding's canonical shapes) and the card it renders. */
@@ -31,16 +37,8 @@ const ZOD: Record<Kind, string> = { text: 'z.string()', url: 'z.string()', image
   boolean: 'z.boolean()', list: 'z.array(z.string())' };
 const zod = (f: FieldDef) => `${f.kind === 'list' ? `z.array(${ZOD[f.of ?? 'text']})` : ZOD[f.kind]}${f.optional ? '.optional()' : ''}`;
 // Dates (also inside lists) are written as ISO dates for z.coerce.date().
-const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
-/** Plain HTML for set:html values (no Astro syntax). */
-const html = (nodes: Node[]): string => nodes.map((n) => {
-  if (typeof n === 'string') return esc(n);
-  if (n.raw) return n.raw;
-  const attrs = (n.classes.length ? ` class="${esc(n.classes.join(' '))}"` : '') + Object.entries(n.attrs).map(([k, v]) => ` ${k}="${esc(v)}"`).join('');
-  return /^(img|br|hr|input)$/.test(n.tag) ? `<${n.tag}${attrs}>` : `<${n.tag}${attrs}>${html(n.children)}</${n.tag}>`;
-}).join('');
-const value = (v: unknown, f: FieldDef): unknown => (f.kind === 'html' ? html(v as Node[])
-  : f.kind === 'list' && f.of === 'html' ? (v as Node[][]).map((x) => (Array.isArray(x) ? html(x) : '')) : v);
+const value = (v: unknown, f: FieldDef): unknown => (f.kind === 'html' ? toHtml(v as Node[])
+  : f.kind === 'list' && f.of === 'html' ? (v as Node[][]).map((x) => (Array.isArray(x) ? toHtml(x) : '')) : v);
 const yaml = (v: unknown, f: FieldDef) => (f.kind === 'date' ? String(v) : f.of === 'date' ? `[${(v as string[]).join(', ')}]` : JSON.stringify(value(v, f)));
 const el = (tag: string, expr?: Record<string, string>, children: Node[] = []): OutNode => ({ tag, attrs: {}, classes: [], children, ...(expr ? { expr } : {}) });
 
@@ -114,6 +112,8 @@ ${markup}
 interface Built {
   segment: string; name: string; Name: string; t: Template; fields: FieldDef[]; values: Array<Record<string, unknown>>;
   ids: string[]; /** id → its index in ids / values. */ index: Map<string, number>; layoutProps: string;
+  /** The live entries had structured data: the route gets the editor's own (emit.ts). */ structured: boolean;
+  /** Each entry's route. */ routes: string[];
   /** Each entry's page head (its published time). */ heads: Array<WpIr['head']>;
   /** Lists (by name) that show other entries: whose, and the card that renders one. */
   links: Map<string, { target: Built; card: string }>;
@@ -121,46 +121,56 @@ interface Built {
 
 /** A route's URL group: the pages under one first segment (/posts/…); date permalinks (/2002/06/…) are one group whatever
  *  the year ('' segment). null: a top-level page, a group of its own. */
-export function urlGroup(route: string): string | null {
+function urlGroup(route: string): string | null {
   const segs = route.split('/').filter(Boolean);
   if (segs.length < 2) return null;
   return /^\d+$/.test(segs[0]) ? '' : segs[0];
 }
 
-/** Per route, in order: true for a top-level page and for the first n pages of each URL group (one template). */
-export function firstOfGroups(routes: string[], n: number): boolean[] {
+/** The pages that may share one template: those of a sitemap type other than `page` (posts, products — whatever their
+ *  URLs: /hello-world/, /news/a/), else those under one first URL segment. null: a page on its own. */
+export function groupOf(route: string, type?: string | null): string | null {
+  if (type && type !== 'page') return `type:${type}`;
+  const url = urlGroup(route);
+  return url === null ? null : `url:${url}`;
+}
+
+/** Per page, in order: true for a page on its own and for the first n pages of each group (one template). */
+export function firstOfGroups(groups: Array<string | null>, n: number): boolean[] {
   const seen = new Map<string, number>();
-  return routes.map((route) => {
-    const g = urlGroup(route);
+  return groups.map((g) => {
     if (g === null) return true;
     seen.set(g, (seen.get(g) ?? 0) + 1);
     return seen.get(g)! <= n;
   });
 }
 
+/** Where a group's route lives: the first URL segment all its pages share (a name: /blog/…), else the site root (''). */
+function folderOf(routes: string[]): string {
+  const firsts = routes.map(urlGroup);
+  return firsts.every((f) => f === firsts[0]) ? firsts[0] ?? '' : '';
+}
+
 export function buildCollections(pages: SitePage[]): { files: Record<string, string>; entries: Set<number>;
+  /** Route files whose entries had structured data. */ structured: string[];
   /** Pages with Blog lists: their content (a BlogSlot where each list was) and the slots' queries. */
   pages: Map<number, { content: Node[]; slots: Slot[] }> } {
   const files: Record<string, string> = {};
   const entries = new Set<number>();
-  // Date permalinks' group sits at the site's root, its ids the dated paths.
-  const groups = new Map<string, number[]>();
+  // The pages that may share one template — a hint: the fit check decides.
+  const groups = new Map<string, { type?: string | null; all: number[] }>();
   pages.forEach((p, i) => {
-    const key = urlGroup(p.route);
+    const key = groupOf(p.route, p.type);
     // shortcut: a route can't fill a layout slot per entry; slot parts in entry data when a site needs it.
-    if (key !== null && !p.beside) groups.set(key, [...(groups.get(key) ?? []), i]);
+    if (key !== null && !p.beside) groups.set(key, { type: p.type, all: [...(groups.get(key)?.all ?? []), i] });
   });
-  const taken = new Set<string>(); // collection names
-
-  // 1. Each URL group's template and entries.
-  const built: Built[] = [];
-  for (const [segment, all] of groups) {
-    // A page belongs only if it rebuilds exactly from the template and its entry; the rest stay pages, and the template
-    // is inferred again from the pages that fit.
+  // 1. Each group's template and the pages that rebuild from it exactly; the rest stay pages (the template is inferred
+  //    again from the pages that fit).
+  const fitted = [...groups.values()].flatMap(({ type, all }) => {
     let idx = all;
     let t: Template | null = null;
     for (let round = 0; round < 3 && idx.length >= MIN_ENTRIES; round++) {
-      t = inferTemplate(idx.map((i) => ({ route: pages[i].route, content: pages[i].content })));
+      t = inferTemplate(idx.map((i) => ({ route: pages[i].route, content: pages[i].content, head: pages[i].head })));
       if (!t) break;
       // An entry with more than OWN_PARTS parts of its own (HTML only it has) is a page designed differently.
       const own = (k: number) => t!.fields.filter((f) => f.kind === 'html' && t!.entries.every((e, j) => (j === k) === (e.values[f.name] !== undefined))).length;
@@ -168,8 +178,15 @@ export function buildCollections(pages: SitePage[]): { files: Record<string, str
       if (keep.length === idx.length) break;
       [idx, t] = [keep, null];
     }
-    if (!t || idx.length < MIN_ENTRIES) continue;
-    const name = fresh(segment ? camelId(segment) : 'posts', (n) => taken.has(n));
+    return t && idx.length >= MIN_ENTRIES ? [{ type, idx, t, segment: folderOf(idx.map((i) => pages[i].route)) }] : [];
+  });
+  const taken = new Set<string>(); // collection names
+  const built: Built[] = [];
+  for (const { type, idx, t, segment } of fitted) {
+    // One dynamic route per folder (date permalinks and flat post names sit at the site's root, their ids the paths): of
+    // the collections that would share one, the one with the most entries keeps it; the others' pages stay pages.
+    if (fitted.some((o, at) => o.segment === segment && (o.idx.length > idx.length || (o.idx.length === idx.length && at < fitted.findIndex((f) => f.idx === idx))))) continue;
+    const name = fresh(segment ? camelId(segment) : !type || type === 'post' ? 'posts' : camelId(type), (n) => taken.has(n));
     taken.add(name);
     const group = idx.map((i) => pages[i]);
     idx.forEach((i) => entries.add(i));
@@ -188,13 +205,23 @@ export function buildCollections(pages: SitePage[]): { files: Record<string, str
     };
     const titleExpr = titleTemplate(t, group.map((p) => p.head.title)) ?? `post.data.${addField('seoTitle', 'text', group.map((p) => p.head.title))}`;
     const description = `post.data.${addField('description', 'text', group.map((p) => p.head.description))}`;
-    const [first] = group;
-    // shortcut: lang, og meta, body classes and the active link come from the first entry; per-entry values if they differ.
-    const layoutProps = `title={${titleExpr}} description={${description}} lang={${JSON.stringify(first.head.lang)}} `
-      + `meta={${JSON.stringify(first.head.meta)}} bodyClass={${JSON.stringify(first.bodyClasses.join(' '))}}`
-      + (first.active ? ` active={${JSON.stringify(first.active)}}` : '');
+    // Each entry's own SEO under the editor's post keys (headSeo.ts POST_KEYS); the route feeds the layout from them. Share
+    // texts fall back to the title and description, so an entry carries them only where the site wrote other words.
+    const seo = group.map((p) => p.seo ?? { rest: [] });
+    const has = (key: keyof PageSeo) => seo.some((x) => x[key] !== undefined);
+    const field = (key: 'image' | 'imageAlt' | 'noindex' | 'canonical' | 'shareTitle' | 'shareDescription', kind: Kind, vals: unknown[] = seo.map((x) => x[key])) =>
+      `post.data.${addField(POST_KEYS[key], kind, vals)}`;
+    const other = (key: 'shareTitle' | 'shareDescription', same: (p: SitePage) => string) => seo.map((x, i) => (x[key] !== same(group[i]) ? x[key] : undefined));
+    const metas = seo.map((x) => new Set(x.rest.map((m) => JSON.stringify(m))));
+    const everywhere = seo[0].rest.filter((m) => metas.every((set) => set.has(JSON.stringify(m))));
+    // shortcut: language, body classes and the active link come from the first entry; per-entry values if they differ.
+    const layoutProps = `title={${titleExpr}} description={${description}}`
+      + ([['image', 'image'], ['imageAlt', 'text'], ['noindex', 'boolean'], ['canonical', 'url']] as const).map(([key, kind]) => (has(key) ? ` ${key}={${field(key, kind)}}` : '')).join('')
+      + (has('shareTitle') ? ` shareTitle={${field('shareTitle', 'text', other('shareTitle', (p) => p.head.title))} ?? ${titleExpr}}` : '')
+      + (has('shareDescription') ? ` shareDescription={${field('shareDescription', 'text', other('shareDescription', (p) => p.head.description))} ?? ${description}}` : '')
+      + (everywhere.length ? ` meta={${JSON.stringify(everywhere)}}` : '') + (group[0].attrs ?? '');
     const ids = group.map((p) => p.route.split('/').filter(Boolean).slice(segment ? 1 : 0).join('/'));
-    built.push({ segment, name, Name: pascal(name), t, fields, values, layoutProps, links: new Map(), ids,
+    built.push({ segment, name, Name: pascal(name), t, fields, values, layoutProps, links: new Map(), ids, structured: has('jsonLd'), routes: group.map((p) => p.route),
       index: new Map(ids.map((id, k) => [id, k])), heads: group.map((p) => p.head) });
   }
 
@@ -276,6 +303,19 @@ export function buildCollections(pages: SitePage[]): { files: Record<string, str
     });
     a.links.set(node.field, { target: linked.target, card: linked.apply() });
   }
+  // A list that links to no collection and renders the same on every entry (a menu, share links) is template markup:
+  // nothing to copy into each entry.
+  for (const a of built) for (const node of itemsOf(a.t.root)) {
+    if (a.links.has(node.field)) continue;
+    const rendered = (k: number) => instantiate({ ...a.t, root: [node] }, k, a.routes[k]);
+    const first = JSON.stringify(rendered(0));
+    const root = a.t.entries.every((_, k) => JSON.stringify(rendered(k)) === first) ? withMarkup(a.t.root, node, rendered(0)) : null;
+    if (!root) continue;
+    const own = new Set(itemFields(node.item));
+    a.t = { ...a.t, root };
+    a.fields = a.fields.filter((f) => !own.has(f.name));
+    a.values.forEach((v) => own.forEach((f) => delete v[f]));
+  }
   for (const b of built) timed(b, b.values);
 
   // 2b. On a page, a list of one collection's entries in an order the editor can query (blogBinding: a yes/no filter, one
@@ -322,7 +362,8 @@ export function buildCollections(pages: SitePage[]): { files: Record<string, str
 
   // 3. Files: entries, prose CSS, item components, the route, content.config.ts.
   const config: string[] = [];
-  for (const { segment, name, Name, t, fields, values, ids, layoutProps, links } of built) {
+  const withData: string[] = [];
+  for (const { segment, name, Name, t, fields, values, ids, layoutProps, links, structured } of built) {
     const rules = proseRules(t.entries.map((e) => e.body));
     const scope = `wp-prose-${name}`;
     ids.forEach((id, k) => {
@@ -359,6 +400,7 @@ export function buildCollections(pages: SitePage[]): { files: Record<string, str
     const cards = [...new Set([...links.values()].map((l) => l.card))];
     const lookups = [...new Set([...links.values()].map((l) => l.target.name))];
     const route = `src/pages/${segment ? `${segment}/` : ''}${ids.some((id) => id.includes('/')) ? '[...slug]' : '[slug]'}.astro`;
+    if (structured) withData.push(route);
     files[route] = `---
 import { getCollection, render } from 'astro:content';
 import SiteLayout from '${up}layouts/SiteLayout.astro';
@@ -389,7 +431,7 @@ ${config.join('\n\n')}
 export const collections = { ${config.map((c) => c.match(/^const (\w+)/)![1]).join(', ')} };
 `;
   }
-  return { files, entries, pages: slotted };
+  return { files, entries, structured: withData, pages: slotted };
 }
 
 /** A post's `date` (a day) at the time its page says it was published — the first of the page's ways (Open Graph,

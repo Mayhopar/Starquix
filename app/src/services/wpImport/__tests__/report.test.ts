@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { buildReport, describe as say, itemId, parseReport, partOf, plainName, promptFor, type ImportReport, type ReportItem } from '../report';
+import { buildReport, describe as say, itemId, parseReport, partOf, plainName, promptFor, untouched, type ImportReport, type ReportItem } from '../report';
 import type { IrFinding, WpIr } from '../types';
 import { makeIr } from './fixtures';
 
@@ -152,6 +152,17 @@ describe('plainName (the editor list)', () => {
   });
 });
 
+describe('untouched (the editor opens a fresh import on its report)', () => {
+  const item: ReportItem = { kind: 'left', what: 'canvas', detail: {}, pages: ['/'] };
+  const report = (more: Partial<ImportReport>): ImportReport => ({ version: 1, site: 'https://ex.com/', pages: ['/'], items: [item], ...more });
+  it('something to see, nothing ticked, never compared', () => {
+    expect(untouched(report({}))).toBe(true);
+    expect(untouched(report({ items: [] }))).toBe(false);                       // nothing to say
+    expect(untouched(report({ items: [{ ...item, done: true }] }))).toBe(false); // the user has been here
+    expect(untouched(report({ compare: { at: 1, pages: [] } as unknown as ImportReport['compare'] }))).toBe(false);
+  });
+});
+
 describe('parseReport', () => {
   it('keeps a checklist tick; a tick that isn’t true/false is not a report', () => {
     const r = buildReport('https://ex.com/', [at('/', [{ kind: 'popup', what: 'Hi', source: 'overlay' }])]);
@@ -207,5 +218,69 @@ describe('promptFor', () => {
     expect(promptFor([r.items[0]], r)).toContain('and 2 more pages');
     const one = buildReport('https://ex.com/', ['/', '/a/', '/b/', '/c/', '/d/', '/e/'].map((route) => at(route, [{ kind: 'scroll', node: 1, pin: true }])));
     expect(promptFor([one.items[0]], one)).toMatch(/and 1 more page(?!s)/);
+  });
+});
+
+// What the copy doesn't have (docs/plans/2026-11-26-wordpress-import-growth-ledger.md, F).
+describe('losses', () => {
+  const pages = [at('/', []), at('/about/', [])];
+  const report = buildReport('https://ex.com/', pages, [
+    { kind: 'page', what: '/gone/', why: 'HTTP 404' }, { kind: 'page', what: '/slow/', why: 'timeout' }, { kind: 'page', what: '/About/', why: 'twin of /about/' },
+    { kind: 'page', what: '', why: 'cap 500' },
+    { kind: 'file', what: 'https://ex.com/big.mp4', route: '/', why: 'large' }, { kind: 'file', what: 'https://ex.com/a.png', route: '/', why: 'cap' },
+    { kind: 'file', what: 'https://ex.com/b.png', route: '/about/', why: 'cap' }, { kind: 'file', what: 'https://ex.com/a.png', route: '/about/', why: 'cap' },
+    { kind: 'file', what: 'https://ex.com/gone.png', route: '/' }, { kind: 'file', what: 'https://ex.com/price.pdf', route: '/', why: 'linked' },
+    { kind: 'link', what: '/category/news/', route: '/' }, { kind: 'link', what: '/category/news/', route: '/about/' }, { kind: 'link', what: '/page/2/', route: '/' },
+    { kind: 'left', what: 'canvas', route: '/' }, { kind: 'left', what: 'canvas', route: '/about/' }, { kind: 'left', what: 'video', route: '/' },
+    { kind: 'note', what: 'scripts', why: 'www.googletagmanager.com, widget.intercom.io' }, { kind: 'note', what: 'languages', why: 'de, fr' },
+  ]);
+
+  it('each thing is one item whatever the pages it was noticed on; what is missing comes before what doesn’t move', () => {
+    expect(items(report)).toEqual([
+      'page | /gone/ | Not imported: the site answered HTTP 404 | ',
+      'page | /slow/ | Not imported: its capture failed (timeout) | ',
+      'page | /About/ | Not imported: its address is the same file as /about/ | ',
+      'page | More pages | The site has more pages than the 500 this import takes | ',
+      'file | 1 file over 25 MB | Still on the old site: too big to copy | /',
+      'file | 2 files past the limit | Still on the old site: the project’s file limit was reached | / /about/',
+      'file | 1 file that didn’t download | Still on the old site: the download failed | /',
+      'file | 1 file behind links | Still on the old site: a link leads to it, and files behind links aren’t copied | /', // its own item: never two with one name
+      'link | /category/news/ | Leads to a page that wasn’t imported: the link still points at the old site | / /about/',
+      'link | /page/2/ | Leads to a page that wasn’t imported: the link still points at the old site | /',
+      'left | canvas | Left out: a drawing a script paints (canvas) | / /about/',
+      'left | video | Left out: a video with no file to copy (a player script feeds it) | /',
+      'note | scripts | The site’s scripts weren’t copied — also the ones from www.googletagmanager.com, widget.intercom.io | ',
+      'note | languages | The site has other languages (de, fr): they weren’t imported | ',
+    ]);
+  });
+
+  it('a loss has no part to select: its row is named by what it is', () => {
+    const named = Object.fromEntries(report.items.map((i) => [i.what, [plainName(i), partOf(i)]]));
+    expect(named.canvas).toEqual(['Canvas', undefined]);
+    expect(named.scripts).toEqual(['Scripts', undefined]);
+    expect(named['/gone/']).toEqual(['/gone/', undefined]);
+  });
+
+  it('a group of files lists them (the agent and the user need the addresses)', () => {
+    expect(report.items.find((i) => i.what === '2 files past the limit')?.content).toBe('https://ex.com/a.png\nhttps://ex.com/b.png');
+  });
+
+  it('many link targets: the most linked first, 40 at most, the rest counted', () => {
+    const many = buildReport('https://ex.com/', pages, Array.from({ length: 45 }, (_, i) => ({ kind: 'link' as const, what: `/t${i}/`, route: i === 44 ? '/about/' : '/' }))
+      .concat([{ kind: 'link', what: '/t44/', route: '/' }]));
+    const links = many.items.filter((i) => i.kind === 'link');
+    expect(links).toHaveLength(41);
+    expect(links[0].what).toBe('/t44/');
+    expect(links[40]).toMatchObject({ what: '5 more addresses', pages: ['/'] });
+    const one = buildReport('https://ex.com/', pages, Array.from({ length: 41 }, (_, i) => ({ kind: 'link' as const, what: `/t${i}/`, route: '/' })));
+    expect(one.items.at(-1)?.what).toBe('1 more address');
+  });
+
+  it('a saved report with losses reads back; the prompt says what to do about each kind', () => {
+    expect(parseReport(JSON.stringify(report))?.items).toEqual(report.items);
+    const prompt = promptFor(report.items, report);
+    expect(prompt).toContain('- Pages not imported:');
+    expect(prompt).toContain('- Links to pages not imported:');
+    expect(prompt).toContain('### 1. /gone/ — pages not imported');
   });
 });

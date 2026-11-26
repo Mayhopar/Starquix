@@ -223,26 +223,41 @@ function alignChildren(ctx: Ctx, lists: Node[][], rows: number[], hint: string):
   return out;
 }
 
-const DATE_FORMATS: DateFormat[] = [
-  ...['en-US', 'en-GB'].flatMap((locale) => [
-    { month: 'long', day: 'numeric', year: 'numeric' }, { month: 'short', day: '2-digit', year: 'numeric' },
-    { month: 'short', day: 'numeric', year: 'numeric' }, { month: 'long', day: '2-digit', year: 'numeric' },
-    { year: 'numeric', month: '2-digit', day: '2-digit' },
-  ].map((o) => ({ locale, options: { ...o, timeZone: 'UTC' } as Intl.DateTimeFormatOptions }))),
-];
-/** A text field whose every value is a date one Intl format reproduces exactly → ISO dates + that format. */
-function asDate(values: unknown[]): { iso: Array<string | undefined>; format: DateFormat } | null {
+const DATE_OPTIONS = [
+  { month: 'long', day: 'numeric', year: 'numeric' }, { month: 'short', day: '2-digit', year: 'numeric' },
+  { month: 'short', day: 'numeric', year: 'numeric' }, { month: 'long', day: '2-digit', year: 'numeric' },
+  { year: 'numeric', month: '2-digit', day: '2-digit' },
+].map((o) => ({ ...o, timeZone: 'UTC' } as Intl.DateTimeFormatOptions));
+/** The languages a date may be written in: English, then the page's own (when it is one Intl knows). */
+function dateLocales(lang?: string): string[] {
+  let own: string[] = [];
+  try { own = lang ? Intl.DateTimeFormat.supportedLocalesOf([lang]) : []; } catch { /* not a language tag */ }
+  return [...new Set(['en-US', 'en-GB', ...own])];
+}
+/** A text field whose every value is a day one Intl format writes exactly so → ISO dates + that format. The day is the
+ *  text read as a date (English), or one the page says of itself (`days`: its publish day, each way the page says it) —
+ *  so `3. Oktober 2026` is a date too. A text no format reproduces stays text: never a date that renders differently. */
+function asDate(values: unknown[], days: string[][] = [], lang?: string): { iso: Array<string | undefined>; format: DateFormat } | null {
   const present = values.filter((v): v is string => typeof v === 'string');
-  if (!present.length || !present.every((v) => /\d{4}/.test(v) && /[a-z]{3}|\d{1,2}[./-]\d{1,2}/i.test(v))) return null;
-  const iso = values.map((v) => {
-    if (typeof v !== 'string') return undefined;
+  if (!present.length || !present.every((v) => /\d{4}/.test(v) && /\p{L}{3}|\d{1,2}[./-]\d{1,2}/u.test(v))) return null;
+  const candidates = values.map((v, i) => {
+    if (typeof v !== 'string') return [];
     const d = new Date(Date.parse(v.trim()));
-    return Number.isNaN(d.getTime()) ? null : `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+    const read = Number.isNaN(d.getTime()) ? [] : [`${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`];
+    return [...read, ...(days[i] ?? [])];
   });
-  if (iso.includes(null)) return null;
-  const format = DATE_FORMATS.find((f) => values.every((v, i) =>
-    typeof v !== 'string' || new Date(`${iso[i]}T00:00:00Z`).toLocaleDateString(f.locale, f.options) === v.trim()));
-  return format ? { iso: iso as Array<string | undefined>, format } : null;
+  for (const locale of dateLocales(lang)) for (const options of DATE_OPTIONS) {
+    const format = new Intl.DateTimeFormat(locale, options); // what toLocaleDateString(locale, options) writes
+    const iso: Array<string | undefined> = [];
+    const all = values.every((v, i) => {
+      const written = (d: string) => { const at = new Date(`${d}T00:00:00Z`); return Number.isNaN(at.getTime()) ? null : format.format(at); };
+      const day = typeof v === 'string' ? candidates[i].find((d) => written(d) === v.trim()) : undefined;
+      iso.push(day);
+      return typeof v !== 'string' || day !== undefined;
+    });
+    if (all) return { iso, format: { locale, options } };
+  }
+  return null;
 }
 
 const camel = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+(.)/g, (_m, c: string) => c.toUpperCase()).replace(/[^a-zA-Z0-9]/g, '')
@@ -261,8 +276,11 @@ function itemsName(c: Ctx): string {
   return '';
 }
 
-export function inferTemplate(input: Array<{ route: string; content: Node[] }>): Template | null {
+/** `head`: what each page says of itself — its language and when it was published (for dates in that language). */
+export function inferTemplate(input: Array<{ route: string; content: Node[]; head?: { lang?: string; published?: string[] } }>): Template | null {
   const pages = input.map((p) => p.content);
+  const days = input.map((p) => [...new Set((p.head?.published ?? []).flatMap((at) => at.match(/^\d{4}-\d\d-\d\d/)?.[0] ?? []))]);
+  const lang = input[0]?.head?.lang;
   const ctx = new Ctx(pages.length, input.map((p) => p.route));
   const raw = alignChildren(ctx, pages, pages.map((_, i) => i), 'root');
   if (raw.length === 1 && raw[0].k === 'region') return null;
@@ -304,7 +322,7 @@ export function inferTemplate(input: Array<{ route: string; content: Node[] }>):
         const post = present.reduce((p, v) => (v.endsWith(p) ? p : v.match(/\s*$/)![0].length < p.length ? v.match(/\s*$/)![0] : p), present[0]?.match(/\s*$/)![0] ?? '');
         const trimmed = f.values.map((v) => (typeof v === 'string' ? v.slice(pre.length, v.length - post.length) : v));
         const around = { ...(pre ? { pre } : {}), ...(post ? { post } : {}) };
-        const date = !owned || !trimmed.includes(undefined) ? asDate(trimmed) : null;
+        const date = !owned ? asDate(trimmed, days, lang) : !trimmed.includes(undefined) ? asDate(trimmed) : null; // an item has no page of its own to ask
         if (date) return { k: 'text', field: field(t.field, 'date', { values: date.iso, kind: 'date', name: prefix ? `${prefix}Date` : 'date' }), date: date.format, ...around };
         const title = (f.hint === 'h1' && !prefix) || (prefix && !titled.has(prefix));
         if (prefix) titled.add(prefix);
@@ -347,6 +365,20 @@ export function inferTemplate(input: Array<{ route: string; content: Node[] }>):
   };
   const root = raw.map((t) => finish(t, ctx, true, ''));
   return { root, fields, entries, outliers: [...ctx.outliers].sort((a, b) => a - b) };
+}
+
+/** Markup that is the same for every entry, as template nodes. */
+const literal = (n: Node): TChild => (typeof n === 'string' ? { k: 'lit', s: n }
+  : { k: 'el', node: { ...n, children: [] }, attrFields: {}, children: n.children.map(literal) });
+/** The template with the list `node` (directly under the root or an element) replaced by `markup`; null when it sits elsewhere. */
+export function withMarkup(root: TChild[], node: TChild, markup: Node[]): TChild[] | null {
+  let found = false;
+  const swap = (ts: TChild[]): TChild[] => ts.flatMap((t) => {
+    if (t === node) { found = true; return markup.map(literal); }
+    return t.k === 'el' ? [{ ...t, children: swap(t.children) }] : [t];
+  });
+  const out = swap(root);
+  return found ? out : null;
 }
 
 /** Page k rebuilt from the template and its entry (what the route renders): the check that a page belongs. */

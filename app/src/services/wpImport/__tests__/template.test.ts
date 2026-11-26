@@ -153,6 +153,26 @@ describe('inferTemplate', () => {
     [['a', 'b'], ['c'], ['d', 'e', 'f']].forEach((cs, k) => expect(fits(tt, k, `/s${k}/`, cats(cs))).toBe(true));
   });
 
+  it('a date in the page’s language is a date: the day is what the page says of itself, the format the one that reproduces every text', () => {
+    const de = [['Erster', '3. Oktober 2026', ['2026-10-04T00:30:00Z', '2026-10-03T23:30:00-01:00']], ['Zweiter', '15. Mai 2026', ['2026-05-15T08:00:00+02:00']],
+      ['Dritter', '24. Dezember 2026', ['2026-12-24T10:00:00+01:00']]] as const;
+    const pages = de.map(([title, date, published], i) => ({ route: `/posts/p${i}/`, head: { lang: 'de-DE', published: [...published] },
+      content: post(title, date, ['a'], [['/posts/x/', 'X'], ['/posts/y/', 'Y']]) }));
+    const t = inferTemplate(pages)!;
+    expect(t.fields.find((f) => f.name === 'date')?.kind).toBe('date');
+    expect(t.entries.map((e) => e.values.date)).toEqual(['2026-10-03', '2026-05-15', '2026-12-24']); // the day shown, not the UTC one
+    pages.forEach((p, k) => expect(fits(t, k, p.route, p.content)).toBe(true));
+  });
+
+  it('a text no format reproduces stays text (never a date that renders differently); so does one the page says nothing about', () => {
+    const page = (title: string, date: string, published: string[], i: number) => ({ route: `/posts/p${i}/`, head: { lang: 'it', published },
+      content: post(title, date, ['a'], [['/posts/x/', 'X'], ['/posts/y/', 'Y']]) });
+    const capital = inferTemplate([page('Uno', '3 Ottobre 2026', ['2026-10-03'], 0), page('Due', '15 Maggio 2026', ['2026-05-15'], 1), page('Tre', '24 Dicembre 2026', ['2026-12-24'], 2)])!;
+    expect(capital.fields.some((f) => f.kind === 'date')).toBe(false);
+    const silent = inferTemplate([page('Uno', '3 ottobre 2026', [], 0), page('Due', '15 maggio 2026', [], 1), page('Tre', '24 dicembre 2026', [], 2)])!;
+    expect(silent.fields.some((f) => f.kind === 'date')).toBe(false);
+  });
+
   it('pages that share nothing have no template', () => {
     expect(inferTemplate([[el('div', ['a'])], [el('table', ['b'])], [el('form', ['c'])]].map((content, i) => ({ route: `/${i}/`, content })))).toBeNull();
   });

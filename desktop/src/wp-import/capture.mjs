@@ -5,7 +5,7 @@
 import { BrowserWindow, nativeImage, session } from 'electron';
 import { setTimeout as delay } from 'node:timers/promises';
 import { responseBytes } from '../ipc.mjs';
-import { RESOLVED, INHERITED, NOT_VISUAL, SHORTHANDS, extractStructure, extractStyles, settle, steady, unpin } from './extract.mjs';
+import { RESOLVED, INHERITED, NOT_VISUAL, SHORTHANDS, extractStructure, extractStyles, movedLengths, settle, steady, unpin } from './extract.mjs';
 import { compact } from './compact.mjs';
 import { captureRanges } from './widths.mjs';
 import { discoverPages } from './discover.mjs';
@@ -27,6 +27,8 @@ export function createWpCapture({ maxPages } = {}) {
   let ses = null;
   const inflight = new Map(); // webContents id → ids of its requests in flight
   const probing = new Set(); // webContents ids whose clicks are being probed: they may only read the site
+  const capturing = new Set(); // the windows of captures under way
+  let stop = new AbortController(); // cancels this import's downloads
   function captureSession() {
     if (ses) return ses;
     ses = session.fromPartition('wp-capture'); // no "persist:": its cookies die with the app
@@ -44,10 +46,17 @@ export function createWpCapture({ maxPages } = {}) {
   }
   // The signal also bounds the body read; responseBytes stops reading past the cap (an untrusted site's file).
   const fetchText = url => captureSession().fetch(url, { signal: AbortSignal.timeout(15_000) }).then(r => (r.ok ? r.text() : null));
-  async function fetchBytes(url) {
-    const response = await captureSession().fetch(url, { signal: AbortSignal.timeout(30_000) });
-    return response.ok ? new Uint8Array(await responseBytes(response, MAX_ASSET)) : null;
+  // A file for the copy, or why it has none: over the size limit (`large`: said by its length, or cut off while reading —
+  // never read past the limit), else the download failed.
+  async function fetchAsset(url) {
+    try {
+      const response = await captureSession().fetch(url, { signal: AbortSignal.any([stop.signal, AbortSignal.timeout(30_000)]) });
+      if (!response.ok) return { bytes: null };
+      if (Number(response.headers.get('content-length')) > MAX_ASSET) { await response.body?.cancel(); return { bytes: null, why: 'large' }; }
+      return { bytes: new Uint8Array(await responseBytes(response, MAX_ASSET)) };
+    } catch (error) { return { bytes: null, ...(/too large/.test(error?.message) ? { why: 'large' } : {}) }; }
   }
+  const fetchBytes = async url => (await fetchAsset(url)).bytes;
   const run = (win, fn, ...args) =>
     win.webContents.executeJavaScriptInIsolatedWorld(WORLD, [{ code: `(${fn})(...${JSON.stringify(args)})` }]);
   // The page at rest before a sample: scroll pins let go (in the page's world: its library is there; a page that breaks
@@ -76,6 +85,31 @@ export function createWpCapture({ maxPages } = {}) {
         if (now !== changes) { changes = now; still = Date.now(); } else if (Date.now() - still >= 500) return;
       }
       await delay(100);
+    }
+  }
+
+  // Lengths that follow the viewport (5vw, 80vh, calc(1rem + 2vw)) arrive as the px they came to at this width and a
+  // 900 px tall window. One more look a little wider (twice: a media query's step is no slope) and one shorter: a px
+  // length that moved in line with the width or the height is written back as that line — `5vw`, `calc(10px + 2vw)`.
+  async function fluid(win, sample, width) {
+    const look = async (w, h) => { win.setContentSize(w, h); await delay(120); return new Map((await run(win, movedLengths, RESOLVED)).map(([n, k, v]) => [`${n} ${k}`, { n, k, v }])); };
+    const round = x => Math.round(x * 1000) / 1000;
+    const line = (at0, slope, unit) => (Math.abs(at0) < 0.05 ? `${round(slope)}${unit}` : `calc(${round(at0)}px + ${round(slope)}${unit})`);
+    const wider = await look(width + 8, 900);
+    const widest = wider.size ? await look(width + 16, 900) : wider;
+    const shorter = await look(width, 800);
+    for (const [key, { n, k, v }] of wider) {
+      const v0 = parseFloat(sample[n].s[k]);
+      const twice = widest.get(key)?.v;
+      if (shorter.has(key) || twice === undefined || Math.abs((twice - v0) - 2 * (v - v0)) > 0.02) continue; // both, or a step
+      const slope = (v - v0) / 8 * 100;
+      if (Math.abs(slope) <= 200) sample[n].s[k] = line(v0 - slope * width / 100, slope, 'vw');
+    }
+    for (const [key, { n, k, v }] of shorter) {
+      if (wider.has(key)) continue;
+      const v0 = parseFloat(sample[n].s[k]);
+      const slope = v0 - v; // per 100 px of height
+      if (Math.abs(slope) <= 200) sample[n].s[k] = line(v0 - slope * 9, slope, 'vh');
     }
   }
 
@@ -129,13 +163,18 @@ export function createWpCapture({ maxPages } = {}) {
     contents.setUserAgent(contents.getUserAgent().replace(/ (Electron|Starquix|starquix-desktop)\/\S+/gi, ''));
     return win;
   }
-  const close = win => { inflight.delete(win.webContents.id); win.destroy(); };
+  const close = win => { if (win.isDestroyed()) return; inflight.delete(win.webContents.id); win.destroy(); };
 
   async function capture(url, options) {
     const win = hiddenWindow();
+    capturing.add(win);
     const contents = win.webContents;
     try {
+      // A page the site refuses (404, 403, a 5xx, a challenge) isn't the page: its error text is never imported as one.
+      let status = 0;
+      contents.on('did-navigate', (_event, _url, code) => { status = code; });
       await withTimeout(win.loadURL(url), 60_000);
+      if (status >= 400) throw new Error(`HTTP ${status}`);
       const consent = answerConsent(contents, WORLD);
       await run(win, watch, 'scroll', WATCHED);
       await withTimeout(run(win, settle), 30_000);
@@ -146,14 +185,17 @@ export function createWpCapture({ maxPages } = {}) {
       await run(win, loops); // before steady() stops them
       const popups = new Set(await rest(win));
       const structure = await run(win, extractStructure, NOT_VISUAL.source, SHORTHANDS, INHERITED, RESOLVED);
-      const ranges = captureRanges(structure.breakpoints);
+      const ranges = captureRanges(structure.starts);
       const perWidth = [];
       for (const { width } of ranges) {
         win.setContentSize(width, 900);
         await delay(400); // shortcut: fixed settle time after a resize; wait on a layout signal if captures come out mixed
         (await rest(win)).forEach(p => popups.add(p));
         perWidth.push(await run(win, extractStyles, RESOLVED));
+        await fluid(win, perWidth.at(-1), width);
       }
+      win.setContentSize(ranges.at(-1).width, 900); // the size the last sample had (clicks are probed there first)
+      await delay(200);
       const findings = await observe(win, ranges, options, popups, consent);
       const finalUrl = contents.getURL();
       const nodes = compact({ nodes: structure.nodes, defaults: structure.defaults, uaSets: structure.uaSets,
@@ -165,10 +207,11 @@ export function createWpCapture({ maxPages } = {}) {
         .map(([k, d]) => [k, Object.fromEntries(Object.entries(d).filter(([p]) => used.has(p)))]));
       return {
         url: finalUrl, head: structure.head, ranges, defaults, uaSets: structure.uaSets, inherited: INHERITED,
-        followsColor: structure.followsColor, assets: structure.assets, nodes, findings,
+        followsColor: structure.followsColor, assets: structure.assets, assetSizes: structure.assetSizes, nodes, findings,
         fontSources: { pageUrl: finalUrl, sheets: structure.sheets, inlineCss: structure.inlineCss, families: structure.fonts },
       };
     } finally {
+      capturing.delete(win);
       close(win);
     }
   }
@@ -228,18 +271,30 @@ export function createWpCapture({ maxPages } = {}) {
   }
 
   return {
-    discover: url => discoverPages(url, fetchText, maxPages),
+    // Where the address leads first: example.com → www.example.com, http → https.
+    discover: url => discoverPages(url, fetchText, maxPages, async u => (await captureSession().fetch(u, { signal: AbortSignal.timeout(15_000) })).url),
     capture,
     compare,
-    async assets(urls) {
+    // `maxBytes`: the project's size limit. Once the files in hand reach it, the rest of the list (the least wanted) is
+    // not fetched (`cap`) — never half a gigabyte more than the project can take, read and handed to the editor.
+    async assets(urls, maxBytes = Infinity) {
       const out = new Array(urls.length);
       let next = 0;
+      let total = 0;
+      const { signal } = stop;
       const worker = async () => {
-        while (next < urls.length) { const k = next++; out[k] = { url: urls[k], bytes: await fetchBytes(urls[k]).catch(() => null) }; }
+        while (next < urls.length && !signal.aborted) {
+          const k = next++;
+          const got = total < maxBytes ? await fetchAsset(urls[k]) : { bytes: null, why: 'cap' };
+          total += got.bytes?.length ?? 0;
+          out[k] = { url: urls[k], ...got };
+        }
       };
       await Promise.all(Array.from({ length: 6 }, worker));
       return out;
     },
     fonts: sources => collectFonts(sources, fetchText, fetchBytes),
+    // The import was cancelled: its captures end with their windows, its downloads stop. The next import starts clean.
+    cancel() { stop.abort(); stop = new AbortController(); capturing.forEach(close); },
   };
 }

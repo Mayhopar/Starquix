@@ -18,6 +18,8 @@ describe('pagesToCompare', () => {
     expect(pagesToCompare(report(['/', '/about/', '/posts/a/', '/posts/b/', '/2002/06/x/', '/2003/01/y/', '/topics/t/']))).toEqual(
       ['/', '/about/', '/posts/a/', '/2002/06/x/', '/topics/t/']);
     expect(pagesToCompare(report(Array.from({ length: 20 }, (_, i) => `/p${i}/`)))).toHaveLength(12);
+    // A sitemap type is one template whatever its URLs (the report records each page's group).
+    expect(pagesToCompare({ ...report(['/', '/a/', '/b/', '/about/']), groups: [null, 'type:post', 'type:post', null] })).toEqual(['/', '/a/', '/about/']);
   });
 });
 

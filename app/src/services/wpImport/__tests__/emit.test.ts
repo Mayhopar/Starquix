@@ -1,6 +1,10 @@
 import { describe, it, expect } from 'vitest';
 import { buildProject, collectAssetUrls, pagePath, renderNode, routeOf } from '../emit';
 import { validateAstroFolder } from '@/services/projectImport/createFilesTruthProject';
+import { readPageSeo, readSiteHead, readStructuredData } from '@/store/seo/headSeo';
+import { readSiteConfig } from '@/store/seo/siteConfig';
+import type { Loss } from '../report';
+import type { WpIr } from '../types';
 import { makeIr, six } from './fixtures';
 
 const text = (entries: Array<{ path: string; content: Uint8Array }>, path: string) =>
@@ -11,7 +15,9 @@ describe('paths', () => {
     ['https://ex.com/', 'src/pages/index.astro', '/'],
     ['https://ex.com/about/', 'src/pages/about/index.astro', '/about/'],
     ['https://ex.com/a/b', 'src/pages/a/b/index.astro', '/a/b/'],
-    ['https://ex.com/%C3%BCber/', 'src/pages/-ber/index.astro', '/-ber/'],
+    ['https://ex.com/%C3%BCber/', 'src/pages/über/index.astro', '/über/'],                  // letters of any script stay: the address must not change
+    ['https://ex.com/%D0%BE-%D0%BD%D0%B0%D1%81/', 'src/pages/о-нас/index.astro', '/о-нас/'],
+    ['https://ex.com/_a%5Bb%5D%3Fc/', 'src/pages/-a-b--c/index.astro', '/-a-b--c/'],            // only what a route file can't carry becomes -
   ])('%s → %s', (url, file, route) => {
     expect(pagePath(url)).toBe(file);
     expect(routeOf(url)).toBe(route);
@@ -81,6 +87,33 @@ describe('buildProject', () => {
     expect(home).not.toContain('© 2026');
   });
 
+  it('most pages share the header, one has none: the layout shows it where it belongs, that page says `header={false}`', () => {
+    const page = (url: string, text: string, header = true) => ({ url, ir: { ...makeIr([{ tag: 'body', children: header ? [1, 3, 4] : [3, 4] },
+      { tag: 'nav', children: [2] }, { tag: 'a', parent: 1, attrs: { href: 'https://ex.com/' }, children: ['Home'] },
+      { tag: 'main', children: [text] }, { tag: 'footer', children: ['© 2026'] }]), url } });
+    const entries = buildProject([page('https://ex.com/', 'one'), page('https://ex.com/a/', 'two'), page('https://ex.com/b/', 'three'), page('https://ex.com/landing/', 'four', false)], [],
+      { css: '', files: [] });
+    const layout = text(entries, 'src/layouts/SiteLayout.astro');
+    expect(layout).toMatch(/\{header && \(\s*<SiteHeader \/>\s*\)\}\s*<slot \/>\s*<SiteFooter \/>/);
+    expect(layout).toContain('header?: boolean;');
+    expect(layout).toContain('header = true,');
+    expect(text(entries, 'src/pages/landing/index.astro')).toMatch(/<SiteLayout [^>]*header=\{false\}>\s*<main>four<\/main>\s*<\/SiteLayout>/);
+    expect(text(entries, 'src/pages/a/index.astro')).not.toContain('header=');
+  });
+
+  it('a page outside the wrappers the others share is bare: the layout renders only its content', () => {
+    const page = (url: string, text: string, wrapped = true) => ({ url, ir: { ...makeIr([{ tag: 'body', children: [wrapped ? 1 : 5] },
+      { tag: 'div', attrs: { id: 'page' }, children: [2, 3, 4] }, { tag: 'nav', parent: 1, children: ['Menu'] },
+      { tag: 'main', parent: 1, children: [text] }, { tag: 'footer', parent: 1, children: ['© 2026'] },
+      { tag: 'div', attrs: { id: 'canvas' }, children: [text] }]), url } });
+    const entries = buildProject([page('https://ex.com/', 'one'), page('https://ex.com/a/', 'two'), page('https://ex.com/b/', 'three'), page('https://ex.com/landing/', 'four', false)], [],
+      { css: '', files: [] });
+    const layout = text(entries, 'src/layouts/SiteLayout.astro');
+    expect(layout).toMatch(/\{bare \? <slot \/> : \(\s*<>\s*<div id="page">\s*<SiteHeader \/>\s*<slot \/>\s*<SiteFooter \/>\s*<\/div>\s*<\/>\s*\)\}/);
+    expect(text(entries, 'src/pages/landing/index.astro')).toMatch(/<SiteLayout [^>]* bare>\s*<div id="canvas">four<\/div>\s*<\/SiteLayout>/);
+    expect(text(entries, 'src/pages/a/index.astro')).not.toContain(' bare');
+  });
+
   it('a page’s own parts beside the wrapper go to a named layout slot there', () => {
     const page = (url: string, text: string, bar = false) => ({ url, ir: { ...makeIr([{ tag: 'body', children: bar ? [1, 5] : [1] },
       { tag: 'div', attrs: { id: 'page' }, children: [2, 3, 4] }, { tag: 'nav', parent: 1, children: ['Menu'] },
@@ -93,8 +126,138 @@ describe('buildProject', () => {
     expect(text(entries, 'src/pages/a/index.astro')).not.toContain('slot=');
   });
 
+  it('every image’s own file comes before the extra srcset sizes of any page (the cap cuts sizes first); media files keep their extension', () => {
+    const a = { ...makeIr([{ tag: 'body' }]), assets: ['https://ex.com/a.png', 'https://ex.com/v.mp4'], assetSizes: ['https://ex.com/a-400.png', 'https://ex.com/a.png'] };
+    const b = { ...makeIr([{ tag: 'body' }]), assets: ['https://ex.com/b.png'] };
+    // …and before any video or sound: the byte limit never takes a later page's only image to keep an earlier page's video.
+    expect(collectAssetUrls([a, b])).toEqual(['https://ex.com/a.png', 'https://ex.com/b.png', 'https://ex.com/favicon.ico', 'https://ex.com/v.mp4', 'https://ex.com/a-400.png']);
+    const entries = buildProject([{ url: 'https://ex.com/', ir: a }], [{ url: 'https://ex.com/v.mp4', bytes: new Uint8Array([1]) }], { css: '', files: [] });
+    expect(entries.some((e) => /^public\/wp-assets\/[0-9a-f]{8}\.mp4$/.test(e.path))).toBe(true);
+  });
+
   it('collects background images as assets', () => {
     const ir = makeIr([{ tag: 'body', children: [1] }, { tag: 'div', style: { 'background-image': six('url("https://ex.com/bg.jpg")') } }]);
-    expect(collectAssetUrls([{ ...ir, assets: ['https://ex.com/a.png', 'data:x'] }])).toEqual(['https://ex.com/a.png', 'https://ex.com/bg.jpg']);
+    expect(collectAssetUrls([{ ...ir, assets: ['https://ex.com/a.png', 'data:x'] }])).toEqual(['https://ex.com/a.png', 'https://ex.com/bg.jpg', 'https://ex.com/favicon.ico']);
+  });
+});
+
+// The head, in the shape the editor's SEO panel reads and edits (docs/plans/2026-11-26-wordpress-import-growth-ledger.md, D).
+describe('head', () => {
+  const head = { title: 'Home', description: 'Desc', lang: 'de', robots: 'noindex, follow', canonical: 'https://ex.com/other/',
+    meta: [{ property: 'og:title', content: 'Home share' }, { property: 'og:description', content: 'Share desc' }, { property: 'og:image', content: 'https://ex.com/og.png' },
+      { property: 'og:image:alt', content: 'Alt' }, { property: 'og:type', content: 'website' }, { property: 'og:url', content: 'https://ex.com/' },
+      { property: 'og:site_name', content: 'Ex' }, { name: 'twitter:card', content: 'summary' }, { name: 'twitter:site', content: '@ex' }, { name: 'twitter:title', content: 'Home share' }],
+    icons: [{ rel: 'icon', href: 'https://ex.com/fav.png', sizes: '32x32', type: 'image/png' }], jsonLd: ['{"@type":"WebSite","name":"Ex"}', '{"@type":"Organization"}'] };
+  const page = (url: string, h: Partial<WpIr['head']>) => {
+    const ir = makeIr([{ tag: 'body', style: { color: six('rgb(1, 2, 3)') }, children: [1] }, { tag: 'h1', children: [url] }]);
+    return { url, ir: { ...ir, url, head: { ...ir.head, ...h } } };
+  };
+  const bytes = new Uint8Array([1]);
+  const entries = buildProject([page('https://ex.com/', head), page('https://ex.com/about/', { title: 'About', lang: 'de', canonical: 'https://ex.com/about' })],
+    [{ url: 'https://ex.com/og.png', bytes }, { url: 'https://ex.com/fav.png', bytes }], { css: '', files: [] }, { url: 'https://ex.com/', sitemap: true });
+  const sources = Object.fromEntries(entries.filter((e) => e.path.endsWith('.astro')).map((e) => [e.path, new TextDecoder().decode(e.content)]));
+  const asset = expect.stringMatching(/^\/wp-assets\/[0-9a-f]{8}\.png$/);
+
+  it('the editor reads every page’s SEO back, editable: the layout’s guarded tags, the page’s values on its layout tag', () => {
+    const seo = readPageSeo(sources, 'src/pages/index.astro');
+    expect(seo.problem).toBeUndefined();
+    expect(Object.fromEntries(Object.entries(seo.fields).map(([k, f]) => [k, f.value]))).toEqual({ title: 'Home', description: 'Desc', image: asset,
+      imageAlt: 'Alt', noindex: true, canonical: 'https://ex.com/other/', shareTitle: 'Home share', shareDescription: 'Share desc' });
+    expect(Object.values(seo.fields).every((f) => f.editable && !f.duplicateIn)).toBe(true);
+    const about = readPageSeo(sources, 'src/pages/about/index.astro').fields;
+    expect([about.title.value, about.canonical.value, about.noindex.value, about.image.value]).toEqual(['About', '', false, '']); // a canonical to the page itself says nothing
+  });
+
+  it('site-wide tags are literals in the layout (favicon, language, site name, X handle); og:url follows the page, never a frozen copy', () => {
+    const site = readSiteHead(sources, ['src/pages/index.astro', 'src/pages/about/index.astro']);
+    expect([site.favicon.value, site.lang.value, site.siteName.value, site.xHandle.value]).toEqual([asset, 'de', 'Ex', '@ex']);
+    expect(sources['src/layouts/SiteLayout.astro']).toContain('{Astro.site && <meta property="og:url" content={new URL(Astro.url.pathname, Astro.site).href} />}');
+    expect(sources['src/pages/index.astro']).not.toContain('og:url');
+  });
+
+  it('other metas stay on their page as written; a twitter tag that repeats Open Graph goes', () => {
+    expect(sources['src/pages/index.astro']).toContain('meta={[{"property":"og:type","content":"website"},{"name":"twitter:card","content":"summary"}]}');
+    expect(sources['src/pages/about/index.astro']).not.toContain('meta=');
+  });
+
+  it('structured data is one script in the page, in the editor’s form (several scripts: one array)', () => {
+    const data = readStructuredData(sources, 'src/pages/index.astro');
+    expect(data).toMatchObject({ kind: 'page', editable: true });
+    expect(JSON.parse(data.value)).toEqual([{ '@type': 'WebSite', name: 'Ex' }, { '@type': 'Organization' }]);
+    expect(readStructuredData(sources, 'src/pages/about/index.astro').value).toBe('');
+  });
+
+  it('what every page has alike is the layout’s own: the body’s classes are written once', () => {
+    expect(sources['src/layouts/SiteLayout.astro']).toContain('<body class="text-[rgb(1,2,3)]">');
+    expect(sources['src/pages/index.astro']).not.toContain('bodyClass');
+  });
+
+  it('the site address is the imported site’s, with the editor’s sitemap switch on', () => {
+    expect(readSiteConfig(text(entries, 'astro.config.mjs'))).toEqual({ site: 'https://ex.com', sitemap: true });
+    expect(text(entries, 'public/robots.txt')).toContain('Sitemap: https://ex.com/sitemap-index.xml');
+    expect(JSON.parse(text(entries, 'package.json')).dependencies['@astrojs/sitemap']).toBeDefined();
+  });
+
+  it('a site without an icon tag: /favicon.ico is asked for and becomes the site’s icon like any other (the editor’s favicon field reads it)', () => {
+    const plain = page('https://ex.com/', { title: 'Home' });
+    expect(collectAssetUrls([plain.ir])).toContain('https://ex.com/favicon.ico');
+    const out = buildProject([plain], [{ url: 'https://ex.com/favicon.ico', bytes }], { css: '', files: [] });
+    const layout = { 'src/layouts/SiteLayout.astro': text(out, 'src/layouts/SiteLayout.astro'), 'src/pages/index.astro': text(out, 'src/pages/index.astro') };
+    expect(readSiteHead(layout, ['src/pages/index.astro']).favicon.value).toMatch(/^\/wp-assets\/[0-9a-f]{8}\.ico$/);
+  });
+
+  it('two addresses that become one file: the first is the page, and links to the other lead to it', () => {
+    const linking = page('https://ex.com/x/', { title: 'X' });
+    linking.ir.nodes[1] = { ...linking.ir.nodes[1]!, tag: 'a', attrs: { href: 'https://ex.com/about/' } };
+    const out = buildProject([page('https://ex.com/About/', { title: 'One' }), page('https://ex.com/about/', { title: 'Two' }), linking], [], { css: '', files: [] });
+    expect(out.filter((e) => /^src\/pages\/about\/index\.astro$/i.test(e.path)).map((e) => e.path)).toEqual(['src/pages/About/index.astro']);
+    expect(text(out, 'src/pages/x/index.astro')).toContain('<a href="/About/">');
+  });
+
+  it('block containers stay plain blocks, as captured: the copy opts out of the editor’s margins-inside rule (flow-root)', () => {
+    // Measured on wpbakery.com: under `display: flow-root` on every div, Bootstrap's clearfix stops clearing (a page 1,015 px
+    // taller) and margins stop collapsing through wrappers. An element selector outranks the editor's `:where()` rule; any utility still wins.
+    expect(text(entries, 'src/styles/wp-base.css')).toContain('body, main, section, article, aside, header, footer, nav, div, form, figure, blockquote, fieldset, details { display: block; }');
+  });
+});
+
+// What the build leaves out is said, never dropped silently (growth ledger, F).
+describe('losses', () => {
+  const fonts = { css: '', files: [] };
+  it('files that weren’t copied, links to pages not imported, parts with nothing to copy — each with the page it was noticed on', () => {
+    const ir = makeIr([{ tag: 'body', children: [1, 2, 3, 4, 5, 6, 7] },
+      { tag: 'img', attrs: { src: 'https://ex.com/gone.png' } },
+      { tag: 'a', attrs: { href: 'https://ex.com/category/news/?p=2#x' }, children: ['News'] },
+      { tag: 'a', attrs: { href: 'https://other.com/' }, children: ['Elsewhere'] },
+      { tag: 'canvas' },
+      { tag: 'video', attrs: { src: 'blob:https://ex.com/1' } },
+      { tag: 'video', attrs: { src: 'https://ex.com/big.mp4' } },
+      { tag: 'div', style: { 'background-image': six('url("https://ex.com/bg.jpg")') }, children: ['x'] }]);
+    const losses: Loss[] = [];
+    buildProject([{ url: 'https://ex.com/', ir }], [{ url: 'https://ex.com/gone.png', bytes: null }, { url: 'https://ex.com/big.mp4', bytes: null, why: 'large' },
+      { url: 'https://ex.com/bg.jpg', bytes: null, why: 'cap' }], fonts, undefined, losses);
+    expect(losses).toEqual([
+      { kind: 'file', what: 'https://ex.com/gone.png', route: '/' },
+      { kind: 'link', what: '/category/news/?p=2', route: '/' },
+      { kind: 'left', what: 'canvas', route: '/' },
+      { kind: 'left', what: 'video', route: '/' },
+      { kind: 'file', what: 'https://ex.com/big.mp4', route: '/', why: 'large' },
+      { kind: 'file', what: 'https://ex.com/bg.jpg', route: '/', why: 'cap' },
+    ]);
+  });
+
+  it('a page whose address is another page’s file; a font that stayed remote; what the site says of itself (scripts, languages, hidden pages)', () => {
+    const page = (url: string, head: Partial<WpIr['head']> = {}) => { const ir = makeIr([{ tag: 'body', children: [1] }, { tag: 'p', children: [url] }]); return { url, ir: { ...ir, url, head: { ...ir.head, ...head } } }; };
+    const losses: Loss[] = [];
+    buildProject([page('https://ex.com/About/', { scripts: ['www.googletagmanager.com', 'ex.com'], alternates: ['en', 'de', 'x-default'] }),
+      page('https://ex.com/about/'), page('https://ex.com/x/', { robots: 'noindex', scripts: ['widget.intercom.io'], alternates: ['fr'] })], [],
+    { css: '@font-face{font-family:A;src:url("https://use.typekit.net/a.woff2")} @font-face{font-family:B;src:url("/fonts/b.woff2")}', files: [] }, undefined, losses);
+    expect(losses).toEqual([
+      { kind: 'page', what: '/about/', why: 'twin of /About/' },
+      { kind: 'file', what: 'https://use.typekit.net/a.woff2' },
+      { kind: 'note', what: 'scripts', why: 'www.googletagmanager.com, widget.intercom.io' },
+      { kind: 'note', what: 'languages', why: 'de, fr' },
+      { kind: 'note', what: 'noindex', route: '/x/' },
+    ]);
   });
 });

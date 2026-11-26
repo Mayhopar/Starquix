@@ -74,9 +74,54 @@ describe('decodePage', () => {
     expect((out.children[1] as OutNode).classes).toEqual([]);
   });
 
-  it('inline SVG is scrubbed and sized', () => {
+  it('inline SVG is an element: its classes per breakpoint, its own attributes, its inside raw and scrubbed', () => {
     const ir = makeIr([{ tag: 'body', children: [1] },
-      { tag: 'svg', raw: '<svg width="1em" onclick="x()"><script>x()</script><path d="M0"/></svg>', box: Array.from({ length: 6 }, () => [24, 24] as [number, number]) }]);
-    expect(first(decodePage(ir, ctx(ir))).raw).toBe('<svg width="24" height="24"><path d="M0"/></svg>');
+      { tag: 'svg', attrs: { viewBox: '0 0 24 24', onclick: 'x()', width: '1em' }, raw: '<script>x()</script><path d="M0" onclick="x()"/>',
+        style: { width: six('16px', '16px', '24px', '24px', '24px', '24px'), fill: six('rgb(255, 0, 0)') } }]);
+    const svg = first(decodePage(ir, ctx(ir)));
+    expect(svg).toMatchObject({ tag: 'svg', attrs: { viewBox: '0 0 24 24' }, classes: ['w-[16px]', '[fill:rgb(255,0,0)]', 'md:w-[24px]'] });
+    expect(svg.children).toEqual([{ tag: '#raw', attrs: {}, classes: [], children: [], raw: '<path d="M0"/>' }]);
+  });
+
+  it('a srcset is kept whole or not at all: with a file missing the image falls back to its own file (no blurry subset)', () => {
+    const ir = makeIr([{ tag: 'body', children: [1, 2] },
+      { tag: 'img', attrs: { src: 'https://ex.com/a.png', sizes: '100vw', srcset: 'https://ex.com/cdn/f=auto,w=400/a.png 400w, https://ex.com/a.png 1200w' } },
+      { tag: 'img', attrs: { src: 'https://ex.com/a.png', srcset: 'https://ex.com/a.png 1x, https://ex.com/gone.png 2x', sizes: '50vw' } }]);
+    const out = decodePage(ir, ctx(ir, { assetMap: new Map([['https://ex.com/a.png', '/wp-assets/a.png'], ['https://ex.com/cdn/f=auto,w=400/a.png', '/wp-assets/s.png']]) }));
+    expect(out.children.map((c) => (c as OutNode).attrs)).toEqual([
+      { src: '/wp-assets/a.png', srcset: '/wp-assets/s.png 400w, /wp-assets/a.png 1200w', sizes: '100vw' },
+      { src: '/wp-assets/a.png' }]);
+  });
+
+  it('a picture keeps the sources that have a file; a video its file, poster, sources and playback state; audio stays', () => {
+    const ir = makeIr([{ tag: 'body', children: [1, 5, 7] },
+      { tag: 'picture', children: [2, 3, 4] },
+      { tag: 'source', parent: 1, attrs: { srcset: 'https://ex.com/m.webp', media: '(max-width: 600px)', type: 'image/webp' } },
+      { tag: 'source', parent: 1, attrs: { srcset: 'https://ex.com/gone.avif', type: 'image/avif' } },
+      { tag: 'img', parent: 1, attrs: { src: 'https://ex.com/a.png', alt: 'A' } },
+      { tag: 'video', attrs: { poster: 'https://ex.com/a.png', autoplay: '', muted: '', loop: '', playsinline: '' }, children: [6] },
+      { tag: 'source', parent: 5, attrs: { src: 'https://ex.com/v.mp4', type: 'video/mp4' } },
+      { tag: 'audio', attrs: { src: 'https://ex.com/big.mp3', controls: '' } }]);
+    const assetMap = new Map([['https://ex.com/a.png', '/wp-assets/a.png'], ['https://ex.com/m.webp', '/wp-assets/m.webp'], ['https://ex.com/v.mp4', '/wp-assets/v.mp4']]);
+    const [picture, video, audio] = decodePage(ir, ctx(ir, { assetMap })).children as OutNode[];
+    expect(picture.children).toEqual([
+      { tag: 'source', attrs: { srcset: '/wp-assets/m.webp', media: '(max-width: 600px)', type: 'image/webp' }, classes: [], children: [] },
+      { tag: 'img', attrs: { src: '/wp-assets/a.png', alt: 'A' }, classes: [], children: [] }]);
+    expect(video).toMatchObject({ tag: 'video', attrs: { poster: '/wp-assets/a.png', autoplay: '', muted: '', loop: '', playsinline: '' },
+      children: [{ tag: 'source', attrs: { src: '/wp-assets/v.mp4', type: 'video/mp4' }, classes: [], children: [] }] });
+    expect(audio).toMatchObject({ tag: 'audio', attrs: { src: 'https://ex.com/big.mp3', controls: '' } }); // not downloaded: stays on its host
+  });
+
+  it('select options, fieldsets, table columns and control state stay themselves', () => {
+    const ir = makeIr([{ tag: 'body', children: [1, 3, 4] },
+      { tag: 'select', attrs: { name: 't', multiple: '' }, children: [2] },
+      { tag: 'option', parent: 1, attrs: { value: 'b', selected: '', disabled: '' }, children: ['B'] },
+      { tag: 'input', ua: 'input[type=checkbox]', attrs: { type: 'checkbox', checked: '', required: '' } },
+      { tag: 'fieldset', children: [5] }, { tag: 'colgroup', parent: 4, children: [6] }, { tag: 'col', parent: 5 }]);
+    const [select, input, fieldset] = decodePage(ir, ctx(ir)).children as OutNode[];
+    expect(select).toMatchObject({ tag: 'select', attrs: { name: 't', multiple: '' },
+      children: [{ tag: 'option', attrs: { value: 'b', selected: '', disabled: '' }, children: ['B'] }] });
+    expect(input.attrs).toEqual({ type: 'checkbox', checked: '', required: '' });
+    expect(fieldset).toMatchObject({ tag: 'fieldset', children: [{ tag: 'colgroup', children: [{ tag: 'col' }] }] });
   });
 });

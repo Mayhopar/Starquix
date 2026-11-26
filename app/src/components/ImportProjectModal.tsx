@@ -9,7 +9,7 @@ import { CloseIcon } from '@/assets/icons';
 import { entriesFromFileList } from '@/services/projectImport/processFolder';
 import { importFilesTruthProject } from '@/services/projectImport/createFilesTruthProject';
 import { importFeedback } from '@/services/projectImport/importFeedback';
-import { desktopWpImport, importFromUrl, normalizeSiteUrl } from '@/services/wpImport/importFromUrl';
+import { desktopWpImport, importFromUrl, normalizeSiteUrl, progressLabel, type ImportProgress } from '@/services/wpImport/importFromUrl';
 import type { IssueCopy } from '@/utils/operationIssue';
 
 interface ImportProjectModalProps {
@@ -25,16 +25,18 @@ export const ImportProjectModal: React.FC<ImportProjectModalProps> = ({ isOpen, 
   const [files, setFiles] = useState<File[]>([]);
   const [name, setName] = useState('');
   const [url, setUrl] = useState('');
-  const [progress, setProgress] = useState<[number, number] | null>(null);
+  const [progress, setProgress] = useState<ImportProgress>({ phase: 'finding' });
+  const stop = useRef<AbortController | null>(null); // the website import under way
   const autoName = useRef('');
   const [state, setState] = useState<State>('idle');
   const [error, setError] = useState<IssueCopy | null>(null);
   const canImportUrl = desktopWpImport() !== null;
 
   const reset = useCallback(() => {
-    setFiles([]); setName(''); setUrl(''); setProgress(null); autoName.current = ''; setState('idle'); setError(null);
+    setFiles([]); setName(''); setUrl(''); setProgress({ phase: 'finding' }); autoName.current = ''; setState('idle'); setError(null);
   }, []);
-  const handleClose = useCallback(() => { reset(); onClose(); }, [reset, onClose]);
+  // Closing the window while a website is being imported cancels the import (it used to go on and open the project).
+  const handleClose = useCallback(() => { stop.current?.abort(); reset(); onClose(); }, [reset, onClose]);
 
   const handlePick = useCallback((e: React.ChangeEvent<HTMLInputElement>) => {
     const list = Array.from(e.target.files ?? []);
@@ -60,11 +62,14 @@ export const ImportProjectModal: React.FC<ImportProjectModalProps> = ({ isOpen, 
       if (!name.trim()) return;
       setState('capturing');
       setError(null);
+      const { signal } = (stop.current = new AbortController());
       try {
-        const r = await importFromUrl(normalizeSiteUrl(url), name.trim(), (done, total) => setProgress([done, total]));
+        const r = await importFromUrl(normalizeSiteUrl(url), name.trim(), { onProgress: setProgress, signal });
+        if (signal.aborted) return; // cancelled during the last write: the project is in the list, not opened
         reset();
         onImported(r.projectId);
       } catch (err) {
+        if (signal.aborted) return;
         console.error('[Import] Website failed', err);
         setError({ title: 'Could not import this website', detail: err instanceof Error ? err.message : String(err) });
         setState('error');
@@ -97,7 +102,7 @@ export const ImportProjectModal: React.FC<ImportProjectModalProps> = ({ isOpen, 
 
   return (
     <Modal isOpen={isOpen} onClose={handleClose} size="sm" className="flex flex-col">
-      <Row title="Import Astro project" className="pl-4 pr-2 border-b border-stroke" hover={false}
+      <Row title={canImportUrl ? 'Import project' : 'Import Astro project'} className="pl-4 pr-2 border-b border-stroke" hover={false}
         right={[{ type: 'custom', unboxed: true, node: (
           <Button variant="ghost" size="sm" iconOnly aria-label="Close" icon={<CloseIcon className="w-4 h-4" />} onClick={handleClose} />
         ) }]} />
@@ -144,7 +149,9 @@ export const ImportProjectModal: React.FC<ImportProjectModalProps> = ({ isOpen, 
 
         {error && <OperationNotice title={error.title} detail={error.detail} />}
 
-        <div className="text-2xs text-text-secondary">Skips node_modules, build output and hidden files like .env. Up to 2,000 files / 500 MB.</div>
+        <div className="text-2xs text-text-secondary">{url.trim()
+          ? 'Copies what a browser shows: pages, images and fonts — not the site’s scripts. Up to 500 pages.'
+          : 'Skips node_modules, build output and hidden files like .env. Up to 2,000 files / 500 MB.'}</div>
       </div>
 
       <div className="flex items-center gap-2 border-t border-stroke px-4 py-2">
@@ -157,7 +164,7 @@ export const ImportProjectModal: React.FC<ImportProjectModalProps> = ({ isOpen, 
           disabled={(files.length === 0 && !url.trim()) || !name.trim()}
           loading={busy}
           label={state === 'reading' ? 'Reading…' : state === 'importing' ? 'Importing…'
-            : state === 'capturing' ? `Capturing ${progress?.[0] ?? 0}/${progress?.[1] ?? '…'}…` : 'Import'}
+            : state === 'capturing' ? progressLabel(progress) : 'Import'}
         />
       </div>
     </Modal>

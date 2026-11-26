@@ -1,14 +1,18 @@
 /**
  * WordPress import: a block repeated on pages (a call to action, a feature card, a part many pages share) → one
  * component in the editor's override shape (utils/propOverrides, preview-template sq-prop-fallback): an element's text
- * `{Astro.props.<tag>Text ?? "…"}`, its inline markup `<tag>Html`, an <img>'s src / alt; each place the block stood
- * holds an instance passing what differs there (`h2Text={"…"}`, as the editor writes it). The instances have one shape
- * (tags, classes, links), so they line up node by node; anything else that differs keeps the block as it is.
+ * `{Astro.props.<tag>Text ?? "…"}`, an <img>'s src / alt; each place the block stood holds an instance passing what
+ * differs there (`h2Text={"…"}`, as the editor writes it). The instances have one shape (tags, classes, links), so they
+ * line up node by node; anything else that differs keeps the block as it is.
+ * shortcut: text beside inline markup also keeps the block as it is. Its `<tag>Html` override would put markup in an
+ * instance prop, which the editor's source tagger (preview-template sq-tagging.js) splices into; its parse gate then
+ * serves the whole page untagged — not editable (measured on wpbakery.com /awesome-testimonials/). Bring the override
+ * back when the tagger treats JS string literals as opaque (its own "task-176" note).
  */
 import { camel } from '@/utils/propOverrides';
-import { markupForm, valueExpr } from '../../../../preview-template/src/plugins/sq-prop-fallback.js';
+import { valueExpr } from '../../../../preview-template/src/plugins/sq-prop-fallback.js';
 import type { OutNode } from './decode';
-import { renderNode, textOut } from './emit';
+import { renderNode } from './emit';
 import { fresh } from './names';
 
 type Node = OutNode | string;
@@ -18,15 +22,6 @@ const nameFromText = (s: string) => s.replace(/[^A-Za-z0-9]+/g, ' ').trim().spli
   .map((w) => w[0].toUpperCase() + w.slice(1).toLowerCase()).join('');
 const firstText = (n: Node, heading = true): string | undefined => (typeof n === 'string' ? (heading ? undefined : n.trim() || undefined)
   : (heading && /^h[1-6]$/.test(n.tag) ? firstText(n, false) : undefined) ?? n.children.map((c) => firstText(c, heading)).find(Boolean));
-const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
-/** Plain HTML (an instance's `<tag>Html` value). */
-const html = (nodes: Node[]): string => nodes.map((n) => {
-  if (typeof n === 'string') return esc(n);
-  if (n.raw) return n.raw;
-  const attrs = (n.classes.length ? ` class="${esc(n.classes.join(' '))}"` : '') + Object.entries(n.attrs).map(([k, v]) => ` ${k}="${esc(v)}"`).join('');
-  return /^(img|br|hr|input)$/.test(n.tag) ? `<${n.tag}${attrs}>` : `<${n.tag}${attrs}>${html(n.children)}</${n.tag}>`;
-}).join('');
-
 interface Site { route: string; content: Node[] }
 
 export function extractComponents(pages: Site[], taken: Set<string>): { files: Record<string, string>; contents: Node[][]; imports: string[][] } {
@@ -95,15 +90,9 @@ function component(nodes: OutNode[], taken: Set<string>): { name: string; source
     const own = { ...f, attrs, ...(Object.keys(exprs).length ? { expr: exprs } : {}) };
     const tag = camel(f.tag.toLowerCase());
     const differs = f.children.some((c, i) => typeof c === 'string' && els.some((e) => e.children[i] !== c));
-    // The element's text: its only content → `<tag>Text`; beside inline markup → `<tag>Html` (the editor's two forms).
-    if (differs && f.children.length === 1) {
-      return { ...own, children: [expr(valueExpr(prop(`${tag}Text`, els.map((e) => e.children[0] as string)), JSON.stringify(f.children[0])))] };
-    }
-    if (differs) {
-      const name = prop(`${tag}Html`, els.map((e) => html(e.children)));
-      const markup = f.children.map((c) => (typeof c === 'string' ? textOut(c) : renderNode(c, 0, true))).join('');
-      return { ...own, children: [expr(markupForm(name, markup).slice(1, -1))] };
-    }
+    // The element's text, when it is its only content → `<tag>Text`. Beside inline markup: no component (see above).
+    if (differs && f.children.length !== 1) return null;
+    if (differs) return { ...own, children: [expr(valueExpr(prop(`${tag}Text`, els.map((e) => e.children[0] as string)), JSON.stringify(f.children[0])))] };
     const children: Node[] = [];
     for (let i = 0; i < f.children.length; i++) {
       const c = master(els.map((e) => e.children[i]));

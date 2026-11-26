@@ -4,7 +4,7 @@
  * look different become `differs` items of the import report — what no observation explained.
  */
 import { BREAKPOINTS } from '@/store/types';
-import { firstOfGroups } from './collections';
+import { firstOfGroups, groupOf } from './collections';
 import { desktopWpImport } from './importFromUrl';
 import { partLabel, type CompareResult, type ImportReport, type ReportItem } from './report';
 
@@ -17,9 +17,9 @@ export interface ComparedWidth {
   areas: Array<{ x: number; y: number; w: number; h: number; part?: { tag: string; id: string; name: string } }>;
 }
 
-/** One page per template: every top-level page and the first page of each URL group, in import order. */
+/** One page per template: every page on its own and the first page of each group, in import order. */
 export function pagesToCompare(report: ImportReport): string[] {
-  const first = firstOfGroups(report.pages, 1);
+  const first = firstOfGroups(report.groups ?? report.pages.map((route) => groupOf(route)), 1);
   return report.pages.filter((_, k) => first[k]).slice(0, MAX_PAGES);
 }
 

@@ -287,3 +287,41 @@ Review fixes on the way: a nested-fold crash (would fail the import), typed data
 compare results written through the project route (the local DB alone never reached disk).
 Open: hover looks (`:hover`) aren't copied or reported; Elementor capture time; a carousel's text can still enter a
 click's content when it sits in the same widget.
+
+## Growth pass (2026-11-26)
+
+Review: `REVIEW-2026-11-26-wordpress-import.md` (main checkout). Decisions, case by case:
+`2026-11-26-wordpress-import-growth-ledger.md`. Base `54916cc`.
+
+Gate before (today, this worktree): desktop 45 files, 472 passed / 5 skipped / 0 failed; app 1120 files passed / 1
+skipped, 10,005 passed / 33 todo / 0 failed; the three lints, `tsc --noEmit` and the snapshot check clean;
+`e2e/wp-import.spec.mjs` 1 passed.
+
+How it was measured (harness in the session scratchpad, not in the repo): a Playwright spec drives the real app — import
+by URL (`SQ_WP_MAX_PAGES=10`), "Compare with live site", then, for the worst pages, a fresh load of live and copy at
+375 / 768 / 1440 with element geometry and a screenshot of each. Base numbers come from a frozen worktree at `54916cc`,
+taken the same evening (the live sites move from day to day). Two base runs of elementor.com differed by up to 8 points
+on four pages (videos, sliders); wpbakery.com was identical.
+
+### What was wrong, found by measuring (not in the review)
+
+- **The editor's own base rule changed the copy's layout.** Every project gets `display: flow-root` on block containers
+  (`sq-variables.css`, the "margins stay inside" rule). The capture reads a page laid out by browser defaults: under the
+  rule, margins stop collapsing through wrappers and Bootstrap's clearfix stops clearing. wpbakery.com
+  `/video-tutorials/` at 375: copy 10,389 px tall, live 9,374; with plain blocks 9,375 and no element off by more than
+  3 px. The earlier 0.0 % for eidel.io was measured on a built copy without that stylesheet. Now: one rule in
+  `wp-base.css` (ledger G). The owner's rule is not in force in imported projects — the owner's call to reverse.
+- **A key that grew as 2^depth.** `site.ts` compared parts by nested `JSON.stringify`; every quote is escaped once more
+  per level. Shallow headers hid it. Comparing whole page bodies (the new majority rule reaches them) took the editor's
+  page down on elementor.com; a 24-deep test page took 63 s. Now: numbered identities, linear.
+- **Capture markers split identical headers.** Raw SVG carried `data-sq-n="18"` on one page and `data-sq-n="1853"` on
+  the next, so no two headers were equal on elementor.com. Gone with SVG as an element (only its inside is raw).
+- **Markup in an instance prop leaves a page uneditable.** `pHtml={"<span …>"}` made the editor's source tagger
+  (`preview-template/src/plugins/sq-tagging.js`) splice inside the string; its parse gate then serves the page
+  untagged. wpbakery.com `/awesome-testimonials/`. The importer no longer writes `<tag>Html` overrides (a `shortcut:`);
+  the tagger itself is the editor's to fix — its own "task-176" note names the fix.
+- **A layout sampled on the wrong side of the site's breakpoint.** elementor.com keeps a laptop layout up to 1280 px;
+  `xl` was sampled at exactly 1280 and shown up to 1535 — no desktop menu at 1440 (ledger I).
+- **A 404 was imported as a page; a capped discovery crawled 42 pages.** Both fixed (ledger F4, H2).
+- elementor.com started answering the harness with a challenge page after the 42-page run: no more elementor.com
+  numbers after that point this evening.

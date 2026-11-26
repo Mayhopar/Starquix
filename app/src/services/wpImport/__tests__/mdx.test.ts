@@ -17,6 +17,14 @@ const bodies = [
 const rules = proseRules(bodies);
 
 describe('prose', () => {
+  it('raw markup inside a block (an inline SVG in a paragraph) is never read back as an empty element, whatever its tag', () => {
+    const raw = (tag: string): OutNode => ({ tag, attrs: {}, classes: [], children: [], raw: '<path d="M0"/>' });
+    for (const tag of ['#raw', 'i']) {
+      const svg = el('svg', ['w-[16px]'], [raw(tag)], { viewBox: '0 0 1 1' });
+      expect(toMdx([el('p', P, ['Icon ', svg])], rules)).toContain('<path d=\\"M0\\"/>');
+    }
+  });
+
   it('every block is checked by parsing it back: Markdown, else JSX, else exact HTML — never a different element', () => {
     const tricky = [
       el('p', P, ['3. not a list, *not* emphasis, <tag>, {x}, www.example.com and a_b_c']),

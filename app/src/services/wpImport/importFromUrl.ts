@@ -1,21 +1,27 @@
 /** WordPress import (experiment): live site URL → captured by the desktop app → a files-truth Astro project. */
 import { importFilesTruthProject, type FilesTruthImportResult } from '@/services/projectImport/createFilesTruthProject';
-import { MAX_FILE_COUNT } from '@/services/projectImport/importValidation';
+import { MAX_FILE_COUNT, MAX_TOTAL_SIZE } from '@/services/projectImport/importValidation';
 import { buildProject, collectAssetUrls, routeOf, type CapturedAsset, type CapturedFonts, type CapturedPage } from './emit';
-import { buildReport, REPORT_FILE, serializeReport } from './report';
-import { firstOfGroups } from './collections';
+import { buildReport, REPORT_FILE, serializeReport, type Loss } from './report';
+import { firstOfGroups, groupOf } from './collections';
 import type { ComparedWidth } from './compare';
 import { parseIr, type WpIr } from './types';
+import { plural } from '@/utils/plural';
 
 interface DesktopWpImport {
-  discover(url: string): Promise<string[]>;
+  /** The site's pages (the home page first — where the address led), each with its sitemap type (post, page, product…)
+   *  when the sitemap says; `capped`: the sitemap lists more than the import takes. */
+  discover(url: string): Promise<{ pages: Array<{ url: string; type: string | null }>; capped: boolean; sitemap: boolean }>;
   /** skip: click signatures already probed on earlier pages (reported, not clicked again); still: wait still to see
    *  what moves by itself (on unless false). */
   capture(url: string, options?: { skip?: string[]; still?: boolean }): Promise<unknown>;
-  assets(urls: string[]): Promise<CapturedAsset[]>;
+  /** maxBytes: once the files fetched add up to it, the rest of the list isn't fetched (`why: 'cap'`). */
+  assets(urls: string[], maxBytes: number): Promise<CapturedAsset[]>;
   /** The live page and the project's copy shot alike at each width and diffed (compare.ts). */
   compare?(liveUrl: string, copyUrl: string, widths: number[]): Promise<ComparedWidth[]>;
   fonts(sources: Array<WpIr['fontSources']>): Promise<CapturedFonts>;
+  /** Close the capture windows and stop downloading: the import was cancelled. */
+  cancel?(): Promise<void>;
 }
 export const desktopWpImport = (): DesktopWpImport | null =>
   (globalThis as { sqDesktop?: { wpImport?: DesktopWpImport } }).sqDesktop?.wpImport ?? null;
@@ -25,36 +31,63 @@ export function normalizeSiteUrl(input: string): string {
   return new URL(/^https?:\/\//i.test(t) ? t : `https://${t}`).href;
 }
 
+/** Why a capture failed, in its own words: the first line, without the prefix a remote call's error arrives with. */
+const reason = (error: unknown) => (error instanceof Error ? error.message : String(error)).split('\n')[0]
+  .replace(/^Error invoking remote method '[^']*': (?:Error: )?/, '').slice(0, 120);
+
 // Each capture is a hidden window; more at once starve each other's fixed 400 ms layout waits.
 const CONCURRENT = 3;
-const MAX_ASSETS = MAX_FILE_COUNT - 500; // room under the importer's file cap for pages, fonts and the scaffold
-// A long URL group (/posts/…) is one template: the first pages show what moves by itself; the rest skip the 5.5 s wait.
+const ROOM = 40; // about what a project has besides pages and assets (the scaffold, the layout, a few fonts); the check after the build is exact
+// A long group (/posts/…, or every page of a sitemap type) is one template: the first pages show what moves by itself; the rest skip the 5.5 s wait.
 // shortcut: a widget only one later post has, ticking slower than the scroll-through, is missed; wait on every page then.
 const STILL_PER_GROUP = 3;
 
+export type ImportProgress = { phase: 'finding' } | { phase: 'capturing'; done: number; total: number }
+  | { phase: 'downloading'; total: number } | { phase: 'building' };
+/** What the import is doing now, in words. */
+export const progressLabel = (p: ImportProgress): string => (p.phase === 'finding' ? 'Finding pages…'
+  : p.phase === 'capturing' ? `Capturing ${p.done} of ${p.total}…`
+    : p.phase === 'downloading' ? (p.total ? `Downloading ${plural(p.total, 'file')}…` : 'Downloading fonts…') : 'Building the project…');
+
+/** `signal` cancels: no further page is captured, the desktop closes its capture windows, and nothing is created — up to
+ *  the last step, the write of the project, which is never left half done (the caller doesn't open it). */
 export async function importFromUrl(siteUrl: string, name: string,
-  onProgress: (done: number, total: number) => void = () => {}): Promise<FilesTruthImportResult> {
+  { onProgress = () => {}, signal }: { onProgress?: (p: ImportProgress) => void; signal?: AbortSignal } = {}): Promise<FilesTruthImportResult> {
   const wp = desktopWpImport();
   if (!wp) throw new Error('Website import needs the Starquix desktop app.');
-  const urls = await wp.discover(siteUrl);
+  signal?.addEventListener('abort', () => void wp.cancel?.(), { once: true });
+  onProgress({ phase: 'finding' });
+  const { pages: found, capped, sitemap } = await wp.discover(siteUrl);
+  signal?.throwIfAborted();
+  const site = found[0].url; // where the address led (www, https): the site's own
+  const urls = found.map((f) => f.url);
+  const losses: Loss[] = []; // what the copy won't have (report.ts): never dropped silently
+  const group = (p: { url: string; type?: string | null }) => groupOf(routeOf(p.url), p.type);
   const captured: Array<CapturedPage | null> = urls.map(() => null);
   let next = 0;
   let done = 0;
   const probed = new Set<string>(); // the same menu button on every page is clicked once
-  const still = firstOfGroups(urls.map((u) => new URL(u).pathname), STILL_PER_GROUP);
-  onProgress(0, urls.length);
+  const still = firstOfGroups(found.map(group), STILL_PER_GROUP);
+  const capturing = () => onProgress({ phase: 'capturing', done, total: urls.length });
+  capturing();
   const worker = async () => {
-    while (next < urls.length) {
+    while (next < urls.length && !signal?.aborted) {
       const k = next++;
       try {
         const ir = parseIr(await wp.capture(urls[k], { skip: [...probed], still: still[k] }));
-        captured[k] = { url: urls[k], ir };
+        captured[k] = { ...found[k], ir };
         for (const f of ir.findings ?? []) if (f.kind === 'click' && f.sig && f.probed) probed.add(f.sig);
-      } catch (error) { console.warn('[wp-import] page skipped', urls[k], error); }
-      onProgress(++done, urls.length);
+      } catch (error) {
+        if (signal?.aborted) return; // its window was closed under it
+        console.warn('[wp-import] page skipped', urls[k], error);
+        losses.push({ kind: 'page', what: new URL(urls[k]).pathname, why: reason(error) });
+      }
+      done++;
+      capturing();
     }
   };
   await Promise.all(Array.from({ length: CONCURRENT }, worker));
+  signal?.throwIfAborted();
   const pages = captured.filter((p): p is CapturedPage => p !== null); // sitemap order
   if (pages.length === 0) throw new Error('No page of this site could be captured.');
   // A family is defined in the CSS of the pages that draw with it: send the pages that bring one no earlier page did.
@@ -64,11 +97,33 @@ export async function importFromUrl(siteUrl: string, name: string,
     f.families.forEach((x) => families.add(x));
     return families.size > known;
   });
-  const [assets, fonts] = await Promise.all([
-    wp.assets(collectAssetUrls(pages.map((p) => p.ir)).slice(0, MAX_ASSETS)),
-    wp.fonts(fontSources),
-  ]);
-  const report = buildReport(siteUrl, pages.map((p) => ({ route: routeOf(p.url), ir: p.ir })));
-  return importFilesTruthProject(buildProject(pages, assets, fonts), name,
-    [{ path: REPORT_FILE, content: new TextEncoder().encode(serializeReport(report)) }]);
+  if (capped) losses.push({ kind: 'page', what: '', why: `cap ${found.length}` });
+  const wanted = collectAssetUrls(pages.map((p) => p.ir));
+  onProgress({ phase: 'downloading', total: wanted.length });
+  // The importer's limits, applied where the files arrive: as many as fit beside the pages, and no more bytes than a project holds.
+  const most = Math.max(0, MAX_FILE_COUNT - pages.length - ROOM);
+  const [fetched, fonts] = await Promise.all([wp.assets(wanted.slice(0, most), MAX_TOTAL_SIZE), wp.fonts(fontSources)]);
+  signal?.throwIfAborted();
+  onProgress({ phase: 'building' });
+  const assets: CapturedAsset[] = [...fetched, ...wanted.slice(most).map((url) => ({ url, bytes: null, why: 'cap' }))];
+  const build = () => { const noticed: Loss[] = []; return { entries: buildProject(pages, assets, fonts, { url: site, sitemap }, noticed), noticed }; };
+  let built = build();
+  // Still over (the pages' own text and the fonts weren't counted): files go from the end of the wanted list (the extra
+  // srcset sizes first) until it fits — never a failed import after the whole capture. What stays on the old site is in
+  // the report.
+  for (let round = 0; round < 3; round++) {
+    let files = built.entries.length - MAX_FILE_COUNT;
+    let bytes = built.entries.reduce((n, e) => n + e.content.byteLength, 0) - MAX_TOTAL_SIZE;
+    if ((files <= 0 && bytes <= 0) || !assets.some((a) => a.bytes)) break; // it fits, or nothing is left to drop
+    for (let i = assets.length - 1; i >= 0 && (files > 0 || bytes > 0); i--) {
+      const a = assets[i];
+      if (!a.bytes) continue;
+      files--;
+      bytes -= a.bytes.byteLength;
+      assets[i] = { url: a.url, bytes: null, why: 'cap' };
+    }
+    built = build();
+  }
+  const report = buildReport(site, pages.map((p) => ({ route: routeOf(p.url), ir: p.ir, group: group(p) })), [...losses, ...built.noticed]);
+  return importFilesTruthProject(built.entries, name, [{ path: REPORT_FILE, content: new TextEncoder().encode(serializeReport(report)) }]);
 }

@@ -15,6 +15,8 @@ export function stringList(value, max, length) {
   if (!Array.isArray(value) || value.length > max || !value.every(v => typeof v === 'string' && v.length <= length)) throw new Error('Invalid list');
   return value;
 }
+/** The bytes the downloads of one import may add up to: a whole positive number, else no budget. */
+export const byteBudget = value => (Number.isInteger(value) && value > 0 ? value : Infinity);
 /** capture()'s options: click signatures probed on earlier pages, and whether to wait still (motion). */
 export function captureOptions(value = {}) {
   if (!value || typeof value !== 'object') throw new Error('Invalid capture options');

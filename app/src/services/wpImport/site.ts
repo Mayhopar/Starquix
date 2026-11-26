@@ -1,37 +1,84 @@
 /**
- * WordPress import: what every page shares → one layout with header and footer components.
- * The page column is the wrapper chain under <body> (a single element child, no text, the same tag/classes/attrs on every
- * page). A child whose tag/classes/attrs some page lacks (an infinite-scroll bar on the home page) is that page's own
- * part beside the wrapper: it goes to a named slot there (`before-<level>`, `after-<level>`). The column's leading and
- * trailing children rendered alike on every page are the header and the footer. A part that
- * differs only by which link carries a second class list ("you are here") is one component with an `active` prop. A
- * link's active look is the one it has on its own target page (else the rarer one): a section can be most of the site.
+ * WordPress import: what most pages share → one layout with header and footer components
+ * (docs/plans/2026-11-26-wordpress-import-growth-ledger.md, E).
+ * The page column is the wrapper chain under <body>: at each level, the element the largest group of pages has as the
+ * only child they all share (no text beside it). A child some of them lack (an infinite-scroll bar on the home page) is
+ * that page's own part beside the wrapper: it goes to a named slot there (`before-<level>`, `after-<level>`). A page
+ * outside the chain (a landing page on a blank template) is `bare`: the layout renders only its content.
+ * The column's leading and trailing children shared by the largest group are the header and the footer; a page outside
+ * that group has none (`noHeader` / `noFooter`) and keeps whatever it has as its own content. "Shared" is rendered
+ * alike — or alike but for links: which one carries a second class list ("you are here": the one a link has on its own
+ * target page, else the rarer one — a section can be most of the site), or a link built from the page's own address (a
+ * language switcher, "share this page").
  */
 import type { OutNode } from './decode';
 
+type Node = OutNode | string;
 export interface Site {
   /** The wrapper chain under <body>, outermost first (children not used). */
   frame: OutNode[];
   header: OutNode[];
   footer: OutNode[];
   /** slots: each page's own parts beside the wrappers, by slot name. */
-  pages: Array<{ content: Array<OutNode | string>; active: string; slots: Record<string, OutNode[]> }>;
+  pages: Array<{ content: Node[]; active: string; slots: Record<string, OutNode[]>;
+    /** Outside the wrappers most pages share: the layout renders only this page's content. */ bare?: true;
+    /** It doesn't have the shared header / footer (it has none, or another one in its content). */ noHeader?: true; noFooter?: true }>;
 }
+interface Page { route: string; /** Its live address. */ url: string }
 
 const MIN_PAGES = 3; // two pages alike is no evidence of chrome
-const key = (n: OutNode | string): string => (typeof n === 'string' ? JSON.stringify(n) : JSON.stringify([n.tag, n.attrs, n.classes, n.raw ?? '', n.children.map(key)]));
+/** A group's part is the site's when the group is at least 3 pages and half of the pages it could be. */
+const enough = (group: number, of: number) => group >= MIN_PAGES && group * 2 >= of;
+/** Are two parts rendered alike? `loose`: but for links' looks and targets — what `variant` may still make one template
+ *  of. Stops at the first difference. (Never a string of the whole subtree: nested JSON escapes every quote once more per
+ *  level, 2^depth bytes — a deep page-builder page took the renderer down.) */
+function alike(a: Node, b: Node, loose: boolean): boolean {
+  if (typeof a === 'string' || typeof b === 'string') return a === b;
+  const link = loose && a.tag === 'a';
+  const own = (n: OutNode) => JSON.stringify(link ? { ...n.attrs, href: '' } : [n.attrs, n.classes]);
+  return a.tag === b.tag && (a.raw ?? '') === (b.raw ?? '') && a.children.length === b.children.length && own(a) === own(b)
+    && a.children.every((c, i) => alike(c, b.children[i], loose));
+}
+/** A part's size, in nodes and letters: parts of different sizes are not alike. Pages' own content — compared where the
+ *  shared header ends — nearly always differs in it, so it is told apart by one walk, with nothing kept. */
+const weight = (n: Node): number => (typeof n === 'string' ? n.length : n.children.reduce((w, c) => w + weight(c), 1009 + (n.raw?.length ?? 0)));
 const shell = (n: OutNode) => JSON.stringify([n.tag, n.attrs, n.classes]);
 
-/** Parts that are equal except for the class list of links: one template whose links switch on `active`. */
-function activeVariant(parts: OutNode[], routes: string[]): { node: OutNode; actives: string[] } | null {
+/** Every page's link as one expression of the page's own address — `pre + address + post` — or null when the links
+ *  aren't that. The address is the live page's, as the live site writes it (its slugs percent-encoded), without its last
+ *  slash: whether the site ends addresses with one is its habit, kept as written after the address (the home link may
+ *  differ). Widest form first — the whole address (also percent-encoded, as in a share link), then the path alone — so
+ *  the old origin is never frozen into the constant where the copy can write its own. */
+function ownAddress(hrefs: string[], pages: Page[]): string | null {
+  const bare = (x: string) => x.replace(/\/$/, '');
+  const path = "Astro.url.pathname.replace(/\\/$/, '')";
+  const full = "new URL(Astro.url.pathname, Astro.site ?? Astro.url).href.replace(/\\/$/, '')";
+  const forms: Array<[(p: Page) => string, string]> = [[(p) => encodeURIComponent(bare(p.url)), `encodeURIComponent(${full})`], [(p) => bare(p.url), full],
+    [(p) => bare(new URL(p.url, 'http://x').pathname), path]];
+  const long = pages.reduce((best, p, i) => (p.route.length > pages[best].route.length ? i : best), 0); // the home page's address is in every other
+  const slash = hrefs[long].endsWith('/') ? '/' : '';
+  const links = hrefs.map(bare);
+  for (const [address, expr] of forms) {
+    const at = links[long].lastIndexOf(address(pages[long]));
+    if (at < 0) continue;
+    const pre = links[long].slice(0, at);
+    const post = links[long].slice(at + address(pages[long]).length);
+    if (links.every((h, i) => h === pre + address(pages[i]) + post)) return [pre, expr, post + slash].map((x, i) => (i === 1 ? x : x && JSON.stringify(x))).filter(Boolean).join(' + ');
+  }
+  return null;
+}
+
+/** Parts that are equal except for links → one template: a link's class list switches on `active`; a link that is a
+ *  constant plus the page's own address is that expression. */
+function variant(parts: OutNode[], pages: Page[]): { node: OutNode; actives: string[] } | null {
   const actives = parts.map(() => '');
-  const walk = (nodes: Array<OutNode | string>): OutNode | string | null => {
+  const routes = pages.map((p) => p.route);
+  // The parts are alike but for links (`alike`, loose): only a link's classes and target are left to decide.
+  const walk = (nodes: Node[]): Node | null => {
     const [first] = nodes;
-    if (typeof first === 'string') return nodes.every((n) => n === first) ? first : null;
+    if (typeof first === 'string') return first;
     const els = nodes as OutNode[];
-    if (!els.every((n) => typeof n !== 'string' && n.tag === first.tag && JSON.stringify(n.attrs) === JSON.stringify(first.attrs)
-      && n.children.length === first.children.length && (n.raw ?? '') === (first.raw ?? ''))) return null;
-    const children: Array<OutNode | string> = [];
+    const children: Node[] = [];
     for (let k = 0; k < first.children.length; k++) {
       const child = walk(els.map((n) => n.children[k]));
       if (child === null) return null;
@@ -39,9 +86,15 @@ function activeVariant(parts: OutNode[], routes: string[]): { node: OutNode; act
     }
     const lists = els.map((n) => n.classes.join(' '));
     const kinds = [...new Set(lists)];
+    const hrefs = els.map((n) => n.attrs.href);
+    if (hrefs.some((h) => h !== hrefs[0])) { // a link per page: only one built from the page's own address is one template
+      const own = kinds.length === 1 && hrefs.every((h) => h !== undefined) ? ownAddress(hrefs, pages) : null;
+      const { href: _href, ...attrs } = first.attrs;
+      return own ? { ...first, attrs, children, expr: { href: own } } : null;
+    }
     if (kinds.length === 1) return { ...first, children };
     const href = first.attrs.href;
-    if (first.tag !== 'a' || href === undefined || kinds.length > 2) return null;
+    if (href === undefined || kinds.length > 2) return null;
     const home = routes.indexOf(href);
     const count = (c: string) => lists.filter((l) => l === c).length;
     if (home < 0 && count(kinds[0]) === count(kinds[1])) return null;
@@ -58,45 +111,92 @@ function activeVariant(parts: OutNode[], routes: string[]): { node: OutNode; act
   return node && typeof node !== 'string' ? { node, actives } : null;
 }
 
-export function splitSite(input: Array<{ route: string; body: OutNode }>): Site {
-  const bodies = input.map((p) => p.body);
-  const routes = input.map((p) => p.route);
+/** The wrapper one level down: the element the largest group of pages (all of them, or at least 3 and half of `of`) has
+ *  as the only child they all share. → those pages (indices into `kids`) and where it sits in each; else null. */
+function wrapperOf(kids: Node[][], of: number): { members: number[]; at: number[] } | null {
+  const shells = kids.map((k) => k.map((c) => (typeof c === 'string' ? null : shell(c)))); // null: text
+  const having = new Map<string, Set<number>>(); // shell → the pages with such a child
+  shells.forEach((k, p) => k.forEach((x) => { if (x !== null) having.set(x, (having.get(x) ?? new Set()).add(p)); }));
+  const tried = new Set<string>();
+  for (const group of [...having.values()].sort((a, b) => b.size - a.size)) {
+    if (group.size !== kids.length && !enough(group.size, of)) break;
+    const members = [...group];
+    if (tried.has(members.join())) continue;
+    tried.add(members.join());
+    const everywhere = new Set([...having].flatMap(([x, pages]) => (members.every((p) => pages.has(p)) ? [x] : [])));
+    const own = members.map((p) => kids[p].filter((_, i) => shells[p][i] === null || everywhere.has(shells[p][i]!)));
+    if (own.every(([w, ...more]) => !more.length && typeof w !== 'string' && w && shell(w) === shell(own[0][0] as OutNode))) {
+      return { members, at: members.map((p, i) => kids[p].indexOf(own[i][0])) };
+    }
+  }
+  return null;
+}
+
+export function splitSite(input: Array<{ route: string; url?: string; body: OutNode }>): Site {
+  const pages = input.map((p): Page => ({ route: p.route, url: p.url ? new URL(p.url).href : p.route }));
   const frame: OutNode[] = [];
-  const slots = bodies.map((): Record<string, OutNode[]> => ({}));
-  let column = bodies;
+  const slots = input.map((): Record<string, OutNode[]> => ({}));
+  let framed = input.map((_, p) => p); // the pages inside the wrappers found so far
+  const column = input.map((p) => p.body); // each framed page's innermost wrapper
   for (;;) {
-    const kids = column.map((n) => (n.raw ? [] : n.children.filter((c) => typeof c !== 'string' || c.trim() !== '')));
-    const shells = kids.map((k) => new Set(k.map((c) => (typeof c === 'string' ? '' : shell(c)))));
-    const next = kids.map((k) => k.filter((c) => typeof c === 'string' || shells.every((s) => s.has(shell(c)))));
-    if (!next.every(([n, ...more]) => !more.length && typeof n !== 'string' && n && shell(n) === shell(next[0][0] as OutNode))) break;
-    kids.forEach((k, p) => {
-      const at = k.indexOf(next[p][0]);
+    const kids = framed.map((p) => (column[p].raw ? [] : column[p].children.filter((c) => typeof c !== 'string' || c.trim() !== '')));
+    const level = wrapperOf(kids, input.length);
+    if (!level) break;
+    level.members.forEach((m, i) => {
+      const [p, k, at] = [framed[m], kids[m], level.at[i]];
       const own = { before: k.slice(0, at), after: k.slice(at + 1) } as Record<string, OutNode[]>;
       for (const side in own) if (own[side].length) slots[p][`${side}-${frame.length}`] = own[side];
+      column[p] = k[at] as OutNode;
     });
-    column = next.map(([n]) => n as OutNode);
-    frame.push(column[0]);
+    framed = level.members.map((m) => framed[m]);
+    frame.push(column[framed[0]]);
   }
-  const kids = column.map((n) => n.children);
-  const actives = bodies.map(() => '');
-  const shared = (i: (p: number) => number): OutNode | null => {
-    const parts = kids.map((k, p) => k[i(p)]);
-    if (parts.some((n) => n === undefined || typeof n === 'string')) return null;
-    if (parts.every((n) => key(n) === key(parts[0]))) return parts[0] as OutNode;
-    const variant = activeVariant(parts as OutNode[], routes);
-    if (!variant || variant.actives.some((a, p) => actives[p] && a && actives[p] !== a)) return null;
-    variant.actives.forEach((a, p) => { if (a) actives[p] = a; });
-    return variant.node;
+  const kidsOf = (p: number) => column[p].children;
+  const actives = input.map(() => '');
+  /** The part at `index` of each page shared by the largest group of `members`; a page with no part there (or one
+   *  under `floor`: its header's) is not in it. */
+  const shared = (members: number[], index: (p: number) => number, floor: (p: number) => number = () => 0): { node: OutNode; members: number[] } | null => {
+    const parts = members.flatMap((p) => {
+      const node = index(p) >= floor(p) ? kidsOf(p)[index(p)] : undefined;
+      return node !== undefined && typeof node !== 'string' ? [{ p, node, weight: weight(node) }] : [];
+    });
+    const largest = (loose: boolean) => {
+      const groups: Array<typeof parts> = []; // first seen first
+      const sized = new Map<number, Array<typeof parts>>();
+      for (const part of parts) {
+        const near = sized.get(part.weight) ?? sized.set(part.weight, []).get(part.weight)!;
+        let group = near.find((g) => alike(g[0].node, part.node, loose));
+        if (!group) { group = []; near.push(group); groups.push(group); }
+        group.push(part);
+      }
+      return groups.reduce<typeof parts>((best, g) => (g.length > best.length ? g : best), []);
+    };
+    const same = largest(false);
+    if (enough(same.length, framed.length)) return { node: same[0].node, members: same.map((x) => x.p) };
+    const loose = largest(true);
+    if (!enough(loose.length, framed.length)) return null;
+    const made = variant(loose.map((x) => x.node), loose.map((x) => pages[x.p]));
+    if (!made || made.actives.some((a, i) => actives[loose[i].p] && a && actives[loose[i].p] !== a)) return null;
+    made.actives.forEach((a, i) => { if (a) actives[loose[i].p] = a; });
+    return { node: made.node, members: loose.map((x) => x.p) };
   };
   const header: OutNode[] = [];
   const footer: OutNode[] = [];
-  if (bodies.length >= MIN_PAGES) {
-    const shortest = Math.min(...kids.map((k) => k.length));
-    for (let n; header.length < shortest && (n = shared(() => header.length)); ) header.push(n);
-    for (let n; header.length + footer.length < shortest && (n = shared((p) => kids[p].length - 1 - footer.length)); ) footer.unshift(n);
-  }
+  let withHeader = framed;
+  let withFooter = framed;
+  for (let part; (part = shared(withHeader, () => header.length)); withHeader = part.members) header.push(part.node);
+  const top = new Set(withHeader); // the pages under the header (every use is times header.length: no header, no effect)
+  for (let part; (part = shared(withFooter, (p) => kidsOf(p).length - 1 - footer.length, (p) => (top.has(p) ? header.length : 0))); withFooter = part.members) footer.unshift(part.node);
+  const [inFrame, bottom] = [new Set(framed), new Set(withFooter)];
   return {
     frame, header, footer,
-    pages: kids.map((k, p) => ({ content: k.slice(header.length, k.length - footer.length), active: actives[p], slots: slots[p] })),
+    pages: input.map(({ body }, p) => {
+      if (!inFrame.has(p)) return { content: body.children, active: '', slots: {}, bare: true as const };
+      const k = kidsOf(p);
+      return {
+        content: k.slice(top.has(p) ? header.length : 0, k.length - (bottom.has(p) ? footer.length : 0)), active: actives[p], slots: slots[p],
+        ...(header.length && !top.has(p) ? { noHeader: true as const } : {}), ...(footer.length && !bottom.has(p) ? { noFooter: true as const } : {}),
+      };
+    }),
   };
 }

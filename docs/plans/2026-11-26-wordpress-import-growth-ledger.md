@@ -1,0 +1,233 @@
+# WordPress import — growth pass: design ledger
+
+2026-11-26 · follows the review `REVIEW-2026-11-26-wordpress-import.md` (main checkout) · base `54916cc`.
+
+Every case below has a decided behaviour. "Reported" means an item in the import report (section F), never the console.
+
+## A. Media and controls (review zone 1)
+
+### Images
+
+| # | Case | Decision |
+|---|---|---|
+| A1 | `<img src>` only | As before: the file the browser shows (`currentSrc`, else `src`), downloaded |
+| A2 | `<img srcset sizes>` | `srcset` and `sizes` kept. Every candidate is an asset; `src` stays the file the capture showed |
+| A3 | A candidate URL with a comma in it (`/cdn-cgi/image/f=auto,w=1232/…`) | Parsed by the HTML rule: a URL is a run of non-spaces, a comma ends a candidate only before a space or the end |
+| A4 | A candidate that wasn't downloaded (failed, too big, over the cap) | The `srcset` is kept whole or not at all. With `w` descriptors the browser picks only among what is listed, so a subset without the large sizes would show a blurry image; without `srcset` it shows the image's own file. `sizes` goes with it |
+| A5 | `<picture>` with `<source srcset media type sizes>` | Sources kept with those attributes; a source whose `srcset` is not whole (A4) goes, and the browser falls through to the next source or the `<img>` |
+| A6 | More assets than the cap (1,500) | First every image's own file, then videos and posters, then the extra `srcset` sizes — so the extra sizes of early pages never push out a later page's only image. What stays remote is reported |
+| A7 | `data:` images | Kept inline, as before |
+| A8 | Lazy loaders (`data-src` swapped in on scroll) | Attributes are read after the scroll-through, so the real ones are captured. Below 36,000 px (the scroll limit) placeholders stay: reported under F |
+| A9 | `width` / `height` attributes | Not copied: their effect (size, `aspect-ratio`) is already in the classes |
+
+### Video and audio
+
+| # | Case | Decision |
+|---|---|---|
+| A10 | `<video src>` / `<video><source src type>` | `src`, sources, `poster` kept; files up to 25 MB downloaded like images (`/wp-assets/<hash>.<ext>`) |
+| A11 | Playback and control state | Taken as it is now, not as the markup declared it: `autoplay` when the media is playing at rest (a video a script started starts by itself), `muted`, a box's `checked`, an option's `selected`. `loop`, `controls`, `playsinline` are attributes like any other |
+| A11b | Which attributes travel | The capture takes every attribute except `class`, `style`, `data-*` and `on*`; the app's one allow-list (decode.ts `ATTRS`) decides what the copy carries |
+| A12 | A file over 25 MB, or one that fails | Stays on the old host; reported |
+| A13 | `blob:` / MediaSource video (a player script) | No file to copy: the element stays, empty; reported |
+| A14 | `<audio>` | Kept like video (it was dropped) |
+| A15 | `<track>` (subtitles) | Still dropped — shortcut, named in the code |
+
+### SVG
+
+| # | Case | Decision |
+|---|---|---|
+| A16 | Inline `<svg>` styled by site CSS (fill, stroke, colour, margin, size per width) | The `<svg>` is an element like any other: its captured classes per breakpoint, its own attributes (`viewBox`, presentation attributes), and its inner markup raw. `fill*` / `stroke*` are captured and inherit like the specs say |
+| A17 | `width` / `height` attributes on the root | Dropped: the computed size is in the classes at every breakpoint (was: one desktop size) |
+| A18 | `<use href="#id">` whose target is elsewhere in the page (a hidden sprite) | The target is copied into this SVG's `<defs>` |
+| A19 | `<use href="/sprite.svg#id">` (a sprite file) | Not inlined — shortcut, named in the code; the icon is blank |
+| A20 | Capture markers and scripts in the markup | No `data-sq-n` (only the inner markup is taken); scripts and `on*` handlers scrubbed as before |
+| A21 | CSS rules on shapes inside the SVG (`.icon path { fill }`) | Not carried — shortcut, named in the code. A `<style>` inside the SVG still works (it is in the markup) |
+| A22 | UA defaults for `<svg>` | Probed on a real SVG element (namespace), so `overflow: hidden` is a default, not a class on every icon |
+
+### Form controls and tables
+
+| # | Case | Decision |
+|---|---|---|
+| A23 | `<option>`, `<optgroup>`, `<fieldset>`, `<colgroup>`, `<col>` | Kept as themselves (they became `<div>`) |
+| A24 | `checked`, `selected`, `disabled`, `required`, `multiple`, `readonly`, `min`, `max`, `step` | Copied |
+| A25 | `action` / `method` | Still not copied: a form is reported and wired by the user (ledger of 2026-11-25) |
+
+## B. Viewport-relative lengths (review zone 1)
+
+| # | Case | Decision |
+|---|---|---|
+| B1 | A length that follows the viewport (`80vh`, `5vw`, `calc(1rem + 2vw)`) | After each breakpoint's sample, three more looks: 8 px wider, 16 px wider, 100 px shorter. A px value that moved in line with the width (the second step equals the first) or with the height is written as that line: `5vw`, `50vh`, `calc(10px + 2vw)` |
+| B2 | `clamp()` | Exact while it is on its slope; at a bound it is a constant, as captured. Past the next bound it is wrong until the next breakpoint's sample — accepted |
+| B3 | A px value a script sets from the window (a slider's slide width) | Reads as linear too, and becomes fluid: closer to the live site than a frozen number |
+| B4 | A value that moved with both the width and the height (vmin, vmax, a `%` of a box that follows both) | Left as px |
+| B5 | The wider look crosses one of the site's own media queries | A step, not a slope: the second look (16 px) doesn't continue the first (8 px), so the value stays px |
+| B6 | A slope steeper than 200 (`200vw`) | Left as px: a measuring accident, not a design |
+| B7 | A resize starts a transition | Read where it ends (the animation is finished first) |
+| B8 | Cost | Three resizes (120 ms each) and a diff-only read per breakpoint: about 4 s a page (the fixture e2e: 1.1 → 1.2 min for 10 pages). Nothing moved 8 px wider → the 16 px look is skipped |
+| B9 | The old rule "exactly the window's height is `100vh`" | Removed: B1 covers it |
+| B10 | The window after the looks | Back to the last sample's size before clicks are probed |
+
+## C. Post types, dates, constant lists (review zones 5 and 10)
+
+### Which pages are one template
+
+| # | Case | Decision |
+|---|---|---|
+| C1 | WordPress core sitemap `wp-sitemap-posts-<type>-<n>.xml` | The URLs in it are of that type |
+| C2 | Yoast / Rank Math `<type>-sitemap<n>.xml` | Same |
+| C3 | A sub-sitemap with any other name, or one flat `sitemap.xml` | No type: the URL rule as before (pages under one first segment) |
+| C4 | Type `page` | Never one template by type — pages are designed one by one. The URL rule still applies (`/services/a/`, `/services/b/`) |
+| C5 | Any other type (post, product, a custom type), whatever its URLs: `/hello-world/`, `/news/a/` + `/tech/b/`, `/2024/05/x/` | One group. It becomes a collection when 3 or more of its pages rebuild from one template, as before |
+| C6 | Where that collection's route lives | Under the first URL segment all its pages share (`/blog/…` → `src/pages/blog/[slug].astro`); none shared → the site root, ids keep their path (`[...slug]` when an id has a `/`) |
+| C7 | Its name | The shared segment as before; none → the type (`post` → `posts`) |
+| C8 | Two groups wanting the same route file (two flat types at the root) | The larger keeps it; the other's pages stay pages (reported, F) |
+| C9 | A URL listed in two sub-sitemaps | Its first type |
+| C10 | The 5.5 s still wait, and "Compare with live site"'s page pick | Per group as before — now a flat post type is one group, not a group per post. The report records each page's group |
+
+### Dates
+
+| # | Case | Decision |
+|---|---|---|
+| C11 | A text every entry shows that is its publish day, in English (`May 10, 2025`) | As before: a `date` field and the `Intl` format that reproduces every value |
+| C12 | The same in the page's language (`3. Oktober 2026`) | The day comes from what the page says about itself (`article:published_time`, JSON-LD, `<time datetime>`); formats are tried in English, then in the page's `lang`. A `date` field when one format reproduces every entry's text exactly |
+| C13 | A language whose WordPress format `Intl` doesn't produce (`3 Ottobre 2026`, `3 октября 2026`) | Stays text, as before — never a date that renders differently |
+| C14 | Dates inside list items (a card's date) | As before (parsed from the text): an item has no page of its own to ask |
+
+### Lists
+
+| # | Case | Decision |
+|---|---|---|
+| C15 | A list that renders the same on every entry and links to no collection (a menu, share links) | Template markup, not fields: nothing is copied into each entry. Decided after links are known |
+| C15b | A list of other entries that happens to be the same on every entry ("recent posts") | Stays bound to them: a slug list and their card, as before |
+| C16 | A list that differs anywhere (even one class) | List fields, as before |
+| C17 | A list found on one page only (a Blog list candidate) | Items, as before |
+
+## D. Head and addresses (review zone 7)
+
+The copy's head is written in the shape the editor's SEO panel reads and edits (`store/seo/headSeo.ts`): the layout's
+guarded tags fed by props, each page's values as attributes on its layout tag, a post's values in its frontmatter under
+the editor's own keys (`ogImage`, `ogTitle`, …). Checked by reading every page back with the editor's reader.
+
+| # | Case | Decision |
+|---|---|---|
+| D1 | Title, description | As before (layout props) |
+| D2 | `og:title`, `og:description` on a page | The page's `shareTitle` / `shareDescription`, as written (even when equal to the title: the site said it) |
+| D3 | The same on collection entries | The route passes `post.data.ogTitle ?? <the title>` / `post.data.ogDescription ?? post.data.description`: an entry carries the field only where its share text differs. Was: every entry showed entry 1's |
+| D4 | `og:image` (+ `og:image:alt`) | Downloaded like any image; the page's `image` / an entry's `ogImage`. The layout makes it absolute from the site address. Not downloaded → the old URL stays |
+| D5 | `robots` with `noindex` | `noindex` on that page / entry. Other robots hints (`max-image-preview`…) are dropped: the editor models the one that matters |
+| D6 | `rel=canonical` pointing at the page itself (what WordPress prints everywhere) | Not stored: it says nothing the address doesn't, and a frozen copy would go stale on a rename |
+| D7 | `rel=canonical` pointing elsewhere | Kept as that page's / entry's `canonical` |
+| D8 | `og:url` | Never a frozen literal: the layout writes it from the site address and the page's own path, when the live site had it |
+| D9 | `og:site_name`, `twitter:site` | Site-wide literals in the layout (the editor's site name and X handle), from the first page that has them |
+| D10 | Other `property` metas and `twitter:*` (`og:type`, `og:locale`, `article:*`, `twitter:card`) | Per page as written. For a collection: the ones every entry has alike stay in the route; ones that differ per entry (`article:modified_time`) are dropped |
+| D11 | `twitter:title` / `description` / `image`, `og:image:secure_url` | Dropped where they repeat the Open Graph value (X falls back to it); kept where they differ |
+| D12 | Favicon: `link[rel~=icon]`, `apple-touch-icon` | Downloaded; literals in the layout (the editor's favicon field reads the first). No link tag → `/favicon.ico` is fetched and, when the site has one, becomes the layout's icon like any other |
+| D13 | JSON-LD on a page | One `<script type="application/ld+json">` inside the page's layout tag, pretty-printed (the editor's form); several scripts → one array. Not valid JSON → left out, reported |
+| D14 | JSON-LD on collection entries | The editor's own form for posts (a `BlogPosting` built from each entry's fields), added by the editor's writer when the live entries had structured data. The site's richer graph is not copied per entry — reported |
+| D15 | Language | One language on every page → a literal on the layout's `<html>` (the editor's site language). Several → a prop per page, as before |
+| D16 | Body classes | The same on every page → a literal on the layout's `<body>`, edited once. Different somewhere → a prop per page, as before |
+| D17 | Site address | `site` in `astro.config` = the imported site's origin (a migration keeps its domain; editable under SEO → Site). The sitemap is turned on with it (the editor's own switch: `@astrojs/sitemap`, `robots.txt`) when the live site had one |
+| D18 | A slug with letters outside ASCII (`/über-uns/`, `/о-нас/`) | Kept as written: the address must not change. Only characters a route file can't carry (`[ ] ? # % \ : * " < > |`, a leading `_`) become `-` |
+| D19 | Two pages whose addresses become the same file (case, the characters of D18, a query string) | The first is imported; the others are reported (F) — never silently dropped |
+| D20 | `hreflang` alternates | Not copied (multilingual is out of scope v1); their presence is reported (F) |
+
+## E. Shared header and footer (review zone 3)
+
+Measured on today's imports (base `54916cc`):
+
+- elementor.com, 10 pages: 9 have `header · main · footer`, `/affiliates/signup/` has none of it → no header for anyone.
+  The 9 headers also differed from each other by two things: the capture's own `data-sq-n` numbers inside the icons'
+  raw SVG (fixed by A20), and a language switcher whose links point at the same page in another language
+  (`/de/`, `/de/domains/`).
+- wpbakery.com, 10 pages: 9 start with the same promo bar and menu (they became components named `BlackFridaySale`
+  and `Features`); the home page is built differently.
+
+| # | Case | Decision |
+|---|---|---|
+| E1 | Every page has the same wrappers, header and footer | As before: one layout, nothing new in it |
+| E2 | Some pages lack the wrapper chain the others share (a landing page on a blank template) | The chain shared by the largest group of pages is the layout's — at least 3 pages and half the site. A page outside it is `bare`: the layout renders only its content |
+| E3 | Some pages lack the header (or footer) the others share, or have another one | The leading (trailing) parts shared by the largest group — at least 3 pages and half of the framed pages — are `SiteHeader` (`SiteFooter`). Membership is all or nothing per side: a page outside passes `header={false}` (`footer={false}`) and keeps whatever it has as its own content |
+| E4 | "Shared" means | Rendered alike; or alike but for which link carries the "you are here" look (as before); or alike but for a link that is a constant plus the page's own address (E5) |
+| E5 | A link that differs on every page as `<constant> + the page's own address + <constant>` (a language switcher, "share this page", a login link that returns here) | One expression from the page's address (`Astro.url.pathname`, or the full address from the site address) — the same component everywhere |
+| E6 | Fewer than 3 pages, or no group reaches half | No shared chrome, as before |
+| E7 | A page's own parts beside the wrappers | Named slots, as before (framed pages only) |
+| E8 | Collection entries | The route passes its first entry's membership. Entries with mixed membership don't rebuild from one template, so they stay pages (the fit check, as before) |
+| E9 | A block equal to the footer that sits elsewhere on a non-member page | Stays that page's content (possibly its own component): not merged with `SiteFooter` — accepted, named here |
+
+## G. The editor's "margins stay inside" rule (found while measuring)
+
+The editor ships one base rule in every project (`sq-variables.css`, owner ruling 2026-09-11): `display: flow-root` on
+every block container, so a child's margin never leaves its parent. The capture reads a page laid out by browser
+defaults. Under the rule the copy lays out differently — measured on wpbakery.com `/video-tutorials/` at 375 px:
+Bootstrap's clearfix stops clearing (the float grid has holes, the page is 10,389 px tall against 9,374 live), and
+margins stop collapsing through wrappers. With plain blocks: 9,375 px, no element off by more than 3 px.
+
+| # | Case | Decision |
+|---|---|---|
+| G1 | Block containers in an imported copy | Plain blocks, as captured: one rule in the import's own `wp-base.css` (an element selector outranks the editor's `:where()`; any utility still wins). The same reasoning that turned Tailwind's preflight off: the styles were captured against browser defaults |
+| G2 | The owner's rule in imported projects | Not in force there: margins collapse as on the live site. **The owner's call to reverse** — the alternative is to keep the rule and add `block` only on the elements where it changes the picture, found by measuring each page with the rule switched on (slower capture, a class on those elements) |
+| G3 | New elements the user adds in the editor | Plain blocks too (the rule is site-wide). Accepted with G2 |
+
+## F. Nothing lost silently (review zone 6)
+
+The report said what the copy doesn't *do*. It now also says what the copy doesn't *have*. Same file, same panel, same
+"data, not words" rule: each loss is an item of a new kind; `describe()` and `promptFor()` word it.
+
+| kind | What it is | Where it is noticed |
+|---|---|---|
+| `page` | A page that isn't in the copy | The importer (capture failed, the site answered with an error); the build (its address is another page's file); discovery (the sitemap lists more than the import takes) |
+| `file` | A file the copy shows that still sits on the old site | The build: an image, video, audio, poster or font whose download failed, was over 25 MB, or fell past the asset cap |
+| `link` | A link to a page of the same site that wasn't imported (an archive, `/page/2/`, a page past the cap) | The build: every same-site link that isn't an imported page or a file |
+| `left` | A part the copy leaves out | The build: `<canvas>`, `<object>` / `<embed>`, a video or audio with no file to copy |
+| `note` | A fact about the whole site the user must know | Scripts weren't copied (the hosts they came from: analytics, chat); other languages exist (hreflang); posts' structured data was rebuilt from their fields; pages hidden from search engines |
+
+| # | Case | Decision |
+|---|---|---|
+| F1 | The same loss on many pages | One item; `pages` lists them (as for behaviours) |
+| F2 | Many files of one reason (400 images past the cap) | One item per reason, with the count; the addresses in its `content` (bounded) |
+| F3 | Many link targets | One item per target, the most linked first, at most 40; the rest in one "and N more" item |
+| F4 | A page that answered 404 / 403 / 5xx, or a challenge page | Not imported (was: its error body became a page). `page` item with the status |
+| F5 | A page whose capture threw (timeout, crash) | `page` item with the error's first line (was: console only) |
+| F6 | A capped sitemap | One `page` item: "the sitemap lists more pages than the N imported" — the count when known |
+| F7 | A `srcset` size that wasn't downloaded | No item: the image shows its own file (A4) |
+| F8 | A row for something not in the copy (a page, a file) | Opens the page it was noticed on, selects nothing (as popup rows do) |
+| F9 | Old reports (no such kinds) | Read as before; unknown kinds were already skipped |
+| F10 | Item caps | As before: 300 items in all; kind order puts pages first — what is missing outranks what doesn't move |
+
+## H. The import run (review zone 9)
+
+| # | Case | Decision |
+|---|---|---|
+| H1 | The address redirects to another origin (`example.com` → `www.example.com`, http → https) | Discovery follows it first: the pages are those of where the site lives (was: every sitemap URL dropped as foreign, one page imported) |
+| H2 | No sitemap at the usual addresses | `robots.txt`'s `Sitemap:` lines; then the links of the home page (same site, one level, 50 at most) — the design's "then follow links" |
+| H3 | Cancel while importing (the Cancel button, the ✕, Escape: closing the window is cancelling) | Stops: no further page is captured, open capture windows close, downloads stop, nothing is created, nothing is said (was: the window closed and the import went on, then opened the project) |
+| H3a | Cancel during the last step, the write of the project | The write is never left half done: the project is in the list, and isn't opened |
+| H3b | A capture failing because its window was closed by Cancel | Not a "page not imported": the import is over |
+| H4 | Progress | A phase and a count on the Import button: "Finding pages…", "Capturing 12 of 108…", "Downloading 340 files…" ("Downloading fonts…" when there are no files), "Building the project…" (was: a capture count that froze during downloads) |
+| H5 | The project would exceed the importer's limits (2,000 files, 500 MB) | Files are dropped from the end of the wanted list (extra `srcset` sizes first) until it fits; what stays remote is reported (F). Never a failed import after the whole capture |
+| H6 | A file over 25 MB | Not read past the limit; reported (F) |
+| H7 | Two imports at once | The Import button is busy while one runs (as before) |
+| H8 | The window says | "Import project" where there are two ways in (the desktop app: a folder, a website); in the browser, where only a folder can be imported, it stays "Import Astro project". One hint line, about the way in use: a typed address wins over a picked folder, in the hint as in the import |
+| H9 | After the import | The editor opens on the Import tab while the report is untouched: something in it, nothing resolved, never compared. Once the user has worked with it, the project opens on Layers like any other |
+
+## I. Where each breakpoint is sampled (found while measuring)
+
+The copy has the editor's six breakpoints; a site switches layout wherever its media queries say. elementor.com keeps a
+"laptop" layout up to 1280 px (`max-width: 1280px`: a hamburger instead of the menu). The `xl` sample was taken at
+exactly 1280 — the laptop layout — and shown up to 1535: no desktop menu at 1440.
+
+| # | Case | Decision |
+|---|---|---|
+| I1 | A site's switch widths | Read from the page: every width its media queries name (`max-width: 1280px` → the layout changes at 1281; `min-width: 48em` → 768; `width <= 767px` → 767 and 768). Observed, not recognised — the Elementor-only reading of `elementorFrontendConfig` is gone |
+| I2 | Where a breakpoint is sampled | Inside its range (`xl`: 1280–1535), the site's switch widths cut stretches of one layout each; the sample is taken at the start of the longest stretch: the layout the site has over most of the range (`xl` at 1281 for elementor.com) |
+| I3 | The phone sample | Always 375 px: phones are that wide, whatever stretch is longest below 640 |
+| I4 | No switch inside a range, or stylesheets the page can't read (another origin's) | The range's own start, as before |
+| I5 | The layouts of the shorter stretches | Not in the copy (one layout per editor breakpoint) — accepted; a `differs` item when Compare sees it |
+
+## Taste pass (A, B)
+
+- One asset list with an order, not a second pipeline for `srcset`.
+- SVG stops being a special blob: the root is a node, only its inside is raw.
+- Fluid lengths are measured, never recognised from stylesheets — the same stance as the rest of the capture.
+- A type is only a better grouping key: everything after grouping (template, fit check, 3-entry minimum) is unchanged.
+- One date rule: candidate days per entry (parsed text, what the page says) × candidate locales (the page's, then English) — the English-only path is a case of it, not a second path.

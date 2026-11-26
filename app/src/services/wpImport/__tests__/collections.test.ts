@@ -43,6 +43,86 @@ const other = post('five', 'Five', 'June 2, 2025', ['h'], ['one']);
 (other.content[0] as OutNode).children.push(el('span', ['C'], {}, ['z']));
 const five = buildCollections([...pages.slice(0, 3), odd, other]);
 
+// Pages of a sitemap type (docs/plans/2026-11-26-wordpress-import-growth-ledger.md, C): one template whatever their URLs.
+const typed = (route: string, title: string, type: string) => ({ route, type, head: head(title), bodyClasses: [], active: '',
+  content: [el('article', [el('h1', [title]), el('div', [el('p', [`${title} one.`]), el('p', [`${title} two.`])], {}, ['body'])])] });
+
+describe('sitemap types', () => {
+  it('flat post names are one collection, routed at the site root', () => {
+    const out = buildCollections([typed('/a/', 'A', 'post'), typed('/b/', 'B', 'post'), typed('/c/', 'C', 'post'), typed('/about/', 'About', 'page')]);
+    expect([...out.entries].sort()).toEqual([0, 1, 2]);
+    expect(Object.keys(out.files)).toEqual(expect.arrayContaining(['src/content/posts/a.mdx', 'src/pages/[slug].astro']));
+    expect(out.files['src/pages/[slug].astro']).toContain("import SiteLayout from '../layouts/SiteLayout.astro';");
+  });
+
+  it('posts under category paths are one collection; ids keep the path', () => {
+    const out = buildCollections([typed('/news/a/', 'A', 'post'), typed('/tech/b/', 'B', 'post'), typed('/news/c/', 'C', 'post')]);
+    expect(Object.keys(out.files)).toEqual(expect.arrayContaining(['src/content/posts/news/a.mdx', 'src/content/posts/tech/b.mdx', 'src/pages/[...slug].astro']));
+  });
+
+  it('a type whose pages share a first segment keeps its route and name there', () => {
+    const out = buildCollections([typed('/work/a/', 'A', 'case'), typed('/work/b/', 'B', 'case'), typed('/work/c/', 'C', 'case')]);
+    expect(Object.keys(out.files)).toEqual(expect.arrayContaining(['src/content/work/a.mdx', 'src/pages/work/[slug].astro']));
+  });
+
+  it('pages are never one template by type: only the URL rule groups them', () => {
+    const out = buildCollections([typed('/a/', 'A', 'page'), typed('/b/', 'B', 'page'), typed('/c/', 'C', 'page')]);
+    expect(out.entries.size).toBe(0);
+  });
+
+  it('one dynamic route per folder: of two flat types, the larger keeps the root and the other stays pages', () => {
+    const out = buildCollections([...'abcd'.split('').map((s) => typed(`/p-${s}/`, s, 'post')), ...'xyz'.split('').map((s) => typed(`/c-${s}/`, s, 'case'))]);
+    expect([...out.entries].sort()).toEqual([0, 1, 2, 3]);
+    expect(out.files['src/content.config.ts']).toContain('export const collections = { posts };');
+  });
+});
+
+describe('lists that are the same on every entry', () => {
+  const menu = () => el('ul', [el('li', [el('a', ['About'], { href: '/about/' })]), el('li', [el('a', ['Work'], { href: '/work/' })], {}, ['wide'])]);
+  const recent = () => el('ol', [el('li', [el('a', ['A'], { href: '/posts/a/' })]), el('li', [el('a', ['B'], { href: '/posts/b/' })])]);
+  const page = (slug: string, title: string) => ({ route: `/posts/${slug}/`, head: head(title),
+    content: [el('nav', [menu()]), el('article', [el('h1', [title]), el('div', [el('p', [`${title} one.`]), el('p', ['two'])], {}, ['body'])]), el('aside', [recent()])] });
+  const out = buildCollections([page('a', 'A'), page('b', 'B'), page('c', 'C')]);
+
+  it('a menu is template markup: nothing is copied into each entry', () => {
+    expect(out.files['src/pages/posts/[slug].astro']).toContain('<a href="/work/">Work</a>');
+    expect(out.files['src/content/posts/a.mdx']).not.toMatch(/\/about\/|Work/);
+  });
+
+  it('a list of other entries stays bound to them (their slugs), though every entry lists the same ones', () => {
+    expect(out.files['src/content/posts/c.mdx']).toMatch(/^\w+: \["a","b"\]$/m);
+  });
+});
+
+describe('entry SEO', () => {
+  const entry = (slug: string, title: string, seo: Record<string, unknown>) => ({ ...typed(`/posts/${slug}/`, title, 'post'),
+    seo: { rest: [{ property: 'og:type', content: 'article' }, { property: 'article:modified_time', content: slug }], ...seo } });
+  const out = buildCollections([
+    entry('a', 'A', { image: '/wp-assets/a.png', shareTitle: 'A share', shareDescription: 'About A' }),
+    entry('b', 'B', { image: '/wp-assets/b.png', shareTitle: 'B - Site', shareDescription: 'Other words', noindex: true }),
+    entry('c', 'C', { shareTitle: 'C - Site', shareDescription: 'About C', canonical: 'https://ex.com/elsewhere/' }),
+  ]);
+  const route = out.files['src/pages/posts/[slug].astro'];
+
+  it('each entry has its own share image and texts under the editor’s post keys — only where they differ from its title and description', () => {
+    expect(out.files['src/content/posts/a.mdx']).toMatch(/^ogImage: "\/wp-assets\/a\.png"$/m);
+    expect(out.files['src/content/posts/a.mdx']).toMatch(/^ogTitle: "A share"$/m);
+    expect(out.files['src/content/posts/a.mdx']).not.toMatch(/^ogDescription:/m);     // "About A" is its description
+    expect(out.files['src/content/posts/b.mdx']).not.toMatch(/^ogTitle:/m);           // "B - Site" is its title
+    expect(out.files['src/content/posts/b.mdx']).toMatch(/^ogDescription: "Other words"$/m);
+    expect(out.files['src/content/posts/b.mdx']).toMatch(/^noindex: true$/m);
+    expect(out.files['src/content/posts/c.mdx']).toMatch(/^canonical: "https:\/\/ex\.com\/elsewhere\/"$/m);
+    expect(out.files['src/content/posts/c.mdx']).not.toMatch(/^ogImage:/m);
+  });
+
+  it('the route feeds the layout from the entry (the forms the editor reads); metas every entry has alike stay, the others go', () => {
+    for (const attr of ['image={post.data.ogImage}', 'shareTitle={post.data.ogTitle ?? `${post.data.title} - Site`}',
+      'shareDescription={post.data.ogDescription ?? post.data.description}', 'noindex={post.data.noindex}', 'canonical={post.data.canonical}',
+      'meta={[{"property":"og:type","content":"article"}]}']) expect(route).toContain(attr);
+    expect(out.files['src/content.config.ts']).toMatch(/ogImage: z\.string\(\)\.optional\(\),[\s\S]*noindex: z\.boolean\(\)\.optional\(\),/);
+  });
+});
+
 describe('buildCollections', () => {
   it('a URL group with a shared template becomes a collection; other pages stay pages', () => {
     expect([...entries].sort()).toEqual([0, 1, 2]);

@@ -23,7 +23,7 @@ import { createWatchers } from './watch.mjs';
 import { installCrashLog } from './crash-log.mjs';
 import { createUpdateCheck, feedUrl } from './update-check.mjs';
 import { createWpCapture } from './wp-import/capture.mjs';
-import { httpUrl, urlList, fontSources, captureOptions, widthList } from './wp-import/validate.mjs';
+import { httpUrl, urlList, fontSources, captureOptions, widthList, byteBudget } from './wp-import/validate.mjs';
 import { execFile } from 'node:child_process';
 import { createRequire } from 'node:module';
 import os from 'node:os';
@@ -136,8 +136,9 @@ const wp = createWpCapture({ maxPages: Number(process.env.SQ_WP_MAX_PAGES) || un
 handle('wp-discover', url => wp.discover(httpUrl(url)));
 handle('wp-capture', (url, options) => wp.capture(httpUrl(url), captureOptions(options)));
 handle('wp-compare', (live, copy, widths) => wp.compare(httpUrl(live), httpUrl(copy), widthList(widths)));
-handle('wp-assets', urls => wp.assets(urlList(urls, 2000)));
+handle('wp-assets', (urls, maxBytes) => wp.assets(urlList(urls, 2000), byteBudget(maxBytes)));
 handle('wp-fonts', sources => wp.fonts(fontSources(sources)));
+handle('wp-cancel', () => wp.cancel());
 // Versions + GitHub (docs/plans/2026-10-07-git-versions-design.md) and Cloudflare: each sign-in lives in userData,
 // encrypted by the OS keychain (safeStorage) — never plaintext.
 const keychain = { decrypt: b => safeStorage.decryptString(b), encrypt: s => {

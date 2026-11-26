@@ -44,6 +44,7 @@ export function useRevealPart(): (item: ReportItem) => Promise<'shown' | 'page' 
   const { scannedByKeyRef } = useScannedElementsRef();
   return useCallback(async (item: ReportItem) => {
     const route = item.pages[0];
+    if (route === undefined) return 'page'; // a page that isn't in the copy: nothing to open
     const pageId = localPageId(normalizeLocalRoute(route)); // the editor's routes have no trailing slash
     if (pageId !== activePageId && pages.some((p) => p.id === pageId)) {
       setActivePage(pageId);

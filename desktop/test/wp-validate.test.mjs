@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { httpUrl, urlList, fontSources, stringList, captureOptions, widthList } from '../src/wp-import/validate.mjs';
+import { httpUrl, urlList, fontSources, stringList, captureOptions, widthList, byteBudget } from '../src/wp-import/validate.mjs';
 import { captureRanges } from '../src/wp-import/widths.mjs';
 
 describe('wp-import IPC validation', () => {
@@ -23,6 +23,7 @@ describe('wp-import IPC validation', () => {
     for (const bad of [[], [375, 768, 1024, 1440, 1920], [100], [375.5], '375', null]) expect(() => widthList(bad)).toThrow();
   });
   it('capture options: the still wait is on unless asked off', () => {
+    expect([byteBudget(1000), byteBudget(undefined), byteBudget(-1), byteBudget('9')]).toEqual([1000, Infinity, Infinity, Infinity]); // a budget, or none
     expect(captureOptions()).toEqual({ skip: [], still: true });
     expect(captureOptions({ skip: ['S'], still: false })).toEqual({ skip: ['S'], still: false });
     for (const bad of [null, 'x', { skip: 'S' }]) expect(() => captureOptions(bad)).toThrow();
@@ -34,11 +35,15 @@ describe('captureRanges', () => {
     expect(captureRanges()).toEqual([{ bp: 'base', width: 375 }, { bp: 'sm', width: 640 }, { bp: 'md', width: 768 },
       { bp: 'lg', width: 1024 }, { bp: 'xl', width: 1280 }, { bp: '2xl', width: 1536 }]);
   });
-  it('an Elementor site: md and lg start where its tablet and desktop layouts do', () => {
-    expect(captureRanges({ mobileMax: 767, tabletMax: 1024 }).map(r => r.width)).toEqual([375, 640, 768, 1025, 1280, 1536]);
-    expect(captureRanges({ mobileMax: 880, tabletMax: 1200 }).map(r => r.width)).toEqual([375, 640, 881, 1201, 1280, 1536]);
+  it('a breakpoint is sampled where the site’s own layout holds over most of its range (the widths its layouts start at cut it)', () => {
+    // Elementor's defaults (mobile ≤ 767, tablet ≤ 1024): the desktop layout starts at 1025, one pixel into `lg`.
+    expect(captureRanges([768, 1025]).map(r => r.width)).toEqual([375, 640, 768, 1025, 1280, 1536]);
+    // elementor.com: a laptop layout up to 1280. Sampled at 1280, `xl` showed it (no desktop menu) all the way to 1535.
+    expect(captureRanges([768, 1025, 1281, 1381]).map(r => r.width)).toEqual([375, 640, 768, 1025, 1381, 1536]);
+    // A cut late in a range leaves the range's start as its longest stretch.
+    expect(captureRanges([1201]).map(r => r.width)).toEqual([375, 640, 768, 1024, 1280, 1536]);
   });
-  it('ignores nonsense breakpoints', () => {
-    expect(captureRanges({ mobileMax: 5000, tabletMax: 10 })).toEqual(captureRanges());
+  it('the phone sample stays a phone’s width; widths that are no screen’s are ignored', () => {
+    expect(captureRanges([481, 600, 0, 99999, NaN]).map(r => r.width)).toEqual([375, 640, 768, 1024, 1280, 1536]);
   });
 });

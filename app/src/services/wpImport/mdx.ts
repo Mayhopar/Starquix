@@ -8,7 +8,7 @@
 import type { PhrasingContent, Root, RootContent } from 'mdast';
 import type { MdxJsxAttribute } from 'mdast-util-mdx-jsx';
 import { mdxParser, stringifyBlockMdast } from '@/postmodel/postModel';
-import type { OutNode } from './decode';
+import { toHtml, type OutNode } from './decode';
 import { rawDecl, rawRule } from './classes';
 
 type Node = OutNode | string;
@@ -191,7 +191,7 @@ function rendered(m: RootContent | PhrasingContent, rules: Map<string, string[]>
 const canon = (nodes: Node[], edge = true): string => {
   const ms = merged(nodes);
   return JSON.stringify(ms.map((n, i) => {
-    if (typeof n !== 'string') return [n.tag, n.classes.join(' '), n.attrs, canon(n.children, !INLINE.has(n.tag))];
+    if (typeof n !== 'string') return [n.tag, n.classes.join(' '), n.attrs, n.raw ?? '', canon(n.children, !INLINE.has(n.tag))];
     let s = n.replace(/\n$/, '');
     if (edge && i === 0) s = s.trimStart();
     if (edge && i === ms.length - 1) s = s.trimEnd();
@@ -209,21 +209,13 @@ function readsAs(text: string, original: OutNode, rules: Map<string, string[]>):
 // ── Writing ─────────────────────────────────────────────────────────────────────────────────────────────────────────
 // A one-element paragraph serializes on one line; it reads back as that element with inline content.
 const jsxBlock = (n: OutNode) => stringifyBlockMdast({ type: 'paragraph', children: jsxPhrasing(n) });
-const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
-const html = (n: Node): string => {
-  if (typeof n === 'string') return esc(n);
-  if (n.raw) return n.raw;
-  const attrs = ` class="${esc(n.classes.join(' '))}"` + Object.entries(n.attrs).map(([k, v]) => ` ${k}="${esc(v)}"`).join('');
-  return VOID.has(n.tag) ? `<${n.tag}${attrs}>` : `<${n.tag}${attrs}>${n.children.map(html).join('')}</${n.tag}>`;
-};
-
 function block(n: Node, rules: Map<string, string[]>): string {
   if (typeof n === 'string') return n.trim() ? stringifyBlockMdast({ type: 'paragraph', children: text(n.trim()) }) : '';
   const node = merged([n])[0] as OutNode;
   const md = markdown(node, rules);
   if (md) { const out = stringifyBlockMdast(md); if (readsAs(out, node, rules)) return out; }
   if (!node.raw) { const out = jsxBlock(node); if (readsAs(out, node, rules)) return out; }
-  return `<Fragment set:html={${JSON.stringify(html(node))}} />`; // exact, whatever the content
+  return `<Fragment set:html={${JSON.stringify(toHtml([node]))}} />`; // exact, whatever the content
 }
 
 export function toMdx(body: Node[], rules: Map<string, string[]>): string {

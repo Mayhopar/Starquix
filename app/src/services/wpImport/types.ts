@@ -46,7 +46,13 @@ export interface IrFinding {
 }
 export interface WpIr {
   url: string;
-  head: { title: string; description: string; lang: string; meta: Array<{ property: string; content: string }>;
+  head: { title: string; description: string; lang: string;
+    /** `property` metas (og:*, article:*) and `twitter:*` names, as written. */
+    meta: Array<{ property?: string; name?: string; content: string }>;
+    /** `meta[name=robots]`, `link[rel=canonical]` (absolute), icon links (absolute), JSON-LD scripts. */
+    robots?: string; canonical?: string; icons?: Array<{ rel: string; href: string; sizes?: string; type?: string }>; jsonLd?: string[];
+    /** The hosts its scripts came from; the languages its hreflang links name (for the report: neither is copied). */
+    scripts?: string[]; alternates?: string[];
     /** When the page says it was published, every way it says it, in order (article:published_time, JSON-LD
      *  datePublished, <time datetime>), as written. */
     published?: string[] };
@@ -62,7 +68,10 @@ export interface WpIr {
   nodes: Array<IrNode | null>;
   /** Absent in captures that predate the report. */
   findings?: IrFinding[];
+  /** One file per image (the one the capture showed), videos, audio, posters. */
   assets: string[];
+  /** The other sizes a `srcset` lists: wanted after every page's `assets` (the importer's cap cuts these first). */
+  assetSizes?: string[];
   fontSources: { pageUrl: string; sheets: string[]; inlineCss: string; families: string[] };
 }
 
@@ -92,8 +101,11 @@ export function parseIr(value: unknown): WpIr {
   const ir = value as WpIr;
   if (!ir || typeof ir !== 'object' || !isStr(ir.url)) fail('url');
   const h = ir.head;
+  const strs = (v: unknown) => v === undefined || (Array.isArray(v) && v.every(isStr));
   if (!h || !isStr(h.title) || !isStr(h.description) || !isStr(h.lang) || !Array.isArray(h.meta)
-    || !h.meta.every((m) => isStr(m?.property) && isStr(m?.content)) || (h.published !== undefined && !(Array.isArray(h.published) && h.published.every(isStr)))) fail('head');
+    || !h.meta.every((m) => isStr(m?.content) && (isStr(m.property) || isStr(m.name)) && short(m.property, 200) && short(m.name, 200))
+    || !short(h.robots, 500) || !short(h.canonical, 2048) || !strs(h.published) || !strs(h.jsonLd) || !strs(h.scripts) || !strs(h.alternates)
+    || (h.icons !== undefined && !(Array.isArray(h.icons) && h.icons.every((i) => isStr(i?.rel) && isStr(i.href) && short(i.sizes, 100) && short(i.type, 100))))) fail('head');
   if (!Array.isArray(ir.ranges) || ir.ranges.length === 0 || !ir.ranges.every((r) => BPS.has(r?.bp) && Number.isFinite(r.width))) fail('ranges');
   const samples = ir.ranges.length;
   if (!ir.defaults || typeof ir.defaults !== 'object' || !Object.values(ir.defaults).every(isStrings)) fail('defaults');
@@ -115,6 +127,7 @@ export function parseIr(value: unknown): WpIr {
   if (ir.findings !== undefined && (!Array.isArray(ir.findings) || ir.findings.length > MAX_FINDINGS
     || !ir.findings.every((f) => finding(f, ir.nodes.length)))) fail('findings');
   if (!Array.isArray(ir.assets) || !ir.assets.every(isStr)) fail('assets');
+  if (!strs(ir.assetSizes)) fail('assetSizes');
   const f = ir.fontSources;
   if (!f || !isStr(f.pageUrl) || !Array.isArray(f.sheets) || !isStr(f.inlineCss) || !Array.isArray(f.families)) fail('fontSources');
   return ir;

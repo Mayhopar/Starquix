@@ -19,6 +19,7 @@ describe('parseIr', () => {
     ['a finding with oversized text', { findings: [{ kind: 'click', node: 0, probed: true, content: 'x'.repeat(2001) }] }],
     ['a finding with a field of the wrong type', { findings: [{ kind: 'form', node: 0, form: { method: 'GET', action: '/', fields: 'search' } }] }],
     ['too many findings', { findings: Array.from({ length: 501 }, () => ({ kind: 'form', node: 0 })) }],
+    ['extra image sizes that are not URLs as text', { assetSizes: [1] }],
   ])('rejects %s', (_name, patch) => {
     expect(() => parseIr({ ...makeIr([{ tag: 'body' }]), ...patch })).toThrow(/Bad capture/);
   });

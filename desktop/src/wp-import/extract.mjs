@@ -1,9 +1,9 @@
 // Page-side capture for WordPress import. settle(), steady(), extractStructure() and extractStyles() run INSIDE the captured page, in our own
 // isolated world (executeJavaScriptInIsolatedWorld): no imports, no closures — everything arrives as arguments.
 // Every property the browser computes is captured (extractStructure lists them at run time), except what can't change a
-// static page's look — motion, interaction, scrolling, print, SVG-only geometry, custom properties (their uses come
-// resolved) — and logical duplicates of physical ones. Two shorthands the browser doesn't list stand in for their longhands.
-export const NOT_VISUAL = /^(--|animation|transition|will-change|cursor|pointer-events|user-select|-webkit-user-|caret|scroll-|overscroll|touch-action|speak|-webkit-tap-|view-transition|anchor-|position-anchor|position-try|position-visibility|timeline-|interactivity|interest|reading-|page$|orphans|widows|print-color|-webkit-print|d$|cx$|cy$|r$|rx$|ry$|x$|y$|marker|stop-|flood-|lighting-|fill|stroke|shape-rendering|vector-effect|paint-order|dominant-baseline|alignment-baseline|baseline-shift|text-anchor|buffered-rendering|mask-type|clip-rule|color-interpolation|color-rendering|field-sizing|white-space-collapse$|text-wrap-mode$|-webkit-border-(horizontal|vertical)-spacing$|border-(start|end)-(start|end)-radius$)|(^|-)(block|inline)(-|$)/;
+// static page's look — motion, interaction, scrolling, print, SVG-only geometry (an icon's paint — fill, stroke — is kept:
+// site CSS colours inline SVG through it), custom properties (their uses come resolved) — and logical duplicates of physical ones. Two shorthands the browser doesn't list stand in for their longhands.
+export const NOT_VISUAL = /^(--|animation|transition|will-change|cursor|pointer-events|user-select|-webkit-user-|caret|scroll-|overscroll|touch-action|speak|-webkit-tap-|view-transition|anchor-|position-anchor|position-try|position-visibility|timeline-|interactivity|interest|reading-|page$|orphans|widows|print-color|-webkit-print|d$|cx$|cy$|r$|rx$|ry$|x$|y$|marker|stop-|flood-|lighting-|shape-rendering|vector-effect|paint-order|dominant-baseline|alignment-baseline|baseline-shift|text-anchor|buffered-rendering|mask-type|clip-rule|color-interpolation|color-rendering|field-sizing|white-space-collapse$|text-wrap-mode$|-webkit-border-(horizontal|vertical)-spacing$|border-(start|end)-(start|end)-radius$)|(^|-)(block|inline)(-|$)/;
 export const SHORTHANDS = ['white-space', 'border-spacing'];
 // Values are read as computed (computedStyleMap: `auto`, `40%`, `50% 50%`, translate(-50%)), never resolved against the
 // element's box (getComputedStyle turns those into the pixels one page and width happened to produce). Except
@@ -22,7 +22,9 @@ export const INHERITED = ['color', 'font-family', 'font-size', 'font-weight', 'f
   'empty-cells', 'direction', 'writing-mode', 'quotes', 'image-rendering', 'image-orientation', 'color-scheme', 'accent-color',
   'forced-color-adjust', 'math-depth', 'math-style', 'math-shift', 'ruby-position', 'ruby-align', 'text-combine-upright',
   '-webkit-font-smoothing', '-webkit-text-fill-color', '-webkit-text-stroke-color', '-webkit-text-stroke-width',
-  '-webkit-text-security', '-webkit-locale', '-webkit-rtl-ordering', '-webkit-line-break'];
+  '-webkit-text-security', '-webkit-locale', '-webkit-rtl-ordering', '-webkit-line-break',
+  'fill', 'fill-opacity', 'fill-rule', 'stroke', 'stroke-dasharray', 'stroke-dashoffset', 'stroke-linecap', 'stroke-linejoin',
+  'stroke-miterlimit', 'stroke-opacity', 'stroke-width'];
 
 export async function settle() {
   for (let step = 0, y = 0; step < 40 && y < document.documentElement.scrollHeight; step++, y += innerHeight) {
@@ -103,8 +105,6 @@ export function unpin() {
 export function extractStyles(resolved) {
   const { props, keys, defaults, pseudos } = globalThis.__sq;
   const own = new Set(resolved);
-  // shortcut: a length exactly the viewport's height reads as 100vh (min-h-screen); a fixed box that tall is misread.
-  const vh = `${innerHeight}px`;
   const out = [];
   for (const el of document.querySelectorAll('[data-sq-n]')) {
     const cs = getComputedStyle(el);
@@ -114,8 +114,7 @@ export function extractStyles(resolved) {
     const d = defaults[keys[n]];
     const s = {};
     props.forEach((p, k) => {
-      let v = own.has(p) ? cs.getPropertyValue(p) : map.get(p)?.toString() ?? cs.getPropertyValue(p);
-      if (v === vh && /height/.test(p)) v = '100vh';
+      const v = own.has(p) ? cs.getPropertyValue(p) : map.get(p)?.toString() ?? cs.getPropertyValue(p);
       if (v !== d[p]) s[k] = v;
     });
     out[n] = { s, w: r.width, h: r.height };
@@ -130,6 +129,29 @@ export function extractStyles(resolved) {
     props.forEach((p, j) => { const v = cs.getPropertyValue(p); if (v !== d[p]) s[j] = v; });
     out[k] = { s, w: parseFloat(cs.width) || 0, h: parseFloat(cs.height) || 0 };
   }
+  globalThis.__sq.sample = out; // for movedLengths
+  return out;
+}
+
+/** After the window changed size a little: the plain px lengths of the last sample that moved, as [node, prop, px] — what
+ *  follows the viewport (vw, vh, a calc of them) moves with it; an authored px, %, or auto does not. */
+export function movedLengths(resolved) {
+  const { props, sample } = globalThis.__sq;
+  const own = new Set(resolved);
+  for (const a of document.getAnimations()) { try { a.finish(); } catch { a.cancel(); } } // a resize can start a transition: read where it ends
+  const px = /^-?[\d.]+px$/;
+  const out = [];
+  for (const el of document.querySelectorAll('[data-sq-n]')) {
+    const n = +el.getAttribute('data-sq-n');
+    const was = sample[n]?.s;
+    let cs, map;
+    for (const k in was) {
+      if (!px.test(was[k])) continue;
+      const p = props[k];
+      const v = own.has(p) ? (cs ??= getComputedStyle(el)).getPropertyValue(p) : (map ??= el.computedStyleMap()).get(p)?.toString() ?? '';
+      if (v !== was[k] && px.test(v)) out.push([n, +k, parseFloat(v)]);
+    }
+  }
   return out;
 }
 
@@ -138,9 +160,6 @@ export function extractStructure(notVisual, shorthands, inherited, resolved) {
   const hidden = new RegExp(notVisual);
   const props = [...new Set([...getComputedStyle(document.documentElement)].filter(p => !hidden.test(p)).concat(shorthands))];
   const SKIP = new Set(['SCRIPT', 'STYLE', 'NOSCRIPT', 'LINK', 'META', 'TEMPLATE', 'TITLE', 'BASE', 'HEAD']);
-  // The app's ATTRS (app/src/services/wpImport/decode.ts) is the allow-list; this one only limits what is captured.
-  const ATTRS = ['href', 'src', 'alt', 'id', 'title', 'target', 'rel', 'type', 'name', 'placeholder', 'value', 'for',
-    'aria-label', 'role', 'allow', 'allowfullscreen', 'loading', 'colspan', 'rowspan', 'rows', 'cols'];
   const abs = u => { try { return new URL(u, location.href).href; } catch { return u; } };
   const inline = el => !!el && getComputedStyle(el).display.startsWith('inline');
   // Inline content around a whitespace run: visible text or an inline element (comments skipped).
@@ -149,7 +168,11 @@ export function extractStructure(notVisual, shorthands, inherited, resolved) {
     return !!c && (c.nodeType === Node.TEXT_NODE ? c.nodeValue.trim() !== '' : c.nodeType === Node.ELEMENT_NODE && inline(c));
   };
   const nodes = [];
-  const assets = new Set();
+  const assets = new Set(); // one file per image (the one shown now), videos, audio, posters
+  const sizes = new Set(); // the other files a srcset lists
+  // A srcset's candidates as [absolute URL, descriptor]: a URL is a run of non-spaces (it may hold commas: a CDN's
+  // `/f=auto,w=400/x.png`); a comma ends a candidate only before a space or the end.
+  const candidates = srcset => [...srcset.matchAll(/\s*(\S*[^\s,])(?:\s+([^,\s][^,]*?))?\s*(?:,|$)/g)].map(m => [abs(m[1]), m[2] ?? '']);
   // ::before / ::after with a plain string as content (a clearfix's "", an icon glyph, a bullet) become spans: first and
   // last child of their host, styled like any node. counter()/attr()/url() contents are left out (shortcut: add them if
   // real sites need them).
@@ -176,11 +199,36 @@ export function extractStructure(notVisual, shorthands, inherited, resolved) {
     const ua = ['href', 'type'].filter(a => el.hasAttribute(a)).map(a => (a === 'type' ? `[type=${el.getAttribute(a).toLowerCase()}]` : `[${a}]`)).join('');
     if (ua) node.ua = node.tag + ua;
     nodes.push(node);
-    for (const a of ATTRS) if (el.hasAttribute(a)) node.attrs[a] = el.getAttribute(a);
+    // Every attribute travels except what the copy never carries as one (class and style arrive as sampled styles; data-*
+    // and on* belong to the page's scripts); the app's ATTRS (app/src/services/wpImport/decode.ts) is the one allow-list.
+    // State is taken as it is now, not as the markup declared it: a box a script ticked is ticked.
+    for (const a of el.attributes) if (!/^(class$|style$|data-|on)/i.test(a.name) && (a.value.length <= 4096 || /^(src|href|srcset|poster)$/.test(a.name))) node.attrs[a.name] = a.value;
+    for (const state of ['checked', 'selected', 'muted']) if (typeof el[state] === 'boolean') { if (el[state]) node.attrs[state] = ''; else delete node.attrs[state]; }
     if (node.attrs.href && !node.attrs.href.startsWith('#')) node.attrs.href = abs(node.attrs.href); // '#…' stays this page's anchor
     if (node.tag === 'img') { const src = el.currentSrc || el.src; if (src) { node.attrs.src = src; assets.add(src); } }
     else if (node.attrs.src) node.attrs.src = abs(node.attrs.src);
-    if (node.tag === 'svg') { node.raw = el.outerHTML; return i; }
+    if (el.hasAttribute('srcset')) { // written back as `url descriptor, …` (the app's decode.ts splits it so)
+      const list = candidates(el.getAttribute('srcset'));
+      node.attrs.srcset = list.map(([url, descriptor]) => (descriptor ? `${url} ${descriptor}` : url)).join(', ');
+      list.forEach(([url]) => sizes.add(url));
+    }
+    if (node.tag === 'video' || node.tag === 'audio') {
+      if (node.attrs.src) assets.add(node.attrs.src);
+      if (node.attrs.poster) { node.attrs.poster = abs(node.attrs.poster); assets.add(node.attrs.poster); }
+      // Playback as observed, not as declared: a video a script started is a video that starts by itself.
+      if (!el.paused) node.attrs.autoplay = '';
+    }
+    if (node.tag === 'source' && node.attrs.src && /^(VIDEO|AUDIO)$/.test(el.parentElement.tagName)) assets.add(node.attrs.src);
+    if (node.tag === 'svg') {
+      // The <svg> is a node like any other (its styles are sampled); only its inside travels as markup. What a <use>
+      // points at elsewhere in the page (a hidden sprite's <symbol>) comes along in <defs>.
+      // shortcut: a sprite in another file (`<use href="/sprite.svg#id">`) is not inlined: that icon stays blank.
+      const ids = [...el.querySelectorAll('use')].map(u => u.getAttribute('href') ?? u.getAttribute('xlink:href') ?? '').filter(h => h.startsWith('#'));
+      const defs = [...new Set(ids)].map(h => document.getElementById(h.slice(1))).filter(t => t && !el.contains(t))
+        .map(t => t.outerHTML.replace(/ data-sq-n="\d+"/g, '')).join('');
+      node.raw = (defs ? `<defs>${defs}</defs>` : '') + el.innerHTML;
+      return i;
+    }
     const before = NO_PSEUDO.has(el.tagName) ? null : pseudo(el, i, '::before');
     if (before !== null) node.children.push(before);
     for (const c of el.childNodes) {
@@ -211,7 +259,8 @@ export function extractStructure(notVisual, shorthands, inherited, resolved) {
   for (const n of nodes) {
     const key = n.ua ?? n.tag;
     if (probes.has(key)) continue;
-    const el = doc.createElement(n.tag);
+    // A real <svg> (its namespace): the UA clips it (overflow: hidden) — a default, not a class on every icon.
+    const el = n.tag === 'svg' ? doc.createElementNS('http://www.w3.org/2000/svg', 'svg') : doc.createElement(n.tag);
     if (n.ua?.includes('[href]')) el.setAttribute('href', '#');
     const type = n.ua?.match(/\[type=([^\]]*)\]/)?.[1];
     if (type !== undefined) el.setAttribute('type', type);
@@ -253,30 +302,47 @@ export function extractStructure(notVisual, shorthands, inherited, resolved) {
   }
   frame.remove();
 
-  // Elementor prints its breakpoints in an inline script (page globals are invisible from an isolated world).
-  // None found: captureRanges falls back to Elementor's defaults.
-  let mobileMax, tabletMax;
-  for (const s of document.scripts) {
-    const t = s.textContent || '';
-    if (!t.includes('elementorFrontendConfig')) continue;
-    const mobile = t.match(/"mobile":\{[^{}]*?"value":(\d+)/), tablet = t.match(/"tablet":\{[^{}]*?"value":(\d+)/);
-    const legacy = t.match(/"breakpoints":\{"xs":0,"sm":\d+,"md":(\d+),"lg":(\d+)/);
-    if (mobile && tablet) { mobileMax = +mobile[1]; tabletMax = +tablet[1]; }
-    else if (legacy) { mobileMax = +legacy[1] - 1; tabletMax = +legacy[2] - 1; }
-    break;
-  }
+  // Where the site's layouts start: every width its media queries name (`max-width: 1280px` → 1281), from the
+  // stylesheets the page can read (another origin's throw: its widths stay unknown). capture.mjs samples each editor
+  // breakpoint by them (widths.mjs).
+  const starts = new Set();
+  const named = text => {
+    for (const [, edge, n, unit] of text.matchAll(/(min|max)-width:\s*([\d.]+)(px|r?em)/g)) {
+      const px = n * (unit === 'px' ? 1 : 16);
+      starts.add(edge === 'max' ? Math.floor(px) + 1 : Math.ceil(px));
+    }
+    // `(width <= 767px)`: either side may be the last of one layout or the first of the next.
+    if (/width\s*[<>]|[<>]=?\s*width/.test(text)) for (const [, n, unit] of text.matchAll(/([\d.]+)(px|r?em)/g)) { const px = Math.floor(n * (unit === 'px' ? 1 : 16)); starts.add(px).add(px + 1); }
+  };
+  const rules = list => { for (const rule of list) { if (rule.media) named(rule.media.mediaText); if (rule.cssRules?.length) rules(rule.cssRules); } };
+  for (const sheet of document.styleSheets) { try { named(sheet.media.mediaText); rules(sheet.cssRules); } catch { /* another origin's */ } }
   globalThis.__sq = { props, keys: nodes.map(n => n.ua ?? n.tag), defaults, pseudos }; // for extractStyles, same world
+  const jsonLd = [...document.querySelectorAll('script[type="application/ld+json"]')].map(s => s.textContent);
+  const icons = [...document.querySelectorAll('link[rel~="icon" i], link[rel="apple-touch-icon" i]')].filter(l => /^https?:/.test(l.href)).slice(0, 8)
+    .map(l => ({ rel: l.rel.toLowerCase(), href: l.href, sizes: l.getAttribute('sizes') ?? '', type: l.type }));
+  // What the page says of itself to search engines and share cards: `property` metas (og:*, article:*) and twitter:* names
+  // as written (an image address made absolute), robots, canonical, icons, structured data, other languages.
+  const meta = [...document.querySelectorAll('meta[property][content], meta[name^="twitter:"][content]')].slice(0, 80).map(m => {
+    const key = m.hasAttribute('property') ? 'property' : 'name', id = m.getAttribute(key);
+    return { [key]: id, content: /^(og|twitter):image$/.test(id) ? abs(m.content) : m.content };
+  });
   return {
-    nodes, props, defaults, uaSets, followsColor: [...followsColor], assets: [...assets], breakpoints: { mobileMax, tabletMax },
+    nodes, props, defaults, uaSets, followsColor: [...followsColor], assets: [...assets], assetSizes: [...sizes], starts: [...starts],
     head: {
       title: document.title,
       description: document.querySelector('meta[name="description"]')?.content ?? '',
       lang: document.documentElement.lang || 'en',
-      meta: [...document.querySelectorAll('meta[property^="og:"]')].map(m => ({ property: m.getAttribute('property'), content: m.content })),
+      meta, icons,
+      robots: document.querySelector('meta[name="robots" i]')?.content ?? '',
+      canonical: document.querySelector('link[rel="canonical" i]')?.href ?? '',
+      jsonLd: jsonLd.filter(t => t.length < 100_000).slice(0, 8),
+      // Not copied, but said in the report: where its scripts come from (analytics, chat), and its other languages.
+      scripts: [...new Set([...document.scripts].flatMap(s => { try { return s.src ? [new URL(s.src).host] : []; } catch { return []; } }))].slice(0, 40),
+      alternates: [...new Set([...document.querySelectorAll('link[rel="alternate" i][hreflang]')].map(l => l.hreflang))].slice(0, 40),
       // When the page says it was published, every way it says it, in order: Open Graph, schema.org JSON-LD, <time datetime>
       // (the importer takes the first on the day the page shows: they differ in clock — UTC or the site's).
       published: [document.querySelector('meta[property="article:published_time"]')?.content,
-        ...[...document.querySelectorAll('script[type="application/ld+json"]')].map(s => s.textContent.match(/"datePublished"\s*:\s*"([^"]+)"/)?.[1]),
+        ...jsonLd.map(t => t.match(/"datePublished"\s*:\s*"([^"]+)"/)?.[1]),
         ...[...document.querySelectorAll('time[datetime]')].map(t => t.getAttribute('datetime'))].filter(Boolean),
     },
     fonts: [...new Set([...document.fonts].filter(f => f.status === 'loaded').map(f => f.family.replace(/^["']|["']$/g, '')))],

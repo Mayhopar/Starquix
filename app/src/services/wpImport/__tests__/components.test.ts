@@ -43,12 +43,14 @@ describe('extractComponents', () => {
     expect(out.imports).toEqual([['JoinUs'], ['JoinUs'], []]);
   });
 
-  it('differing text beside inline markup is the element’s markup override (<tag>Html), as the editor writes it', () => {
-    const mixed = (t: string) => el('section', [el('p', [t, el('b', ['!'], {}, ['x'])]), el('div', [el('span', ['1']), el('span', ['2']), el('span', ['3'])])], {}, ['x']);
-    const made = extractComponents([page('/', mixed('Hi')), page('/b/', mixed('Bye'))], new Set());
-    const [file] = Object.keys(made.files);
-    expect(made.files[file]).toContain('<p>{Astro.props.pHtml ? <Fragment set:html={Astro.props.pHtml} /> : <>Hi<b class="x">!</b></>}</p>');
-    expect((made.contents[1][0] as OutNode).children[0]).toMatchObject({ expr: { pHtml: JSON.stringify('Bye<b class="x">!</b>') } });
+  it('blocks whose text differs beside inline markup stay blocks: markup in an instance prop leaves the whole page untagged in the editor', () => {
+    // Measured on wpbakery.com /awesome-testimonials/: `pHtml={"<span …>"}` made the editor's source tagger splice inside
+    // the string; its parse gate then served the page untagged — not editable. Until the tagger carries markup in props.
+    const block = (text: string) => el('div', [el('h3', ['Title']), el('p', [text, el('b', ['!'], {}, ['x'])]), el('span', ['a']), el('span', ['b']), el('span', ['c'])]);
+    const made = extractComponents([{ route: '/', content: [el('main', [block('Hi')]), el('footer', ['f'])] },
+      { route: '/b/', content: [el('main', [block('Bye')]), el('footer', ['f'])] }], new Set());
+    expect(Object.keys(made.files).filter((f) => !f.includes('Footer'))).toEqual([]);
+    expect(JSON.stringify(made.contents)).not.toContain('Html');
   });
 
   it('a block that is all a page has is the page, not a component; one of several is', () => {

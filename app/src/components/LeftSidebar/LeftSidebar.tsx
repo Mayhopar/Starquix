@@ -11,6 +11,7 @@ import { AssetsPanel } from '@/components/AssetsPanel/AssetsPanel';
 import { CollectionsPanel } from '@/components/CollectionsPanel/CollectionsPanel';
 import { ImportReportPanel } from '@/components/ImportReportPanel/ImportReportPanel';
 import { useImportReport } from '@/components/ImportReportPanel/useImportReport';
+import { untouched } from '@/services/wpImport/report';
 import { useEditorDoc, useDispatch, useYjsValue } from '@/store/hooks';
 import { selectCurrentPageId, selectRootElementIds, selectEditorRootElementId, selectProjectId } from '@/store/selectors';
 import { applyCommand } from '@/store/commands';
@@ -136,6 +137,14 @@ export function LeftSidebar({ previewUrl = null }: { previewUrl?: string | null 
   });
   const [isResizingWidth, setIsResizingWidth] = useState(false);
   const [activeLayersTab, setActiveLayersTab] = useState<'layers' | 'seo' | 'import'>('layers');
+  // A fresh WordPress import opens on its report: what the copy doesn't have yet is the first thing to know. Once per
+  // open, and only while nobody has ticked or compared anything.
+  const reportSeen = useRef(false);
+  useEffect(() => {
+    if (reportSeen.current || importReport.state.status !== 'ready') return;
+    reportSeen.current = true;
+    if (untouched(importReport.state.report)) setActiveLayersTab('import');
+  }, [importReport.state]);
   const { activeTopTab, setActiveTopTab } = useSidebarTab();
 
   // Track the last real page so we can restore it

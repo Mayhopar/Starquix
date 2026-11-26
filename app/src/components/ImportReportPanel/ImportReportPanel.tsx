@@ -1,16 +1,16 @@
 import React, { useState } from 'react';
-import { CheckIcon, CompareIcon, CopyIcon, CursorIcon, FormIcon, MotionIcon, PageIcon, PopupIcon, ScrollIcon, UndoIcon, type IconComponent } from '@/assets/icons';
+import { CheckIcon, CompareIcon, CopyIcon, CursorIcon, DownloadIcon, FileTextIcon, FormIcon, HiddenIcon, LinkIcon, MotionIcon, PageIcon, PopupIcon, ScrollIcon, UndoIcon, type IconComponent } from '@/assets/icons';
 import { Button, EmptyState, OperationNotice, Row, Spinner, type RowSlotSpec } from '@/components/ui';
-import { describe, itemId, KIND_LABEL, KIND_ORDER, plainName, promptFor, type ImportReport, type ItemKind, type ReportItem } from '@/services/wpImport/report';
+import { describe, itemId, KIND_LABEL, KIND_ORDER, list, plainName, promptFor, type ImportReport, type ItemKind, type ReportItem } from '@/services/wpImport/report';
 import { useRevealPart } from './useRevealPart';
 
 const percent = (n: number) => `${(n * 100).toFixed(1)} %`;
 const hostOf = (url: string) => { try { return new URL(url).host; } catch { return url; } };
 /** Where a part is, for its tooltip: `/`, `/ and /about/`, `/, /a/, /b/ and 4 more`. */
-const where = ({ pages: p }: ReportItem) =>
-  (p.length === 1 ? p[0] : p.length <= 3 ? `${p.slice(0, -1).join(', ')} and ${p[p.length - 1]}` : `${p.slice(0, 3).join(', ')} and ${p.length - 3} more`);
+const where = ({ pages: p }: ReportItem) => list(p.length <= 3 ? p : [...p.slice(0, 3), `${p.length - 3} more`]);
 type Icon = IconComponent;
-const KIND_ICON: Record<ItemKind, Icon> = { motion: MotionIcon, scroll: ScrollIcon, click: CursorIcon, popup: PopupIcon, form: FormIcon, differs: CompareIcon };
+const KIND_ICON: Record<ItemKind, Icon> = { page: PageIcon, file: DownloadIcon, link: LinkIcon, left: HiddenIcon, motion: MotionIcon, scroll: ScrollIcon, click: CursorIcon,
+  popup: PopupIcon, form: FormIcon, differs: CompareIcon, note: FileTextIcon };
 /** A row action, shown on hover unless `name` is absent (the header's): `title` names it, `name` says on what. */
 /** The 24px column a group's icon sits in, on a round chip (the comparison's spinner: centred in it, no chip) — one
  *  left edge for every title. */
@@ -72,7 +72,7 @@ export const ImportReportPanel: React.FC<Props> = ({ report, previewUrl, onCompa
   const part = (item: ReportItem) => {
     const id = itemId(item), name = plainName(item);
     return (
-      <Row key={id} size="sm" className="pl-9 pr-1" title={name} selected={shown === id} rowProps={{ title: `${describe(item)}\nOn ${where(item)}` }}
+      <Row key={id} size="sm" className="pl-9 pr-1" title={name} selected={shown === id} rowProps={{ title: where(item) ? `${describe(item)}\nOn ${where(item)}` : describe(item) }}
         rightText={copied === id ? 'Copied' : undefined}
         right={item.done ? [action('Reopen', name, UndoIcon, () => onDone(item, false))]
           : [action('Copy prompt', name, CopyIcon, () => void copy(id, [item])), action('Resolve', name, CheckIcon, () => onDone(item, true))]}

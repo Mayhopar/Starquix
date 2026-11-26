@@ -7,15 +7,21 @@ import type { ImportEntry } from '@/services/projectImport/processFolder';
 import { escapeHtml } from '@/utils/escapeHtml';
 import { VOID_ELEMENTS } from '@/utils/staticMarkup';
 import { escapeAstroBraces } from '../../../../preview-template/src/plugins/sq-prop-fallback.js';
-import { decodePage, type OutNode } from './decode';
+import { SQ_BLOCK_CONTAINERS } from '@/core/variables/cssGenerator';
+import { decodePage, type DecodeContext, type OutNode } from './decode';
 import { splitSite, type Site } from './site';
 import { bindSlots, buildCollections } from './collections';
 import { extractComponents } from './components';
 import { RAW_CLASS, rawCss } from './classes';
+import { headTags, pageSeo, seoAttrs, siteHead, SEO_NAMES, SEO_PROPS, type SiteHead } from './head';
+import { editStructuredData, normalizeJsonLd, SeoEditError } from '@/store/seo/headSeo';
+import { robotsTxt, setPackageDep, setSiteAddress, setSitemap, sitemapUrlOf, SITEMAP_PKG, SITEMAP_RANGE } from '@/store/seo/siteConfig';
+import type { Loss } from './report';
 import type { WpIr } from './types';
 
-export interface CapturedPage { url: string; ir: WpIr }
-export interface CapturedAsset { url: string; bytes: Uint8Array | null }
+export interface CapturedPage { url: string; /** Its sitemap type, when the sitemap said (discover.mjs). */ type?: string | null; ir: WpIr }
+/** `why`: no bytes because the file is over the size limit (`large`) or past the project's file limit (`cap`); else the download failed. */
+export interface CapturedAsset { url: string; bytes: Uint8Array | null; why?: string }
 export interface CapturedFonts { css: string; files: Array<{ path: string; bytes: Uint8Array }> }
 
 // Preflight off the way normalizeForEditorial and the canvas do it. Not `applyBaseStyles: false`: that drops the
@@ -34,37 +40,47 @@ function noPreflight(config: string): string {
 }
 
 const usesActive = (nodes: Array<OutNode | string>): boolean =>
-  nodes.some((n) => typeof n !== 'string' && (!!n.expr || usesActive(n.children)));
+  nodes.some((n) => typeof n !== 'string' && (!!n.expr?.class || usesActive(n.children)));
 const el = (tag: string, expr?: Record<string, string>): OutNode => ({ tag, attrs: {}, classes: [], children: [], ...(expr ? { expr } : {}) });
 
-/** The site layout: <head>, the page column's wrappers, header and footer components around the page's <slot />, and a
- * named slot beside a wrapper where some page has parts of its own there. */
-function layoutSource(site: Site): string {
-  const header = site.header.length ? [el('SiteHeader', usesActive(site.header) ? { active: 'active' } : undefined)] : [];
-  const footer = site.footer.length ? [el('SiteFooter', usesActive(site.footer) ? { active: 'active' } : undefined)] : [];
+const LAYOUT = 'src/layouts/SiteLayout.astro';
+/** The site layout: <head> (head.ts: the editor's SEO shape), the page column's wrappers, header and footer components
+ * around the page's <slot />, and a named slot beside a wrapper where some page has parts of its own there.
+ * `bodyClass`: the body's classes when every page has the same (written once, here); undefined: a prop per page — as
+ * `head.lang` is for the language. */
+function layoutSource(site: Site, head: SiteHead, bodyClass: string | undefined): string {
+  // A page outside the shared header, footer or wrappers says so on its layout tag (site.ts): each is a switch only then.
+  const some = (flag: 'bare' | 'noHeader' | 'noFooter') => site.pages.some((p) => p[flag]);
+  const part = (name: string, nodes: OutNode[], prop: string, optional: boolean): OutNode[] => {
+    const tag = nodes.length ? [el(name, usesActive(nodes) ? { active: 'active' } : undefined)] : [];
+    return optional ? [{ ...el('#if', { cond: prop }), children: tag }] : tag; // only a site with the part has pages without it
+  };
+  const header = part('SiteHeader', site.header, 'header', some('noHeader'));
+  const footer = part('SiteFooter', site.footer, 'footer', some('noFooter'));
   const named = new Set(site.pages.flatMap((p) => Object.keys(p.slots)));
   const slot = (name: string): OutNode[] => (named.has(name) ? [{ ...el('slot'), attrs: { name } }] : []);
   let column: Array<OutNode | string> = [...header, el('slot'), ...footer];
   for (let d = site.frame.length - 1; d >= 0; d--)
     column = [...slot(`before-${d}`), { ...site.frame[d], children: column }, ...slot(`after-${d}`)];
+  const render = (depth: number) => column.map((c) => (typeof c === 'string' ? escape(c) : renderNode(c, depth))).join('\n');
+  const [langProp, bodyProp] = [head.lang === undefined, bodyClass === undefined];
+  const switches = ([['bare', 'false', 'bare'], ['header', 'true', 'noHeader'], ['footer', 'true', 'noFooter']] as const).filter(([, , flag]) => some(flag));
   return `---
 import '../styles/wp-fonts.css';
 import '../styles/wp-base.css';
 import '../styles/wp-raw.css';
-${header.length ? "import SiteHeader from '../components/SiteHeader.astro';\n" : ''}${footer.length ? "import SiteFooter from '../components/SiteFooter.astro';\n" : ''}type Meta = { property: string; content: string };
-interface Props { title?: string; description?: string; lang?: string; meta?: Meta[]; bodyClass?: string; active?: string }
-const { title = '', description = '', lang = 'en', meta = [], bodyClass = '', active = '' } = Astro.props;
+${site.header.length ? "import SiteHeader from '../components/SiteHeader.astro';\n" : ''}${site.footer.length ? "import SiteFooter from '../components/SiteFooter.astro';\n" : ''}type Meta = { property?: string; name?: string; content: string };
+interface Props { title?: string; description?: string; ${SEO_PROPS}; ${langProp ? 'lang?: string; ' : ''}${bodyProp ? 'bodyClass?: string; ' : ''}${switches.map(([name]) => `${name}?: boolean; `).join('')}active?: string }
+const { title = '', description = '', ${SEO_NAMES}, ${langProp ? "lang = 'en', " : ''}${bodyProp ? "bodyClass = '', " : ''}${switches.map(([name, on]) => `${name} = ${on}, `).join('')}active = '' } = Astro.props;
 ---
-<html lang={lang}>
+<html lang=${langProp ? '{lang}' : `"${escape(head.lang!)}"`}>
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>{title}</title>
-    {description && <meta name="description" content={description} />}
-    {meta.map((m) => <meta property={m.property} content={m.content} />)}
+${headTags(head).map((line) => `    ${line}`).join('\n')}
   </head>
-  <body class={bodyClass}>
-${column.map((c) => (typeof c === 'string' ? escape(c) : renderNode(c, 2))).join('\n')}
+  <body${bodyProp ? ' class={bodyClass}' : bodyClass ? ` class="${bodyClass.replace(/"/g, '&quot;')}"` : ''}>
+${some('bare') ? `    {bare ? <slot /> : (\n      <>\n${render(4)}\n      </>\n    )}` : render(2)}
   </body>
 </html>
 `;
@@ -81,7 +97,7 @@ function componentSource(nodes: OutNode[]): string {
 const escape = (s: string) => escapeAstroBraces(escapeHtml(s));
 // The capture collapses whitespace except where white-space keeps it (pre, pre-line): such text goes out as a string
 // expression, which Astro's HTML compression leaves alone.
-export const textOut = (s: string) => (/\n| {2}/.test(s) ? `{${JSON.stringify(s)}}` : escape(s));
+const textOut = (s: string) => (/\n| {2}/.test(s) ? `{${JSON.stringify(s)}}` : escape(s));
 
 function hash(text: string): string {
   let h = 0x811c9dc5;
@@ -89,26 +105,42 @@ function hash(text: string): string {
   return (h >>> 0).toString(16).padStart(8, '0');
 }
 function assetLocalPath(url: string): string {
-  const ext = new URL(url).pathname.match(/\.(png|jpe?g|gif|webp|avif|svg|ico)$/i)?.[0].toLowerCase() ?? '';
+  const ext = new URL(url).pathname.match(/\.(png|jpe?g|gif|webp|avif|svg|ico|mp4|webm|ogv|ogg|mov|m4v|mp3|wav|m4a)$/i)?.[0].toLowerCase() ?? '';
   return `/wp-assets/${hash(url)}${ext}`;
 }
+/** A URL's path as route folders. Letters of any script stay (the address must not change: /über-uns/, /о-нас/); only
+ *  what a route file can't carry (brackets, ?, %, a leading underscore — Astro skips those files…) becomes `-`. */
 function segments(url: string): string[] {
   return new URL(url).pathname.split('/').filter(Boolean).map((s) => {
     let decoded = s;
     try { decoded = decodeURIComponent(s); } catch { /* keep it raw */ }
-    return decoded.replace(/[^\w-]/g, '-') || 'page';
+    const name = decoded.replace(/[^\p{L}\p{N}\p{M}_.~-]/gu, '-').replace(/^_+/, (lead) => '-'.repeat(lead.length));
+    return /^\.*$/.test(name) ? 'page' : name;
   });
 }
 export const routeOf = (url: string) => { const s = segments(url); return s.length ? `/${s.join('/')}/` : '/'; };
 export const pagePath = (url: string) => { const s = segments(url); return s.length ? `src/pages/${s.join('/')}/index.astro` : 'src/pages/index.astro'; };
 
+/** No icon tag anywhere: the browser asks for /favicon.ico by itself, so the copy wants the site's. */
+const fallbackIcon = (irs: WpIr[]) => (irs.length && !irs.some((ir) => ir.head.icons?.length) ? new URL('/favicon.ico', irs[0].url).href : null);
+
+/** Every file the copy wants, most wanted first: each page's images and backgrounds, then video and sound, then the
+ *  other sizes srcsets list — the importer's limits cut from the end, so no page loses its only image to another page's
+ *  sizes or video. */
 export function collectAssetUrls(irs: WpIr[]): string[] {
   const urls = new Set<string>();
   for (const ir of irs) {
     ir.assets.forEach((u) => urls.add(u));
     for (const n of ir.nodes) for (const v of n?.style['background-image'] ?? []) for (const m of v.matchAll(/url\("?([^")]+)"?\)/g)) urls.add(m[1]);
+    for (const m of ir.head.meta) if (m.property === 'og:image') urls.add(m.content);
+    ir.head.icons?.forEach((i) => urls.add(i.href));
   }
-  return [...urls].filter((u) => { try { return /^https?:$/.test(new URL(u).protocol); } catch { return false; } });
+  const icon = fallbackIcon(irs);
+  if (icon) urls.add(icon);
+  const media = (u: string) => /\.(mp4|webm|ogv|ogg|mov|m4v|mp3|wav|m4a)(\?|$)/i.test(u);
+  const sizes = irs.flatMap((ir) => ir.assetSizes ?? []);
+  return [...new Set([...[...urls].filter((u) => !media(u)), ...[...urls].filter(media), ...sizes])]
+    .filter((u) => { try { return /^https?:$/.test(new URL(u).protocol); } catch { return false; } });
 }
 
 /** Does this element keep whitespace (pre, textarea, a whitespace-pre* class)? Its own unprefixed class decides, else the tag. */
@@ -138,15 +170,24 @@ export function renderNode(n: OutNode, depth: number, inline = false): string {
   return flow ? `${pad}<${n.tag}${attrs}>${inner}</${n.tag}>` : `${pad}<${n.tag}${attrs}>\n${inner}\n${pad}</${n.tag}>`;
 }
 
-function renderPage(ir: WpIr, bodyClasses: string[], page: Site['pages'][number], path: string, uses: string[] = []): string {
+/** `attrs`: the page's values for the layout (title, description, SEO, and what the layout takes per page). `jsonLd`: its
+ * structured data — one script inside the layout tag, pretty-printed: the form the editor's SEO panel reads and edits. */
+function renderPage(attrs: string, page: Site['pages'][number], path: string, uses: string[] = [], jsonLd?: string): string {
   const up = '../'.repeat(path.split('/').length - 2);
-  const props = `title={${JSON.stringify(ir.head.title)}} description={${JSON.stringify(ir.head.description)}} `
-    + `lang={${JSON.stringify(ir.head.lang)}} meta={${JSON.stringify(ir.head.meta)}} bodyClass={${JSON.stringify(bodyClasses.join(' '))}}`
-    + (page.active ? ` active={${JSON.stringify(page.active)}}` : '');
   const beside = Object.entries(page.slots).flatMap(([slot, nodes]) => nodes.map((n) => ({ ...n, attrs: { ...n.attrs, slot } })));
   const inner = [...page.content, ...beside].map((c) => (typeof c === 'string' ? `  ${textOut(c)}` : renderNode(c, 1))).join('\n');
   const own = uses.map((c) => `import ${c} from '${up}components/${c}.astro';\n`).join('');
-  return `---\nimport SiteLayout from '${up}layouts/SiteLayout.astro';\n${own}---\n<SiteLayout ${props}>\n${inner}\n</SiteLayout>\n`;
+  const data = jsonLd ? `\n  <script type="application/ld+json">\n${normalizeJsonLd(jsonLd)}\n  </script>` : '';
+  return `---\nimport SiteLayout from '${up}layouts/SiteLayout.astro';\n${own}---\n<SiteLayout ${attrs}>\n${inner}${data}\n</SiteLayout>\n`;
+}
+
+/** A collection route's structured data, by the editor's own writer (built from each entry's fields). A route it can't
+ *  read stays without. */
+function withPostData(source: string, file: string, layout: string): string {
+  try { return editStructuredData({ [file]: source, [LAYOUT]: layout }, file, 'on', true)[file] ?? source; } catch (error) {
+    if (error instanceof SeoEditError) return source;
+    throw error;
+  }
 }
 
 function borderBoxSite(pages: CapturedPage[]): boolean {
@@ -159,13 +200,31 @@ function borderBoxSite(pages: CapturedPage[]): boolean {
   return total > 0 && border / total > 0.5;
 }
 
-export function buildProject(pages: CapturedPage[], assets: CapturedAsset[], fonts: CapturedFonts): ImportEntry[] {
+// The page was captured against browser defaults: its block containers lay out as plain blocks — margins collapse through
+// wrappers, a clearfix clears. The editor's base rule (core/variables/cssGenerator.ts SQ_BASE_CSS: `display: flow-root`
+// on these, so margins stay inside) changes that look — measured on wpbakery.com: a float grid 1,015 px taller. An
+// element selector outranks its `:where()`; any utility (`flex`, `hidden`) still wins.
+const PLAIN_BLOCKS = `${SQ_BLOCK_CONTAINERS} { display: block; }\n`;
+
+/** `live`: where the pages came from — the copy's site address (and the editor's sitemap switch, when the live site had a sitemap).
+ *  `losses`: what the copy won't have is added here (report.ts), never dropped silently. */
+export function buildProject(pages: CapturedPage[], assets: CapturedAsset[], fonts: CapturedFonts, live?: { url: string; sitemap: boolean }, losses: Loss[] = []): ImportEntry[] {
   const enc = new TextEncoder();
   const files = new Map<string, Uint8Array>();
   const text = (path: string, body: string) => files.set(path, enc.encode(body));
   for (const [path, body] of Object.entries(SCAFFOLD_FILES)) if (path !== 'src/pages/index.astro') text(path, body);
   text('tailwind.config.mjs', noPreflight(SCAFFOLD_FILES['tailwind.config.mjs']));
-  text('astro.config.mjs', literalMarkdown(SCAFFOLD_FILES['astro.config.mjs']));
+  let config = literalMarkdown(SCAFFOLD_FILES['astro.config.mjs']);
+  if (live) { // a migration keeps its domain; both are the editor's own settings (SEO → Site)
+    const origin = new URL(live.url).origin;
+    config = setSiteAddress(config, origin);
+    if (live.sitemap) {
+      config = setSitemap(config, true);
+      text('package.json', setPackageDep(SCAFFOLD_FILES['package.json'], SITEMAP_PKG, SITEMAP_RANGE));
+      text('public/robots.txt', robotsTxt(null, sitemapUrlOf(origin)) ?? '');
+    }
+  }
+  text('astro.config.mjs', config);
   const assetMap = new Map<string, string>();
   for (const a of assets) {
     if (!a.bytes) continue;
@@ -176,27 +235,52 @@ export function buildProject(pages: CapturedPage[], assets: CapturedAsset[], fon
   for (const f of fonts.files) if (/^public\/fonts\/[\w.-]+$/.test(f.path)) files.set(f.path, f.bytes);
   text('src/styles/wp-fonts.css', fonts.css);
   const borderBox = borderBoxSite(pages);
-  text('src/styles/wp-base.css', borderBox ? '*, ::before, ::after { box-sizing: border-box; }\n' : '');
+  text('src/styles/wp-base.css', PLAIN_BLOCKS + (borderBox ? '*, ::before, ::after { box-sizing: border-box; }\n' : ''));
+  // Two addresses that become one file (one file on a case-insensitive disk): the first is the page, and links to the
+  // others lead to it.
+  const kept = new Map<string, CapturedPage>();
   const linkMap = new Map<string, string>();
-  for (const p of pages) { linkMap.set(p.url, routeOf(p.url)); linkMap.set(p.ir.url, routeOf(p.url)); }
-  const decoded: Array<{ page: CapturedPage; path: string; route: string; body: OutNode }> = [];
-  const paths = new Set<string>();
   for (const p of pages) {
-    const path = pagePath(p.url);
-    if (paths.has(path)) continue; // two URLs that sanitize alike: the first wins
-    paths.add(path);
-    const defaults = borderBox
-      ? Object.fromEntries(Object.entries(p.ir.defaults).map(([tag, d]) => [tag, { ...d, 'box-sizing': 'border-box' }]))
-      : p.ir.defaults;
-    decoded.push({ page: p, path, route: routeOf(p.url), body: decodePage(p.ir, { assetMap, linkMap, defaults }) });
+    const key = pagePath(p.url).normalize('NFC').toLowerCase();
+    const page = kept.get(key) ?? kept.set(key, p).get(key)!;
+    if (page !== p) losses.push({ kind: 'page', what: new URL(p.url).pathname, why: `twin of ${routeOf(page.url)}` });
+    linkMap.set(p.url, routeOf(page.url));
+    linkMap.set(p.ir.url, routeOf(page.url));
   }
-  const site = splitSite(decoded);
-  text('src/layouts/SiteLayout.astro', layoutSource(site));
+  const missing = new Map(assets.flatMap((a) => (a.bytes ? [] : [[a.url, a.why] as const])));
+  const noticed = new Set<string>(); // once per page: a style is decoded at every breakpoint
+  const decoded = [...kept.values()].map((page) => {
+    const defaults = borderBox
+      ? Object.fromEntries(Object.entries(page.ir.defaults).map(([tag, d]) => [tag, { ...d, 'box-sizing': 'border-box' }]))
+      : page.ir.defaults;
+    const route = routeOf(page.url);
+    const miss: DecodeContext['miss'] = (kind, what, why) => {
+      if (noticed.has(`${kind} ${what} ${route}`)) return;
+      noticed.add(`${kind} ${what} ${route}`);
+      losses.push({ kind, what, route, why: why ?? missing.get(what) });
+    };
+    return { page, path: pagePath(page.url), route, body: decodePage(page.ir, { assetMap, linkMap, defaults, miss }) };
+  });
+  for (const [, url] of fonts.css.matchAll(/url\("(https?:\/\/[^"]+)"\)/g)) losses.push({ kind: 'file', what: url }); // a font kit tied to the old domain
+  const site = splitSite(decoded.map((d) => ({ route: d.route, url: d.page.url, body: d.body })));
+  const icon = fallbackIcon(pages.map((p) => p.ir));
+  const heads = decoded.map((d) => d.page.ir.head);
+  const head = siteHead(heads, assetMap, icon ? assetMap.get(icon) : undefined);
+  const bodies = decoded.map((d) => d.body.classes.join(' '));
+  const bodyClass = bodies.every((b) => b === bodies[0]) ? bodies[0] ?? '' : undefined;
+  const seo = decoded.map((d) => pageSeo(d.page.ir.head, [d.page.url, d.page.ir.url], assetMap));
+  // What the layout takes from each page besides its SEO: its language and body classes where pages differ, whether it is
+  // outside the shared wrappers, header or footer, and its active link.
+  const layoutAttrs = (k: number) => { const p = site.pages[k]; return (head.lang === undefined ? ` lang={${JSON.stringify(heads[k].lang)}}` : '')
+    + (bodyClass === undefined ? ` bodyClass={${JSON.stringify(bodies[k])}}` : '') + (p.bare ? ' bare' : '') + (p.noHeader ? ' header={false}' : '')
+    + (p.noFooter ? ' footer={false}' : '') + (p.active ? ` active={${JSON.stringify(p.active)}}` : ''); };
+  const layout = layoutSource(site, head, bodyClass);
+  text(LAYOUT, layout);
   if (site.header.length) text('src/components/SiteHeader.astro', componentSource(site.header));
   if (site.footer.length) text('src/components/SiteFooter.astro', componentSource(site.footer));
-  const collections = buildCollections(decoded.map((d, k) => ({ route: d.route, head: d.page.ir.head, bodyClasses: d.body.classes,
-    active: site.pages[k].active, content: site.pages[k].content, beside: Object.keys(site.pages[k].slots).length > 0 })));
-  for (const [path, body] of Object.entries(collections.files)) text(path, body);
+  const collections = buildCollections(decoded.map((d, k) => ({ route: d.route, type: d.page.type, head: d.page.ir.head, seo: seo[k], attrs: layoutAttrs(k),
+    content: site.pages[k].content, beside: Object.keys(site.pages[k].slots).length > 0 })));
+  for (const [path, body] of Object.entries(collections.files)) text(path, collections.structured.includes(path) ? withPostData(body, path, layout) : body);
   // Pages that stay pages: their entry lists became Blog lists (collections), their repeated blocks components.
   const standalone = decoded.flatMap((d, k) => (collections.entries.has(k) ? [] : [k]));
   const taken = new Set([...files.keys()].flatMap((f) => f.match(/^src\/components\/(?:.*\/)?([\w$]+)\.astro$/)?.slice(1) ?? []));
@@ -206,12 +290,24 @@ export function buildProject(pages: CapturedPage[], assets: CapturedAsset[], fon
   standalone.forEach((k, i) => {
     const d = decoded[k];
     const slots = collections.pages.get(k)?.slots;
-    const source = renderPage(d.page.ir, d.body.classes, { ...site.pages[k], content: blocks.contents[i] }, d.path, blocks.imports[i]);
+    const { title, description } = d.page.ir.head;
+    const source = renderPage(`title={${JSON.stringify(title)}} description={${JSON.stringify(description)}}${seoAttrs(seo[k])}${layoutAttrs(k)}`,
+      { ...site.pages[k], content: blocks.contents[i] }, d.path, blocks.imports[i], seo[k].jsonLd);
     // Blog lists: bound by the editor's own writer.
     text(d.path, slots ? bindSlots(source, slots, d.path, (f) => (files.has(f) ? new TextDecoder().decode(files.get(f)) : null)) : source);
   });
+  // What the site says of itself that the copy doesn't carry: scripts (the hosts they came from — analytics, chat), other
+  // languages, and the pages it hides from search engines (kept hidden: said so).
+  const own = new Set(decoded.map((d) => new URL(d.page.ir.url).host));
+  const hosts = [...new Set(heads.flatMap((h) => h.scripts ?? []))].filter((h) => !own.has(h));
+  if (hosts.length) losses.push({ kind: 'note', what: 'scripts', why: hosts.join(', ') });
+  const spoken = new Set(heads.map((h) => h.lang.split('-')[0]));
+  const others = [...new Set(heads.flatMap((h) => h.alternates ?? []))].filter((code) => code !== 'x-default' && !spoken.has(code.split('-')[0]));
+  if (others.length) losses.push({ kind: 'note', what: 'languages', why: others.join(', ') });
+  if (collections.structured.length) losses.push({ kind: 'note', what: 'data' });
+  decoded.forEach((d, k) => { if (seo[k].noindex) losses.push({ kind: 'note', what: 'noindex', route: d.route }); });
   // Raw classes in use anywhere (pages, layout, components, entries) → their CSS.
-  const used = [...files.values()].flatMap((b) => new TextDecoder().decode(b).match(RAW_CLASS) ?? []);
+  const used = [...files].flatMap(([path, b]) => (path.startsWith('src/') ? new TextDecoder().decode(b).match(RAW_CLASS) ?? [] : [])); // never the images and videos
   text('src/styles/wp-raw.css', rawCss(used));
   return [...files].map(([path, content]) => ({ path, content }));
 }

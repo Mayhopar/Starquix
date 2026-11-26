@@ -10,6 +10,10 @@ test.afterEach(async ({}, info) => { await fs.writeFile(info.outputPath('console
 
 const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==', 'base64');
 const html = title => `<!doctype html><html lang="en"><head><title>${title}</title><meta name="description" content="${title} description">
+<link rel="icon" href="/img/pic.png"><link rel="alternate" hreflang="fr" href="/fr/"><meta property="og:title" content="${title} share"><meta property="og:image" content="/img/poster.png">
+<meta property="og:site_name" content="Fixture"><meta property="og:url" content="https://old.example/x/"><meta property="og:type" content="website">
+${title === 'About hero' ? '<meta name="robots" content="noindex, follow"><link rel="canonical" href="/">' : '<link rel="canonical" href="">'}
+<script type="application/ld+json">{"@context":"https://schema.org","@type":"WebSite","name":"${title}"}</script>
 <style>
   * { box-sizing: border-box; } body { margin: 0; font-family: Arial, sans-serif; color: rgb(34, 34, 34); }
   .hero { padding: 80px 40px; min-height: 1000px; background: rgb(240, 240, 240); } .hero h1 { font-size: 48px; margin: 0; }
@@ -20,10 +24,26 @@ const html = title => `<!doctype html><html lang="en"><head><title>${title}</tit
   .badge { position: absolute; top: 8px; right: 8px; padding: 4px 8px; background: rgb(255, 0, 0); color: rgb(255, 255, 255); }
   @media (max-width: 767px) { .row { flex-direction: column; } .col-a, .col-b { width: 100%; } .hero h1 { font-size: 32px; } }
   .spin { display: inline-block; animation: spin 1s linear infinite; } @keyframes spin { to { transform: rotate(360deg); } }
+  .icon { fill: rgb(255, 0, 0); width: 24px; height: 24px; margin-left: 12px; }
+  .cell { float: left; width: 50%; } .cf:after { content: " "; display: table; clear: both; }
+  .through { background: rgb(200, 220, 240); } .lead { margin: 40px 0 0; }
+  .fluid { font-size: 5vw; min-height: 50vh; margin-left: calc(10px + 2vw); }
+  @media (max-width: 1300px) { .wide-only { display: none; } }
 </style></head><body>
 <div class="elementor"><div class="e-con"><div class="e-con-inner"><section class="hero"><div class="wrap"><h1>${title}</h1></div></section></div></div></div>
 <div class="wrap"><div class="row"><div class="col-a"><img src="/img/pic.png" alt="Pic" style="width:100%;height:auto"></div>
 <div class="col-b"><p>Hello <strong>world</strong> and <a href="/about/">about us</a>.</p><span class="badge">New</span></div></div></div>
+<div class="media"><img src="/img/pic.png" srcset="/cdn/f=auto,w=400/pic.png 400w, /img/pic.png 1200w" sizes="(max-width: 767px) 100vw, 40vw" alt="Sized" style="width:40px;height:40px">
+<picture><source srcset="/img/pic-m.png" media="(max-width: 600px)" type="image/png"><img src="/img/pic.png" alt="Art" style="width:40px;height:40px"></picture>
+<video autoplay muted loop playsinline poster="/img/poster.png" style="width:320px;height:180px"><source src="/media/v.mp4" type="video/mp4"></video>
+<svg class="icon" viewBox="0 0 24 24"><rect width="24" height="24"/></svg>
+<svg style="display:none"><symbol id="star" viewBox="0 0 10 10"><circle cx="5" cy="5" r="5"/></symbol></svg>
+<svg class="use-icon" width="20" height="20"><use href="#star"/></svg>
+<select name="t"><option>One</option><option selected>Two</option></select><input type="checkbox" name="c" checked required>
+<p><a href="/category/news/">News archive</a></p><canvas width="10" height="10"></canvas></div>
+<div class="floats"><div class="cell" style="height:60px">Cell A</div><div class="cell" style="height:30px">Cell B</div><div class="cf"></div><div class="cell">Cell C</div><div class="cf"></div></div>
+<div class="through"><p class="lead">Margin through</p></div>
+<div class="fluid">Fluid text</div><div class="wide-only">Wide menu</div>
 <div id="cmplz-cookiebanner-container"><div class="cmplz-cookiebanner" style="position: fixed; left: 0; right: 0; bottom: 0; padding: 16px; background: rgb(255, 255, 255);">
 <p>We use cookies</p><button class="cmplz-accept">Accept</button>
 <button class="cmplz-deny" onclick="document.cookie = 'cmplz_banner-status=dismissed'; document.getElementById('cmplz-cookiebanner-container').remove();">Deny</button></div></div>
@@ -63,8 +83,14 @@ const post = (title, body) => `<!doctype html><html lang="en"><head><title>${tit
 <style>body { margin: 0; font-family: Arial, sans-serif; } article { max-width: 640px; margin: 0 auto; } article p { margin: 12px 0; color: rgb(51, 51, 51); }</style>
 </head><body><article><h1>${title}</h1><time>${body.length} May 2025</time><div class="body">${body.map(t => `<p>${t}</p>`).join('')}</div></article></body></html>`;
 
+// A custom post type at flat URLs (/hello-one/), in German: its sitemap names the type; the date is in the page's language.
+const news = (title, day, date) => `<!doctype html><html lang="de"><head><title>${title} - Neues</title><meta name="description" content="${title} kurz">
+<meta property="og:title" content="${title} teilen"><meta property="article:published_time" content="2026-${day}T08:00:00+02:00">
+<style>body { margin: 0; font-family: Arial, sans-serif; } article { max-width: 640px; margin: 0 auto; }</style>
+</head><body><article><h1>${title}</h1><time>${date}</time><div class="body"><p>${title} eins.</p><p>${title} zwei.</p></div></article></body></html>`;
+
 test('W1: a WordPress-like site imports by URL as an Astro project', async () => {
-  test.setTimeout(600_000); // the import, then "Compare with live site" over three pages
+  test.setTimeout(900_000); // the import, then "Compare with live site" over five pages
   const temp = await fs.mkdtemp(path.join(os.tmpdir(), 'sq-wp-'));
   let origin = '';
   const site = {
@@ -73,14 +99,26 @@ test('W1: a WordPress-like site imports by URL as an Astro project', async () =>
     '/posts/a/': ['text/html', () => post('Post A', ['One {x}', 'Two'])],
     '/posts/b/': ['text/html', () => post('Post B', ['Three'])],
     '/posts/c/': ['text/html', () => post('Post C', ['Four', 'Five', 'Six'])],
-    '/wp-sitemap.xml': ['application/xml', () => `<sitemapindex><sitemap><loc>${origin}/wp-sitemap-posts-page-1.xml</loc></sitemap></sitemapindex>`],
-    '/wp-sitemap-posts-page-1.xml': ['application/xml', () => `<urlset><url><loc>${origin}/</loc></url><url><loc>${origin}/about/</loc></url>`
+    '/hello-one/': ['text/html', () => news('Eins', '10-03', '3. Oktober 2026')],
+    '/hello-two/': ['text/html', () => news('Zwei', '05-15', '15. Mai 2026')],
+    '/hello-three/': ['text/html', () => news('Drei', '12-24', '24. Dezember 2026')],
+    '/%C3%BCber-uns/': ['text/html', () => html('Über hero')],
+    '/wp-sitemap.xml': ['application/xml', () => `<sitemapindex><sitemap><loc>${origin}/wp-sitemap-posts-page-1.xml</loc></sitemap>`
+      + `<sitemap><loc>${origin}/wp-sitemap-posts-news-1.xml</loc></sitemap></sitemapindex>`],
+    '/wp-sitemap-posts-news-1.xml': ['application/xml', () => `<urlset>${['one', 'two', 'three'].map(s => `<url><loc>${origin}/hello-${s}/</loc></url>`).join('')}</urlset>`],
+    '/wp-sitemap-posts-page-1.xml': ['application/xml', () => `<urlset><url><loc>${origin}/</loc></url><url><loc>${origin}/about/</loc></url><url><loc>${origin}/%C3%BCber-uns/</loc></url><url><loc>${origin}/gone/</loc></url>`
       + ['a', 'b', 'c'].map(s => `<url><loc>${origin}/posts/${s}/</loc></url>`).join('') + '</urlset>'],
     '/img/pic.png': ['image/png', () => PNG],
+    '/img/pic-m.png': ['image/png', () => PNG],
+    '/img/poster.png': ['image/png', () => PNG],
+    '/cdn/f=auto,w=400/pic.png': ['image/png', () => PNG],
+    '/media/v.mp4': ['video/mp4', () => Buffer.from('not a real video')],
     '/late.json': ['application/json', () => JSON.stringify({ text: 'Late related' }), 1500], // content that comes after load
   };
   let writes = 0; // requests that would change the site (the Like button's POST)
+  let hits = 0;
   const server = http.createServer((req, res) => {
+    hits++;
     if (!['GET', 'HEAD'].includes(req.method)) writes++;
     const hit = site[new URL(req.url, 'http://x').pathname];
     if (!hit) { res.writeHead(404); res.end(); return; }
@@ -91,10 +129,23 @@ test('W1: a WordPress-like site imports by URL as an Astro project', async () =>
   let app;
   try {
     let page; ({ app, page } = await launch(setupEnv(temp)));
-    await page.getByRole('button', { name: 'Import project', exact: true }).click();
-    await page.getByLabel('Website URL', { exact: true }).fill(origin);
-    await expect(page.getByLabel('Project name', { exact: true })).toHaveValue('127.0.0.1');
-    await page.getByRole('button', { name: 'Import', exact: true }).click();
+    const start = async () => {
+      await page.getByRole('button', { name: 'Import project', exact: true }).click();
+      await page.getByLabel('Website URL', { exact: true }).fill(origin);
+      await expect(page.getByLabel('Project name', { exact: true })).toHaveValue('127.0.0.1');
+      await page.getByRole('button', { name: 'Import', exact: true }).click();
+    };
+    // Cancel while it captures (growth ledger, H3): the window closes, the site is left alone, nothing is opened.
+    await start();
+    await expect(page.getByRole('button', { name: /Capturing \d+ of \d+…/ })).toBeVisible({ timeout: 60_000 }); // it says what it is doing
+    await page.getByRole('button', { name: 'Cancel', exact: true }).click();
+    await expect(page.getByLabel('Website URL', { exact: true })).toHaveCount(0);
+    await expect.poll(() => app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().length), { timeout: 3000 }).toBe(1); // its capture windows are closed
+    const asked = hits;
+    await page.waitForTimeout(1500);
+    expect(hits).toBe(asked);
+    expect(page.url()).not.toMatch(/\/editor\//);
+    await start();
     await expect(page).toHaveURL(/\/editor\/browser_/, { timeout: 180_000 });
     const id = new URL(page.url()).pathname.split('/').pop();
     const h1 = preview(page).locator('h1');
@@ -102,6 +153,13 @@ test('W1: a WordPress-like site imports by URL as an Astro project', async () =>
     // Astro's own CSS (not the canvas's live Tailwind) carries the utilities, so a built site has them too.
     await expect.poll(() => preview(page).locator('style[data-vite-dev-id]').evaluateAll(els => els.map(e => e.textContent).join('\n')),
       { timeout: BOOT }).toContain('.pt-\\[80px\\]');
+
+    // Laid out as on the live site, in the editor's own preview (growth ledger, G): a clearfix clears its floats, and a
+    // child's margin collapses through its wrapper — the editor's flow-root rule would undo both.
+    const box = text => preview(page).getByText(text, { exact: true }).boundingBox();
+    await expect.poll(async () => Math.round((await box('Cell C')).x - (await box('Cell A')).x), { timeout: BOOT }).toBe(0);
+    const lead = preview(page).getByText('Margin through', { exact: true });
+    expect(Math.round((await lead.boundingBox()).y - (await lead.locator('xpath=..').boundingBox()).y)).toBe(0);
 
     const dir = path.join(temp, 'projects', id);
     // The home page's markup: the page and the components it places (a block it shares with /about/ is one).
@@ -124,8 +182,51 @@ test('W1: a WordPress-like site imports by URL as an Astro project', async () =>
     expect(home).not.toContain('We use cookies');                  // a consent banner (Complianz) is answered: opt-out
     expect(home).not.toContain('pb-[1500px]');                     // a scroll pin is let go: no scroll room…
     expect(home).not.toMatch(/class="[^"]*\bfixed\b[^"]*">\s*<p[^>]*>Pinned section/); // …and the section sits in the flow
+    // Media, icons and controls are copied whole (docs/plans/2026-11-26-wordpress-import-growth-ledger.md, A).
+    const file = ext => `/wp-assets/[0-9a-f]{8}\\.${ext}`;
+    const tag = pattern => home.match(pattern)?.[0] ?? '';
+    const sized = tag(/<img [^>]*alt="Sized"[^>]*>/);
+    expect(sized).toMatch(new RegExp(`srcset="${file('png')} 400w, ${file('png')} 1200w"`));                 // a comma inside a URL is not a separator
+    expect(sized).toContain('sizes="(max-width: 767px) 100vw, 40vw"');
+    const source = tag(/<source [^>]*media=[^>]*>/);
+    for (const attr of [new RegExp(`srcset="${file('png')}"`), /media="\(max-width: 600px\)"/, /type="image\/png"/]) expect(source).toMatch(attr);
+    const video = tag(/<video [^>]*>/);
+    for (const attr of [new RegExp(`poster="${file('png')}"`), /autoplay=""/, /muted=""/, /loop=""/, /playsinline=""/]) expect(video).toMatch(attr);
+    expect(home).toMatch(new RegExp(`<source src="${file('mp4')}" type="video/mp4" />`));
+    const icon = home.match(/<svg viewBox="0 0 24 24" class="([^"]*)">/)?.[1] ?? '';                  // an element, styled like any other…
+    for (const cls of ['[fill:rgb(255,0,0)]', 'w-[24px]', 'ml-[12px]']) expect(icon.split(' ')).toContain(cls);
+    expect(home).toContain('<rect width=\\"24\\" height=\\"24\\">');                                  // …its inside raw
+    expect(home).not.toContain('data-sq-n');
+    expect(home).toMatch(/<defs><symbol id=\\"star\\"[\s\S]*?<use href=\\"#star\\">/);                     // a hidden sprite's symbol comes along
+    expect(home).toMatch(/<option[^>]*selected=""[^>]*>Two<\/option>/);
+    expect(home).toMatch(/<input [^>]*type="checkbox"[^>]*checked=""[^>]*required=""/);
+    // Lengths that follow the viewport stay fluid (growth ledger, B); a breakpoint is sampled where the site's layout
+    // holds over most of its range (I): hidden up to 1300 px, the menu is the copy's from `xl` (1280), not from `2xl`.
+    const fluid = tag(/<div class="[^"]*">Fluid text<\/div>/);
+    for (const cls of ['text-[5vw]', 'min-h-[50vh]', 'ml-[calc(10px_+_2vw)]']) expect(fluid).toContain(cls);
+    expect(tag(/<div class="[^"]*">Wide menu<\/div>/)).toMatch(/class="hidden xl:block"/);
     await fs.access(path.join(dir, 'src/pages/about/index.astro'));
+    await fs.access(path.join(dir, 'src/pages/über-uns/index.astro'));                             // a slug keeps its letters: the address must not change
     expect(await fs.readFile(path.join(dir, 'tailwind.config.mjs'), 'utf8')).toContain('corePlugins: { preflight: false }');
+    // The head, in the editor's SEO shape (growth ledger, D): the page's values on its layout tag, site-wide tags in the layout.
+    expect(homePage).toMatch(new RegExp(`<SiteLayout [^>]*image=\\{"${file('png')}"\\}[^>]*shareTitle=\\{"Fixture hero share"\\}`));
+    expect(homePage).not.toContain('canonical=');                                                   // a canonical to the page itself says nothing
+    expect(homePage).toMatch(/<script type="application\/ld\+json">\s*\{\s*"@context": "https:\/\/schema.org",/);
+    const aboutPage = await fs.readFile(path.join(dir, 'src/pages/about/index.astro'), 'utf8');
+    expect(aboutPage).toMatch(new RegExp(`<SiteLayout [^>]* noindex canonical=\\{"${origin}/"\\}`));
+    const layout = await fs.readFile(path.join(dir, 'src/layouts/SiteLayout.astro'), 'utf8');
+    expect(layout).toMatch(new RegExp(`<link rel="icon" href="${file('png')}"`));
+    expect(layout).toContain('<meta property="og:site_name" content="Fixture" />');
+    expect(layout).toContain('{Astro.site && <meta property="og:url" content={new URL(Astro.url.pathname, Astro.site).href} />}');
+    expect(homePage).not.toContain('old.example');
+    expect(await fs.readFile(path.join(dir, 'astro.config.mjs'), 'utf8')).toContain(`site: '${origin}'`);
+    // A sitemap type is a collection whatever its URLs (flat names → the site root); its German dates are dates (growth ledger, C).
+    const one = await fs.readFile(path.join(dir, 'src/content/news/hello-one.mdx'), 'utf8');
+    expect(one).toMatch(/^date: 2026-10-03T08:00:00Z$/m);
+    expect(one).toMatch(/^ogTitle: "Eins teilen"$/m);
+    const newsRoute = await fs.readFile(path.join(dir, 'src/pages/[slug].astro'), 'utf8');
+    expect(newsRoute).toContain('toLocaleDateString("de"');
+    expect(newsRoute).toContain('shareTitle={post.data.ogTitle ?? `${post.data.title} - Neues`}');
     // Posts are a collection: entries + one route in the editor's shape.
     expect(await fs.readFile(path.join(dir, 'src/content.config.ts'), 'utf8')).toContain("base: './src/content/posts'");
     const entry = await fs.readFile(path.join(dir, 'src/content/posts/a.mdx'), 'utf8');
@@ -144,18 +245,25 @@ test('W1: a WordPress-like site imports by URL as an Astro project', async () =>
     expect(report.items.some(i => /Revealed once/.test(i.what))).toBe(false);              // …once is an entrance: its end state is copied
     expect(item('scroll', /Feed start/)?.detail).toEqual({ changes: ['content'] });         // a screen of content at the end: loads more
     const menu = item('click', /^button "Menu"/);
-    expect(menu?.pages).toEqual(['/', '/about/']);                                          // one item for every page with it
+    expect(menu?.pages).toEqual(['/', '/about/', '/über-uns/']);                                          // one item for every page with it
     expect(menu?.content).toBe('About us → /about/');                                       // what the click showed (its links)
     expect(item('popup', /Subscribe now/)?.detail).toEqual({ source: 'overlay' });
     expect(item('popup', /^Cookie banner$/)?.detail).toEqual({ source: 'consent' });     // found by heuristics: no name
     expect(item('form', /^form/)?.detail).toEqual({ form: { method: 'GET', action: '/', fields: ['search'] } });
     expect(report.items.some(i => /Fixture hero|About hero/.test(i.what))).toBe(false);    // a finite entrance animation is just its end
+    // What the copy doesn't have is in the report too, never dropped silently (growth ledger, F): a page the site refused
+    // (its 404 text is not imported as a page), a link to a page that wasn't imported, a part with nothing to copy, other languages.
+    expect(item('page', /^\/gone\/$/)?.detail).toEqual({ why: 'HTTP 404' });
+    await expect(fs.access(path.join(dir, 'src/pages/gone/index.astro'))).rejects.toThrow();
+    expect(item('link', /^\/category\/news\/$/)?.pages).toEqual(['/', '/about/', '/über-uns/']);
+    expect(item('left', /^canvas$/)?.pages).toEqual(['/', '/about/', '/über-uns/']);
+    expect(item('note', /^languages$/)?.detail).toEqual({ why: 'fr' });                    // German is imported (the news); French is not
     expect(item('click', /Like/)).toBeUndefined();                                          // its POST was cancelled: no effect…
     expect(writes).toBe(0);                                                                 // …and the live site was never written to
 
     // The editor's Import tab: a group per kind, each part by name; a click shows one on the canvas; Copy prompt at the
     // top hands everything left to an agent.
-    await page.getByRole('tab', { name: 'Import', exact: true }).click();
+    await expect(page.getByRole('tab', { name: 'Import', exact: true })).toHaveAttribute('aria-selected', 'true'); // a fresh import opens on it (H9)
     const panel = page.getByTestId('import-report-panel');
     await expect(panel.getByText('Reacts to clicks', { exact: true })).toBeVisible();
     await panel.screenshot({ path: test.info().outputPath('import-panel.png') });
@@ -178,11 +286,11 @@ test('W1: a WordPress-like site imports by URL as an Astro project', async () =>
     await panel.getByRole('button', { name: 'Compare with live site' }).first().click();
     await expect(panel.getByText('Comparing with the live site…', { exact: true })).toBeVisible();
     await panel.screenshot({ path: test.info().outputPath('import-panel-comparing.png') });
-    await expect(panel.getByText('Compared with the live site', { exact: true })).toBeVisible({ timeout: 300_000 });
+    await expect(panel.getByText('Compared with the live site', { exact: true })).toBeVisible({ timeout: 420_000 });
     await expect(panel.getByText(/^\d+\.\d %$/).first()).toBeVisible();
     await panel.screenshot({ path: test.info().outputPath('import-panel-compared.png') });
     await expect.poll(async () => JSON.parse(await fs.readFile(path.join(dir, '.starquix/import-report.json'), 'utf8')).compare?.pages.map(p => p.route),
-      { timeout: 30_000 }).toEqual(['/', '/about/', '/posts/a/']);
+      { timeout: 30_000 }).toEqual(['/', '/about/', '/über-uns/', '/posts/a/', '/hello-one/']); // one page per template
   } finally {
     await app?.close();
     server.close();
