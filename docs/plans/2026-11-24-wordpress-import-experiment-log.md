@@ -363,6 +363,16 @@ wpbakery.com, 10 pages, base `54916cc` → after the growth pass (same evening):
 
 "Looks different" items: 53 → 22. `SiteHeader` and `SiteFooter` exist now (the base had neither).
 
+The same 10 pages with everything in (fluid lengths, breakpoint starts, hover, kept click content): every page as in
+the "After" column or better — `/` 1.7 / 14.1 / 0.0; "Looks different" 21. Import: 57 s → 66 s for the 10 pages. On
+the home page hover is 274 of 4,582 class names (+9 % of its source). Noise: the same code, run twice, gave 0.0 and 5.4 at
+1440 on `/`; one run gave 45.6 / 44.7 / 30.3 there while a fresh-load geometry diff of that very copy showed no
+element out of place — not seen again in four later runs, cause not found.
+
+A fault the real site found and the fixture didn't: a hover look on a property the part doesn't set at rest, hovered on
+narrow screens only, crashed the build of every page ("Could not import this website" after the whole capture). Fixed,
+with its test; and a page whose copy can't be built is now one page not imported, not a failed import (ledger F11).
+
 elementor.com, 10 pages (one run each; two base runs differed by up to 8 points): the home page unchanged at
 23 / 28 / 31; `/domains/` 5.9 / 11.0 / 11.1 → 8.1 / 4.6 / 8.7; `/priority-support/` 3.0 / 3.3 / 12.0 → 0.8 / 0.9 / 11.2;
 `/affiliates/signup/` 0.4 / 0.3 / 0.1 → 5.3 / 0.2 / 0.1 (worse at 375, not diagnosed). Measured before ledger I and B
@@ -393,4 +403,10 @@ were in the capture; the site then answered the harness with a challenge page, s
 11. **Cuts not taken:** invented post times for same-day order, the alignment special cases in `template.ts`, the
     fallbacks for captures without `inherited` / `followsColor` (the test fixtures lean on them), 19 GB of packaged
     test builds in `desktop/dist/wp-experiment*`.
+
+Gate after (this worktree): desktop 46 files, 489 passed / 5 skipped / 0 failed (before: 472 / 5); app 1120 files passed /
+1 skipped, 0 failed (before: 10,005 passed); the three lints, `tsc --noEmit` and the snapshot check clean;
+`e2e/wp-import.spec.mjs` 1 passed. One desktop test (`supervisor.test.mjs`, the prepared spare) failed midway on this
+tree and on the untouched base alike: a Vite cache my measuring runs had left in `desktop/runtime-deps/node_modules`;
+gone with the cache.
 

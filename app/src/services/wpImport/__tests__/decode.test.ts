@@ -154,6 +154,12 @@ describe('hover looks', () => {
     expect(first(decodePage(ir, ctx(ir))).classes).toEqual(['text-[rgb(1,1,1)]', 'hover:text-[rgb(255,0,0)]']);
   });
 
+  it('a prop the node doesn’t set at rest: hovered on narrow screens only, its default is said again from where hover stops', () => {
+    const ir = makeIr([{ tag: 'body', children: [1] },
+      { tag: 'a', attrs: { href: '/x' }, children: ['x'], hover: [{ by: 1, style: { 'padding-top': ['4px', '4px', '4px', null, null, null] } }] }]);
+    expect(first(decodePage(ir, ctx(ir))).classes).toEqual(['hover:pt-[4px]', 'lg:hover:pt-[0px]']);
+  });
+
   it('a hover value Tailwind can’t carry is left out; a hover background is the copy’s own file', () => {
     const ir = makeIr([{ tag: 'body', children: [1] },
       { tag: 'a', attrs: { href: '/x' }, children: ['x'], hover: [{ by: 1, style: { 'font-family': six(`"A", 'B'`), 'background-image': six('url("https://ex.com/h.png")') } }] }]);

@@ -223,6 +223,18 @@ describe('head', () => {
 
 // What the build leaves out is said, never dropped silently (growth ledger, F).
 describe('losses', () => {
+  it('a page whose copy can’t be built is a page not imported, said with the reason — never the whole import lost after the capture', () => {
+    const ok = makeIr([{ tag: 'body', children: [1] }, { tag: 'h1', children: ['Home'] }]);
+    // A capture that passes every check and still trips the decoder (a bug in it): here, a style that can't be listed.
+    const broken = makeIr([{ tag: 'body', children: [1] }, { tag: 'h1', style: new Proxy({}, { ownKeys() { throw new Error('boom'); } }), children: ['Bad'] }]);
+    const losses: Loss[] = [];
+    const entries = buildProject([{ url: 'https://ex.com/', ir: ok }, { url: 'https://ex.com/bad/', ir: { ...broken, url: 'https://ex.com/bad/' } }], [], { css: '', files: [] }, undefined, losses);
+    expect(entries.some((e) => e.path === 'src/pages/index.astro')).toBe(true);
+    expect(entries.some((e) => e.path === 'src/pages/bad/index.astro')).toBe(false);
+    expect(losses).toEqual([{ kind: 'page', what: '/bad/', why: 'build: boom' }]);
+    expect(() => buildProject([{ url: 'https://ex.com/bad/', ir: broken }], [], { css: '', files: [] })).toThrow('No page of this site could be built.');
+  });
+
   const fonts = { css: '', files: [] };
   it('files that weren’t copied, links to pages not imported, parts with nothing to copy — each with the page it was noticed on', () => {
     const ir = makeIr([{ tag: 'body', children: [1, 2, 3, 4, 5, 6, 7] },

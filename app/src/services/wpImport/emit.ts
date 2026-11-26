@@ -249,7 +249,7 @@ export function buildProject(pages: CapturedPage[], assets: CapturedAsset[], fon
   }
   const missing = new Map(assets.flatMap((a) => (a.bytes ? [] : [[a.url, a.why] as const])));
   const noticed = new Set<string>(); // once per page: a style is decoded at every breakpoint
-  const decoded = [...kept.values()].map((page) => {
+  const decoded = [...kept.values()].flatMap((page) => {
     const defaults = borderBox
       ? Object.fromEntries(Object.entries(page.ir.defaults).map(([tag, d]) => [tag, { ...d, 'box-sizing': 'border-box' }]))
       : page.ir.defaults;
@@ -259,8 +259,15 @@ export function buildProject(pages: CapturedPage[], assets: CapturedAsset[], fon
       noticed.add(`${kind} ${what} ${route}`);
       losses.push({ kind, what, route, why: why ?? missing.get(what) });
     };
-    return { page, path: pagePath(page.url), route, body: decodePage(page.ir, { assetMap, linkMap, defaults, miss }) };
+    // A page this code can't turn into a copy is one page not imported, with the reason — never the import lost after
+    // the whole capture.
+    try { return [{ page, path: pagePath(page.url), route, body: decodePage(page.ir, { assetMap, linkMap, defaults, miss }) }]; } catch (error) {
+      console.warn('[wp-import] page not built', page.url, error);
+      losses.push({ kind: 'page', what: new URL(page.url).pathname, why: `build: ${error instanceof Error ? error.message : String(error)}`.slice(0, 160) });
+      return [];
+    }
   });
+  if (!decoded.length) throw new Error('No page of this site could be built.');
   for (const [, url] of fonts.css.matchAll(/url\("(https?:\/\/[^"]+)"\)/g)) losses.push({ kind: 'file', what: url }); // a font kit tied to the old domain
   const site = splitSite(decoded.map((d) => ({ route: d.route, url: d.page.url, body: d.body })));
   const icon = fallbackIcon(pages.map((p) => p.ir));

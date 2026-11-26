@@ -18,7 +18,7 @@ export interface Loss {
   what: string;
   /** The page it was noticed on. */
   route?: string;
-  /** page: `HTTP 404`, `twin of /about/`, `cap 500`, else the capture's error; file: `large`, `cap`, else failed; note: its data. */
+  /** page: `HTTP 404`, `twin of /about/`, `cap 500`, `build: <error>` (captured, but its copy couldn't be built), else the capture's error; file: `large`, `cap`, else failed; note: its data. */
   why?: string;
 }
 /** What the capture observed, what the copy doesn't have, and `differs`: an area "Compare with live site" found still
@@ -323,6 +323,7 @@ export function describe({ kind, what, detail: d }: ReportItem): string {
   const why = d.why ?? '';
   switch (kind) {
     case 'page': return /^HTTP \d/.test(why) ? `Not imported: the site answered ${why}` : why.startsWith('twin of ') ? `Not imported: its address is the same file as ${why.slice(8)}`
+      : why.startsWith('build: ') ? `Not imported: its copy couldn’t be built (${why.slice(7)})`
       : why.startsWith('cap ') ? `The site has more pages than the ${why.slice(4)} this import takes` : `Not imported: its capture failed (${why})`;
     case 'file': return `Still on the old site: ${fileWhy(why)[1]}`;
     case 'link': return 'Leads to a page that wasn’t imported: the link still points at the old site';

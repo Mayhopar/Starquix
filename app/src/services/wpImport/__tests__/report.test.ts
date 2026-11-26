@@ -226,7 +226,7 @@ describe('losses', () => {
   const pages = [at('/', []), at('/about/', [])];
   const report = buildReport('https://ex.com/', pages, [
     { kind: 'page', what: '/gone/', why: 'HTTP 404' }, { kind: 'page', what: '/slow/', why: 'timeout' }, { kind: 'page', what: '/About/', why: 'twin of /about/' },
-    { kind: 'page', what: '', why: 'cap 500' },
+    { kind: 'page', what: '', why: 'cap 500' }, { kind: 'page', what: '/odd/', why: 'build: boom' },
     { kind: 'file', what: 'https://ex.com/big.mp4', route: '/', why: 'large' }, { kind: 'file', what: 'https://ex.com/a.png', route: '/', why: 'cap' },
     { kind: 'file', what: 'https://ex.com/b.png', route: '/about/', why: 'cap' }, { kind: 'file', what: 'https://ex.com/a.png', route: '/about/', why: 'cap' },
     { kind: 'file', what: 'https://ex.com/gone.png', route: '/' }, { kind: 'file', what: 'https://ex.com/price.pdf', route: '/', why: 'linked' },
@@ -241,6 +241,7 @@ describe('losses', () => {
       'page | /slow/ | Not imported: its capture failed (timeout) | ',
       'page | /About/ | Not imported: its address is the same file as /about/ | ',
       'page | More pages | The site has more pages than the 500 this import takes | ',
+      'page | /odd/ | Not imported: its copy couldn’t be built (boom) | ',
       'file | 1 file over 25 MB | Still on the old site: too big to copy | /',
       'file | 2 files past the limit | Still on the old site: the project’s file limit was reached | / /about/',
       'file | 1 file that didn’t download | Still on the old site: the download failed | /',

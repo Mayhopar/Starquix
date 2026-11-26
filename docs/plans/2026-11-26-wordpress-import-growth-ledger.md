@@ -193,6 +193,7 @@ The report said what the copy doesn't *do*. It now also says what the copy doesn
 | F8 | A row for something not in the copy (a page, a file) | Opens the page it was noticed on, selects nothing (as popup rows do) |
 | F9 | Old reports (no such kinds) | Read as before; unknown kinds were already skipped |
 | F10 | Item caps | As before: 300 items in all; kind order puts pages first — what is missing outranks what doesn't move |
+| F11 | A captured page whose copy can't be built (a fault in the importer itself) | That page is a "page not imported" item with the reason; the others are imported. Never the whole import lost after the capture (found on wpbakery.com: one hover look crashed the build of every page) |
 
 ## H. The import run (review zone 9)
 

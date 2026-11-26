@@ -174,7 +174,8 @@ function decodeNode(ir: WpIr, i: number, ctx: DecodeContext): OutNode | null {
     const says = (d?: Decl) => (d && !d.isDefault ? d.cls : null);
     const on = new Map<string, string>(); // prop → the class in force under the pointer
     ir.ranges.forEach((range, r) => {
-      const under = decls(ir, i, r, ctx, Object.fromEntries(Object.entries(look.style).flatMap(([prop, values]) => (values[r] === null ? [] : [[prop, values[r]!]]))));
+      // Every prop of the look, also where hover leaves it as at rest: its rest value there (a class to take a narrower hover back with).
+      const under = decls(ir, i, r, ctx, Object.fromEntries(Object.entries(look.style).map(([prop, values]) => [prop, values[r] ?? valueAt(ir, i, prop, r)])));
       for (const prop of Object.keys(look.style)) {
         const d = under.get(prop)!;
         if (says(d) === says(rest[r].get(prop)) ? !on.has(prop) : false) continue; // as at rest, and nothing to take back
