@@ -25,3 +25,8 @@ export function plural(n: number, singular: string, pluralForm?: string): string
 export function verb(n: number, base: string, thirdPersonSingular?: string): string {
   return n === 1 ? (thirdPersonSingular ?? `${base}s`) : base;
 }
+
+/** A noun's plural alone, by the plain rules ("post" → "posts", "category" → "categories"; one that ends in s stays). */
+export function pluralOf(singular: string): string {
+  return singular.replace(/([^aeiou])y$/, '$1ie').replace(/([^s])$/, '$1s');
+}

@@ -42,6 +42,13 @@ describe('buildReport', () => {
     expect(r.items[1].content).toBe('Answer one\nAnswer two');
   });
 
+  it('a control that works in the copy (its click is replayed) is not an item', () => {
+    const home = at('/', [{ kind: 'click', node: 3, sig: 'S', probed: true, changed: 3, content: 'About → /about/' },
+      { kind: 'click', node: 10, sig: 'A', probed: true, changed: 2 }]);
+    home.ir.nodes[3]!.control = { pick: false };
+    expect(items(buildReport('https://ex.com/', [home]))).toEqual(['click | button "Slide 1" | Reacts to a click: it shows or changes other parts of the page | /']);
+  });
+
   it('a click probed with no effect, or never probed anywhere, is not an item', () => {
     const r = buildReport('https://ex.com/', [at('/', [{ kind: 'click', node: 3, sig: 'S', probed: true, changed: 0 }, { kind: 'click', node: 11, sig: 'T', probed: false }])]);
     expect(r.items).toEqual([]);
@@ -226,7 +233,7 @@ describe('losses', () => {
   const pages = [at('/', []), at('/about/', [])];
   const report = buildReport('https://ex.com/', pages, [
     { kind: 'page', what: '/gone/', why: 'HTTP 404' }, { kind: 'page', what: '/slow/', why: 'timeout' }, { kind: 'page', what: '/About/', why: 'twin of /about/' },
-    { kind: 'page', what: '', why: 'cap 500' }, { kind: 'page', what: '/odd/', why: 'build: boom' },
+    { kind: 'page', what: '', why: 'cap 500' }, { kind: 'page', what: '/odd/', why: 'build: boom' }, { kind: 'page', what: '', why: 'unpicked 420' },
     { kind: 'file', what: 'https://ex.com/big.mp4', route: '/', why: 'large' }, { kind: 'file', what: 'https://ex.com/a.png', route: '/', why: 'cap' },
     { kind: 'file', what: 'https://ex.com/b.png', route: '/about/', why: 'cap' }, { kind: 'file', what: 'https://ex.com/a.png', route: '/about/', why: 'cap' },
     { kind: 'file', what: 'https://ex.com/gone.png', route: '/' }, { kind: 'file', what: 'https://ex.com/price.pdf', route: '/', why: 'linked' },
@@ -242,6 +249,7 @@ describe('losses', () => {
       'page | /About/ | Not imported: its address is the same file as /about/ | ',
       'page | More pages | The site has more pages than the 500 this import takes | ',
       'page | /odd/ | Not imported: its copy couldn’t be built (boom) | ',
+      'page | Pages left out | 420 pages left out by choice when importing | ',
       'file | 1 file over 25 MB | Still on the old site: too big to copy | /',
       'file | 2 files past the limit | Still on the old site: the project’s file limit was reached | / /about/',
       'file | 1 file that didn’t download | Still on the old site: the download failed | /',

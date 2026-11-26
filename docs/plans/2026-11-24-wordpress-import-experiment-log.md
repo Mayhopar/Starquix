@@ -410,3 +410,99 @@ Gate after (this worktree): desktop 46 files, 489 passed / 5 skipped / 0 failed 
 tree and on the untouched base alike: a Vite cache my measuring runs had left in `desktop/runtime-deps/node_modules`;
 gone with the cache.
 
+
+## Toggles, the page choice and four more sites (2026-11-27)
+
+Decisions: growth ledger L (toggles), M (which pages), H11 (a site in a folder), I6–I7 (the screen a page is sampled on).
+
+### What was built
+
+- **Menus, FAQs and tabs open in the copy (L).** The capture records what a click sets (watched attributes), sets it
+  again at every breakpoint where the control shows and reads the look, as it does for hover. The copy carries the look
+  as classes that wait for `data-sq-open` on the part holding the control and what it changes; one script in the layout
+  flips that state (a toggle closes on a second click or Escape; a pick — a tab — stays, its way back clears it). A
+  control the copy replays is no longer a "Reacts to clicks" item.
+- **What counts as a control.** Besides ARIA toggles, buttons and `#` links: anything the page itself marks as clickable
+  (`cursor: pointer`) that is no link to a page. wpbakery.com's phone menu button is a plain `<div>`: it was never clicked.
+- **A click's own changes.** What the second click undid is what the first did — a widget loading elsewhere at that
+  moment no longer stops the replay (it did on 5 of wpbakery.com's 10 pages, which also split the shared header in two).
+  "Undone" is judged by what an attribute does, not how it is written.
+- **The page choice (M).** A site of more than 20 pages lists what was found — groups with counts, all ticked, about how
+  long — before anything is captured; the primary says "Import N pages". What is left out is in the report.
+- **A site in a folder (H11).** `websitedemos.net/outdoor-adventure-02/` imported the network's front site; it now imports
+  the site whose sitemap is in that folder.
+- **A device-neutral capture (I6).** The capture window sat on this Mac's retina display; themeisle.com zooms its body to
+  90 % on such screens (`min-device-width` + pixel ratio), and the copy got `zoom: 0.9` at every breakpoint. The page is
+  now sampled on a plain emulated screen of the sampled size, as "Compare with live site" already was.
+
+### Confirmed
+
+- wpbakery.com, built as a static site (`astro build`) and opened in a plain browser at 375 px: one click on the menu
+  button shows the menu (19 texts appear: Features, Front End Editor, …), the button stays reachable, a second click
+  closes it; at 1440 px the control is hidden, as live. No page errors. The control is in `SiteHeader.astro`, shared by
+  the same 7 pages as before.
+- generatepress.com in the import window: "Pages 26", "Posts 299", "Import 325 pages", "About 38 min"; unticking Posts →
+  "Import 26 pages", "About 3 min".
+- `e2e/wp-import.spec.mjs`: a `<button>` toggle (state on the panel), a `<div>` toggle (state on `<body>`), the layout's
+  script, and — in the preview — the menu hidden at rest and shown once its group says open. The script's own behaviour
+  (click, Escape, pick, way back, `aria-*`, `#` links) is tested in `emit.test.ts`.
+
+### Measured (in-app "Compare with live site", % of pixels that differ at 375 / 768 / 1440)
+
+wpbakery.com, 10 pages: every page as after the growth pass or better (`/newsletter/` 8.3 / 1.8 / 0.1 → 8.3 / 0.2 / 0.1,
+`/video-tutorials/` 1.0 / 0.0 / 3.0 → 1.0 / 0.0 / 0.4); "Looks different" 21 → 15. Import 66–71 s → 70–77 s.
+
+Four sites never tried before, 5 pages each (first run → after H11 and I6):
+
+| Site | Page | First run | After |
+|---|---|---|---|
+| generatepress.com | `/` | 1.5 / 3.4 / 5.4 | 1.6 / 11.9 / 5.4 |
+| | 4 more | ≤ 0.9 | ≤ 0.9 |
+| themeisle.com | `/` | 14.7 / 71.5 / 4.4 | 14.6 / 71.5 / 3.4 |
+| | `/why-join/` | 37.2 / 39.5 / 37.0 | 3.4 / 27.7 / 0.5 |
+| | `/cookie-policy/` | 52.2 / 40.3 / 37.7 | 8.9 / 49.1 / 0.7 |
+| | `/privacy-policy/` | 23.0 / 22.3 / 28.4 | 11.3 / 0.1 / 0.1 |
+| | `/neve-testimonials/` | 26.1 / 56.0 / 34.4 | 21.9 / 55.8 / 34.4 |
+| wordpress.org | `/` | 0.5 / 77.1 / 1.5 | the same |
+| | `/download/` | 0.0 / 30.1 / 0.0 | the same |
+| websitedemos.net/outdoor-adventure-02/ | home | the wrong site | 9.1 / 17.1 / 5.6 |
+| | `/about/` | — | 12.3 / 1.6 / 3.0 |
+
+Run-to-run noise is up to about 5 points on a page with motion (the same code gave 3.4 and 11.9 at 768 on
+generatepress.com's home page).
+
+### Still open (most valuable first)
+
+1. **768 px.** The largest numbers left are all at 768: wordpress.org 77.1 and 30.1, themeisle.com 27.7–71.5. WordPress
+   and its block themes switch layout at 782 px; the editor's `md` starts at 768, and the copy's `md` look is the one
+   sampled at 782 (ledger I). Between 768 and 781 the copy shows the wider layout — a valid one, not a broken one, but not
+   the live one, and "Compare" measures exactly there. Inferred from the sample widths (`md:782`) and from the mismatch
+   being at 768 only; not confirmed by a side-by-side look. The fix is not the importer's: either the project's
+   Tailwind `screens` follow the site (and the editor's canvas presets follow the project), or "Compare" measures at the
+   widths the copy was sampled at and the report says "the site switches at 782 px, the copy at 768". The owner's call.
+2. **themeisle.com at 375 px (8.9–21.9) and `/neve-testimonials/` (34.4 at 1440):** not diagnosed.
+3. **A site in a folder keeps its addresses** (`/outdoor-adventure-02/about/`): the copy has no page at `/`. Not checked
+   what the editor opens first. Rebasing the routes to the site's folder touches emit, the report and compare.
+4. **Controls that only appear after a click** (a panel's own close button, submenus inside a phone menu) are not
+   clicked: a panel that covers its own button closes by Escape or a link only (L15).
+5. **A pick with no way back found** (L2): the capture sets the attributes back itself; a script that keeps its own
+   state may then be out of step for the next control on that page. Not seen on the sites tried; inferred from the code.
+6. **Other sites' controls not replayed:** generatepress.com 2 click items left, themeisle.com 2, wordpress.org 1 —
+   not looked at (their clicks build elements, or the control wasn't reached).
+7. **Elementor and Divi:** elementor.com still challenges the capture; elegantthemes.com (Divi) and kadencewp.com
+   answer automated visits with a challenge or 403. No Divi site was measured.
+8. **On the canvas a control doesn't open** (clicks select there): editing a panel while it is open has no way yet (L19).
+9. From the growth pass's list, unchanged: phone samples from a fresh load, style variables, typed loss reasons, the
+   Import tab's pictures, hover gaps, the editor's tagger, the layout-law decision, the cuts.
+
+Review (four read-only passes: reuse, simplification, efficiency, altitude) — taken: one resize helper, one "back at
+rest" test, no nullable wrapper, clearer names in `compact`, one plural rule in `utils/plural.ts`, "undone" by effect, one
+probe per control (L9), a time budget for the probe with the read-only guard kept until the window closes, `aria-*`
+state kept on controls (the script's flip was dead: the copy dropped those attributes). Not taken, on purpose: open
+looks read live in the probe so that `revealed` (K) goes; one rest snapshot instead of per-click deltas; a narrower read
+in `openLooks` (rules that mention what the click set); the animation-finish line shared across page-side readers; no
+attribute filter in the probe's observer (`data-state`, `aria-pressed`).
+
+Gate after (this worktree, before merging main): desktop 46 files, 492 passed / 5 skipped / 0 failed (before: 489 / 5);
+app 1120 files passed / 1 skipped, 10,092 passed / 33 todo / 0 failed (before: 10,071 passed); the three lints,
+`tsc --noEmit` and the snapshot check exit 0; `e2e/wp-import.spec.mjs` 1 passed.

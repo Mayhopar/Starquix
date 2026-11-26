@@ -6,7 +6,7 @@ import { buildReport, REPORT_FILE, serializeReport, type Loss } from './report';
 import { firstOfGroups, groupOf } from './collections';
 import type { ComparedWidth } from './compare';
 import { parseIr, type WpIr } from './types';
-import { plural } from '@/utils/plural';
+import { plural, pluralOf } from '@/utils/plural';
 import { isStorageFailure, storageFailureGuidance } from '@/services/browserStorage';
 
 interface DesktopWpImport {
@@ -52,6 +52,23 @@ const ROOM = 40; // about what a project has besides pages and assets (the scaff
 // shortcut: a widget only one later post has, ticking slower than the scroll-through, is missed; wait on every page then.
 const STILL_PER_GROUP = 3;
 
+/** The pages found, by group — what a big site's import asks about before it goes on (growth ledger, M). `key`: the group
+ *  (collections.ts groupOf), '' for the pages on their own; `home`: the home page is in it — it comes whatever is ticked. */
+export interface PageGroup { key: string; name: string; pages: number; home?: true }
+/** More pages than this (about two minutes of capturing) and the import says what it found first. */
+const ASK_OVER = 20;
+// shortcut: one measured constant (wpbakery.com: 10 pages in 66–71 s, three at once); time this site's first pages if it proves far off.
+const SECONDS_A_PAGE = 7;
+/** About how long capturing that many pages takes, in whole minutes. */
+export const importMinutes = (pages: number): number => Math.max(1, Math.round(pages * SECONDS_A_PAGE / 60));
+/** How many pages an import takes with these groups ticked. */
+export const pagesTaken = (groups: PageGroup[], keys: ReadonlySet<string>): number =>
+  groups.reduce((n, g) => n + (keys.has(g.key) ? g.pages : g.home ? 1 : 0), 0);
+// A sitemap type by its name, as a plural ("post" → "Posts", "category" → "Categories"); an address folder as written.
+const groupLabel = (key: string) => (key === '' ? 'Pages'
+  : key.startsWith('type:') ? pluralOf(key.slice(5).replace(/[_-]+/g, ' ')).replace(/^./, (c) => c.toUpperCase())
+    : `/${key.slice(4) && `${key.slice(4)}/`}…`);
+
 export type ImportProgress = { phase: 'finding' } | { phase: 'capturing'; done: number; total: number }
   | { phase: 'downloading'; total: number } | { phase: 'building' };
 /** What the import is doing now, in words. */
@@ -60,19 +77,36 @@ export const progressLabel = (p: ImportProgress): string => (p.phase === 'findin
     : p.phase === 'downloading' ? (p.total ? `Downloading ${plural(p.total, 'file')}…` : 'Downloading fonts…') : 'Building the project…');
 
 /** `signal` cancels: no further page is captured, the desktop closes its capture windows, and nothing is created — up to
- *  the last step, the write of the project, which is never left half done (the caller doesn't open it). */
+ *  the last step, the write of the project, which is never left half done (the caller doesn't open it).
+ *  `choose`: asked once the pages of a big site are found — the keys of the groups to take. */
 export async function importFromUrl(siteUrl: string, name: string,
-  { onProgress = () => {}, signal }: { onProgress?: (p: ImportProgress) => void; signal?: AbortSignal } = {}): Promise<FilesTruthImportResult> {
+  { onProgress = () => {}, signal, choose }: { onProgress?: (p: ImportProgress) => void; signal?: AbortSignal;
+    choose?: (groups: PageGroup[]) => Promise<string[]> } = {}): Promise<FilesTruthImportResult> {
   const wp = desktopWpImport();
   if (!wp) throw new Error('Website import needs the Starquix desktop app.');
   signal?.addEventListener('abort', () => void wp.cancel?.(), { once: true });
   onProgress({ phase: 'finding' });
-  const { pages: found, capped, sitemap } = await wp.discover(siteUrl);
+  const { pages: all, capped, sitemap } = await wp.discover(siteUrl);
   signal?.throwIfAborted();
-  const site = found[0].url; // where the address led (www, https): the site's own
-  const urls = found.map((f) => f.url);
+  const site = all[0].url; // where the address led (www, https): the site's own
   const losses: Loss[] = []; // what the copy won't have (report.ts): never dropped silently
   const group = (p: { url: string; type?: string | null }) => groupOf(routeOf(p.url), p.type);
+  const keyOf = (p: { url: string; type?: string | null }) => group(p) ?? ''; // '': a page on its own
+  let found = all;
+  if (choose && all.length > ASK_OVER) {
+    const groups = new Map<string, PageGroup>([['', { key: '', name: groupLabel(''), pages: 0 }]]); // "Pages" first
+    all.forEach((p, k) => {
+      const key = keyOf(p);
+      const g = groups.get(key) ?? groups.set(key, { key, name: groupLabel(key), pages: 0 }).get(key)!;
+      g.pages++;
+      if (k === 0) g.home = true;
+    });
+    const cancelled = new Promise<never>((_, reject) => signal?.addEventListener('abort', () => reject(signal.reason), { once: true }));
+    const keys = new Set(await Promise.race([choose([...groups.values()].filter((g) => g.pages)), cancelled]));
+    found = all.filter((p, k) => k === 0 || keys.has(keyOf(p)));
+    if (found.length < all.length) losses.push({ kind: 'page', what: '', why: `unpicked ${all.length - found.length}` });
+  }
+  const urls = found.map((f) => f.url);
   const captured: Array<CapturedPage | null> = urls.map(() => null);
   let next = 0;
   let done = 0;
@@ -107,7 +141,7 @@ export async function importFromUrl(siteUrl: string, name: string,
     f.families.forEach((x) => families.add(x));
     return families.size > known;
   });
-  if (capped) losses.push({ kind: 'page', what: '', why: `cap ${found.length}` });
+  if (capped) losses.push({ kind: 'page', what: '', why: `cap ${all.length}` });
   const wanted = collectAssetUrls(pages.map((p) => p.ir));
   onProgress({ phase: 'downloading', total: wanted.length });
   // The importer's limits, applied where the files arrive: as many as fit beside the pages, and no more bytes than a project holds.

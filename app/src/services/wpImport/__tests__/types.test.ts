@@ -8,6 +8,9 @@ describe('parseIr', () => {
     expect(parseIr(ir)).toBe(ir);
     const hovered = makeIr([{ tag: 'body', children: [1] }, { tag: 'a', children: ['Hi'], transition: 'color 0.2s', hover: [{ by: 0, style: { color: [null, ...six('red').slice(1)] } }] }]);
     expect(parseIr(hovered)).toBe(hovered);
+    const opened = makeIr([{ tag: 'body', children: [1, 2], open: [{ by: 2, style: { color: six('red') } }] }, { tag: 'a', children: ['One'] },
+      { tag: 'a', children: ['Two'], control: { pick: true, back: 1 } }]);
+    expect(parseIr(opened)).toBe(opened);
     expect(parseIr({ ...ir, findings: [{ kind: 'click', node: 1, sig: 'BUTTON||menu|Menu', probed: true, changed: 2 },
       { kind: 'popup', what: 'Subscribe', source: 'overlay' }, { kind: 'form', node: 0, form: { method: 'GET', action: '/', fields: ['search'] } }] })).toBeTruthy();
   });
@@ -24,6 +27,10 @@ describe('parseIr', () => {
     ['extra image sizes that are not URLs as text', { assetSizes: [1] }],
     ['a hover look with the wrong sample count', { nodes: makeIr([{ tag: 'body', hover: [{ by: 0, style: { color: ['a'] } }] }]).nodes }],
     ['a hover look waiting for no node', { nodes: makeIr([{ tag: 'body', hover: [{ by: 7, style: {} }] }]).nodes }],
+    ['an open look waiting for no node', { nodes: makeIr([{ tag: 'body', open: [{ by: 7, style: {} }] }]).nodes }],
+    ['an open look with the wrong sample count', { nodes: makeIr([{ tag: 'body', open: [{ by: 0, style: { color: ['a'] } }] }]).nodes }],
+    ['a control without its kind', { nodes: makeIr([{ tag: 'body', control: {} as { pick: boolean } }]).nodes }],
+    ['a control whose way back is no node', { nodes: makeIr([{ tag: 'body', control: { pick: true, back: 3 } }]).nodes }],
     ['a transition that is not text', { nodes: makeIr([{ tag: 'body', transition: 5 as unknown as string }]).nodes }],
   ])('rejects %s', (_name, patch) => {
     expect(() => parseIr({ ...makeIr([{ tag: 'body' }]), ...patch })).toThrow(/Bad capture/);

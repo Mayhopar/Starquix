@@ -50,12 +50,14 @@ export function loops() {
   }
 }
 
-/** Clicks what a script answers to — ARIA toggles, buttons outside forms, `href="#"` links — at this width, one at a
- *  time, and reports what each click changed. A signature in `skip` was probed on an earlier page: reported
- *  (`probed: false`), not clicked. An element that changes by itself or with scrolling (seen while capture waited and
- *  scrolled, or in a look before the first click) is never a click's doing: a slider ticking, or a sticky header
- *  reacting to the scroll a click caused, isn't its effect. */
-export async function probeClicks(skip, max, wait, attrs) {
+/** Clicks what a script answers to — ARIA toggles, buttons outside forms, `href="#"` links, and whatever else the page
+ *  marks as clickable (`cursor: pointer` of its own) that is no link to a page and no form's control: a menu button is
+ *  often a plain <div> — at this width, one at a time, and reports what each click changed. A signature in `skip` was
+ *  probed on an earlier page: reported (`probed: false`), not clicked. An element that changes by itself or with
+ *  scrolling (seen while capture waited and scrolled, or in a look before the first click) is never a click's doing: a
+ *  slider ticking, or a sticky header reacting to the scroll a click caused, isn't its effect. */
+export async function probeClicks(skip, max, wait, attrs, budget = 25_000) {
+  const began = performance.now();
   const SEL = '[aria-expanded], [aria-controls], [aria-haspopup], [role="tab"], button, a[href="#"], a[href^="javascript:"]';
   const shown = el => { const r = el.getBoundingClientRect(); return r.width > 0 && r.height > 0 && el.checkVisibility({ opacityProperty: true, visibilityProperty: true }); };
   const text = el => (el.innerText || el.getAttribute('aria-label') || '').replace(/\s+/g, ' ').trim();
@@ -63,36 +65,70 @@ export async function probeClicks(skip, max, wait, attrs) {
     const set = new Set(els);
     return els.filter(el => { for (let p = el.parentElement; p; p = p.parentElement) if (set.has(p)) return false; return true; });
   };
-  const all = outermost([...document.querySelectorAll(SEL)].filter(el => !el.form && el.closest('[data-sq-n]') && shown(el))).slice(0, max);
+  const NOT = 'a[href]:not([href="#"]):not([href^="javascript:"]), form, label, summary, video, audio, iframe';
+  const marked = el => getComputedStyle(el).cursor === 'pointer' && getComputedStyle(el.parentElement).cursor !== 'pointer' && !el.closest(NOT);
+  const all = outermost([...document.body.querySelectorAll('*')].filter(el => (el.matches(SEL) ? !el.form : marked(el)) && el.closest('[data-sq-n]') && shown(el))).slice(0, max);
   const sig = el => [el.tagName, el.id, [...el.classList].slice(0, 4).join('.'), text(el).slice(0, 40)].join('|');
   const out = [];
   const sleep = ms => new Promise(r => setTimeout(r, ms));
-  const changes = async (act) => { // the elements that changed while act() ran and `wait` ms after
-    const changed = new Set();
-    const mo = new MutationObserver(list => { for (const m of list) {
+  const built = n => n.nodeType === 1 && !/^(SCRIPT|STYLE|LINK|NOSCRIPT|META)$/.test(n.tagName); // an <iframe> that arrives is content (a video in a lightbox)
+  // What changed while act() ran and after: the elements (`changed`), what each watched attribute was before (`was`) and
+  // where elements came or went (`grown`). `settle`: wait on until the page has been still for 150 ms (a panel that
+  // slides open for 400 ms), 1.2 s at most. What moves by itself is never a click's doing.
+  const changes = async (act, settle) => {
+    const changed = new Set(), was = new Map(), grown = new Set();
+    let last = 0;
+    const record = list => { for (const m of list) {
       const t = m.target.nodeType === 1 ? m.target : m.target.parentElement;
-      if (t && t !== document.documentElement && !(t === document.body && m.type === 'attributes')) changed.add(t);
-    } });
-    mo.observe(document, { subtree: true, childList: true, characterData: true, attributes: true, attributeFilter: attrs });
+      if (!t || restless.has(t)) continue;
+      last = performance.now();
+      if (m.type === 'attributes') { const old = was.get(t) ?? was.set(t, new Map()).get(t); if (!old.has(m.attributeName)) old.set(m.attributeName, m.oldValue); }
+      else if (m.type === 'childList' && [...m.addedNodes, ...m.removedNodes].some(built)) grown.add(t);
+      if (t !== document.documentElement && !(t === document.body && m.type === 'attributes')) changed.add(t);
+    } };
+    const mo = new MutationObserver(record);
+    mo.observe(document, { subtree: true, childList: true, characterData: true, attributes: true, attributeFilter: attrs, attributeOldValue: true });
+    const start = performance.now();
     act();
     await sleep(wait);
+    while (settle && performance.now() - last < 150 && performance.now() - start < 1200) await sleep(50);
+    record(mo.takeRecords());
     mo.disconnect();
-    return changed;
+    return { changed, was, grown };
   };
   const restless = new Set([...(globalThis.__sqWatch?.seen ?? [])] // moving by itself, or with scrolling (a click may scroll)
     .filter(([, r]) => r.still || (r.quiet && r.quiet.last - r.quiet.first >= 1000) || r.scroll?.at.length >= 2).map(([el]) => el));
+  // Is the attribute back as it was? By what it does, not how it is written: a script that closes a panel leaves
+  // `style="display: none;"` where the stylesheet alone hid it before, or a class it marks things with once. So where
+  // the text differs, the element is looked at with the old value put in for a moment: the same look is the same state.
+  const put = (t, attr, v) => (v === null ? t.removeAttribute(attr) : t.setAttribute(attr, v));
+  const look = t => { const cs = getComputedStyle(t); return [...cs].map(p => cs.getPropertyValue(p)).join('|'); };
+  const rested = x => {
+    const now = x.t.getAttribute(x.attr);
+    if (now === x.before) return true;
+    const mine = look(x.t);
+    put(x.t, x.attr, x.before);
+    const then = look(x.t);
+    put(x.t, x.attr, now);
+    return mine === then;
+  };
   let looked = false;
   const probes = [];
+  const idle = []; // clicked, and nothing changed
+  const click = c => { try { c.click(); } catch { /* the page's handler failed: nothing to rebuild */ } };
   for (const el of all) {
+    if (performance.now() - began > budget) break; // out of time: what was clicked so far is the answer (no click outlives the probe)
     if (!el.isConnected || !shown(el)) continue; // an earlier click hid it
     const s = sig(el), node = +el.closest('[data-sq-n]').getAttribute('data-sq-n');
     if (skip.includes(s)) { out.push({ kind: 'click', node, sig: s, probed: false }); continue; }
-    if (!looked) { (await changes(() => {})).forEach(t => restless.add(t)); looked = true; }
+    if (!looked) { (await changes(() => {}, false)).changed.forEach(t => restless.add(t)); looked = true; }
     // Each element that moved by itself was seen doing so: only those are left out (a sticky header is restless; the
     // menu inside it that the click opens is not).
-    const changed = [...await changes(() => {
-      try { el.click(); } catch { /* the page's handler failed: nothing to rebuild */ }
-    })].filter(t => !restless.has(t));
+    const did = await changes(() => click(el), true);
+    const changed = [...did.changed];
+    // What the click set: each watched attribute that ended other than it was. Set again, it is the click's look
+    // (openLooks).
+    let sets = [...did.was].flatMap(([t, old]) => [...old].map(([attr, before]) => ({ t, attr, before, now: t.getAttribute(attr) }))).filter(x => !rested(x));
     // What is on screen now, read before the click is put back (a click that re-renders much: the first 200).
     const seen = changed.filter(t => t !== el && t.isConnected && shown(t)).slice(0, 200).map(t => ({ t, words: text(t),
       links: [...t.querySelectorAll('a[href]')].slice(0, 20).map(a => `${text(a).slice(0, 60)} → ${a.getAttribute('href').slice(0, 200)}`) }));
@@ -109,19 +145,40 @@ export async function probeClicks(skip, max, wait, attrs) {
         globalThis.__sq.revealed.by.add(s); // this control opens content: capture.mjs clicks it on every page
       }
     }
-    probes.push({ el, node, s, changed, seen });
-    if (changed.length) { // put it back: most toggles close on a second click or Escape
-      try { el.click(); } catch { /* same */ }
-      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
-      await sleep(wait);
-    }
+    // Put it back: most toggles close on a second click or Escape — and what the second click undid is what the first
+    // one did: anything else that changed meanwhile (a widget loading elsewhere on the page) was not the click's. One
+    // that undoes nothing is a pick (a tab): the way back is another control — tried: the ones around it that did
+    // nothing at rest (the tab already picked), three at most. No way back found: the attributes are set back as they
+    // were, so the next click starts from rest.
+    const around = () => { let scope = el; while (scope.parentElement && !sets.every(x => scope.contains(x.t))) scope = scope.parentElement; return scope; };
+    const atRest = () => sets.every(rested);
+    let pick = false, back;
+    if (changed.length || sets.length) {
+      await changes(() => { click(el); document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); }, true);
+      const undone = sets.filter(rested);
+      if (undone.length) sets = undone;
+      else if (sets.length) {
+        pick = true;
+        const scope = around();
+        for (const c of idle.filter(c => scope.contains(c) && c.isConnected && shown(c)).slice(0, 3)) {
+          await changes(() => click(c), true);
+          if (atRest()) { back = c; break; }
+        }
+        if (!atRest()) for (const x of sets) put(x.t, x.attr, x.before);
+      }
+    } else idle.push(el);
+    // A click that also built or removed elements where it acts can't be set again: nothing to replay.
+    const scope = around();
+    if ([...did.grown].some(t => scope.contains(t))) sets = [];
+    probes.push({ el, node, s, changed, seen, sets, pick, back });
   }
   // An element that changed after clicks on two or more controls wasn't one click's doing: a carousel that started
   // ticking, a header following the page. What's left is each click's own.
   const times = new Map();
   for (const p of probes) for (const t of new Set(p.changed)) times.set(t, (times.get(t) ?? 0) + 1);
   const own = t => times.get(t) === 1;
-  for (const { el, node, s, changed, seen } of probes) {
+  const number = t => (t === document.documentElement ? -1 : t.hasAttribute('data-sq-n') ? +t.getAttribute('data-sq-n') : null);
+  for (const { el, node, s, changed, seen, sets, pick, back } of probes) {
     // What the click showed: what was on screen after it inside the smallest ancestor holding all its own changes (an
     // FAQ item, the slider it turns, the tabs and their panels, the menu it opens), outermost first: their links, and
     // their words unless the links say it all (a menu).
@@ -135,9 +192,44 @@ export async function probeClicks(skip, max, wait, attrs) {
     const words = parts.map(x => x.words).filter(Boolean).join(' / ');
     const rest = links.reduce((w, l) => w.replace(l.split(' → ')[0], ''), words).replace(/[\s/]+/g, '');
     const content = [rest ? words.slice(0, 1000) : '', ...links].filter(Boolean).join('\n').slice(0, 1500);
-    out.push({ kind: 'click', node, sig: s, probed: true, changed: changed.filter(own).length, ...(content ? { content } : {}) });
+    // `sets`: [node (-1: <html>), attribute, its value after the click (null: gone)] — for openLooks; `pick`, `back`: how it closes.
+    const record = sets.map(x => [number(x.t), x.attr, x.now]).filter(([n]) => n !== null);
+    const way = back?.closest('[data-sq-n]')?.getAttribute('data-sq-n');
+    out.push({ kind: 'click', node, sig: s, probed: true, changed: changed.filter(own).length, ...(content ? { content } : {}),
+      ...(record.length ? { sets: record, pick, ...(way ? { back: +way } : {}) } : {}) });
   }
   return out;
+}
+
+/** What each control's click looks like at this width (growth ledger, L): the attributes it set (probeClicks `sets`) are
+ *  set again — no click, none of the page's scripts — and what then differs from the page at rest is read on the parts
+ *  the change can reach (the changed elements, their siblings and everything under those: `.open + .panel`), as
+ *  [node, prop, value, the control], with each such part's transition. Then the attributes are put back. */
+export function openLooks(recs) {
+  const { props, value } = globalThis.__sq;
+  const find = n => (n < 0 ? document.documentElement : document.querySelector(`[data-sq-n="${n}"]`));
+  const finish = () => { void document.body.offsetWidth; for (const a of document.getAnimations()) { try { a.finish(); } catch { a.cancel(); } } }; // a transition is read where it ends
+  const read = el => { const cs = getComputedStyle(el), map = el.computedStyleMap(); return props.map(p => value(p, cs, map)); };
+  const put = (el, attr, v) => (v === null ? el.removeAttribute(attr) : el.setAttribute(attr, v));
+  const rest = new Map();
+  const looks = [], transitions = [];
+  for (const { by, sets } of recs) {
+    const targets = sets.map(([n, attr, v]) => ({ el: find(n), attr, v })).filter(x => x.el);
+    const parts = new Set(targets.flatMap(x => [...(x.el.parentElement ?? x.el).querySelectorAll('[data-sq-n]')]));
+    for (const el of parts) if (!rest.has(el)) rest.set(el, read(el));
+    const before = targets.map(x => x.el.getAttribute(x.attr));
+    targets.forEach(x => put(x.el, x.attr, x.v));
+    finish();
+    for (const el of parts) {
+      const was = rest.get(el), cs = getComputedStyle(el), map = el.computedStyleMap(), n = +el.getAttribute('data-sq-n');
+      let any = false;
+      props.forEach((p, k) => { const v = value(p, cs, map); if (v !== was[k]) { looks.push([n, k, v, by]); any = true; } });
+      if (any) transitions.push([n, cs.transition]);
+    }
+    targets.forEach((x, j) => put(x.el, x.attr, before[j]));
+    finish();
+  }
+  return { looks, transitions };
 }
 
 /** The findings so far: what changed by itself or with scrolling, endless animations, scroll pins, forms. Each points at

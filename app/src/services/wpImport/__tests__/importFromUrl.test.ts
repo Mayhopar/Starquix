@@ -108,6 +108,40 @@ describe('importFromUrl', () => {
       ['page', '/gone/', 'HTTP 404'], ['page', 'More pages', 'cap 2'], ['file', '1 file over 25 MB', 'large']]);
   });
 
+  // Growth ledger, M: a big site says what it found and takes what the user leaves ticked.
+  it('a site of more than 20 pages asks which groups to take: “Pages” first, then each type or folder; the home page always comes; what was left out is in the report', async () => {
+    const { importFilesTruthProject } = await import('@/services/projectImport/createFilesTruthProject');
+    vi.mocked(importFilesTruthProject).mockClear();
+    const blog = Array.from({ length: 15 }, (_, i) => `https://ex.com/blog/p${i}/`), shop = Array.from({ length: 6 }, (_, i) => `https://ex.com/s${i}/`);
+    const capture = vi.fn(async (url: string) => ({ ...makeIr([{ tag: 'body', children: [1] }, { tag: 'h1', children: ['Hi'] }]), url }));
+    (globalThis as { sqDesktop?: unknown }).sqDesktop = { wpImport: { discover: vi.fn(async () => found(['https://ex.com/', 'https://ex.com/about/', ...blog, ...shop], (u) => (shop.includes(u) ? 'product' : null))),
+      capture, assets: vi.fn(async () => []), fonts: vi.fn(async () => ({ css: '', files: [] })) } };
+    const choose = vi.fn(async () => ['url:blog']);
+    const progress = vi.fn();
+    await importFromUrl('https://ex.com/', 'Ex', { choose, onProgress: progress });
+    expect(choose).toHaveBeenCalledWith([{ key: '', name: 'Pages', pages: 2, home: true }, { key: 'url:blog', name: '/blog/…', pages: 15 }, { key: 'type:product', name: 'Products', pages: 6 }]);
+    expect(capture.mock.calls.map(([u]) => u).sort()).toEqual(['https://ex.com/', ...blog].sort());
+    expect(progress.mock.calls[1][0]).toEqual({ phase: 'capturing', done: 0, total: 16 });
+    const report = JSON.parse(new TextDecoder().decode(vi.mocked(importFilesTruthProject).mock.calls[0][2]![0].content));
+    expect(report.items.filter((i: { kind: string }) => i.kind === 'page').map((i: { what: string; detail: { why?: string } }) => [i.what, i.detail.why])).toEqual([['Pages left out', 'unpicked 7']]);
+  });
+
+  it('up to 20 pages: nothing is asked; a cancel while the choice is open stops the import', async () => {
+    const pages = (n: number) => ['https://ex.com/', ...Array.from({ length: n - 1 }, (_, i) => `https://ex.com/p${i}/`)];
+    const wp = (n: number) => ({ discover: vi.fn(async () => found(pages(n))), capture: vi.fn(async (url: string) => ({ ...makeIr([{ tag: 'body', children: [1] }, { tag: 'h1', children: ['Hi'] }]), url })),
+      cancel: vi.fn(), assets: vi.fn(async () => []), fonts: vi.fn(async () => ({ css: '', files: [] })) });
+    const choose = vi.fn(async () => []);
+    (globalThis as { sqDesktop?: unknown }).sqDesktop = { wpImport: wp(20) };
+    await importFromUrl('https://ex.com/', 'Ex', { choose });
+    expect(choose).not.toHaveBeenCalled();
+    const stop = new AbortController();
+    const big = wp(21);
+    (globalThis as { sqDesktop?: unknown }).sqDesktop = { wpImport: big };
+    const waiting = importFromUrl('https://ex.com/', 'Ex', { signal: stop.signal, choose: () => new Promise(() => { setTimeout(() => stop.abort(), 0); }) });
+    await expect(waiting).rejects.toMatchObject({ name: 'AbortError' });
+    expect(big.capture).not.toHaveBeenCalled();
+  });
+
   it('a project over the importer’s limits drops files from the end of the wanted list instead of failing after the whole capture', async () => {
     const { importFilesTruthProject } = await import('@/services/projectImport/createFilesTruthProject');
     vi.mocked(importFilesTruthProject).mockClear();

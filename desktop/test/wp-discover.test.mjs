@@ -25,6 +25,17 @@ describe('discoverPages', () => {
     expect(pages).toEqual([{ url: 'https://ex.com/', type: null }, { url: 'https://ex.com/contact/', type: 'page' }]);
   });
 
+  // Growth ledger, H11: a site is where its sitemap is.
+  it('a site that lives in a folder of its address (a multisite’s /shop/, a blog at /blog/): its own sitemap, its own pages, its folder as home', async () => {
+    const files = {
+      'https://ex.com/wp-sitemap.xml': '<urlset><url><loc>https://ex.com/about/</loc></url><url><loc>https://ex.com/shop/</loc></url></urlset>',
+      'https://ex.com/shop/wp-sitemap.xml': '<urlset><url><loc>https://ex.com/shop/</loc></url><url><loc>https://ex.com/shop/tents/</loc></url><url><loc>https://ex.com/about/</loc></url></urlset>',
+    };
+    expect(await pagesOf('https://ex.com/shop/', site(files))).toEqual([{ url: 'https://ex.com/shop/', type: null }, { url: 'https://ex.com/shop/tents/', type: null }]);
+    // A page of a site at the top (no sitemap in its folder): the whole site, as before.
+    expect(await pagesOf('https://ex.com/about/', site(files))).toEqual([{ url: 'https://ex.com/', type: null }, { url: 'https://ex.com/about/', type: null }, { url: 'https://ex.com/shop/', type: null }]);
+  });
+
   it('falls back to the home page alone, whatever URL was pasted', async () => {
     expect(await discoverPages('https://ex.com/some/page?x=1', site({}))).toEqual({ pages: [{ url: 'https://ex.com/', type: null }], capped: false, sitemap: false });
   });

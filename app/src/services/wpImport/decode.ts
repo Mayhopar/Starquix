@@ -91,13 +91,44 @@ const localUrls = (value: string, ctx: DecodeContext) => value.replace(/url\("?(
 const waitedFor = new WeakMap<WpIr, Set<number>>();
 function isGroup(ir: WpIr, i: number): boolean {
   let set = waitedFor.get(ir);
-  if (!set) waitedFor.set(ir, (set = new Set(ir.nodes.flatMap((n, k) => (n?.hover ?? []).flatMap((h) => (h.by === k ? [] : [h.by]))))));
+  if (!set) waitedFor.set(ir, (set = new Set([...ir.nodes.flatMap((n, k) => (n?.hover ?? []).flatMap((h) => (h.by === k ? [] : [h.by]))), ...openingOf(ir).scope.values()])));
   return set.has(i);
 }
 function groupName(ir: WpIr, i: number): string {
   let depth = 0;
   for (let p = ir.nodes[i]?.parent ?? -1; p >= 0; p = ir.nodes[p]?.parent ?? -1) depth++;
   return `d${depth}`;
+}
+
+// Open looks (growth ledger, L): what a click on a control changes. The state lives on the control's scope — the smallest
+// part holding the control, everything that waits for it and its way back — as `data-sq-open="<the control's id>"`,
+// flipped by the layout's script (emit.ts). The scope is a named group like a hovered ancestor; a control's id is its
+// order among its scope's controls: the same on every page, and on every one of a list's items.
+interface Opening { scope: Map<number, number>; id: Map<number, string>; backs: Map<number, number> }
+const openings = new WeakMap<WpIr, Opening>();
+function openingOf(ir: WpIr): Opening {
+  let o = openings.get(ir);
+  if (o) return o;
+  const path = (i: number) => { const p: number[] = []; for (let k = i; k >= 0; k = ir.nodes[k]?.parent ?? -1) p.unshift(k); return p; };
+  const shared = (a: number[], b: number[]) => { let k = 0; while (k < a.length && a[k] === b[k]) k++; return a.slice(0, k); };
+  const paths = new Map<number, number[]>(); // control → the path to its scope
+  const hold = (control: number, i: number) => paths.set(control, shared(paths.get(control) ?? path(control), path(i)));
+  ir.nodes.forEach((n, i) => { for (const look of n?.open ?? []) if (ir.nodes[look.by]?.control) hold(look.by, i); });
+  o = { scope: new Map(), id: new Map(), backs: new Map() };
+  const count = new Map<number, number>();
+  for (const control of [...paths.keys()].sort((a, b) => a - b)) {
+    const back = ir.nodes[control]!.control!.back;
+    const leadsBack = back !== undefined && !!ir.nodes[back];
+    if (leadsBack) hold(control, back);
+    const held = paths.get(control)!;
+    const scope = held[held.length - 1];
+    count.set(scope, (count.get(scope) ?? 0) + 1);
+    o.scope.set(control, scope);
+    o.id.set(control, `c${count.get(scope)}`);
+    if (leadsBack && !paths.has(back) && !o.backs.has(back)) o.backs.set(back, scope);
+  }
+  openings.set(ir, o);
+  return o;
 }
 
 /** `page`: the page the link is on — a link to its own site that isn't an imported page still points at the old site. */
@@ -165,31 +196,44 @@ function decodeNode(ir: WpIr, i: number, ctx: DecodeContext): OutNode | null {
     prev = cur;
   });
   if (isGroup(ir, i)) classes.push(`group/${groupName(ir, i)}`);
-  // Hover looks: what the node says under the pointer, by the same rules as at rest — a value that shows nothing (it
-  // only follows the text colour, its outline isn't drawn) is no class. Where hover stops changing a prop further up,
-  // the rest look is said again under the variant.
-  let hovers = false;
-  for (const look of n.hover ?? []) {
-    const variant = look.by === i ? 'hover:' : `group-hover/${groupName(ir, look.by)}:`;
+  // A look (under the pointer; while a control is open): what the node says then, by the same rules as at rest — a value
+  // that shows nothing (it only follows the text colour, its outline isn't drawn) is no class. Where the look stops
+  // changing a prop further up, the rest look is said again under the variant.
+  let looks = false;
+  const layer = (style: Record<string, Array<string | null>>, variant: string) => {
     const says = (d?: Decl) => (d && !d.isDefault ? d.cls : null);
-    const on = new Map<string, string>(); // prop → the class in force under the pointer
+    const on = new Map<string, string>(); // prop → the class in force under the variant
     ir.ranges.forEach((range, r) => {
-      // Every prop of the look, also where hover leaves it as at rest: its rest value there (a class to take a narrower hover back with).
-      const under = decls(ir, i, r, ctx, Object.fromEntries(Object.entries(look.style).map(([prop, values]) => [prop, values[r] ?? valueAt(ir, i, prop, r)])));
-      for (const prop of Object.keys(look.style)) {
+      // Every prop of the look, also where it leaves it as at rest: its rest value there (a class to take a narrower look back with).
+      const under = decls(ir, i, r, ctx, Object.fromEntries(Object.entries(style).map(([prop, values]) => [prop, values[r] ?? valueAt(ir, i, prop, r)])));
+      for (const prop of Object.keys(style)) {
         const d = under.get(prop)!;
         if (says(d) === says(rest[r].get(prop)) ? !on.has(prop) : false) continue; // as at rest, and nothing to take back
         if (on.get(prop) === d.cls) continue;
         on.set(prop, d.cls);
         if (d.cls.startsWith('wpx-')) continue; // a raw class can't take a variant: left out
         classes.push(`${range.bp === 'base' ? '' : `${range.bp}:`}${variant}${d.cls}`);
-        hovers = true;
+        looks = true;
       }
     });
+  };
+  for (const look of n.hover ?? []) layer(look.style, look.by === i ? 'hover:' : `group-hover/${groupName(ir, look.by)}:`);
+  const opening = openingOf(ir);
+  for (const look of n.open ?? []) {
+    const scope = opening.scope.get(look.by);
+    if (scope === undefined) continue; // waits for something that is no control
+    const state = `data-[sq-open=${opening.id.get(look.by)}]`;
+    layer(look.style, scope === i ? `${state}:` : `group-${state}/${groupName(ir, scope)}:`);
   }
-  if (n.transition && hovers) classes.push(classFor('transition', n.transition));
+  if (n.transition && looks) classes.push(classFor('transition', n.transition));
   const tag = KEEP.has(n.tag) ? n.tag : 'div';
   const attrs = cleanAttrs(n, ctx, ir.url);
+  // A control says its scope and its id; the control that leads a pick back says the scope alone.
+  const mine = opening.scope.get(i);
+  if (mine !== undefined) attrs[n.control!.pick ? 'data-sq-pick' : 'data-sq-toggle'] = `${groupName(ir, mine)} ${opening.id.get(i)}`;
+  else if (opening.backs.has(i)) attrs['data-sq-pick'] = groupName(ir, opening.backs.get(i)!);
+  // …and keeps the state it told assistive tech on the live page: the layout's script keeps it true.
+  if (attrs['data-sq-toggle'] ?? attrs['data-sq-pick']) for (const state of ['aria-expanded', 'aria-selected']) if (n.attrs[state] !== undefined) attrs[state] = n.attrs[state];
   // A <source> renders nothing itself; one left without a file (its srcset wasn't whole) goes.
   if (tag === 'source') return attrs.src || attrs.srcset ? { tag, attrs, classes: [], children: [] } : null;
   // An inline SVG is an element like any other (its classes, its viewBox); only its inside is raw markup.

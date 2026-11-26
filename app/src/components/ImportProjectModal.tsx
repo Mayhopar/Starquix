@@ -9,7 +9,8 @@ import { CloseIcon } from '@/assets/icons';
 import { entriesFromFileList } from '@/services/projectImport/processFolder';
 import { importFilesTruthProject } from '@/services/projectImport/createFilesTruthProject';
 import { importFeedback } from '@/services/projectImport/importFeedback';
-import { desktopWpImport, importFailure, importFromUrl, normalizeSiteUrl, progressLabel, type ImportProgress } from '@/services/wpImport/importFromUrl';
+import { desktopWpImport, importFailure, importFromUrl, importMinutes, normalizeSiteUrl, pagesTaken, progressLabel, type ImportProgress, type PageGroup } from '@/services/wpImport/importFromUrl';
+import { plural } from '@/utils/plural';
 import type { IssueCopy } from '@/utils/operationIssue';
 
 interface ImportProjectModalProps {
@@ -18,7 +19,7 @@ interface ImportProjectModalProps {
   onImported: (projectId: string) => void;
 }
 
-type State = 'idle' | 'reading' | 'importing' | 'capturing' | 'error';
+type State = 'idle' | 'reading' | 'importing' | 'capturing' | 'choosing' | 'error';
 
 export const ImportProjectModal: React.FC<ImportProjectModalProps> = ({ isOpen, onClose, onImported }) => {
   const inputRef = useRef<HTMLInputElement>(null);
@@ -27,6 +28,10 @@ export const ImportProjectModal: React.FC<ImportProjectModalProps> = ({ isOpen, 
   const [url, setUrl] = useState('');
   const [progress, setProgress] = useState<ImportProgress>({ phase: 'finding' });
   const stop = useRef<AbortController | null>(null); // the website import under way
+  // A big site: the groups of pages it found, the ones still ticked, and the import waiting for the answer.
+  const [groups, setGroups] = useState<PageGroup[]>([]);
+  const [ticked, setTicked] = useState<ReadonlySet<string>>(new Set());
+  const answer = useRef<((keys: string[]) => void) | null>(null);
   const autoName = useRef('');
   const [state, setState] = useState<State>('idle');
   const [error, setError] = useState<IssueCopy | null>(null);
@@ -34,6 +39,7 @@ export const ImportProjectModal: React.FC<ImportProjectModalProps> = ({ isOpen, 
 
   const reset = useCallback(() => {
     setFiles([]); setName(''); setUrl(''); setProgress({ phase: 'finding' }); autoName.current = ''; setState('idle'); setError(null);
+    setGroups([]); answer.current = null;
   }, []);
   // Closing the window while a website is being imported cancels the import (it used to go on and open the project).
   const handleClose = useCallback(() => { stop.current?.abort(); reset(); onClose(); }, [reset, onClose]);
@@ -58,13 +64,22 @@ export const ImportProjectModal: React.FC<ImportProjectModalProps> = ({ isOpen, 
   }, []);
 
   const handleImport = useCallback(async () => {
+    if (answer.current) { // the choice is made: the import goes on
+      answer.current([...ticked]);
+      answer.current = null;
+      setState('capturing');
+      return;
+    }
     if (url.trim()) {
       if (!name.trim()) return;
       setState('capturing');
       setError(null);
       const { signal } = (stop.current = new AbortController());
       try {
-        const r = await importFromUrl(normalizeSiteUrl(url), name.trim(), { onProgress: setProgress, signal });
+        const choose = (found: PageGroup[]) => new Promise<string[]>((resolve) => {
+          setGroups(found); setTicked(new Set(found.map((g) => g.key))); answer.current = resolve; setState('choosing');
+        });
+        const r = await importFromUrl(normalizeSiteUrl(url), name.trim(), { onProgress: setProgress, signal, choose });
         if (signal.aborted) return; // cancelled during the last write: the project is in the list, not opened
         reset();
         onImported(r.projectId);
@@ -96,9 +111,10 @@ export const ImportProjectModal: React.FC<ImportProjectModalProps> = ({ isOpen, 
       setError(importFeedback(err, phase));
       setState('error');
     }
-  }, [files, name, url, reset, onImported]);
+  }, [files, name, url, ticked, reset, onImported]);
 
   const busy = state === 'reading' || state === 'importing' || state === 'capturing';
+  const taking = pagesTaken(groups, ticked);
 
   return (
     <Modal isOpen={isOpen} onClose={handleClose} size="sm" className="flex flex-col">
@@ -107,6 +123,15 @@ export const ImportProjectModal: React.FC<ImportProjectModalProps> = ({ isOpen, 
           <Button variant="ghost" size="sm" iconOnly aria-label="Close" icon={<CloseIcon className="w-4 h-4" />} onClick={handleClose} />
         ) }]} />
 
+      {state === 'choosing' ? (
+        <div className="px-4 py-2 max-h-80 overflow-y-auto scrollbar-thin">
+          {groups.map((g) => (
+            <Row key={g.key} title={g.name} size="sm" className="px-0" hover={false} rightText={String(g.pages)}
+              left={[{ type: 'checkbox', checked: ticked.has(g.key), 'aria-label': g.name,
+                onChange: (on) => setTicked((prev) => { const next = new Set(prev); if (on) next.add(g.key); else next.delete(g.key); return next; }) }]} />
+          ))}
+        </div>
+      ) : (
       <div className="px-4 py-2 space-y-2">
         <input
           ref={inputRef}
@@ -153,9 +178,10 @@ export const ImportProjectModal: React.FC<ImportProjectModalProps> = ({ isOpen, 
           ? 'Copies what a browser shows: pages, images and fonts — not the site’s scripts. Up to 500 pages.'
           : 'Skips node_modules, build output and hidden files like .env. Up to 2,000 files / 500 MB.'}</div>
       </div>
+      )}
 
       <div className="flex items-center gap-2 border-t border-stroke px-4 py-2">
-        <div className="flex-1" />
+        <div className="flex-1 text-2xs text-text-secondary">{state === 'choosing' && `About ${importMinutes(taking)} min`}</div>
         <Button variant="ghost" size="md" onClick={handleClose} label="Cancel" />
         <Button
           variant="primary"
@@ -164,7 +190,8 @@ export const ImportProjectModal: React.FC<ImportProjectModalProps> = ({ isOpen, 
           disabled={(files.length === 0 && !url.trim()) || !name.trim()}
           loading={busy}
           label={state === 'reading' ? 'Reading…' : state === 'importing' ? 'Importing…'
-            : state === 'capturing' ? progressLabel(progress) : 'Import'}
+            : state === 'capturing' ? progressLabel(progress)
+              : state === 'choosing' ? `Import ${plural(taking, 'page')}` : 'Import'}
         />
       </div>
     </Modal>

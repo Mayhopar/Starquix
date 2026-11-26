@@ -12,7 +12,7 @@ import { captureRanges } from './widths.mjs';
 import { discoverPages } from './discover.mjs';
 import { collectFonts } from './fonts.mjs';
 import { answerConsent } from './consent.mjs';
-import { WATCHED, watch, loops, probeClicks, collect, nameAreas } from './behavior.mjs';
+import { WATCHED, watch, loops, probeClicks, openLooks, collect, nameAreas } from './behavior.mjs';
 import { diffBitmaps } from './diff.mjs';
 
 const WORLD = 1999;
@@ -29,8 +29,8 @@ export function createWpCapture({ maxPages } = {}) {
   const inflight = new Map(); // webContents id → ids of its requests in flight
   const probing = new Set(); // webContents ids whose clicks are being probed: they may only read the site
   const capturing = new Set(); // the windows of captures under way
-  // Click signatures that opened hidden content: clicked on every page (never skipped as "probed on an earlier page"),
-  // so the copy keeps the same content everywhere — a header's menu panel on one page only would split the header.
+  // Click signatures the copy replays or whose hidden content it keeps: clicked on every page (never skipped as "probed
+  // on an earlier page"), so the copy is the same everywhere — a header whose menu opens on one page only would split it.
   const opening = new Set();
   let stop = new AbortController(); // cancels this import's downloads
   function captureSession() {
@@ -69,6 +69,20 @@ export function createWpCapture({ maxPages } = {}) {
     await withTimeout(win.webContents.executeJavaScript(`(${unpin})();0`), 2000).catch(() => {});
     return run(win, steady);
   };
+  // The page as a plain screen of this size sees it: one CSS pixel per pixel, the screen as wide as the page — never
+  // this computer's own display (a site that zooms its body to 90 % on retina laptops, `min-device-width … and
+  // (-webkit-min-device-pixel-ratio: 2)`, was copied zoomed at every width, phones included). After the load: attached
+  // before it, Electron crashed.
+  const widths = new WeakMap(); // window → the width it is at
+  async function resize(win, width, height = 900) {
+    const dbg = win.webContents.debugger;
+    if (!dbg.isAttached()) dbg.attach('1.3');
+    await dbg.sendCommand('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: false });
+    widths.set(win, width);
+  }
+  // The window at another width, at rest. → what the overlays removed there said.
+  // shortcut: fixed settle time after a resize; wait on a layout signal if captures come out mixed.
+  const sized = async (win, width) => { await resize(win, width); await delay(400); return rest(win); };
   // Content that comes after load (related posts, comments, embeds by XHR) is in before sampling: wait until no request is in
   // flight, no consent popup is being answered and the DOM hasn't changed for 500 ms, at most 8 s (a page that polls or
   // rewrites itself forever is taken as it is).
@@ -114,7 +128,7 @@ export function createWpCapture({ maxPages } = {}) {
   // 900 px tall window. One more look a little wider (twice: a media query's step is no slope) and one shorter: a px
   // length that moved in line with the width or the height is written back as that line — `5vw`, `calc(10px + 2vw)`.
   async function fluid(win, sample, width) {
-    const look = async (w, h) => { win.setContentSize(w, h); await delay(120); return new Map((await run(win, movedLengths)).map(([n, k, v]) => [`${n} ${k}`, { n, k, v }])); };
+    const look = async (w, h) => { await resize(win, w, h); await delay(120); return new Map((await run(win, movedLengths)).map(([n, k, v]) => [`${n} ${k}`, { n, k, v }])); };
     const round = x => Math.round(x * 1000) / 1000;
     const line = (at0, slope, unit) => (Math.abs(at0) < 0.05 ? `${round(slope)}${unit}` : `calc(${round(at0)}px + ${round(slope)}${unit})`);
     const wider = await look(width + 8, 900);
@@ -151,26 +165,43 @@ export function createWpCapture({ maxPages } = {}) {
     await step('changes', async () => { findings.push(...await run(win, collect)); });
     await step('clicks', async () => {
       const known = [...skip].filter(sig => !opening.has(sig));
-      probing.add(win.webContents.id);
-      try {
-        // The window is at the widest width after the samples: probe there first.
-        for (const [k, width] of [...new Set([ranges.at(-1).width, ranges[0].width])].entries()) {
-          if (k > 0) {
-            win.setContentSize(width, 900);
-            await delay(400);
-            (await rest(win)).forEach(p => popups.add(p));
-          }
-          const clicks = await withTimeout(run(win, probeClicks, known, CLICKS.max, CLICKS.wait, WATCHED), 30_000);
-          clicks.forEach(c => { if (c.probed) known.push(c.sig); });
-          findings.push(...clicks);
-        }
-      } finally { probing.delete(win.webContents.id); }
+      probing.add(win.webContents.id); // until the window closes: a click that answers late still only reads
+      // The window is at the widest width after the samples: probe there first.
+      for (const [k, width] of [...new Set([ranges.at(-1).width, ranges[0].width])].entries()) {
+        if (k > 0) (await sized(win, width)).forEach(p => popups.add(p));
+        const clicks = await withTimeout(run(win, probeClicks, known, CLICKS.max, CLICKS.wait, WATCHED), 45_000); // the probe stops itself at 25 s
+        clicks.forEach(c => { if (c.probed) known.push(c.sig); if (c.sets) opening.add(c.sig); });
+        findings.push(...clicks);
+      }
     });
     return [
       ...[...popups].map(what => ({ kind: 'popup', what, source: 'overlay' })),
       ...consent.found().map(what => ({ kind: 'popup', what, source: 'consent' })),
       ...findings,
     ].slice(0, MAX_FINDINGS);
+  }
+
+  // What a click opens, as a look (growth ledger, L). A control is clicked once (at the widest width it shows at); at
+  // each breakpoint where it shows, the attributes that click set are set again and the look is read there
+  // (behavior.mjs openLooks). → per range, the looks; and the controls: [node, how it closes].
+  // shortcut: a script that works out px per width (a mega menu's left) keeps the probed width's value elsewhere.
+  async function opened(win, ranges, perWidth, findings, transitions) {
+    const recs = new Map();
+    for (const f of findings) {
+      if (!f.sets) continue;
+      if (!recs.has(f.node)) recs.set(f.node, { sets: f.sets, pick: f.pick, back: f.back });
+      for (const k of ['sets', 'pick', 'back']) delete f[k]; // the capture's own: not part of the finding
+    }
+    const open = ranges.map(() => []);
+    for (const [s, { width }] of ranges.entries()) {
+      const here = [...recs].filter(([by]) => perWidth[s][by]?.w > 0 && perWidth[s][by].h > 0).map(([by, { sets }]) => ({ by, sets }));
+      if (!here.length) continue;
+      if (width !== widths.get(win)) await sized(win, width);
+      const got = await withTimeout(run(win, openLooks, here), 20_000);
+      open[s] = got.looks;
+      for (const [n, text] of got.transitions) if (!transitions.has(n)) transitions.set(n, text);
+    }
+    return { open, controls: [...recs].map(([by, { pick, back }]) => [by, { pick, back }]) };
   }
 
   function hiddenWindow() {
@@ -185,7 +216,7 @@ export function createWpCapture({ maxPages } = {}) {
     contents.setUserAgent(contents.getUserAgent().replace(/ (Electron|Starquix|starquix-desktop)\/\S+/gi, ''));
     return win;
   }
-  const close = win => { if (win.isDestroyed()) return; inflight.delete(win.webContents.id); win.destroy(); };
+  const close = win => { if (win.isDestroyed()) return; inflight.delete(win.webContents.id); probing.delete(win.webContents.id); win.destroy(); };
 
   async function capture(url, options) {
     const win = hiddenWindow();
@@ -211,9 +242,7 @@ export function createWpCapture({ maxPages } = {}) {
       const twins = await hoverTwins(win);
       const perWidth = [], hover = [], transitions = new Map();
       for (const { width } of ranges) {
-        win.setContentSize(width, 900);
-        await delay(400); // shortcut: fixed settle time after a resize; wait on a layout signal if captures come out mixed
-        (await rest(win)).forEach(p => popups.add(p));
+        (await sized(win, width)).forEach(p => popups.add(p));
         perWidth.push(await run(win, extractStyles));
         if (twins) {
           const under = await hovered(win, twins);
@@ -222,15 +251,20 @@ export function createWpCapture({ maxPages } = {}) {
         }
         await fluid(win, perWidth.at(-1), width); // its first look also ends the transitions back to rest
       }
-      win.setContentSize(ranges.at(-1).width, 900); // the size the last sample had (clicks are probed there first)
+      await resize(win, ranges.at(-1).width); // the size the last sample had (clicks are probed there first)
       await delay(200);
       const findings = await observe(win, ranges, options, popups, consent);
+      const { open, controls } = await opened(win, ranges, perWidth, findings, transitions).catch(error => {
+        console.warn('[wp-import] open looks not read', error?.message); // the copy without them: never the capture lost
+        return { open: [], controls: [] };
+      });
       // behavior.mjs probeClicks: the hidden content clicks opened, and the controls that opened it.
       const revealed = await run(win, () => { const r = globalThis.__sq.revealed; return { nodes: [...(r?.nodes ?? [])], by: [...(r?.by ?? [])] }; });
       revealed.by.forEach(sig => opening.add(sig));
       const finalUrl = contents.getURL();
       const nodes = compact({ nodes: structure.nodes, defaults: structure.defaults, uaSets: structure.uaSets,
-        followsColor: structure.followsColor, perWidth, props: structure.props, inherited: INHERITED, hover, transitions: [...transitions], revealed: revealed.nodes });
+        followsColor: structure.followsColor, perWidth, props: structure.props, inherited: INHERITED, hover, open, controls,
+        transitions: [...transitions], revealed: revealed.nodes });
       // Defaults only for what the IR uses: the props nodes carry, and what decoding reads off any node.
       const used = new Set(['display', 'position', 'color', 'outline-style', ...['top', 'right', 'bottom', 'left'].map(s => `border-${s}-width`),
         ...nodes.flatMap(n => (n ? Object.keys(n.style) : []))]);
@@ -250,9 +284,7 @@ export function createWpCapture({ maxPages } = {}) {
   // A page ready for a shot at this width, one CSS pixel per pixel (the display's scale left out): resized, scrolled
   // through (images at this width) and at rest. Opened at 1440, a window shot first there isn't scrolled through again.
   async function prepare(win, width, opened) {
-    const dbg = win.webContents.debugger;
-    if (!dbg.isAttached()) dbg.attach('1.3');
-    await dbg.sendCommand('Emulation.setDeviceMetricsOverride', { width, height: 900, deviceScaleFactor: 1, mobile: false });
+    await resize(win, width);
     if (width !== opened) {
       await delay(400);
       await withTimeout(run(win, settle), 30_000);

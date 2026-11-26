@@ -20,7 +20,12 @@ export interface IrNode {
   /** Its look while the pointer is over node `by` — itself or an ancestor (growth ledger, J): prop → the value per range,
    *  null where hover changes nothing. */
   hover?: Array<{ by: number; style: Record<string, Array<string | null>> }>;
-  /** Its computed `transition`, when a hover look of its own is animated. */
+  /** Its look while control `by` is open (growth ledger, L) — any node of the page; values as in `hover`. */
+  open?: Array<{ by: number; style: Record<string, Array<string | null>> }>;
+  /** A control whose click the copy replays: what waits for it (`open`) shows. `pick`: a second click doesn't close it
+   *  (a tab); `back` is the control that does. */
+  control?: { pick: boolean; back?: number };
+  /** Its computed `transition`, when a look of its own is animated. */
   transition?: string;
 }
 /** What the copy won't do, as observed on the live page (desktop behavior.mjs; docs/plans/2026-11-25-…-needs-ai-ledger.md). */
@@ -128,8 +133,15 @@ export function parseIr(value: unknown): WpIr {
     if (!Array.isArray(n.box) || n.box.length !== samples) fail(`node ${i} box`);
     if (n.raw !== undefined && !isStr(n.raw)) fail(`node ${i} raw`);
     if (n.ua !== undefined && !isStr(n.ua)) fail(`node ${i} ua`);
-    if (n.hover !== undefined && !(Array.isArray(n.hover) && n.hover.every((h) => Number.isInteger(h?.by) && h.by >= 0 && h.by <= i && h.style && typeof h.style === 'object'
-      && Object.values(h.style).every((v) => Array.isArray(v) && v.length === samples && v.every((x) => x === null || isStr(x)))))) fail(`node ${i} hover`);
+    // Looks: a hover waits for the node or an ancestor, an open look for any node of the page.
+    const looks = (v: IrNode['hover'], last: number) => v === undefined || (Array.isArray(v) && v.every((h) => Number.isInteger(h?.by) && h.by >= 0 && h.by <= last
+      && h.style && typeof h.style === 'object'
+      && Object.values(h.style).every((x) => Array.isArray(x) && x.length === samples && x.every((y) => y === null || isStr(y)))));
+    if (!looks(n.hover, i)) fail(`node ${i} hover`);
+    if (!looks(n.open, ir.nodes.length - 1)) fail(`node ${i} open`);
+    const c = n.control;
+    if (c !== undefined && !(c && typeof c.pick === 'boolean'
+      && (c.back === undefined || (Number.isInteger(c.back) && c.back >= 0 && c.back < ir.nodes.length)))) fail(`node ${i} control`);
     if (!short(n.transition, 2000)) fail(`node ${i} transition`);
   });
   if (ir.findings !== undefined && (!Array.isArray(ir.findings) || ir.findings.length > MAX_FINDINGS

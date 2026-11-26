@@ -44,11 +44,44 @@ const usesActive = (nodes: Array<OutNode | string>): boolean =>
 const el = (tag: string, expr?: Record<string, string>): OutNode => ({ tag, attrs: {}, classes: [], children: [], ...(expr ? { expr } : {}) });
 
 const LAYOUT = 'src/layouts/SiteLayout.astro';
+/** The copy's one script (growth ledger, L), in the layout of a site that has a control the import measured. */
+const TOGGLES = `    <script>
+      // Menus, FAQs, tabs — measured by the import. A click on a control sets its group's data-sq-open; the classes that
+      // wait for that state show the rest. data-sq-toggle closes on a second click or Escape; data-sq-pick stays.
+      const read = (control) => {
+        const [group, id = ''] = (control.dataset.sqToggle ?? control.dataset.sqPick).split(' ');
+        return { scope: control.closest('[class~="group/' + group + '"]'), id };
+      };
+      const set = (scope, id) => {
+        if (id) scope.dataset.sqOpen = id; else delete scope.dataset.sqOpen;
+        for (const control of scope.querySelectorAll('[data-sq-toggle], [data-sq-pick]')) {
+          const its = read(control);
+          if (its.scope !== scope) continue;
+          for (const state of ['aria-expanded', 'aria-selected']) if (control.hasAttribute(state)) control.setAttribute(state, String(its.id === id));
+        }
+      };
+      document.addEventListener('click', (event) => {
+        const control = event.target.closest('[data-sq-toggle], [data-sq-pick]');
+        const { scope, id } = control ? read(control) : {};
+        if (!scope) return;
+        const href = control.getAttribute('href');
+        if (!href || href[0] === '#') event.preventDefault(); // a "#" link must not jump to the top; a real one still leads on
+        set(scope, 'sqToggle' in control.dataset && scope.dataset.sqOpen === id ? '' : id);
+      });
+      document.addEventListener('keydown', (event) => {
+        if (event.key !== 'Escape') return;
+        for (const control of document.querySelectorAll('[data-sq-toggle]')) {
+          const { scope, id } = read(control);
+          if (scope?.dataset.sqOpen === id) set(scope, '');
+        }
+      });
+    </script>
+`;
 /** The site layout: <head> (head.ts: the editor's SEO shape), the page column's wrappers, header and footer components
  * around the page's <slot />, and a named slot beside a wrapper where some page has parts of its own there.
  * `bodyClass`: the body's classes when every page has the same (written once, here); undefined: a prop per page — as
- * `head.lang` is for the language. */
-function layoutSource(site: Site, head: SiteHead, bodyClass: string | undefined): string {
+ * `head.lang` is for the language. `toggles`: some page has a control that opens something. */
+function layoutSource(site: Site, head: SiteHead, bodyClass: string | undefined, toggles: boolean): string {
   // A page outside the shared header, footer or wrappers says so on its layout tag (site.ts): each is a switch only then.
   const some = (flag: 'bare' | 'noHeader' | 'noFooter') => site.pages.some((p) => p[flag]);
   const part = (name: string, nodes: OutNode[], prop: string, optional: boolean): OutNode[] => {
@@ -81,7 +114,7 @@ ${headTags(head).map((line) => `    ${line}`).join('\n')}
   </head>
   <body${bodyProp ? ' class={bodyClass}' : bodyClass ? ` class="${bodyClass.replace(/"/g, '&quot;')}"` : ''}>
 ${some('bare') ? `    {bare ? <slot /> : (\n      <>\n${render(4)}\n      </>\n    )}` : render(2)}
-  </body>
+${toggles ? TOGGLES : ''}  </body>
 </html>
 `;
 }
@@ -281,7 +314,7 @@ export function buildProject(pages: CapturedPage[], assets: CapturedAsset[], fon
   const layoutAttrs = (k: number) => { const p = site.pages[k]; return (head.lang === undefined ? ` lang={${JSON.stringify(heads[k].lang)}}` : '')
     + (bodyClass === undefined ? ` bodyClass={${JSON.stringify(bodies[k])}}` : '') + (p.bare ? ' bare' : '') + (p.noHeader ? ' header={false}' : '')
     + (p.noFooter ? ' footer={false}' : '') + (p.active ? ` active={${JSON.stringify(p.active)}}` : ''); };
-  const layout = layoutSource(site, head, bodyClass);
+  const layout = layoutSource(site, head, bodyClass, decoded.some((d) => d.page.ir.nodes.some((n) => n?.control)));
   text(LAYOUT, layout);
   if (site.header.length) text('src/components/SiteHeader.astro', componentSource(site.header));
   if (site.footer.length) text('src/components/SiteFooter.astro', componentSource(site.footer));

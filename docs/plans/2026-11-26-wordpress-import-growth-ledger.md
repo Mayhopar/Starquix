@@ -209,6 +209,7 @@ The report said what the copy doesn't *do*. It now also says what the copy doesn
 | H6 | A file over 25 MB | Not read past the limit; reported (F) |
 | H7 | Two imports at once | The Import button is busy while one runs (as before) |
 | H8 | The window says | "Import project" where there are two ways in (the desktop app: a folder, a website); in the browser, where only a folder can be imported, it stays "Import Astro project". One hint line, about the way in use: a typed address wins over a picked folder, in the hint as in the import |
+| H11 | A site that lives in a folder of its address (a multisite's `/shop/`, a blog at `/blog/`) | A site is where its sitemap is: a sitemap in the folder the address names makes that folder the site — its pages are the ones inside it, the folder is its home (was: the site at the top of the address, i.e. the wrong site). No sitemap there: the site at the top, whatever page of it was pasted. Its pages keep their addresses (`/shop/tents/`): the copy has no page at `/` — open |
 | H9 | After the import | The editor opens on the Import tab while the report is untouched: something in it, nothing resolved, never compared. Once the user has worked with it, the project opens on Layers like any other |
 
 ## I. Where each breakpoint is sampled (found while measuring)
@@ -224,6 +225,15 @@ exactly 1280 — the laptop layout — and shown up to 1535: no desktop menu at 
 | I3 | The phone sample | Always 375 px: phones are that wide, whatever stretch is longest below 640 |
 | I4 | No switch inside a range, or stylesheets the page can't read (another origin's) | The range's own start, as before |
 | I5 | The layouts of the shorter stretches | Not in the copy (one layout per editor breakpoint) — accepted; a `differs` item when Compare sees it |
+
+Found on themeisle.com (2026-11-27): the capture window sat on this computer's display, so a site's device rules applied
+to every sample — `@media (min-device-width: 1200px) and (max-device-width: 1600px) and (-webkit-min-device-pixel-ratio: 2)
+{ body { zoom: 90% } }` put `zoom: 0.9` into the copy at all six breakpoints, phones included.
+
+| # | Case | Decision |
+|---|---|---|
+| I6 | What screen the page is sampled on | A plain one of the sampled size: one CSS pixel per device pixel, the screen as wide as the page (the same emulation "Compare with live site" already used) — never the importing computer's display. The copy no longer depends on which machine imported it |
+| I7 | Which image file a `srcset` picks | Still read when the page has loaded (on the real display); the whole `srcset` is kept where every file downloads, so the visitor's browser picks by its own screen |
 
 ## J. Hover looks (review zone 2)
 
@@ -264,8 +274,57 @@ hover and on whom.
 | K3 | A control that opened nothing on the first page it was probed on, and would on another | Skipped there as before: that page's panel is dropped — accepted |
 | K4 | A dialog a click opens (`role="dialog"`) | Still left out and reported as a popup |
 | K5 | Content behind controls the probe doesn't click (16 a width; forms' buttons; slides 2+) | Dropped as before |
-| K6 | Replaying the toggle in the copy (a small script) | Not built: the copy has no scripts; whether imported sites get one is the owner's call |
+| K6 | Replaying the toggle in the copy (a small script) | Built: section L |
 | K7 | Cost | One more click per content-opening control per page (350 ms each way) |
+
+## L. Toggles that open in the copy (review zone 4)
+
+K kept what a click opens; L makes the click work. The same stance as hover (J): the look is measured, never recognised
+by library — here "while this control is open" instead of "while the pointer is over this part".
+
+| # | Case | Decision |
+|---|---|---|
+| L1 | A control whose click changes watched attributes (`class`, `style`, `hidden`, `open`, `aria-*`) and whose second click or Escape puts them back (a menu button, an FAQ question) | A toggle, and it works in the copy. The capture records what the click set; at every breakpoint where the control shows it sets those attributes again (no click, none of the page's scripts) and reads what then differs from rest — the open look. The copy carries it as classes that wait for the control's state |
+| L2 | A second click doesn't put it back (a tab) | A pick: it sets the state and stays. The way back is another control: the capture tries the ones around it that did nothing at rest (the tab already picked, three at most); the one that restores rest clears the state in the copy. None found: no way back but the other picks; the capture sets the attributes back itself so the next click starts from rest |
+| L3 | A click that builds or removes elements (content a script makes) | Not replayed: it stays a "Reacts to clicks" item with its quote (K1 keeps what it showed) |
+| L4 | A click that only changes text ("Show more" → "Show less") | The look is replayed; the label stays as at rest |
+| L5 | State kept on `<html>` or `<body>` (`body.menu-open`) | Replayed like any other: the looks land on the parts that change |
+| L6 | Where the state lives in the copy | On the control's scope: the smallest part holding the control, everything that waits for it and its way back — `data-sq-open="<id>"`. The scope is a named group like a hovered ancestor (`group/d<depth>`); the parts say `group-data-[sq-open=<id>]/d<depth>:…`, the scope itself `data-[sq-open=<id>]:…` |
+| L7 | A control's id | Its order among its scope's controls (`c1`, `c2`): the same on every page and on every item of a list, so a shared header stays shared and an FAQ's items stay alike |
+| L8 | Two controls with one scope (search and menu in one header; a flat FAQ) | One state a scope: opening one closes the other |
+| L9 | The other breakpoints | A control is clicked once, at the widest width it shows at; the attributes that click set are set again at every breakpoint where it shows, and the look is read there. shortcut: a script that sets other attributes at another width, or works out px per width (a mega menu's `left`), keeps what the one click did |
+| L10 | A breakpoint where the control doesn't show | No look there: nothing can click it |
+| L11 | The same control on later pages | Clicked on every page (K2's rule, now for every replayed control) |
+| L12 | Content hidden at rest that an open look shows | Kept, like a hover's submenu; a `role="dialog"` an open look shows is kept too (was: always left out) |
+| L13 | Parts that move by themselves near the change | Not a look: their changes never count as the click's, and rest is read at the same moment as the look |
+| L14 | Pseudo-elements (a `+` turning into `−`) | Not in the look, as with hover (J8) |
+| L15 | Controls that only appear after a click (a panel's own close button, submenus inside a mobile menu) | Not probed: no nested probing. Escape closes every open toggle in the copy, so a panel that covers its own button can still be left by keyboard; on a phone only a link leads out — open |
+| L22 | Is the click undone? | Judged by what the attribute does, not how it is written: a script that closes a panel leaves `style="display: none;"` where the stylesheet alone hid it. Where the text differs the element is looked at with the old value put in for a moment — the same look is the same state |
+| L23 | What else changed while the click settled (a widget loading elsewhere) | Not the click's: what the second click undid is what the first did; elements built outside the part the click acts in don't stop the replay |
+| L24 | Time | The probe has 25 s a width and stops clicking when it is out; whatever was clicked is the answer. The window only reads the site from the first probed click until it closes |
+| L16 | The script | One, in the layout, only on a site that has such a control: a click on `data-sq-toggle` / `data-sq-pick` sets or clears its scope's `data-sq-open`; `aria-expanded` and `aria-selected` follow where the live control had them (the copy keeps them on a control); a `#` link doesn't jump, a real link still leads on; Escape closes toggles, never picks |
+| L17 | An animated opening | The part's `transition` goes along, as with hover |
+| L18 | A control nothing in the copy waits for (its looks all equal rest, or its parts were left out) | No control |
+| L19 | In the editor's canvas | Clicks select there, as for every part: the control doesn't open on the canvas. Seeing a panel open while editing it — open |
+| L20 | The Import tab | A replayed control is not a "Reacts to clicks" item |
+| L21 | Cost | A settle wait instead of a fixed 350 ms per click (until the page is still, 1.2 s at most); one more resize and two style reads per breakpoint where a control shows. Measured below |
+
+## M. Which pages to take (review zone 9)
+
+| # | Case | Decision |
+|---|---|---|
+| M1 | A site of up to 20 pages | Imports at once, as before: about two minutes, nothing worth deciding |
+| M2 | More pages than that | After "Finding pages…" the window shows what it found instead of going on: one row per group — the pages on their own ("Pages"), then each post type or address folder — with its count, every row ticked. The primary reads "Import N pages"; the status says about how long |
+| M3 | Unticking a group | Its pages are not captured. The home page always is: it is where the address led |
+| M4 | Everything unticked | "Import 1 page" — the home page |
+| M5 | Pages left out by choice | Said in the report like every page not imported ("N pages were left out when importing"); links to them lead to the live site, as for any page not imported |
+| M6 | The sitemap lists more than the import takes (500) | As before: the first 500 are what was found, and the report says the site has more |
+| M7 | How long | Pages × the time one page took on the sites measured (about 7 s with three at once), in whole minutes. shortcut: one constant; time the first pages of this site if it proves far off |
+| M8 | Cancel while choosing | Closes the window; nothing was made |
+| M9 | A group's name | A sitemap type by its name, as a plural ("post" → "Posts", "category" → "Categories"); an address folder as written (`/blog/…`); the rest "Pages" |
+| M10 | Order | "Pages" first, then the groups as the site lists them |
+| M11 | Many groups | The list scrolls inside the window |
+| M12 | The form while choosing | Replaced by the list: the address and the name are settled; Cancel is the way back |
 
 ## Taste pass (A, B)
 

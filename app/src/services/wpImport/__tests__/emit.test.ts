@@ -87,6 +87,43 @@ describe('buildProject', () => {
     expect(home).not.toContain('© 2026');
   });
 
+  it('a site with a control that opens something gets the one script that flips its state — in the layout; a site without has none', () => {
+    const page = (control: boolean) => ({ url: 'https://ex.com/', ir: makeIr([{ tag: 'body', children: [1] }, { tag: 'div', children: [2, 3] },
+      { tag: 'a', parent: 1, attrs: { href: '#' }, children: ['Menu'], ...(control ? { control: { pick: false } } : {}) },
+      { tag: 'p', parent: 1, style: { display: six('none') }, children: ['Panel'], open: [{ by: 2, style: { display: six('block') } }] }]) });
+    const layout = (control: boolean) => text(buildProject([page(control)], [], { css: '', files: [] }), 'src/layouts/SiteLayout.astro');
+    expect(layout(true)).toMatch(/<script>[\s\S]*data-sq-toggle[\s\S]*<\/script>\s*<\/body>/);
+    expect(layout(false)).not.toContain('<script>');
+    const home = text(buildProject([page(true)], [], { css: '', files: [] }), 'src/pages/index.astro');
+    expect(home).toContain('<a href="#" data-sq-toggle="d1 c1">Menu</a>');
+    expect(home).toContain('group-data-[sq-open=c1]/d1:block');
+  });
+
+  it('the script: a toggle opens and closes its own group (also on Escape); a pick stays and its way back clears it; aria follows; a "#" link doesn’t jump', () => {
+    const ir = makeIr([{ tag: 'body', children: [1] }, { tag: 'a', attrs: { href: '#' }, children: ['x'], control: { pick: false }, open: [{ by: 1, style: { color: six('red') } }] }]);
+    const script = text(buildProject([{ url: 'https://ex.com/', ir }], [], { css: '', files: [] }), 'src/layouts/SiteLayout.astro').match(/<script>([\s\S]*?)<\/script>/)![1];
+    document.body.innerHTML = `<div class="group/d1 x"><a id="menu" href="#" data-sq-toggle="d1 c1" aria-expanded="false"><b id="icon">≡</b></a>
+      <a id="real" href="/shop/" data-sq-toggle="d1 c2">Shop</a>
+      <div class="group/d2"><a id="one" data-sq-pick="d2" aria-selected="true">One</a><a id="two" data-sq-pick="d2 c1" aria-selected="false">Two</a></div></div>`;
+    new Function(script)();
+    const el = (id: string) => document.getElementById(id)!;
+    const [outer, tabs] = [el('menu').parentElement!, el('one').parentElement!];
+    const click = (id: string) => { const e = new MouseEvent('click', { bubbles: true, cancelable: true }); el(id).dispatchEvent(e); return e.defaultPrevented; };
+    expect(click('icon')).toBe(true);                                        // a click inside the control; "#" doesn't jump
+    expect([outer.dataset.sqOpen, el('menu').getAttribute('aria-expanded')]).toEqual(['c1', 'true']);
+    expect(click('real')).toBe(false);                                       // a real link still leads somewhere
+    expect([outer.dataset.sqOpen, el('menu').getAttribute('aria-expanded')]).toEqual(['c2', 'false']); // one state a group
+    click('real');
+    expect(outer.dataset.sqOpen).toBeUndefined();
+    click('two'); click('two');
+    expect([tabs.dataset.sqOpen, el('two').getAttribute('aria-selected'), el('one').getAttribute('aria-selected')]).toEqual(['c1', 'true', 'false']);
+    click('menu');
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
+    expect([outer.dataset.sqOpen, tabs.dataset.sqOpen]).toEqual([undefined, 'c1']); // Escape closes toggles, never a pick
+    click('one');
+    expect([tabs.dataset.sqOpen, el('one').getAttribute('aria-selected')]).toEqual([undefined, 'true']);
+  });
+
   it('most pages share the header, one has none: the layout shows it where it belongs, that page says `header={false}`', () => {
     const page = (url: string, text: string, header = true) => ({ url, ir: { ...makeIr([{ tag: 'body', children: header ? [1, 3, 4] : [3, 4] },
       { tag: 'nav', children: [2] }, { tag: 'a', parent: 1, attrs: { href: 'https://ex.com/' }, children: ['Home'] },

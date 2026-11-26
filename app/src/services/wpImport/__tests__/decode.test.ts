@@ -167,3 +167,60 @@ describe('hover looks', () => {
   });
 });
 
+// Growth ledger, L: what a click on a control changes, measured like a hover look and waiting for the control's state.
+describe('open looks', () => {
+  const menu = (panel: Partial<WpIr['nodes'][number]> = {}) => makeIr([{ tag: 'body', children: [1] },
+    { tag: 'div', children: [2, 3] },
+    { tag: 'a', parent: 1, attrs: { href: '#', 'aria-expanded': 'false', 'aria-controls': 'panel' }, children: ['Menu'], control: { pick: false } },
+    { tag: 'div', parent: 1, style: { display: six('none') }, children: ['Panel'], open: [{ by: 2, style: { display: ['block', 'block', 'block', null, null, null] } }], ...panel }]);
+
+  it('a toggle: the smallest part holding the control and what it changes is a named group; the parts wait for its state; the control says what it opens', () => {
+    const ir = menu();
+    const header = first(decodePage(ir, ctx(ir)));
+    expect(header.classes).toEqual(['group/d1']);
+    const [control, panel] = header.children as OutNode[];
+    expect(control.attrs).toEqual({ href: '#', 'data-sq-toggle': 'd1 c1', 'aria-expanded': 'false' }); // its state for assistive tech stays (the script keeps it true)
+    expect(panel.classes).toEqual(['hidden', 'group-data-[sq-open=c1]/d1:block', 'lg:group-data-[sq-open=c1]/d1:hidden']);
+  });
+
+  it('the group’s own look waits for its own state; an animated opening keeps its transition', () => {
+    const ir = makeIr([{ tag: 'body', children: [1] },
+      { tag: 'div', children: [2], transition: 'padding 0.3s', open: [{ by: 2, style: { 'padding-top': six('4px') } }] },
+      { tag: 'a', parent: 1, attrs: { href: '#' }, children: ['More'], control: { pick: false } }]);
+    expect(first(decodePage(ir, ctx(ir))).classes).toEqual(['group/d1', 'data-[sq-open=c1]:pt-[4px]', '[transition:padding_0.3s]']);
+  });
+
+  it('a pick (a tab): it sets the state and stays; the control that leads back clears it; two controls of one group are told apart by their order', () => {
+    const ir = makeIr([{ tag: 'body', children: [1] },
+      { tag: 'div', children: [2, 3, 4, 5, 6] },
+      { tag: 'a', parent: 1, attrs: { href: '#' }, children: ['One'] },
+      { tag: 'a', parent: 1, attrs: { href: '#' }, children: ['Two'], control: { pick: true, back: 2 } },
+      { tag: 'a', parent: 1, attrs: { href: '#' }, children: ['Three'], control: { pick: true, back: 2 } },
+      { tag: 'p', parent: 1, children: ['First'], open: [{ by: 3, style: { display: six('none') } }, { by: 4, style: { display: six('none') } }] },
+      { tag: 'p', parent: 1, style: { display: six('none') }, children: ['Second'], open: [{ by: 3, style: { display: six('block') } }] }]);
+    const tabs = first(decodePage(ir, ctx(ir)));
+    const [one, two, three, firstPanel, second] = tabs.children as OutNode[];
+    expect([one, two, three].map((c) => c.attrs['data-sq-pick'])).toEqual(['d1', 'd1 c1', 'd1 c2']);
+    expect(firstPanel.classes).toEqual(['group-data-[sq-open=c1]/d1:hidden', 'group-data-[sq-open=c2]/d1:hidden']);
+    expect(second.classes).toEqual(['hidden', 'group-data-[sq-open=c1]/d1:block']);
+  });
+
+  it('repeated parts (an FAQ’s items) come out alike: each is its own group, named by depth', () => {
+    const item = (at: number) => [
+      { tag: 'div', children: [at + 1, at + 2] },
+      { tag: 'a', parent: at, attrs: { href: '#' }, children: ['Q'], control: { pick: false } },
+      { tag: 'p', parent: at, style: { display: six('none') }, children: ['A'], open: [{ by: at + 1, style: { display: six('block') } }] }];
+    const ir = makeIr([{ tag: 'body', children: [1, 4] }, ...item(1), ...item(4)]);
+    const [a, b] = decodePage(ir, ctx(ir)).children as OutNode[];
+    expect(a.classes).toEqual(['group/d1']);
+    expect(b).toEqual(a);
+  });
+
+  it('a look waiting for a node that is no control is left out', () => {
+    const ir = menu();
+    delete ir.nodes[2]!.control;
+    const header = first(decodePage(ir, ctx(ir)));
+    expect(header.classes).toEqual([]);
+    expect((header.children as OutNode[])[1].classes).toEqual(['hidden']);
+  });
+});

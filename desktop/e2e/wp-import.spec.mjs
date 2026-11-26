@@ -52,9 +52,10 @@ ${title === 'About hero' ? '<meta name="robots" content="noindex, follow"><link 
 <button class="cmplz-deny" onclick="document.cookie = 'cmplz_banner-status=dismissed'; document.getElementById('cmplz-cookiebanner-container').remove();">Deny</button></div></div>
 <div class="pinned"><p>Pinned section</p></div>
 <header><button class="menu-toggle" aria-expanded="false" aria-controls="menu">Menu</button>
-<ul id="menu" hidden><li><a href="/about/">About us</a></li></ul><span class="spin">*</span></header>
+<ul id="menu" hidden><li><a href="/about/">About us</a></li></ul><span class="spin">*</span>
+<div class="burger" style="cursor: pointer">Burger</div><nav class="drawer" style="display: none"><a href="/about/">Drawer link</a></nav></header>
 <div class="slider"><div class="track"><div>Slide one</div><div>Slide two</div></div></div>
-<button class="like">Like</button>
+<button class="like">Like</button><div><button class="details">Details</button><div class="slot"></div></div>
 <div class="bar">Sticky bar</div><div class="reveal">Revealed once</div><div class="feed"><p>Feed start</p></div>
 <form action="/" method="get" role="search"><input type="search" name="s"></form>
 <script>// A pin the way GSAP ScrollTrigger makes one: the section fixed inside a spacer that adds scroll room.
@@ -67,6 +68,10 @@ window.ScrollTrigger = { getAll: () => pins };
 setInterval(() => document.querySelector('.track').classList.toggle('moved'), 700);
 document.querySelector('.menu-toggle').addEventListener('click', e => {
   const menu = document.getElementById('menu'); menu.hidden = !menu.hidden; e.currentTarget.setAttribute('aria-expanded', String(!menu.hidden)); });
+document.querySelector('.burger').addEventListener('click', () => { // a menu button that is a plain <div>, its state a class on <body>
+  document.body.classList.toggle('drawer-open'); document.querySelector('.drawer').style.display = document.body.classList.contains('drawer-open') ? 'block' : 'none'; });
+document.querySelector('.details').addEventListener('click', e => { // builds what it shows: a copy can't replay that
+  const slot = document.querySelector('.slot'); slot.innerHTML = slot.firstChild ? '' : '<p>Built on click</p>'; });
 document.querySelector('.like').addEventListener('click', () => fetch('/like', { method: 'POST' }).then(() => { document.querySelector('.like').textContent = 'Liked'; }));
 addEventListener('scroll', () => document.querySelector('.bar').classList.toggle('scrolled', scrollY > 100)); // on, then off at the top
 addEventListener('scroll', function more() { // the next page of the feed at the end, once: a screen and more
@@ -210,6 +215,18 @@ test('W1: a WordPress-like site imports by URL as an Astro project', async () =>
     expect(tag(/<div class="[^"]*">Wide menu<\/div>/)).toMatch(/class="hidden xl:block"/);
     // What a probed click opened (the menu behind the Menu button) is in the copy, hidden — not lost with its links.
     expect(home).toMatch(/<ul [^>]*class="[^"]*\bhidden\b[^"]*"[^>]*>\s*<li[^>]*>\s*<a [^>]*>About us<\/a>/);
+    // …and the button opens it there (growth ledger, L): the click's look was measured, the menu waits for the button's
+    // state on the part that holds both, and the layout carries the one script that flips it.
+    const toggle = tag(/<button [^>]*>Menu<\/button>/).match(/data-sq-toggle="(d\d+) (c\d+)"/);
+    expect(toggle).not.toBeNull();
+    expect(tag(/<ul [^>]*>\s*<li[^>]*>\s*<a [^>]*>About us<\/a>/)).toContain(`group-data-[sq-open=${toggle[2]}]/${toggle[1]}:block`);
+    expect(home).toMatch(new RegExp(`<header class="[^"]*group/${toggle[1]}[^"]*">`));
+    expect(await fs.readFile(path.join(dir, 'src/layouts/SiteLayout.astro'), 'utf8')).toMatch(/<script>[\s\S]*data-sq-toggle[\s\S]*<\/script>\s*<\/body>/);
+    // A control needs no ARIA and no <button>: a <div> the page marks as clickable is clicked too, wherever the site
+    // keeps the state (here a class on <body>).
+    const burger = tag(/<div [^>]*>Burger<\/div>/).match(/data-sq-toggle="(d\d+) (c\d+)"/);
+    expect(burger).not.toBeNull();
+    expect(tag(/<nav [^>]*>\s*<a [^>]*>Drawer link<\/a>/)).toContain(`group-data-[sq-open=${burger[2]}]/${burger[1]}:block`);
     // Hover looks (growth ledger, J): a link's own, with its transition; a submenu its parent's hover shows — kept in the
     // copy though hidden at every width — from the breakpoint where the site shows it.
     const link = tag(/<a [^>]*>Hover link<\/a>/);
@@ -228,6 +245,16 @@ test('W1: a WordPress-like site imports by URL as an Astro project', async () =>
     }, prop);
     await expect.poll(() => hovered('Hover link', 'color'), { timeout: BOOT }).toMatch(/rgb\(0[, ]+0[, ]+255/);
     expect(await hovered('Submenu item', 'display')).toContain('block'); // Astro's CSS and the canvas's live Tailwind both carry it
+    // The menu in the preview: hidden at rest, shown once its group says the button is open. (The state is set here by
+    // hand: the canvas keeps clicks for selecting; the script itself is tested in app emit.test.ts.)
+    const menuShows = open => preview(page).getByRole('button', { name: 'Menu' }).evaluate((button, [group, id, open]) => {
+      const scope = button.closest(`[class~="group/${group}"]`);
+      if (open) scope.dataset.sqOpen = id; else delete scope.dataset.sqOpen;
+      return getComputedStyle(scope.querySelector('ul')).display;
+    }, [toggle[1], toggle[2], open]);
+    expect(await menuShows(false)).toBe('none');
+    expect(await menuShows(true)).toBe('block');
+    expect(await menuShows(false)).toBe('none');
     await fs.access(path.join(dir, 'src/pages/about/index.astro'));
     await fs.access(path.join(dir, 'src/pages/über-uns/index.astro'));                             // a slug keeps its letters: the address must not change
     expect(await fs.readFile(path.join(dir, 'tailwind.config.mjs'), 'utf8')).toContain('corePlugins: { preflight: false }');
@@ -267,9 +294,10 @@ test('W1: a WordPress-like site imports by URL as an Astro project', async () =>
     expect(item('scroll', /Sticky bar/)?.detail).toEqual({ changes: ['class'] });         // changes at more than one scroll position…
     expect(report.items.some(i => /Revealed once/.test(i.what))).toBe(false);              // …once is an entrance: its end state is copied
     expect(item('scroll', /Feed start/)?.detail).toEqual({ changes: ['content'] });         // a screen of content at the end: loads more
-    const menu = item('click', /^button "Menu"/);
-    expect(menu?.pages).toEqual(['/', '/about/', '/über-uns/']);                                          // one item for every page with it
-    expect(menu?.content).toBe('About us → /about/');                                       // what the click showed (its links)
+    expect(item('click', /^button "Menu"/)).toBeUndefined();                                // works in the copy (its click is replayed): nothing to rebuild
+    const details = item('click', /^button "Details"/);                                     // builds what it shows with a script: can't be replayed
+    expect(details?.pages).toEqual(['/', '/about/', '/über-uns/']);                                       // one item for every page with it
+    expect(details?.content).toBe('Built on click');                                        // what the click showed
     expect(item('popup', /Subscribe now/)?.detail).toEqual({ source: 'overlay' });
     expect(item('popup', /^Cookie banner$/)?.detail).toEqual({ source: 'consent' });     // found by heuristics: no name
     expect(item('form', /^form/)?.detail).toEqual({ form: { method: 'GET', action: '/', fields: ['search'] } });
@@ -296,14 +324,14 @@ test('W1: a WordPress-like site imports by URL as an Astro project', async () =>
     await expect(panel.getByRole('button', { name: /send/i })).toHaveCount(0);
     // A checklist: a click on a part opens its page with it selected (the way a Layers click selects it) and in view;
     // Resolve (on hover) files it under Resolved — saved in the report, and out of the prompt.
-    await panel.getByText('Menu', { exact: true }).click();
+    await panel.getByText('Details', { exact: true }).click();
     await expect(page.getByTestId('design-bar-heading')).toHaveText(/button/i, { timeout: 20_000 });
     await page.screenshot({ path: test.info().outputPath('import-row-selected.png') });
-    await panel.getByText('Menu', { exact: true }).hover(); // (an element screenshot would drop the hover)
+    await panel.getByText('Details', { exact: true }).hover(); // (an element screenshot would drop the hover)
     await page.screenshot({ path: test.info().outputPath('import-panel-hover.png') });
-    await panel.getByRole('button', { name: 'Resolve: Menu' }).click();
+    await panel.getByRole('button', { name: 'Resolve: Details' }).click();
     await expect.poll(async () => JSON.parse(await fs.readFile(path.join(dir, '.starquix/import-report.json'), 'utf8'))
-      .items.find(i => i.what === 'button "Menu"')?.done, { timeout: 20_000 }).toBe(true);
+      .items.find(i => i.what === 'button "Details"')?.done, { timeout: 20_000 }).toBe(true);
     await expect(panel.getByText('Resolved', { exact: true })).toBeVisible();
     // "Compare with live site": the live pages and the running copy, shot alike; the result goes in the report.
     await panel.getByRole('button', { name: 'Compare with live site' }).first().click();

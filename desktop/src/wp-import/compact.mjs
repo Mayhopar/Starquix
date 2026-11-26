@@ -4,12 +4,14 @@
 // element gets that UA rule too, so a value that equals the probe's can still differ in place.
 // box-sizing always stays: the editor decides site-wide whether border-box is the default. A prop whose UA value is
 // the text colour (followsColor) stays only where it differs from this node's colour.
-// Nodes hidden at every sample go, with their subtree — unless a hover shows them (a submenu) or a probed click did
-// (`revealed`: a menu's panel, an FAQ's answer — kept hidden: no script opens them in the copy, but the content is
-// there). shortcut: hidden content no probe opened (slides 2+, tabs behind unprobed controls) is dropped.
+// Nodes hidden at every sample go, with their subtree — unless a look shows them (a hover's submenu, a menu's panel or
+// an FAQ's answer that a click opens) or a probed click that the copy can't replay did (`revealed`: kept hidden — the
+// content is there). shortcut: hidden content no probe opened (slides 2+, tabs behind unprobed controls) is dropped.
 // `hover`: per sample, what differs under the pointer as [node, prop index, value, the node whose hover it waits for]
-// (extract.mjs hoverLooks); `transitions`: [node, its computed transition]. → each node's `hover` and `transition`.
-export function compact({ nodes, defaults, uaSets = {}, followsColor = [], perWidth, props, inherited, hover = [], transitions = [], revealed = [] }) {
+// (extract.mjs hoverLooks); `open`: the same after a click on a control, the last number being the control (behavior.mjs
+// openLooks; growth ledger, L); `controls`: [control, { pick, back }]; `transitions`: [node, its computed transition].
+// → each node's `hover`, `open`, `control` and `transition`.
+export function compact({ nodes, defaults, uaSets = {}, followsColor = [], perWidth, props, inherited, hover = [], open = [], controls = [], transitions = [], revealed = [] }) {
   const ci = props.indexOf('color');
   const follows = new Set(followsColor);
   const inh = new Set(inherited);
@@ -33,27 +35,38 @@ export function compact({ nodes, defaults, uaSets = {}, followsColor = [], perWi
   // A dialog closed at every width (a consent preference centre, a popup) goes too: without the page's scripts it can't open.
   const vi = props.indexOf('visibility'), oi = props.indexOf('opacity');
   const closed = (s, i) => val(s, i, di) === 'none' || val(s, i, vi) === 'hidden' || val(s, i, oi) === '0';
-  // node → the node whose hover it waits for → prop → its value per sample (null: as at rest). A value the node only
-  // inherits (its parent has the same look, at rest and hovered) is the parent's look, not its own.
-  const looks = nodes.map(() => new Map());
-  const hovered = hover.map(sample => new Map(sample.map(([i, k, v]) => [`${i} ${k}`, v])));
-  const under = (s, i, k) => hovered[s].get(`${i} ${k}`) ?? val(s, i, k);
-  hover.forEach((sample, s) => {
-    for (const [i, k, v, by] of sample) {
-      const parent = nodes[i]?.parent ?? -1;
-      if (!nodes[i] || v === val(s, i, k) || (inh.has(props[k]) && parent >= 0 && v === under(s, parent, k) && val(s, i, k) === val(s, parent, k))) continue;
-      const style = looks[i].get(by) ?? looks[i].set(by, {}).get(by);
-      (style[props[k]] ??= perWidth.map(() => null))[s] = v;
-    }
-  });
-  const shown = i => [...looks[i].values()].some(style => style.display?.some(v => v !== null && v !== 'none'));
+  // node → the node it waits for → prop → its value per sample (null: as at rest). A value the node only inherits (its
+  // parent has the same look, at rest and then) is the parent's look, not its own. `each`: a look per waited-for node
+  // (two controls may change one part); under the pointer every rule is on at once.
+  const gather = (samples, each) => {
+    const looks = nodes.map(() => new Map());
+    const key = (i, k, by) => (each ? `${by} ${i} ${k}` : `${i} ${k}`);
+    const then = samples.map(sample => new Map(sample.map(([i, k, v, by]) => [key(i, k, by), v])));
+    samples.forEach((sample, s) => {
+      for (const [i, k, v, by] of sample) {
+        const parent = nodes[i]?.parent ?? -1;
+        if (!nodes[i] || v === val(s, i, k) || (inh.has(props[k]) && parent >= 0 && val(s, i, k) === val(s, parent, k)
+          && v === (then[s].get(key(parent, k, by)) ?? val(s, parent, k)))) continue;
+        const style = looks[i].get(by) ?? looks[i].set(by, {}).get(by);
+        (style[props[k]] ??= perWidth.map(() => null))[s] = v;
+      }
+    });
+    return looks;
+  };
+  const looks = gather(hover, false), opens = gather(open, true);
+  // A look that changes whether the part shows: such a part is in the copy though it is hidden at rest.
+  const shows = (i, ps) => [looks[i], opens[i]].some(m => [...m.values()].some(style => ps.some(p => style[p]?.some(v => v !== null))));
   const moving = new Map(transitions.filter(([, text]) => /(^|[\s,])(?!0m?s\b)[\d.]+m?s\b/.test(text)));
-  const opened = new Set(revealed);
+  const keptHidden = new Set(revealed);
   const hidden = [];
   nodes.forEach((node, i) => {
-    hidden[i] = (node.parent >= 0 && hidden[node.parent]) || !live.some(has => has[i]) || (perWidth.every((_, s) => val(s, i, di) === 'none') && !shown(i) && !opened.has(i))
-      || (/^(alert)?dialog$/.test(node.attrs.role ?? '') && perWidth.every((_, s) => closed(s, i)));
+    hidden[i] = (node.parent >= 0 && hidden[node.parent]) || !live.some(has => has[i])
+      || (perWidth.every((_, s) => val(s, i, di) === 'none') && !shows(i, ['display']) && !keptHidden.has(i))
+      || (/^(alert)?dialog$/.test(node.attrs.role ?? '') && perWidth.every((_, s) => closed(s, i)) && !shows(i, ['display', 'visibility', 'opacity']));
   });
+  const kept = m => [...m].filter(([by]) => !hidden[by]).map(([by, look]) => ({ by, style: look }));
+  const waited = new Set(nodes.flatMap((_, i) => (hidden[i] ? [] : [...opens[i].keys()])));
+  const how = new Map(controls);
   return nodes.map((node, i) => {
     if (hidden[i]) return null;
     const samples = perWidth.map((_, s) => at(s, i));
@@ -66,13 +79,17 @@ export function compact({ nodes, defaults, uaSets = {}, followsColor = [], perWi
       const ref = s => (follows.has(p) ? val(s, i, ci) : inh.has(p) && node.parent >= 0 ? val(s, node.parent, k) : defaults[key]?.[p]);
       if (p === 'box-sizing' || uaSet || vals.some((v, s) => v !== ref(s))) style[p] = vals;
     });
-    const mine = [...looks[i]].filter(([by]) => !hidden[by]).map(([by, look]) => ({ by, style: look }));
+    const hovered = kept(looks[i]), whenOpen = kept(opens[i]);
+    const control = waited.has(i) ? how.get(i) : undefined;
     return {
       tag: node.tag, ...(node.ua ? { ua: node.ua } : {}), parent: node.parent, attrs: node.attrs, ...(node.raw ? { raw: node.raw } : {}),
       children: node.children.filter(c => typeof c === 'string' || !hidden[c]),
       style,
       box: samples.map(x => [x.w, x.h]),
-      ...(mine.length ? { hover: mine, ...(moving.has(i) ? { transition: moving.get(i) } : {}) } : {}),
+      ...(hovered.length ? { hover: hovered } : {}), ...(whenOpen.length ? { open: whenOpen } : {}),
+      ...((hovered.length || whenOpen.length) && moving.has(i) ? { transition: moving.get(i) } : {}),
+      // A control: something in the copy waits for it. `back`: the control that puts its pick back (when the copy has it).
+      ...(control ? { control: { pick: !!control.pick, ...(nodes[control.back] && !hidden[control.back] ? { back: control.back } : {}) } } : {}),
     };
   });
 }

@@ -128,3 +128,31 @@ it('content a probed click showed stays though hidden at every width (a menu pan
   expect(out[3].children).toEqual(['inside hidden']);
   expect(out[0].children).toEqual([1, 2]);
 });
+
+// Open looks (growth ledger, L): per sample, [node, prop, value, the control clicked]; `controls`: [node, { pick, back }].
+it('an open look is the node’s, per sample, waiting for its control; the control says how it opens; hidden content it shows stays', () => {
+  const open = [
+    [[2, 0, 'block', 1], [3, 1, 'rgb(0, 0, 255)', 1], [1, 2, '8px', 1]], // the control's own padding as at rest (8px): no look
+    [],
+  ];
+  const out = compact({ nodes, defaults: { body: UA, div: UA, p: UA }, perWidth, props: PROPS, inherited: ['color'], open,
+    controls: [[1, { pick: false }]], transitions: [[2, 'opacity 0.3s ease 0s']] });
+  expect(out[2].open).toEqual([{ by: 1, style: { display: ['block', null] } }]);
+  expect(out[2].transition).toBe('opacity 0.3s ease 0s');
+  expect(out[3].open).toEqual([{ by: 1, style: { color: ['rgb(0, 0, 255)', null] } }]);
+  expect(out[1].open).toBeUndefined();
+  expect(out[1].control).toEqual({ pick: false });
+  expect(out[0].children).toEqual([1, 2]); // shown when open: kept, with its content
+});
+
+it('a control nothing in the copy waits for is no control; a way back that isn’t in the copy is none', () => {
+  const none = compact({ nodes, defaults: { body: UA, div: UA, p: UA }, perWidth, props: PROPS, inherited: ['color'], open: [[], []], controls: [[1, { pick: false }]] });
+  expect(none[1].control).toBeUndefined();
+  const shown = perWidth.map(sample => sample.map((x, i) => (i === 2 ? s('block', '0px', 10) : x)));
+  const picked = compact({ nodes: [...nodes, { tag: 'div', parent: 0, attrs: {}, children: [] }], defaults: { body: UA, div: UA, p: UA },
+    perWidth: shown.map(sample => [...sample, s('none', '0px', 0)]), props: PROPS, inherited: ['color'],
+    open: [[[2, 2, '4px', 1]], []], controls: [[1, { pick: true, back: 4 }], [3, { pick: true, back: 1 }]] });
+  expect(picked[4]).toBeNull();
+  expect(picked[1].control).toEqual({ pick: true }); // its way back (node 4) is hidden at every width: gone
+  expect(picked[3].control).toBeUndefined(); // nothing waits for it
+});

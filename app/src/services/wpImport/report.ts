@@ -18,7 +18,7 @@ export interface Loss {
   what: string;
   /** The page it was noticed on. */
   route?: string;
-  /** page: `HTTP 404`, `twin of /about/`, `cap 500`, `build: <error>` (captured, but its copy couldn't be built), else the capture's error; file: `large`, `cap`, else failed; note: its data. */
+  /** page: `HTTP 404`, `twin of /about/`, `cap 500`, `unpicked 420` (left out in the import window), `build: <error>` (captured, but its copy couldn't be built), else the capture's error; file: `large`, `cap`, else failed; note: its data. */
   why?: string;
 }
 /** What the capture observed, what the copy doesn't have, and `differs`: an area "Compare with live site" found still
@@ -211,9 +211,10 @@ function pageItems(ir: WpIr, clicks: Map<string, IrFinding>): PageItem[] {
   for (const [i, detail] of motion) out.push({ kind: 'motion', ...at(ir, i), detail });
   for (const [i, detail] of nodesOf('scroll', new Set(motion.keys()))) out.push({ kind: 'scroll', ...at(ir, i), detail });
   // Clicks: the controls of one widget are one item, with everything they showed (an FAQ's answers, a menu's links).
+  // A control the copy replays (types.ts `control`) works there: not an item.
   const controls = new Map<number, string[]>();
   for (const f of findings) {
-    const probed = f.kind === 'click' && f.sig && f.node !== undefined ? clicks.get(f.sig) : undefined;
+    const probed = f.kind === 'click' && f.sig && f.node !== undefined && !ir.nodes[f.node]?.control ? clicks.get(f.sig) : undefined;
     if (probed?.changed) controls.set(f.node!, union(controls.get(f.node!), probed.content ? [probed.content] : []));
   }
   for (const [i, shown] of group(ir, page, controls, 3, union)) {
@@ -243,7 +244,7 @@ function lossItems(losses: Loss[]): ReportItem[] {
   const links = by(of('link'), (l) => l.what).sort((a, b) => routes(b[1]).length - routes(a[1]).length);
   const more = links.slice(MAX_LINKS);
   return [
-    ...of('page').map((l): ReportItem => ({ kind: 'page', what: l.what || 'More pages', detail: { why: l.why }, pages: [] })),
+    ...of('page').map((l): ReportItem => ({ kind: 'page', what: l.what || (l.why?.startsWith('unpicked ') ? 'Pages left out' : 'More pages'), detail: { why: l.why }, pages: [] })),
     ...by(of('file'), (l) => l.why ?? 'failed').map(([why, ls]): ReportItem => {
       const urls = [...new Set(ls.map((l) => l.what))];
       return { kind: 'file', what: `${plural(urls.length, 'file')} ${fileWhy(why)[0]}`, detail: { why }, content: clip(urls.join('\n'), MAX_CONTENT), pages: routes(ls) };
@@ -324,7 +325,8 @@ export function describe({ kind, what, detail: d }: ReportItem): string {
   switch (kind) {
     case 'page': return /^HTTP \d/.test(why) ? `Not imported: the site answered ${why}` : why.startsWith('twin of ') ? `Not imported: its address is the same file as ${why.slice(8)}`
       : why.startsWith('build: ') ? `Not imported: its copy couldn’t be built (${why.slice(7)})`
-      : why.startsWith('cap ') ? `The site has more pages than the ${why.slice(4)} this import takes` : `Not imported: its capture failed (${why})`;
+      : why.startsWith('cap ') ? `The site has more pages than the ${why.slice(4)} this import takes`
+      : why.startsWith('unpicked ') ? `${plural(Number(why.slice(9)), 'page')} left out by choice when importing` : `Not imported: its capture failed (${why})`;
     case 'file': return `Still on the old site: ${fileWhy(why)[1]}`;
     case 'link': return 'Leads to a page that wasn’t imported: the link still points at the old site';
     case 'left': return `Left out: ${LEFT[what]?.[1] ?? what}`;
