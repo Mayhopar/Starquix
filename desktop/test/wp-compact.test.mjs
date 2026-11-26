@@ -91,3 +91,40 @@ it('a dialog closed at every width (a consent preference centre) goes: without t
   expect(out[1]).toBeNull();
   expect(out[0].children).toEqual([3]); // one open at some width stays
 });
+
+// Hover looks (growth ledger, J): per sample, [node, prop, value, the node whose hover it waits for].
+it('a hover look is the node’s, per sample (null where hover changes nothing); one hidden at rest that a hover shows stays', () => {
+  const hover = [
+    [[1, 1, 'rgb(255, 0, 0)', 1], [2, 0, 'block', 0], [3, 1, 'rgb(0, 0, 255)', 2]],
+    [[2, 0, 'block', 0], [1, 2, '16px', 1]], // the same as at rest there (16px): no look
+  ];
+  const out = compact({ nodes, defaults: { body: UA, div: UA, p: UA }, perWidth, props: PROPS, inherited: ['color'], hover, transitions: [[1, 'color 0.2s ease 0s'], [3, 'all 0s ease 0s']] });
+  expect(out[1].hover).toEqual([{ by: 1, style: { color: ['rgb(255, 0, 0)', null] } }]);
+  expect(out[1].transition).toBe('color 0.2s ease 0s');
+  expect(out[2].hover).toEqual([{ by: 0, style: { display: ['block', 'block'] } }]); // shown while <body> is hovered: kept, with its content
+  expect(out[0].children).toEqual([1, 2]);
+  expect(out[3].hover).toEqual([{ by: 2, style: { color: ['rgb(0, 0, 255)', null] } }]);
+  expect(out[3].transition).toBeUndefined(); // 0s: no transition
+  expect(out[0].hover).toBeUndefined();
+});
+
+it('a hover look waiting for a node that is not in the copy goes with it', () => {
+  const out = compact({ nodes, defaults: { body: UA, div: UA, p: UA }, perWidth, props: PROPS, inherited: ['color'], hover: [[[1, 1, 'rgb(255, 0, 0)', 2]], []] });
+  expect(out[2]).toBeNull();
+  expect(out[1].hover).toBeUndefined();
+});
+
+it('a hover look a node only inherits (its parent has the same, at rest and hovered) is the parent’s, not its own', () => {
+  const shown = perWidth.map(sample => sample.map((x, i) => (i === 2 ? s('block', '0px', 10) : x)));
+  const red = 'rgb(255, 0, 0)';
+  const out = compact({ nodes, defaults: { body: UA, div: UA, p: UA }, perWidth: shown, props: PROPS, inherited: ['color'], hover: [[[2, 1, red, 2], [3, 1, red, 2]], []] });
+  expect(out[2].hover).toEqual([{ by: 2, style: { color: [red, null] } }]);
+  expect(out[3].hover).toBeUndefined();
+});
+
+it('content a probed click showed stays though hidden at every width (a menu panel, an FAQ answer): hidden in the copy, not lost', () => {
+  const out = compact({ nodes, defaults: { body: UA, div: UA, p: UA }, perWidth, props: PROPS, inherited: ['color'], revealed: [2] });
+  expect(out[2].style.display).toEqual(['none', 'none']);
+  expect(out[3].children).toEqual(['inside hidden']);
+  expect(out[0].children).toEqual([1, 2]);
+});

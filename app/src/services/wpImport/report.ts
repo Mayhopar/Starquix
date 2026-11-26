@@ -353,8 +353,9 @@ const HOW: Record<ItemKind, string> = {
   left: 'A canvas or a player that a script draws: rebuild it with the library the live site uses, or replace it with an image or a plain `<video>`.',
   note: 'Nothing to rebuild by default: tell me what to add back (analytics — with a consent banner where the law asks for one — or the next language to import).',
   click: 'Menus, dropdowns, accordions, tabs: keep the markup and add a small `<script>` to the component that toggles `hidden` '
-    + '(or a class) on what opens and `aria-expanded` on the control. What the live site showed is quoted under each task: '
-    + 'put missing text and links back where they belong.',
+    + '(or a class) on what opens and `aria-expanded` on the control. What a click opened during the import is in the page '
+    + 'already, hidden (the `hidden` class). What the live site showed is quoted under each task: put text and links that '
+    + 'are still missing back where they belong.',
   motion: 'Sliders and carousels: CSS scroll-snap, with a few lines of script for autoplay and arrows. Looping animations: a CSS '
     + '`@keyframes` animation. No library unless the part needs one.',
   scroll: 'Sticky or shrinking headers: `position: sticky`, or a scroll listener / IntersectionObserver that toggles a class. '

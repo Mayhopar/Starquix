@@ -96,6 +96,19 @@ export async function probeClicks(skip, max, wait, attrs) {
     // What is on screen now, read before the click is put back (a click that re-renders much: the first 200).
     const seen = changed.filter(t => t !== el && t.isConnected && shown(t)).slice(0, 200).map(t => ({ t, words: text(t),
       links: [...t.querySelectorAll('a[href]')].slice(0, 20).map(a => `${text(a).slice(0, 60)} → ${a.getAttribute('href').slice(0, 200)}`) }));
+    // What the click opened that the page at rest hides (`display: none` in the last sample) would not be in the copy
+    // at all — a menu's panel, an FAQ's answer. Their numbers, so compact keeps them: hidden there, but not lost.
+    const { sample, props } = globalThis.__sq ?? {};
+    const di = props?.indexOf('display');
+    for (const t of changed) {
+      if (!t.isConnected || !sample) continue;
+      for (const d of [t, ...[...t.querySelectorAll('[data-sq-n]')].slice(0, 2000)]) {
+        const n = d.getAttribute('data-sq-n');
+        if (n === null || sample[n]?.s[di] !== 'none' || getComputedStyle(d).display === 'none') continue;
+        (globalThis.__sq.revealed ??= { nodes: new Set(), by: new Set() }).nodes.add(+n);
+        globalThis.__sq.revealed.by.add(s); // this control opens content: capture.mjs clicks it on every page
+      }
+    }
     probes.push({ el, node, s, changed, seen });
     if (changed.length) { // put it back: most toggles close on a second click or Escape
       try { el.click(); } catch { /* same */ }

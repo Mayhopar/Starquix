@@ -6,6 +6,8 @@ describe('parseIr', () => {
   it('accepts a well-formed capture', () => {
     const ir = makeIr([{ tag: 'body', children: [1] }, { tag: 'p', children: ['Hi'] }]);
     expect(parseIr(ir)).toBe(ir);
+    const hovered = makeIr([{ tag: 'body', children: [1] }, { tag: 'a', children: ['Hi'], transition: 'color 0.2s', hover: [{ by: 0, style: { color: [null, ...six('red').slice(1)] } }] }]);
+    expect(parseIr(hovered)).toBe(hovered);
     expect(parseIr({ ...ir, findings: [{ kind: 'click', node: 1, sig: 'BUTTON||menu|Menu', probed: true, changed: 2 },
       { kind: 'popup', what: 'Subscribe', source: 'overlay' }, { kind: 'form', node: 0, form: { method: 'GET', action: '/', fields: ['search'] } }] })).toBeTruthy();
   });
@@ -20,6 +22,9 @@ describe('parseIr', () => {
     ['a finding with a field of the wrong type', { findings: [{ kind: 'form', node: 0, form: { method: 'GET', action: '/', fields: 'search' } }] }],
     ['too many findings', { findings: Array.from({ length: 501 }, () => ({ kind: 'form', node: 0 })) }],
     ['extra image sizes that are not URLs as text', { assetSizes: [1] }],
+    ['a hover look with the wrong sample count', { nodes: makeIr([{ tag: 'body', hover: [{ by: 0, style: { color: ['a'] } }] }]).nodes }],
+    ['a hover look waiting for no node', { nodes: makeIr([{ tag: 'body', hover: [{ by: 7, style: {} }] }]).nodes }],
+    ['a transition that is not text', { nodes: makeIr([{ tag: 'body', transition: 5 as unknown as string }]).nodes }],
   ])('rejects %s', (_name, patch) => {
     expect(() => parseIr({ ...makeIr([{ tag: 'body' }]), ...patch })).toThrow(/Bad capture/);
   });

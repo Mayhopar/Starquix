@@ -125,3 +125,39 @@ describe('decodePage', () => {
     expect(fieldset).toMatchObject({ tag: 'fieldset', children: [{ tag: 'colgroup', children: [{ tag: 'col' }] }] });
   });
 });
+
+// Hover looks (docs/plans/2026-11-26-wordpress-import-growth-ledger.md, J).
+describe('hover looks', () => {
+  it('its own hover: `hover:` classes, stacked by breakpoint; where hover changes nothing further up, the rest look is said again; its transition', () => {
+    const ir = makeIr([{ tag: 'body', children: [1] },
+      { tag: 'a', attrs: { href: '/x' }, style: { color: six('rgb(1, 1, 1)') }, children: ['x'], transition: 'color 0.2s ease 0s',
+        hover: [{ by: 1, style: { color: ['rgb(255, 0, 0)', 'rgb(255, 0, 0)', 'rgb(0, 0, 255)', 'rgb(0, 0, 255)', null, null] } }] }]);
+    expect(first(decodePage(ir, ctx(ir))).classes).toEqual(['text-[rgb(1,1,1)]', 'hover:text-[rgb(255,0,0)]', 'md:hover:text-[rgb(0,0,255)]',
+      'xl:hover:text-[rgb(1,1,1)]', '[transition:color_0.2s_ease_0s]']);
+  });
+
+  it('an ancestor’s hover: the ancestor is a named group (by its depth: the same on every page), the part waits for it', () => {
+    const ir = makeIr([{ tag: 'body', children: [1] }, { tag: 'div', children: [2, 3] },
+      { tag: 'div', parent: 1, style: { display: six('none') }, children: ['Sub'], hover: [{ by: 1, style: { display: six('block') } }] },
+      { tag: 'span', parent: 1, children: ['Title'], hover: [{ by: 1, style: { color: [null, null, 'rgb(255, 0, 0)', 'rgb(255, 0, 0)', 'rgb(255, 0, 0)', 'rgb(255, 0, 0)'] } }] }]);
+    const card = first(decodePage(ir, ctx(ir)));
+    expect(card.classes).toEqual(['group/d1']);
+    expect((card.children as OutNode[]).map((c) => c.classes)).toEqual([['hidden', 'group-hover/d1:block'], ['md:group-hover/d1:text-[rgb(255,0,0)]']]);
+  });
+
+  it('a hover value that shows nothing is no class: a colour that only follows the text colour, an outline or a border that isn’t drawn', () => {
+    const ir = makeIr([{ tag: 'body', children: [1] },
+      { tag: 'a', attrs: { href: '/x' }, style: { color: six('rgb(1, 1, 1)') }, children: ['x'], hover: [{ by: 1, style: {
+        color: six('rgb(255, 0, 0)'), 'text-decoration-color': six('rgb(255, 0, 0)'), 'outline-color': six('rgb(255, 0, 0)'), 'outline-width': six('0px'),
+        'border-top-color': six('rgb(0, 0, 255)') } }] }]);
+    Object.assign(ir.defaults.a, { 'outline-style': 'none', 'border-top-width': '0px' }); // what the capture sends for any node
+    expect(first(decodePage(ir, ctx(ir))).classes).toEqual(['text-[rgb(1,1,1)]', 'hover:text-[rgb(255,0,0)]']);
+  });
+
+  it('a hover value Tailwind can’t carry is left out; a hover background is the copy’s own file', () => {
+    const ir = makeIr([{ tag: 'body', children: [1] },
+      { tag: 'a', attrs: { href: '/x' }, children: ['x'], hover: [{ by: 1, style: { 'font-family': six(`"A", 'B'`), 'background-image': six('url("https://ex.com/h.png")') } }] }]);
+    expect(first(decodePage(ir, ctx(ir, { assetMap: new Map([['https://ex.com/h.png', '/wp-assets/h.png']]) }))).classes).toEqual(["hover:bg-[url('/wp-assets/h.png')]"]);
+  });
+});
+

@@ -17,6 +17,11 @@ export interface IrNode {
   style: Record<string, string[]>;
   /** Rendered [width, height] per range (inline SVG is sized from it). */
   box: Array<[number, number]>;
+  /** Its look while the pointer is over node `by` — itself or an ancestor (growth ledger, J): prop → the value per range,
+   *  null where hover changes nothing. */
+  hover?: Array<{ by: number; style: Record<string, Array<string | null>> }>;
+  /** Its computed `transition`, when a hover look of its own is animated. */
+  transition?: string;
 }
 /** What the copy won't do, as observed on the live page (desktop behavior.mjs; docs/plans/2026-11-25-…-needs-ai-ledger.md). */
 export const FINDING_KINDS = ['motion', 'scroll', 'click', 'popup', 'form'] as const;
@@ -123,6 +128,9 @@ export function parseIr(value: unknown): WpIr {
     if (!Array.isArray(n.box) || n.box.length !== samples) fail(`node ${i} box`);
     if (n.raw !== undefined && !isStr(n.raw)) fail(`node ${i} raw`);
     if (n.ua !== undefined && !isStr(n.ua)) fail(`node ${i} ua`);
+    if (n.hover !== undefined && !(Array.isArray(n.hover) && n.hover.every((h) => Number.isInteger(h?.by) && h.by >= 0 && h.by <= i && h.style && typeof h.style === 'object'
+      && Object.values(h.style).every((v) => Array.isArray(v) && v.length === samples && v.every((x) => x === null || isStr(x)))))) fail(`node ${i} hover`);
+    if (!short(n.transition, 2000)) fail(`node ${i} transition`);
   });
   if (ir.findings !== undefined && (!Array.isArray(ir.findings) || ir.findings.length > MAX_FINDINGS
     || !ir.findings.every((f) => finding(f, ir.nodes.length)))) fail('findings');

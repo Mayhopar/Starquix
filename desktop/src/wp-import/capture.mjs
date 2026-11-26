@@ -5,7 +5,8 @@
 import { BrowserWindow, nativeImage, session } from 'electron';
 import { setTimeout as delay } from 'node:timers/promises';
 import { responseBytes } from '../ipc.mjs';
-import { RESOLVED, INHERITED, NOT_VISUAL, SHORTHANDS, extractStructure, extractStyles, movedLengths, settle, steady, unpin } from './extract.mjs';
+import { RESOLVED, INHERITED, NOT_VISUAL, SHORTHANDS, extractStructure, extractStyles, hoverLooks, hoverRules, hoverTargets, movedLengths, settle, steady, unpin } from './extract.mjs';
+import { twinRules } from './hover.mjs';
 import { compact } from './compact.mjs';
 import { captureRanges } from './widths.mjs';
 import { discoverPages } from './discover.mjs';
@@ -28,6 +29,9 @@ export function createWpCapture({ maxPages } = {}) {
   const inflight = new Map(); // webContents id → ids of its requests in flight
   const probing = new Set(); // webContents ids whose clicks are being probed: they may only read the site
   const capturing = new Set(); // the windows of captures under way
+  // Click signatures that opened hidden content: clicked on every page (never skipped as "probed on an earlier page"),
+  // so the copy keeps the same content everywhere — a header's menu panel on one page only would split the header.
+  const opening = new Set();
   let stop = new AbortController(); // cancels this import's downloads
   function captureSession() {
     if (ses) return ses;
@@ -88,11 +92,29 @@ export function createWpCapture({ maxPages } = {}) {
     }
   }
 
+  // Hover looks (hover.mjs; growth ledger, J): the page's hover rules — fetched for the stylesheets it can't read
+  // itself — as twins that are always on; null when nothing in the page hovers.
+  async function hoverTwins(win) {
+    let found = await run(win, hoverRules);
+    const urls = [...new Set(found.blocked)].filter(u => /^https?:/.test(u ?? '')).slice(0, 20);
+    if (urls.length) {
+      const texts = await Promise.all(urls.map(u => fetchText(u).catch(() => null)));
+      found = await run(win, hoverRules, Object.fromEntries(urls.map((u, i) => [u, texts[i] ?? ''])));
+    }
+    const twins = twinRules(found.rules);
+    return twins.table.length && await run(win, hoverTargets, twins.table) ? twins.css : null;
+  }
+  /** The page with every hover rule on: what differs from the sample just taken. */
+  async function hovered(win, css) {
+    const key = await win.webContents.insertCSS(css, { cssOrigin: 'author' });
+    try { return await run(win, hoverLooks); } finally { await win.webContents.removeInsertedCSS(key); }
+  }
+
   // Lengths that follow the viewport (5vw, 80vh, calc(1rem + 2vw)) arrive as the px they came to at this width and a
   // 900 px tall window. One more look a little wider (twice: a media query's step is no slope) and one shorter: a px
   // length that moved in line with the width or the height is written back as that line — `5vw`, `calc(10px + 2vw)`.
   async function fluid(win, sample, width) {
-    const look = async (w, h) => { win.setContentSize(w, h); await delay(120); return new Map((await run(win, movedLengths, RESOLVED)).map(([n, k, v]) => [`${n} ${k}`, { n, k, v }])); };
+    const look = async (w, h) => { win.setContentSize(w, h); await delay(120); return new Map((await run(win, movedLengths)).map(([n, k, v]) => [`${n} ${k}`, { n, k, v }])); };
     const round = x => Math.round(x * 1000) / 1000;
     const line = (at0, slope, unit) => (Math.abs(at0) < 0.05 ? `${round(slope)}${unit}` : `calc(${round(at0)}px + ${round(slope)}${unit})`);
     const wider = await look(width + 8, 900);
@@ -128,7 +150,7 @@ export function createWpCapture({ maxPages } = {}) {
     });
     await step('changes', async () => { findings.push(...await run(win, collect)); });
     await step('clicks', async () => {
-      const known = [...skip];
+      const known = [...skip].filter(sig => !opening.has(sig));
       probing.add(win.webContents.id);
       try {
         // The window is at the widest width after the samples: probe there first.
@@ -186,22 +208,31 @@ export function createWpCapture({ maxPages } = {}) {
       const popups = new Set(await rest(win));
       const structure = await run(win, extractStructure, NOT_VISUAL.source, SHORTHANDS, INHERITED, RESOLVED);
       const ranges = captureRanges(structure.starts);
-      const perWidth = [];
+      const twins = await hoverTwins(win);
+      const perWidth = [], hover = [], transitions = new Map();
       for (const { width } of ranges) {
         win.setContentSize(width, 900);
         await delay(400); // shortcut: fixed settle time after a resize; wait on a layout signal if captures come out mixed
         (await rest(win)).forEach(p => popups.add(p));
-        perWidth.push(await run(win, extractStyles, RESOLVED));
-        await fluid(win, perWidth.at(-1), width);
+        perWidth.push(await run(win, extractStyles));
+        if (twins) {
+          const under = await hovered(win, twins);
+          hover.push(under.looks);
+          for (const [n, text] of under.transitions) if (!transitions.has(n)) transitions.set(n, text);
+        }
+        await fluid(win, perWidth.at(-1), width); // its first look also ends the transitions back to rest
       }
       win.setContentSize(ranges.at(-1).width, 900); // the size the last sample had (clicks are probed there first)
       await delay(200);
       const findings = await observe(win, ranges, options, popups, consent);
+      // behavior.mjs probeClicks: the hidden content clicks opened, and the controls that opened it.
+      const revealed = await run(win, () => { const r = globalThis.__sq.revealed; return { nodes: [...(r?.nodes ?? [])], by: [...(r?.by ?? [])] }; });
+      revealed.by.forEach(sig => opening.add(sig));
       const finalUrl = contents.getURL();
       const nodes = compact({ nodes: structure.nodes, defaults: structure.defaults, uaSets: structure.uaSets,
-        followsColor: structure.followsColor, perWidth, props: structure.props, inherited: INHERITED });
+        followsColor: structure.followsColor, perWidth, props: structure.props, inherited: INHERITED, hover, transitions: [...transitions], revealed: revealed.nodes });
       // Defaults only for what the IR uses: the props nodes carry, and what decoding reads off any node.
-      const used = new Set(['display', 'position', 'color', ...['top', 'right', 'bottom', 'left'].map(s => `border-${s}-width`),
+      const used = new Set(['display', 'position', 'color', 'outline-style', ...['top', 'right', 'bottom', 'left'].map(s => `border-${s}-width`),
         ...nodes.flatMap(n => (n ? Object.keys(n.style) : []))]);
       const defaults = Object.fromEntries(Object.entries(structure.defaults)
         .map(([k, d]) => [k, Object.fromEntries(Object.entries(d).filter(([p]) => used.has(p)))]));

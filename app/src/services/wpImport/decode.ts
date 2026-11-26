@@ -50,24 +50,28 @@ const OFFSETS = ['top', 'right', 'bottom', 'left', 'z-index'];
 const CURRENT_COLOR = ['text-decoration-color', 'border-top-color', 'border-right-color', 'border-bottom-color', 'border-left-color'];
 const SIDES = ['top', 'right', 'bottom', 'left'];
 
-function decls(ir: WpIr, i: number, r: number, ctx: DecodeContext): Map<string, Decl> {
+/** The node's declarations at range r: each prop's class, and whether it says anything (`isDefault`: it doesn't).
+ *  `over`: its look under the pointer — these values instead of the ones at rest (growth ledger, J). */
+function decls(ir: WpIr, i: number, r: number, ctx: DecodeContext, over: Record<string, string> = {}): Map<string, Decl> {
   const n = ir.nodes[i]!;
+  const read = (prop: string) => over[prop] ?? valueAt(ir, i, prop, r);
   const parentDisplay = n.parent >= 0 ? valueAt(ir, n.parent, 'display', r) : 'block';
   const inFlexOrGrid = /flex|grid/.test(parentDisplay);
-  const position = valueAt(ir, i, 'position', r);
+  const position = read('position');
   const out = new Map<string, Decl>();
-  for (const prop of Object.keys(n.style)) {
-    let value = valueAt(ir, i, prop, r);
+  for (const prop of new Set([...Object.keys(n.style), ...Object.keys(over)])) {
+    let value = read(prop);
     // A prop whose UA value depends on the context (uaSets: a[href] colour, p margin 1em) is always emitted.
     let isDefault = !ir.uaSets?.[n.ua ?? n.tag]?.includes(prop) && (inheritedOf(ir).has(prop) && n.parent >= 0
       ? value === valueAt(ir, n.parent, prop, r)
       : value === (defaultsOf(ctx.defaults, n)[prop] ?? ''));
-    if ((ir.followsColor ?? CURRENT_COLOR).includes(prop) && value === valueAt(ir, i, 'color', r)) isDefault = true; // follows the text colour
+    if ((ir.followsColor ?? CURRENT_COLOR).includes(prop) && value === read('color')) isDefault = true; // follows the text colour
     const side = SIDES.find((s) => prop === `border-${s}-color` || prop === `border-${s}-style`);
-    if (side && valueAt(ir, i, `border-${side}-width`, r) === '0px') isDefault = true;
+    if (side && read(`border-${side}-width`) === '0px') isDefault = true;
+    if (/^outline-(color|width|offset)$/.test(prop) && read('outline-style') === 'none') isDefault = true; // no outline is drawn
     if (OFFSETS.includes(prop) && position === 'static') isDefault = true;
     if (CHILD_OF_FLEX.includes(prop) && !inFlexOrGrid) isDefault = true;
-    if (prop === 'background-image') value = value.replace(/url\("?([^")]+)"?\)/g, (m, u: string) => { const local = localFile(u, ctx); return local ? `url("${local}")` : m; });
+    if (prop === 'background-image') value = localUrls(value, ctx);
     out.set(prop, { cls: classFor(prop, value), isDefault });
   }
   return out;
@@ -78,6 +82,22 @@ function localFile(url: string, ctx: DecodeContext): string | undefined {
   const local = ctx.assetMap.get(url);
   if (!local && /^https?:/.test(url)) ctx.miss?.('file', url);
   return local;
+}
+
+const localUrls = (value: string, ctx: DecodeContext) => value.replace(/url\("?([^")]+)"?\)/g, (m, u: string) => { const local = localFile(u, ctx); return local ? `url("${local}")` : m; });
+
+// Hover looks (growth ledger, J). A node others wait for is a named group: named by its depth — the same on every page
+// (a node number would differ, and split a header the pages share), and unique among any part's ancestors.
+const waitedFor = new WeakMap<WpIr, Set<number>>();
+function isGroup(ir: WpIr, i: number): boolean {
+  let set = waitedFor.get(ir);
+  if (!set) waitedFor.set(ir, (set = new Set(ir.nodes.flatMap((n, k) => (n?.hover ?? []).flatMap((h) => (h.by === k ? [] : [h.by]))))));
+  return set.has(i);
+}
+function groupName(ir: WpIr, i: number): string {
+  let depth = 0;
+  for (let p = ir.nodes[i]?.parent ?? -1; p >= 0; p = ir.nodes[p]?.parent ?? -1) depth++;
+  return `d${depth}`;
 }
 
 /** `page`: the page the link is on — a link to its own site that isn't an imported page still points at the old site. */
@@ -133,8 +153,9 @@ function decodeNode(ir: WpIr, i: number, ctx: DecodeContext): OutNode | null {
   if (DROP.has(n.tag)) { if (LEFT.has(n.tag)) ctx.miss?.('left', n.tag); return null; }
   const classes: string[] = [];
   let prev = new Map<string, Decl>();
+  const rest: Array<Map<string, Decl>> = [];
   ir.ranges.forEach((range, r) => {
-    const cur = decls(ir, i, r, ctx);
+    const cur = rest[r] = decls(ir, i, r, ctx);
     const prefix = range.bp === 'base' ? '' : `${range.bp}:`;
     for (const [slot, d] of cur) {
       const before = prev.get(slot);
@@ -143,6 +164,29 @@ function decodeNode(ir: WpIr, i: number, ctx: DecodeContext): OutNode | null {
     }
     prev = cur;
   });
+  if (isGroup(ir, i)) classes.push(`group/${groupName(ir, i)}`);
+  // Hover looks: what the node says under the pointer, by the same rules as at rest — a value that shows nothing (it
+  // only follows the text colour, its outline isn't drawn) is no class. Where hover stops changing a prop further up,
+  // the rest look is said again under the variant.
+  let hovers = false;
+  for (const look of n.hover ?? []) {
+    const variant = look.by === i ? 'hover:' : `group-hover/${groupName(ir, look.by)}:`;
+    const says = (d?: Decl) => (d && !d.isDefault ? d.cls : null);
+    const on = new Map<string, string>(); // prop → the class in force under the pointer
+    ir.ranges.forEach((range, r) => {
+      const under = decls(ir, i, r, ctx, Object.fromEntries(Object.entries(look.style).flatMap(([prop, values]) => (values[r] === null ? [] : [[prop, values[r]!]]))));
+      for (const prop of Object.keys(look.style)) {
+        const d = under.get(prop)!;
+        if (says(d) === says(rest[r].get(prop)) ? !on.has(prop) : false) continue; // as at rest, and nothing to take back
+        if (on.get(prop) === d.cls) continue;
+        on.set(prop, d.cls);
+        if (d.cls.startsWith('wpx-')) continue; // a raw class can't take a variant: left out
+        classes.push(`${range.bp === 'base' ? '' : `${range.bp}:`}${variant}${d.cls}`);
+        hovers = true;
+      }
+    });
+  }
+  if (n.transition && hovers) classes.push(classFor('transition', n.transition));
   const tag = KEEP.has(n.tag) ? n.tag : 'div';
   const attrs = cleanAttrs(n, ctx, ir.url);
   // A <source> renders nothing itself; one left without a file (its srcset wasn't whole) goes.

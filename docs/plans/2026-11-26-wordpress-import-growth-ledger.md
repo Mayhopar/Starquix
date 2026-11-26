@@ -224,6 +224,48 @@ exactly 1280 — the laptop layout — and shown up to 1535: no desktop menu at 
 | I4 | No switch inside a range, or stylesheets the page can't read (another origin's) | The range's own start, as before |
 | I5 | The layouts of the shorter stretches | Not in the copy (one layout per editor breakpoint) — accepted; a `differs` item when Compare sees it |
 
+## J. Hover looks (review zone 2)
+
+The capture can't hover every element. It switches every `:hover` rule on at once instead: each rule is written again
+— its twin — with `:hover` replaced by a condition that is always true and weighs the same (`desktop/src/wp-import/hover.mjs`).
+The page with the twins applied is "everything hovered"; what differs from the rest sample is a hover look, and the twin
+that matched says whose hover it waits for. Measured, like everything else: the stylesheet is only asked which rules
+hover and on whom.
+
+| # | Case | Decision |
+|---|---|---|
+| J1 | A `:hover` rule on the part itself (a link, a button) | `hover:` classes with the measured values |
+| J2 | A rule whose hovered element is an ancestor (`.card:hover .title`, a dropdown `li:hover > ul`) | `group-hover/<name>:` on the part, `group/<name>` on the ancestor. The name is the ancestor's depth (`d7`): the same on every page (a node number would split a header the pages share), unique among a part's ancestors |
+| J3 | A part hidden at every width that a hover shows (a submenu) | Stays in the copy, hidden, with its hover class (was: deleted with its links) |
+| J4 | Hover looks that differ by breakpoint | Sampled at each breakpoint, like the rest look; classes stack (`md:hover:…`). Where hover stops changing a property further up, the rest look is said again under the variant |
+| J5 | An animated change | The part gets its computed `transition` as one class; all-zero times are none |
+| J6 | Two rules waiting for different elements change one property of one part | The later rule's element — accepted |
+| J7 | The hovered element is a sibling (`a:hover + b`) | Not copied |
+| J8 | Pseudo-elements (`a:hover::after`); `:not(:hover)` | Not copied |
+| J9 | `:focus`, `:focus-visible`, `:active` | Not copied. The copy has no reset, so the browser's own focus ring shows; a site's custom ring does not |
+| J10 | Hover done by scripts (`mouseenter`) | Not copied, not seen |
+| J11 | A hover rule that sets a custom property, or a logical one (`margin-inline`) | The part's whole look is compared, not just the declared properties |
+| J12 | A look a part only inherits (a link's hover colour reaching its inner span) | The parent's, not its own: no class |
+| J13 | Stylesheets on another origin (the page can't read them) | Their text is fetched by the app: 20 at most |
+| J14 | Nested rules (`&:hover`), `@media`, `@supports`, `@layer`, `@import` | Followed; a twin sits in the same at-rules as its rule |
+| J15 | A hover value Tailwind can't carry (a raw `wpx-` class) | That property is left out |
+| J16 | A hover background image | Its address on the old site (not downloaded; reported with the files still there) |
+| J17 | The hovered element isn't in the copy (dropped, or never numbered) | The look goes with it |
+| J18 | A hover value that shows nothing: a colour that only follows the text colour, an outline or a border that isn't drawn | No class — the same rules as at rest decide what a value says (wpbakery.com: 62 `hover:[outline-width:0px]` on one page before this) |
+| J19 | Cost | Once per page: the hover rules read and matched; per breakpoint: one read of the matched parts |
+
+## K. What a click opens (review zone 4 — a first slice)
+
+| # | Case | Decision |
+|---|---|---|
+| K1 | A part hidden at every width that a probed click showed (a menu's panel, an FAQ's answer, a tab's panel) | Stays in the copy, hidden as on the live page at rest (was: deleted, its words kept only as a quote in the report). No script opens it in the copy: the control is still a "Reacts to clicks" item, but the task is to wire the toggle, not to rebuild the content |
+| K2 | The same control on later pages (the capture skips clicks already probed on an earlier page) | A control that opened hidden content is clicked on every page: the same content is kept everywhere, so a header with a menu panel stays one shared header |
+| K3 | A control that opened nothing on the first page it was probed on, and would on another | Skipped there as before: that page's panel is dropped — accepted |
+| K4 | A dialog a click opens (`role="dialog"`) | Still left out and reported as a popup |
+| K5 | Content behind controls the probe doesn't click (16 a width; forms' buttons; slides 2+) | Dropped as before |
+| K6 | Replaying the toggle in the copy (a small script) | Not built: the copy has no scripts; whether imported sites get one is the owner's call |
+| K7 | Cost | One more click per content-opening control per page (350 ms each way) |
+
 ## Taste pass (A, B)
 
 - One asset list with an order, not a second pipeline for `srcset`.

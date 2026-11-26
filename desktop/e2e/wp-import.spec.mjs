@@ -29,6 +29,8 @@ ${title === 'About hero' ? '<meta name="robots" content="noindex, follow"><link 
   .through { background: rgb(200, 220, 240); } .lead { margin: 40px 0 0; }
   .fluid { font-size: 5vw; min-height: 50vh; margin-left: calc(10px + 2vw); }
   @media (max-width: 1300px) { .wide-only { display: none; } }
+  .hov { color: rgb(0, 0, 0); transition: color 0.2s ease; } .hov:hover { color: rgb(0, 0, 255); }
+  .dd .sub { display: none; } @media (min-width: 768px) { .dd:hover > .sub { display: block; } }
 </style></head><body>
 <div class="elementor"><div class="e-con"><div class="e-con-inner"><section class="hero"><div class="wrap"><h1>${title}</h1></div></section></div></div></div>
 <div class="wrap"><div class="row"><div class="col-a"><img src="/img/pic.png" alt="Pic" style="width:100%;height:auto"></div>
@@ -44,6 +46,7 @@ ${title === 'About hero' ? '<meta name="robots" content="noindex, follow"><link 
 <div class="floats"><div class="cell" style="height:60px">Cell A</div><div class="cell" style="height:30px">Cell B</div><div class="cf"></div><div class="cell">Cell C</div><div class="cf"></div></div>
 <div class="through"><p class="lead">Margin through</p></div>
 <div class="fluid">Fluid text</div><div class="wide-only">Wide menu</div>
+<div class="hovers"><a class="hov" href="/category/news/">Hover link</a><div class="dd">Products<div class="sub">Submenu item</div></div></div>
 <div id="cmplz-cookiebanner-container"><div class="cmplz-cookiebanner" style="position: fixed; left: 0; right: 0; bottom: 0; padding: 16px; background: rgb(255, 255, 255);">
 <p>We use cookies</p><button class="cmplz-accept">Accept</button>
 <button class="cmplz-deny" onclick="document.cookie = 'cmplz_banner-status=dismissed'; document.getElementById('cmplz-cookiebanner-container').remove();">Deny</button></div></div>
@@ -205,6 +208,26 @@ test('W1: a WordPress-like site imports by URL as an Astro project', async () =>
     const fluid = tag(/<div class="[^"]*">Fluid text<\/div>/);
     for (const cls of ['text-[5vw]', 'min-h-[50vh]', 'ml-[calc(10px_+_2vw)]']) expect(fluid).toContain(cls);
     expect(tag(/<div class="[^"]*">Wide menu<\/div>/)).toMatch(/class="hidden xl:block"/);
+    // What a probed click opened (the menu behind the Menu button) is in the copy, hidden — not lost with its links.
+    expect(home).toMatch(/<ul [^>]*class="[^"]*\bhidden\b[^"]*"[^>]*>\s*<li[^>]*>\s*<a [^>]*>About us<\/a>/);
+    // Hover looks (growth ledger, J): a link's own, with its transition; a submenu its parent's hover shows — kept in the
+    // copy though hidden at every width — from the breakpoint where the site shows it.
+    const link = tag(/<a [^>]*>Hover link<\/a>/);
+    for (const cls of ['hover:text-[rgb(0,0,255)]', '[transition:color_0.2s]']) expect(link).toContain(cls);
+    expect(tag(/<div class="[^"]*">Submenu item<\/div>/)).toMatch(/class="hidden md:group-hover\/d\d+:block"/);
+    expect(home).toMatch(/<div class="[^"]*group\/d\d+[^"]*">\s*Products/);
+    // …and the preview's CSS has those rules: what a part looks like under the pointer, read from the rules that match it hovered.
+    const hovered = (text, prop) => preview(page).getByText(text, { exact: true }).evaluate((el, prop) => {
+      const found = [];
+      const walk = rules => { for (const rule of rules) {
+        if (rule.cssRules?.length && rule.selectorText === undefined) walk(rule.cssRules);
+        else if (rule.selectorText?.includes(':hover') && el.matches(rule.selectorText.replaceAll(':hover', '')) && rule.style[prop]) found.push(rule.style[prop]);
+      } };
+      for (const sheet of el.ownerDocument.styleSheets) walk(sheet.cssRules);
+      return found.join(' | ');
+    }, prop);
+    await expect.poll(() => hovered('Hover link', 'color'), { timeout: BOOT }).toMatch(/rgb\(0[, ]+0[, ]+255/);
+    expect(await hovered('Submenu item', 'display')).toContain('block'); // Astro's CSS and the canvas's live Tailwind both carry it
     await fs.access(path.join(dir, 'src/pages/about/index.astro'));
     await fs.access(path.join(dir, 'src/pages/über-uns/index.astro'));                             // a slug keeps its letters: the address must not change
     expect(await fs.readFile(path.join(dir, 'tailwind.config.mjs'), 'utf8')).toContain('corePlugins: { preflight: false }');

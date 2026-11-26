@@ -325,3 +325,72 @@ on four pages (videos, sliders); wpbakery.com was identical.
 - **A 404 was imported as a page; a capped discovery crawled 42 pages.** Both fixed (ledger F4, H2).
 - elementor.com started answering the harness with a challenge page after the 42-page run: no more elementor.com
   numbers after that point this evening.
+
+### What was built
+
+Commits on `experiment/wordpress-import`, local only: `5f7e6ab` (the growth pass), `a347106` (Import tab, error
+copy), then hover looks. Every decision is a row in the growth ledger (A–J); the two cleanup reviews' findings that held
+are in the code (the ones left are listed under "Still open").
+
+- **Fidelity:** plain blocks (G); each breakpoint sampled where the site's own media queries start its longest layout
+  (I); viewport-relative lengths measured and written as `vw` / `vh` / `calc()` (B); `srcset`, `<picture>`, video and
+  audio with their files, form state, SVG as an element (A); hover looks — own, an ancestor's, hover-revealed submenus
+  kept, transitions (J); what a probed click opens stays in the copy, hidden (K).
+- **Structure:** header, footer and wrappers by majority, outsiders flagged on their layout tag (E); links built from the
+  page's own address as one expression (E); sitemap post types, dates in the page's language, constant lists as markup
+  (C); the head in the editor's SEO shape, site address, sitemap, robots.txt (D).
+- **Honesty:** pages not imported, files still remote, links to pages not imported, parts left out, notes (F).
+- **The run:** discovery follows redirects, robots.txt, then home-page links; progress by phase; Cancel; the importer's
+  limits applied where files arrive; a fresh import opens on its report (H).
+- **Import tab:** same-named parts say their page; every part leads to its live page; import errors in plain words.
+
+### Measured (in-app "Compare with live site", % of pixels that differ at 375 / 768 / 1440)
+
+wpbakery.com, 10 pages, base `54916cc` → after the growth pass (same evening):
+
+| Page | Base | After |
+|---|---|---|
+| `/` | 27.1 / 33.0 / 32.6 | 1.7 / 13.3 / 2.1 |
+| `/out/` | 8.3 / 5.2 / 0.2 | 0.4 / 0.3 / 0.2 |
+| `/checkout/` | 7.6 / 4.8 / 0.0 | 0.0 / 0.0 / 0.0 |
+| `/gdpr/` | 6.3 / 4.6 / 0.9 | 3.6 / 1.7 / 0.9 |
+| `/awesome-testimonials/` | 32.6 / 27.6 / 9.3 | 8.7 / 6.7 / 2.2 |
+| `/code-of-conduct/` | 6.3 / 3.2 / 0.9 | 4.8 / 1.5 / 0.9 |
+| `/support/` | 0.4 / 0.2 / 0.4 | 0.4 / 0.2 / 0.4 |
+| `/newsletter/` | 9.5 / 5.8 / 0.1 | 8.3 / 1.8 / 0.1 |
+| `/cookbook-3/` | 8.9 / 5.9 / 4.7 | 0.5 / 0.1 / 0.1 |
+| `/video-tutorials/` | 34.7 / 0.7 / 3.0 | 1.0 / 0.0 / 3.0 |
+
+"Looks different" items: 53 → 22. `SiteHeader` and `SiteFooter` exist now (the base had neither).
+
+elementor.com, 10 pages (one run each; two base runs differed by up to 8 points): the home page unchanged at
+23 / 28 / 31; `/domains/` 5.9 / 11.0 / 11.1 → 8.1 / 4.6 / 8.7; `/priority-support/` 3.0 / 3.3 / 12.0 → 0.8 / 0.9 / 11.2;
+`/affiliates/signup/` 0.4 / 0.3 / 0.1 → 5.3 / 0.2 / 0.1 (worse at 375, not diagnosed). Measured before ledger I and B
+were in the capture; the site then answered the harness with a challenge page, so there is no number for them.
+
+### Still open after the growth pass (most valuable first)
+
+1. **Toggles that work** (review zone 4). What a hover shows works; what a probed click opens (menus, FAQs, tabs) is
+   now kept in the copy, hidden (ledger K) — but nothing opens it there. Next: replay the class / attribute change the
+   probe recorded with one small script. Whether imported sites get a script is the owner's call.
+2. **Phone samples from a fresh load.** A page that sets itself up by script at load (elementor.com's section texts)
+   differs between "loaded at 375" and "resized to 375"; the capture resizes.
+3. **A page picker before the import** (review zone 9): count, types and time first, groups to untick. Until then
+   `SQ_WP_MAX_PAGES` is the only way to take part of a site.
+4. **Editable styles** (review zone 8): colours and fonts as editor variables, fewer classes. Hover added about 9 % to a
+   page's source on wpbakery.com's home page (274 of 4,582 class names).
+5. **elementor.com after ledger I and B**: not measured (the site challenged the harness). `/affiliates/signup/` at 375
+   got worse in the last run that worked, not diagnosed.
+6. **Loss reasons travel as words** (`HTTP 404`, `twin of /about/`, `cap 500`) and are read back by pattern: a small
+   tagged shape would be sturdier (second cleanup review).
+7. **The Import tab:** a small before / after picture per differing area; "Looks different" grouped by page.
+8. **Hover:** sibling-triggered rules, pseudo-elements, custom focus rings, script-driven hover (ledger J7–J10); hover
+   background images stay on the old site.
+9. **Not the importer's:** the editor's source tagger splices into markup held in instance props
+   (`preview-template/src/plugins/sq-tagging.js`); `localPageId` is lossy for routes in other scripts.
+10. **The owner's call:** imported projects turn the editor's flow-root rule off (ledger G). Reverse it there if the
+    rule must hold everywhere — at the price measured above.
+11. **Cuts not taken:** invented post times for same-day order, the alignment special cases in `template.ts`, the
+    fallbacks for captures without `inherited` / `followsColor` (the test fixtures lean on them), 19 GB of packaged
+    test builds in `desktop/dist/wp-experiment*`.
+

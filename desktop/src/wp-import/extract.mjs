@@ -102,9 +102,8 @@ export function unpin() {
 
 /** One sample at the current width: every numbered node's box and the props that differ from its UA default
  *  (extractStructure left the props and defaults in this isolated world). */
-export function extractStyles(resolved) {
-  const { props, keys, defaults, pseudos } = globalThis.__sq;
-  const own = new Set(resolved);
+export function extractStyles() {
+  const { props, keys, defaults, pseudos, value } = globalThis.__sq;
   const out = [];
   for (const el of document.querySelectorAll('[data-sq-n]')) {
     const cs = getComputedStyle(el);
@@ -114,7 +113,7 @@ export function extractStyles(resolved) {
     const d = defaults[keys[n]];
     const s = {};
     props.forEach((p, k) => {
-      const v = own.has(p) ? cs.getPropertyValue(p) : map.get(p)?.toString() ?? cs.getPropertyValue(p);
+      const v = value(p, cs, map);
       if (v !== d[p]) s[k] = v;
     });
     out[n] = { s, w: r.width, h: r.height };
@@ -135,9 +134,8 @@ export function extractStyles(resolved) {
 
 /** After the window changed size a little: the plain px lengths of the last sample that moved, as [node, prop, px] — what
  *  follows the viewport (vw, vh, a calc of them) moves with it; an authored px, %, or auto does not. */
-export function movedLengths(resolved) {
-  const { props, sample } = globalThis.__sq;
-  const own = new Set(resolved);
+export function movedLengths() {
+  const { props, sample, value } = globalThis.__sq;
   for (const a of document.getAnimations()) { try { a.finish(); } catch { a.cancel(); } } // a resize can start a transition: read where it ends
   const px = /^-?[\d.]+px$/;
   const out = [];
@@ -148,7 +146,7 @@ export function movedLengths(resolved) {
     for (const k in was) {
       if (!px.test(was[k])) continue;
       const p = props[k];
-      const v = own.has(p) ? (cs ??= getComputedStyle(el)).getPropertyValue(p) : (map ??= el.computedStyleMap()).get(p)?.toString() ?? '';
+      const v = value(p, cs ??= getComputedStyle(el), map ??= el.computedStyleMap());
       if (v !== was[k] && px.test(v)) out.push([n, +k, parseFloat(v)]);
     }
   }
@@ -156,6 +154,86 @@ export function movedLengths(resolved) {
 }
 
 /** The page once: its element tree (numbered for extractStyles), UA defaults, breakpoints, head, font sources. */
+/** The style rules that hover (hover.mjs twinRules reads them): each with the preludes of the @-rules around it, its
+ *  selector after its parents' (nested rules), its declarations — addresses made whole, the twin lives in another
+ *  sheet — and the properties they set. `blocked`: stylesheets this page can't read (another origin's); `fetched`:
+ *  their text by address, when the app has fetched it. */
+export function hoverRules(fetched = {}) {
+  const rules = [], blocked = [];
+  const walk = (list, at, chain, base) => {
+    for (const rule of list) {
+      if (rule.styleSheet) { try { walk(rule.styleSheet.cssRules, at, chain, rule.styleSheet.href ?? base); } catch { blocked.push(rule.styleSheet.href); } continue; } // @import
+      if (rule.selectorText === undefined) { if (rule.cssRules) walk(rule.cssRules, [...at, rule.cssText.slice(0, rule.cssText.indexOf('{')).trim()], chain, base); continue; }
+      const own = [...chain, rule.selectorText];
+      if (rule.style.length && own.some(s => s.includes(':hover'))) {
+        rules.push({ at, chain: own, props: [...rule.style],
+          decls: rule.style.cssText.replace(/url\((["']?)(.*?)\1\)/g, (m, q, u) => { try { return `url("${new URL(u, base).href}")`; } catch { return m; } }) });
+      }
+      if (rule.cssRules?.length) walk(rule.cssRules, at, own, base);
+    }
+  };
+  for (const sheet of document.styleSheets) {
+    if (sheet.disabled) continue;
+    const media = sheet.media.mediaText;
+    const at = media && media !== 'all' ? [`@media ${media}`] : [];
+    try { walk(sheet.cssRules, at, [], sheet.href ?? document.baseURI); } catch {
+      if (fetched[sheet.href] === undefined) { blocked.push(sheet.href); continue; }
+      const parsed = new CSSStyleSheet();
+      try { parsed.replaceSync(fetched[sheet.href]); walk(parsed.cssRules, at, [], sheet.href); } catch { /* not CSS */ }
+    }
+  }
+  return { rules, blocked };
+}
+
+/** `table` (hover.mjs twinRules): which numbered parts each twin matches, what it sets, and whose hover it waits for —
+ *  worked out once: per part, prop → [the last twin that sets it, the node waited for]. A twin that sets a custom
+ *  property, or a property the capture doesn't read (a logical side), may reach any prop: `wide`. */
+export function hoverTargets(table) {
+  const { props } = globalThis.__sq;
+  const index = new Map(props.map((p, k) => [p, k]));
+  const parts = new Map();
+  table.forEach(twin => {
+    let els;
+    try { els = document.querySelectorAll(twin.match); } catch { return; }
+    const ks = twin.props.map(p => index.get(p));
+    for (const el of els) {
+      if (!el.hasAttribute('data-sq-n')) continue;
+      const by = (twin.by === null ? el : el.parentElement?.closest(twin.by))?.getAttribute('data-sq-n');
+      if (by === null || by === undefined) continue; // waits for something that isn't in the copy
+      const mine = parts.get(el) ?? parts.set(el, { by: new Map(), wide: null }).get(el);
+      for (const k of ks) if (k === undefined) mine.wide = +by; else mine.by.set(k, +by);
+    }
+  });
+  globalThis.__sq.hover = parts;
+  return parts.size;
+}
+
+/** With the twins applied (capture.mjs): what differs from the last sample on the parts they match, as
+ *  [node, prop, value, the node whose hover it waits for] — and each such part's transition. */
+export function hoverLooks() {
+  const { props, keys, defaults, sample, hover, value } = globalThis.__sq;
+  void document.body.offsetWidth; // the twins take effect…
+  for (const a of document.getAnimations()) { try { a.finish(); } catch { a.cancel(); } } // …and a transition is read where it ends
+  const looks = [], transitions = [];
+  for (const [el, mine] of hover) {
+    const n = +el.getAttribute('data-sq-n');
+    const was = sample[n]?.s;
+    if (!was || !el.isConnected) continue;
+    const d = defaults[keys[n]];
+    const cs = getComputedStyle(el), map = el.computedStyleMap();
+    let any = false;
+    for (const k of (mine.wide === null ? mine.by.keys() : props.keys())) {
+      const p = props[k];
+      const v = value(p, cs, map);
+      if (v === (was[k] ?? d[p])) continue;
+      looks.push([n, k, v, mine.by.get(k) ?? mine.wide]);
+      any = true;
+    }
+    if (any) transitions.push([n, cs.transition]);
+  }
+  return { looks, transitions };
+}
+
 export function extractStructure(notVisual, shorthands, inherited, resolved) {
   const hidden = new RegExp(notVisual);
   const props = [...new Set([...getComputedStyle(document.documentElement)].filter(p => !hidden.test(p)).concat(shorthands))];
@@ -316,7 +394,10 @@ export function extractStructure(notVisual, shorthands, inherited, resolved) {
   };
   const rules = list => { for (const rule of list) { if (rule.media) named(rule.media.mediaText); if (rule.cssRules?.length) rules(rule.cssRules); } };
   for (const sheet of document.styleSheets) { try { named(sheet.media.mediaText); rules(sheet.cssRules); } catch { /* another origin's */ } }
-  globalThis.__sq = { props, keys: nodes.map(n => n.ua ?? n.tag), defaults, pseudos }; // for extractStyles, same world
+  // For the samples that follow, in this same world. `value`: a prop as computed (see RESOLVED for the ones read resolved).
+  const own = new Set(resolved);
+  const value = (p, cs, map) => (own.has(p) ? cs.getPropertyValue(p) : map.get(p)?.toString() ?? cs.getPropertyValue(p));
+  globalThis.__sq = { props, keys: nodes.map(n => n.ua ?? n.tag), defaults, pseudos, value };
   const jsonLd = [...document.querySelectorAll('script[type="application/ld+json"]')].map(s => s.textContent);
   const icons = [...document.querySelectorAll('link[rel~="icon" i], link[rel="apple-touch-icon" i]')].filter(l => /^https?:/.test(l.href)).slice(0, 8)
     .map(l => ({ rel: l.rel.toLowerCase(), href: l.href, sizes: l.getAttribute('sizes') ?? '', type: l.type }));
