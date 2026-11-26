@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, afterEach } from 'vitest';
-import { importFromUrl, normalizeSiteUrl, progressLabel } from '../importFromUrl';
+import { importFailure, importFromUrl, normalizeSiteUrl, progressLabel } from '../importFromUrl';
 import { makeIr } from './fixtures';
 
 vi.mock('@/services/projectImport/createFilesTruthProject', async (original) => ({
@@ -10,6 +10,17 @@ vi.mock('@/services/projectImport/createFilesTruthProject', async (original) => 
 afterEach(() => { delete (globalThis as { sqDesktop?: unknown }).sqDesktop; });
 /** What discovery returns: each page with its sitemap type (none here unless given). */
 const found = (urls: string[], type: (url: string) => string | null = () => null, capped = false, sitemap = true) => ({ pages: urls.map((url) => ({ url, type: type(url) })), capped, sitemap });
+
+describe('importFailure (what the window says)', () => {
+  it.each([
+    ["Error invoking remote method 'sq:wp-discover': Error: net::ERR_NAME_NOT_RESOLVED", 'No site answers at this address. Check the spelling.'],
+    ['net::ERR_INTERNET_DISCONNECTED', 'You seem to be offline. Check the connection, then try again.'],
+    ["Error invoking remote method 'sq:wp-capture': Error: Timed out", 'The site didn’t answer in time. Try again in a moment.'],
+    ['No page of this site could be captured.', 'No page of this site could be captured.'],
+  ])('%s', (message, detail) => {
+    expect(importFailure(new Error(message))).toEqual({ title: 'Could not import this website', detail });
+  });
+});
 
 describe('importFromUrl', () => {
   it('captures every page it can, skips the ones it cannot, then imports', async () => {

@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { CheckIcon, CompareIcon, CopyIcon, CursorIcon, DownloadIcon, FileTextIcon, FormIcon, HiddenIcon, LinkIcon, MotionIcon, PageIcon, PopupIcon, ScrollIcon, UndoIcon, type IconComponent } from '@/assets/icons';
+import { ArrowUpRightIcon, CheckIcon, CompareIcon, CopyIcon, CursorIcon, DownloadIcon, FileTextIcon, FormIcon, HiddenIcon, LinkIcon, MotionIcon, PageIcon, PopupIcon, ScrollIcon, UndoIcon, type IconComponent } from '@/assets/icons';
 import { Button, EmptyState, OperationNotice, Row, Spinner, type RowSlotSpec } from '@/components/ui';
 import { describe, itemId, KIND_LABEL, KIND_ORDER, list, plainName, promptFor, type ImportReport, type ItemKind, type ReportItem } from '@/services/wpImport/report';
 import { useRevealPart } from './useRevealPart';
@@ -69,13 +69,21 @@ export const ImportReportPanel: React.FC<Props> = ({ report, previewUrl, onCompa
       {rows}
     </Row>
   );
+  // Parts of one kind that share a name (39 "Image" on one site) say where each is: its first page, and how many more.
+  const sameName = new Map<string, number>();
+  const nameKey = (i: ReportItem) => `${i.kind}\n${plainName(i)}`;
+  for (const i of report.items) sameName.set(nameKey(i), (sameName.get(nameKey(i)) ?? 0) + 1);
+  const place = (i: ReportItem) => (sameName.get(nameKey(i))! > 1 && i.pages.length ? `${i.pages[0]}${i.pages.length > 1 ? ` +${i.pages.length - 1}` : ''}` : undefined);
   const part = (item: ReportItem) => {
     const id = itemId(item), name = plainName(item);
+    // Its page on the live site — to see what "moves by itself" means there; for a page that wasn't imported, that page.
+    const live = item.pages[0] ?? (item.kind === 'page' && item.what.startsWith('/') ? item.what : undefined);
+    const toLive = live === undefined ? [] : [action('Open the live page', name, ArrowUpRightIcon, () => { window.open(new URL(live, report.site).href, '_blank', 'noopener,noreferrer'); })];
     return (
       <Row key={id} size="sm" className="pl-9 pr-1" title={name} selected={shown === id} rowProps={{ title: where(item) ? `${describe(item)}\nOn ${where(item)}` : describe(item) }}
-        rightText={copied === id ? 'Copied' : undefined}
+        rightText={copied === id ? 'Copied' : place(item)}
         right={item.done ? [action('Reopen', name, UndoIcon, () => onDone(item, false))]
-          : [action('Copy prompt', name, CopyIcon, () => void copy(id, [item])), action('Resolve', name, CheckIcon, () => onDone(item, true))]}
+          : [...toLive, action('Copy prompt', name, CopyIcon, () => void copy(id, [item])), action('Resolve', name, CheckIcon, () => onDone(item, true))]}
         onClick={() => void show(item)} />
     );
   };

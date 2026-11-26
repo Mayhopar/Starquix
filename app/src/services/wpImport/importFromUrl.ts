@@ -7,6 +7,7 @@ import { firstOfGroups, groupOf } from './collections';
 import type { ComparedWidth } from './compare';
 import { parseIr, type WpIr } from './types';
 import { plural } from '@/utils/plural';
+import { isStorageFailure, storageFailureGuidance } from '@/services/browserStorage';
 
 interface DesktopWpImport {
   /** The site's pages (the home page first — where the address led), each with its sitemap type (post, page, product…)
@@ -34,6 +35,15 @@ export function normalizeSiteUrl(input: string): string {
 /** Why a capture failed, in its own words: the first line, without the prefix a remote call's error arrives with. */
 const reason = (error: unknown) => (error instanceof Error ? error.message : String(error)).split('\n')[0]
   .replace(/^Error invoking remote method '[^']*': (?:Error: )?/, '').slice(0, 120);
+
+/** Why a website import failed, for the window: what to do about it, not the transport's words. */
+export function importFailure(error: unknown): { title: string; detail: string } {
+  const why = reason(error);
+  return { title: 'Could not import this website', detail: isStorageFailure(error) ? storageFailureGuidance(error, 'import')
+    : /ERR_NAME_NOT_RESOLVED/.test(why) ? 'No site answers at this address. Check the spelling.'
+      : /ERR_INTERNET_DISCONNECTED/.test(why) ? 'You seem to be offline. Check the connection, then try again.'
+        : /timed out|ERR_TIMED_OUT|ERR_CONNECTION_TIMED_OUT/i.test(why) ? 'The site didn’t answer in time. Try again in a moment.' : why };
+}
 
 // Each capture is a hidden window; more at once starve each other's fixed 400 ms layout waits.
 const CONCURRENT = 3;

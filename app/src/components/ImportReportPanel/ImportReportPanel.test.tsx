@@ -49,6 +49,19 @@ describe('ImportReportPanel (a checklist)', () => {
     expect(screen.queryByText('Slide one')).toBeNull();
   });
 
+  it('parts of one kind that share a name say where each is; a part leads to its live page', () => {
+    const img = (route: string, more: string[] = []) => ({ kind: 'differs' as const, what: `img@${route}`, part: { tag: 'img' }, detail: {}, pages: [route, ...more] });
+    const open = vi.spyOn(window, 'open').mockReturnValue(null);
+    panel({ report: { ...report, items: [...report.items, img('/'), img('/about/', ['/', '/x/'])] } });
+    const words = (name: string) => screen.getAllByText(name).map((n) => n.closest('.group\\/row')!.textContent!.replace(/\s+/g, ' ').trim()); // its icons are whitespace
+    expect(words('Image')).toEqual(['Image/', 'Image/about/ +2']);
+    expect(words('Menu')).toEqual(['Menu']); // a name of its own needs no place
+    fireEvent.click(screen.getByRole('button', { name: 'Open the live page: Menu' }));
+    expect(open).toHaveBeenCalledWith('https://ex.com/', '_blank', 'noopener,noreferrer');
+    expect(reveal).not.toHaveBeenCalled();
+    open.mockRestore();
+  });
+
   it('Resolve (on hover) resolves a part; Reopen brings it back; neither opens anything', () => {
     panel();
     fireEvent.click(screen.getByRole('button', { name: 'Resolve: Menu' }));

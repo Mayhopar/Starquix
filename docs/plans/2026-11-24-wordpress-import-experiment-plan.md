@@ -1,5 +1,9 @@
 # WordPress Import (Experiment) Implementation Plan
 
+> **Superseded (2026-11-26).** Kept as history. The rules changed while building: what the code does now is in
+> `2026-11-24-wordpress-import-experiment-log.md`, and each decision in the two ledgers
+> (`2026-11-25-wordpress-import-needs-ai-ledger.md`, `2026-11-26-wordpress-import-growth-ledger.md`).
+
 > **For Claude:** REQUIRED SUB-SKILL: Use superpowers:executing-plans to implement this plan task-by-task.
 
 **Goal:** A local test build of the desktop app that imports a live WordPress site by URL into an editable Astro + Tailwind project, so we can try it on a few real sites.

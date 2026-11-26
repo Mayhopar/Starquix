@@ -9,7 +9,7 @@ import { CloseIcon } from '@/assets/icons';
 import { entriesFromFileList } from '@/services/projectImport/processFolder';
 import { importFilesTruthProject } from '@/services/projectImport/createFilesTruthProject';
 import { importFeedback } from '@/services/projectImport/importFeedback';
-import { desktopWpImport, importFromUrl, normalizeSiteUrl, progressLabel, type ImportProgress } from '@/services/wpImport/importFromUrl';
+import { desktopWpImport, importFailure, importFromUrl, normalizeSiteUrl, progressLabel, type ImportProgress } from '@/services/wpImport/importFromUrl';
 import type { IssueCopy } from '@/utils/operationIssue';
 
 interface ImportProjectModalProps {
@@ -71,7 +71,7 @@ export const ImportProjectModal: React.FC<ImportProjectModalProps> = ({ isOpen, 
       } catch (err) {
         if (signal.aborted) return;
         console.error('[Import] Website failed', err);
-        setError({ title: 'Could not import this website', detail: err instanceof Error ? err.message : String(err) });
+        setError(importFailure(err));
         setState('error');
       }
       return;
