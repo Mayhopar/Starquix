@@ -405,7 +405,7 @@ were in the capture; the site then answered the harness with a challenge page, s
     test builds in `desktop/dist/wp-experiment*`.
 
 Gate after (this worktree): desktop 46 files, 489 passed / 5 skipped / 0 failed (before: 472 / 5); app 1120 files passed /
-1 skipped, 0 failed (before: 10,005 passed); the three lints, `tsc --noEmit` and the snapshot check clean;
+1 skipped, 10,071 passed / 33 todo / 0 failed (before: 10,005 passed); the three lints, `tsc --noEmit` and the snapshot check clean;
 `e2e/wp-import.spec.mjs` 1 passed. One desktop test (`supervisor.test.mjs`, the prepared spare) failed midway on this
 tree and on the untouched base alike: a Vite cache my measuring runs had left in `desktop/runtime-deps/node_modules`;
 gone with the cache.
