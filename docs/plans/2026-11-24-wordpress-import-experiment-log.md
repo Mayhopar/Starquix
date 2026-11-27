@@ -585,18 +585,24 @@ Built copy against live, % of pixels that differ at 375 / 768 / 1024 / 1280 / 14
 | | `/cookie-policy/` | 1.4 / 0.8 / 0.5 / 0.5 / 0.6 / 0.9 |
 
 In the app ("Compare with live site", 375 / 768 / 1440, all five pages): wordpress.org ≤ 0.1; wpbakery.com 0.0 on four
-pages (`/` 1.4 at 1440 — the same placeholder), `/awesome-testimonials/` 7.9 / 6.7 / 1.9 (not diagnosed; the live page's
-texts are the same on two loads); the Astra demo 0.0–0.2 on four pages, `/projects/` 36.7 / 33.5 / 28.6; generatepress.com
+pages (`/` 1.4 at 1440 — the same placeholder), `/awesome-testimonials/` 7.9 / 6.7 / 1.9 (a masonry grid, see below); the Astra demo 0.0–0.2 on four pages, `/projects/` 36.7 / 33.5 / 28.6; generatepress.com
 ≤ 0.2 on four pages, `/` 0.0 / 4.5 / 10.8; themeisle.com ≤ 1.4 on four pages, `/` 5.9 / 8.9 / 9.3.
 
 Import: 47–88 s for five pages (as before). Compare: 70–125 s (was 25–55 s: both sides are loaded anew at each width).
 
 ### Not exact yet (most valuable first)
 
+The pattern in what is left: where a stylesheet lays the page out, the copy is the page; where a script lays it out or
+moves it — a carousel, a masonry grid, a typed demo, a breakpoint of its own — the copy holds what the capture saw.
+
+
 1. **Carousels and sliders** (Elementor's image carousel: the Astra demo's `/projects/`, 27–60 %). The copy holds the
    slide the capture happened to see at each width, and how many slides show comes from the slider's own script
    (three at 1024 live, two in the copy). Needs three things: the page sampled before time moves it (autoplay held),
    a start found where a script — not a stylesheet — changes the layout (O11), and a script in the copy that slides.
+1a. **A grid a script lays out** (masonry: wpbakery.com `/awesome-testimonials/`, 7.6 / 5.8 / 1.8 at 375 / 768 / 1440
+   built against live). Each card's `top` and `left` are px a script worked out from the cards' heights at that width:
+   exact at a sampled width, off between samples (a card 50–77 px too low at 1440) — no line of the window describes it.
 2. **Scripted motion** (generatepress.com's hero: a demo that types and rearranges itself, 2.6–4.4 %): the copy is one
    frame of it.
 3. *(done, Q6)* A pseudo-element that exists only at some widths (themeisle.com `/`: a card's dark overlay below
