@@ -42,6 +42,7 @@ ${title === 'About hero' ? '<meta name="robots" content="noindex, follow"><link 
   .hov { color: rgb(0, 0, 0); transition: color 0.2s ease; } .hov:hover { color: rgb(0, 0, 255); }
   .dd .sub { display: none; } @media (min-width: 768px) { .dd:hover > .sub { display: block; } }
   .phone-nav { display: none; } .nav-open .phone-nav { display: block; }
+  .side { height: 0; overflow: hidden; transition: height 0.3s; } .side-open .side { height: 40px; }
   .gal { margin: 0 20px; } .gal-win { overflow: hidden; } .gal-row { display: flex; } .gal-row > div { flex: none; height: 40px; background: rgb(200, 200, 255); }
   .tick-win, .step-win { overflow: hidden; width: 200px; } .tick-row, .step-row { display: flex; } .tick-row > div, .step-row > div { flex: none; width: 200px; }
   .gal-dots span { display: inline-block; width: 10px; height: 10px; margin: 4px; border-radius: 50%; background: rgb(200, 200, 200); cursor: pointer; } .gal-dots .on { background: rgb(0, 0, 0); }
@@ -76,6 +77,7 @@ ${title === 'About hero' ? '<meta name="robots" content="noindex, follow"><link 
 <li><button class="more" aria-expanded="false">More</button><ul class="deep" hidden><li><a href="/about/">Deep link</a></li></ul></li></ul><span class="spin">*</span>
 <div class="burger" style="cursor: pointer">Burger</div><nav class="drawer" style="display: none"><a href="/about/">Drawer link</a></nav>
 <button class="phone-toggle" aria-expanded="false">Phone nav</button><nav class="phone-nav"><a href="/about/">Phone link</a></nav></header>
+<div class="sider"><button class="side-toggle">Side nav</button><div class="side"><a href="/about/">Side link</a></div></div>
 <div class="slider"><div class="track"><div>Slide one</div><div>Slide two</div></div></div>
 <button class="like">Like</button><div><button class="details">Details</button><div class="slot"></div></div>
 <div class="bar">Sticky bar</div><div class="reveal">Revealed once</div><div class="feed"><p>Feed start</p></div>
@@ -102,6 +104,8 @@ document.querySelector('.close').addEventListener('click', () => { document.getE
 document.querySelector('.more').addEventListener('click', e => { const deep = document.querySelector('.deep'); deep.hidden = !deep.hidden; e.currentTarget.setAttribute('aria-expanded', String(!deep.hidden)); });
 document.querySelector('.burger').addEventListener('click', () => { // a menu button that is a plain <div>, its state a class on <body>
   document.body.classList.toggle('drawer-open'); document.querySelector('.drawer').style.display = document.body.classList.contains('drawer-open') ? 'block' : 'none'; });
+// A panel that slides open: its state a class on <body>, its look a transition.
+document.querySelector('.side-toggle').addEventListener('click', () => document.body.classList.toggle('side-open'));
 // A phone menu the way Astra's theme does it: the state is a class on <body>, which shows the menu by itself — and the
 // script writes the same thing inline as well. Either one alone changes nothing the other doesn't already do.
 document.querySelector('.phone-toggle').addEventListener('click', e => { const on = document.body.classList.toggle('nav-open');
@@ -396,6 +400,11 @@ test('W1: a WordPress-like site imports by URL as an Astro project', async () =>
     // phone menu, which no copy opened): what a click set is told by the page as a whole, not by each attribute alone.
     // And it is set again as what changed — the class that came — not as the whole attribute: <body>'s class also says
     // what belongs to the width it was read at (`wide`, above), and no other part may pick that up as the menu's doing.
+    // A panel that opens with a transition is looked at where the transition ends: put back for a moment, it still
+    // looks open while it starts to close, and the click counted for nothing.
+    const side = tag(/<button [^>]*>Side nav<\/button>/).match(/data-sq-toggle="(d\d+) (c\d+)"/);
+    expect(side).not.toBeNull();
+    expect(tag(/<div [^>]*>\s*<a [^>]*>Side link<\/a>/)).toContain(`group-data-[sq-open=${side[2]}]/${side[1]}:h-[40px]`);
     const phone = tag(/<button [^>]*>Phone nav<\/button>/).match(/data-sq-toggle="(d\d+) (c\d+)"/);
     expect(phone).not.toBeNull();
     expect(tag(/<nav [^>]*>\s*<a [^>]*>Phone link<\/a>/)).toContain(`group-data-[sq-open=${phone[2]}]/${phone[1]}:block`);
