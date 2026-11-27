@@ -717,10 +717,9 @@ wpbakery.com 68 s (62); generatepress.com 47–50 s (as before); interior-design
 6. **A script's own start past the page's last stylesheet start** isn't looked for (R19d).
 7. **A third party's widget a script puts in** (eidel.io `/contact/`: Cloudflare's "verify you are human" box in the
    form) is not in the copy; the form itself is an item of the report.
-8. **A control that changes the whole page's look is replayed part by part.** The Astra demo's "Customize" swatches
-   (a palette switcher) are picks whose look is every part's colours: about 24,000 classes in the five-page copy
-   (814 KB of markup). The same before the phone-menu change (24,943). Such a control wants one switch on the page —
-   or to stay an item of the report — not a class on every part.
+8. *(done, L25)* A control that recolours the page (the Astra demo's "Customize" swatches) had every part's border,
+   underline and rule colours as looks of their own: about 24,000 classes, 814 KB of markup in the five-page copy.
+   What only follows the text colour is the colour's look: 637 classes, 163 KB; a swatch still recolours the page.
 9. **wordpress.org's phone menu covers its own button**, and its "Close menu" button isn't wired: it closes by
    opening Search.
 10. **Not measured:** Slick, Owl or Splide sliders (the five sliders seen are all Swiper, in three shapes); how a track

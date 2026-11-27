@@ -156,3 +156,23 @@ it('a control nothing in the copy waits for is no control; a way back that isn�
   expect(picked[1].control).toEqual({ pick: true }); // its way back (node 4) is hidden at every width: gone
   expect(picked[3].control).toBeUndefined(); // nothing waits for it
 });
+
+it('a look value that only follows the text colour (a border’s, an underline’s) is the colour’s look, not its own', () => {
+  // The Astra demo's palette swatches recolour the page: every part's four border colours, underline and rule colours
+  // came out as classes of their own — about 23,500 of the 24,000 in a five-page copy — though none of them is set.
+  const P = ['display', 'color', 'text-decoration-color', 'border-top-color'];
+  const [grey, red, blue] = ['rgb(34, 34, 34)', 'rgb(255, 0, 0)', 'rgb(0, 0, 255)'];
+  const base = { display: 'block', color: 'rgb(0, 0, 0)', 'text-decoration-color': 'rgb(0, 0, 0)', 'border-top-color': 'rgb(0, 0, 0)' };
+  const tree = [
+    { tag: 'body', parent: -1, attrs: {}, children: [1, 3, 4] }, { tag: 'div', parent: 0, attrs: {}, children: [2] },
+    { tag: 'p', parent: 1, attrs: {}, children: ['text'] }, { tag: 'p', parent: 0, attrs: {}, children: ['framed'] },
+    { tag: 'div', parent: 0, attrs: {}, children: ['Swatch'] },
+  ];
+  const follows = { s: { 1: grey, 2: grey, 3: grey }, w: 10, h: 10 }, framed = { s: { 1: grey, 2: grey, 3: blue }, w: 10, h: 10 };
+  const open = [[0, 1, 2, 3, 4].flatMap(i => [[i, 1, red, 4], [i, 2, red, 4], [i, 3, red, 4]])]; // under the swatch's state everything is red
+  const out = compact({ nodes: tree, defaults: { body: base, div: base, p: base }, perWidth: [[follows, follows, follows, framed, follows]], props: P,
+    inherited: ['color'], followsColor: ['text-decoration-color', 'border-top-color'], open, controls: [[4, { pick: true }]] });
+  expect(out[0].open).toEqual([{ by: 4, style: { color: [red] } }]);                 // the colour itself, where it is set
+  expect([out[1].open, out[2].open, out[4].open]).toEqual([undefined, undefined, undefined]);
+  expect(out[3].open).toEqual([{ by: 4, style: { 'border-top-color': [red] } }]);     // a border with a colour of its own at rest is a look
+});

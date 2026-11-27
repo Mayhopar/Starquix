@@ -40,8 +40,10 @@ export function compact({ nodes, defaults, uaSets = {}, followsColor = [], perWi
   const vi = props.indexOf('visibility'), oi = props.indexOf('opacity');
   const closed = (s, i) => val(s, i, di) === 'none' || val(s, i, vi) === 'hidden' || val(s, i, oi) === '0';
   // node → the node it waits for → prop → its value per sample (null: as at rest). A value the node only inherits (its
-  // parent has the same look, at rest and then) is the parent's look, not its own. `each`: a look per waited-for node
-  // (two controls may change one part); under the pointer every rule is on at once.
+  // parent has the same look, at rest and then) is the parent's look, not its own; one that only follows the text
+  // colour, at rest and then (a border's, an underline's: nobody set it), is the colour's — a control that recolours a
+  // page had every part's borders and underline as looks of their own. `each`: a look per waited-for node (two
+  // controls may change one part); under the pointer every rule is on at once.
   const gather = (samples, each) => {
     const looks = nodes.map(() => new Map());
     const key = (i, k, by) => (each ? `${by} ${i} ${k}` : `${i} ${k}`);
@@ -49,8 +51,10 @@ export function compact({ nodes, defaults, uaSets = {}, followsColor = [], perWi
     samples.forEach((sample, s) => {
       for (const [i, k, v, by] of sample) {
         const parent = nodes[i]?.parent ?? -1;
-        if (!nodes[i] || v === val(s, i, k) || (inh.has(props[k]) && parent >= 0 && val(s, i, k) === val(s, parent, k)
-          && v === (then[s].get(key(parent, k, by)) ?? val(s, parent, k)))) continue;
+        const under = (node, prop) => then[s].get(key(node, prop, by)) ?? val(s, node, prop); // its value in this look
+        if (!nodes[i] || v === val(s, i, k)) continue;
+        if (inh.has(props[k]) && parent >= 0 && val(s, i, k) === val(s, parent, k) && v === under(parent, k)) continue;
+        if (follows.has(props[k]) && val(s, i, k) === val(s, i, ci) && v === under(i, ci)) continue;
         const style = looks[i].get(by) ?? looks[i].set(by, {}).get(by);
         (style[props[k]] ??= perWidth.map(() => null))[s] = v;
       }
