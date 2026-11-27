@@ -109,7 +109,8 @@ export function unpin() {
 /** One sample at the current width: every numbered node's box and the props that differ from its UA default
  *  (extractStructure left the props and defaults in this isolated world). */
 export function extractStyles() {
-  const { props, keys, defaults, pseudoStyles, value } = globalThis.__sq;
+  const { props, keys, defaults, pseudoStyles, value, adopt } = globalThis.__sq;
+  adopt(); // what a script made anew for this width is what it took out (extractStructure)
   const out = [];
   for (const el of document.querySelectorAll('[data-sq-n]')) {
     const cs = getComputedStyle(el);
@@ -145,6 +146,85 @@ export function extractStyles() {
 /** The pseudo-elements at the window's width now that the tree doesn't have yet (extractStructure latePseudos). */
 export function latePseudos() {
   return globalThis.__sq.latePseudos();
+}
+
+/** The page's tracks (growth ledger, R) — sliders, told by what they are, not by a library's name: a row of children
+ *  wider than the part that clips it (the first part around it whose `overflow-x` isn't `visible`, when that hides:
+ *  one that scrolls is no track), which a script moves sideways (an inline `transform`) and which rests with a child
+ *  at that window's left edge. → for each, its `row`; its `slides` (the row's children in the flow that have a box, in
+ *  one row from left to right); `front`: which of them is at the window's left edge; `fit`: how many the window holds
+ *  whole; `period`: after how many slides their content repeats all through the row (their number when it never does)
+ *  — the copies a script made for an endless loop. For the looks that follow, in this world: `__sq.rows` (each track's
+ *  number, period and slide count), `__sq.rest(track)` (where it rests now, see there) and `__sq.said(slide)`. */
+export function tracks() {
+  const out = [], rows = [];
+  const windowOf = row => {
+    let win = row.parentElement;
+    while (win && getComputedStyle(win).overflowX === 'visible') win = win.parentElement;
+    return win && /^(hidden|clip)$/.test(getComputedStyle(win).overflowX) ? win : null;
+  };
+  // A row as it stands: its slides and their boxes, its window's own left edge and width (inside its padding), the
+  // slide at that edge, how many slides the window holds whole, and how far apart two slides start.
+  const look = row => {
+    const win = row && windowOf(row);
+    if (!win) return null;
+    const slides = [...row.children].filter(c => c.offsetWidth > 0 && !/^(absolute|fixed)$/.test(getComputedStyle(c).position));
+    const boxes = slides.map(c => c.getBoundingClientRect());
+    const cs = getComputedStyle(win), edge = win.getBoundingClientRect().left + win.clientLeft + parseFloat(cs.paddingLeft);
+    const room = win.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight);
+    return { win, slides, boxes, edge, room, step: boxes.length > 1 ? boxes[1].left - boxes[0].left : 0,
+      front: boxes.findIndex(b => Math.abs(b.left - edge) <= 1), fit: boxes.filter(b => b.left >= edge - 1 && b.right <= edge + room + 1).length };
+  };
+  // A slide's content: its markup without what a script marks state with (a copy of a slide is `inert`, has classes
+  // and an index of its own) or places it with — of an inline style only what it shows (a background picture).
+  const said = slide => slide.outerHTML.replace(/\sstyle="([^"]*)"/g, (_whole, style) => ` ${(style.match(/url\([^)]*\)/g) ?? []).join(' ')}`)
+    .replace(/\s(class|id|tabindex|role|inert|hidden|aria-[\w-]+|data-[\w-]+)(="[^"]*")?/g, '');
+  for (const row of document.querySelectorAll('[data-sq-n][style*="transform"]')) {
+    const now = look(row);
+    if (!now || now.slides.length < 2 || now.slides.some(c => !c.hasAttribute('data-sq-n'))) continue;
+    const { slides, boxes, edge, room, front, fit } = now;
+    if (boxes.some((b, k) => k > 0 && b.left < boxes[k - 1].right - 1)) continue; // not one row, left to right
+    if (front < 0 || boxes.at(-1).right - boxes[0].left <= room + 1) continue; // rests elsewhere (R7), or everything shows (R4)
+    const says = slides.map(said);
+    let period = 1;
+    while (period < slides.length && says.some((s, k) => k + period < says.length && s !== says[k + period])) period++;
+    const n = +row.getAttribute('data-sq-n');
+    rows.push({ n, period, count: slides.length });
+    out.push({ row: n, slides: slides.map(c => +c.getAttribute('data-sq-n')), front, period, fit });
+  }
+  // Where a track rests now. Its row is looked up by number: a script may have made it anew (adopt). `at`: how many
+  // slides the row has gone on from its first child (whole steps); `front`: the slide at the window's left edge;
+  // `per`: how many slides its script lays the window out for — the window's width in slides when that is a whole
+  // number, 0 when the slides have a width of their own (a logo strip holds more of them in a wider window with no
+  // script deciding anything).
+  globalThis.__sq.rest = t => {
+    const row = document.querySelector(`[data-sq-n="${t.n}"]`), now = look(row);
+    if (!now || !(now.step > 0)) return { row, at: 0, per: 0 };
+    const per = (now.room + now.step - now.boxes[0].width) / now.step;
+    return { row, win: now.win, at: Math.round((now.edge - now.boxes[0].left) / now.step), front: now.slides[now.front], per: Math.abs(per - Math.round(per)) < 0.02 ? Math.round(per) : 0 };
+  };
+  Object.assign(globalThis.__sq, { rows, said });
+  return out;
+}
+
+/** What the page's scripts have made of it at this width (growth ledger, R19), to tell two widths apart by. `parts`:
+ *  per numbered part, its classes, its inline style with the numbers left out (they follow the window) and how many
+ *  children it has, as one number; `per`: how many slides each track's script lays its window out for. Not the parts
+ *  seen to change by themselves (behavior.mjs watch), nor the inside of a track's window (the slide in front has a
+ *  class of its own, whenever that is). */
+export function scriptState() {
+  const { rows = [], rest, adopt } = globalThis.__sq;
+  adopt();
+  const restless = globalThis.__sqWatch?.restless() ?? new Set(), live = rows.map(rest);
+  const parts = [];
+  for (const el of document.querySelectorAll('[data-sq-n]')) {
+    if (restless.has(el) || live.some(t => t.win && t.win !== el && t.win.contains(el))) continue;
+    const text = `${el.getAttribute('class') ?? ''}|${(el.getAttribute('style') ?? '').replace(/-?\d*\.?\d+/g, '#')}|${el.childElementCount}`;
+    let hash = 0;
+    for (let k = 0; k < text.length; k++) hash = (hash * 31 + text.charCodeAt(k)) | 0;
+    parts[+el.getAttribute('data-sq-n')] = hash;
+  }
+  return { parts, per: live.map(t => t.per) };
 }
 
 /** For each image, the widest file it shows now or names, as [node, address, the file's width]. Names: an attribute of
@@ -183,7 +263,8 @@ export async function imageFiles() {
  *  that is 0 in the sample is looked at too: the sample holds only what differs from the default, and a full-width row's
  *  padding is 0 just where its container meets the window — and grows from there. */
 export function movedLengths() {
-  const { props, keys, defaults, sample, value, pseudoStyles } = globalThis.__sq;
+  const { props, keys, defaults, sample, value, pseudoStyles, adopt } = globalThis.__sq;
+  adopt();
   for (const a of document.getAnimations()) { try { a.finish(); } catch { a.cancel(); } } // a resize can start a transition: read where it ends
   const PX = /-?[\d.]+px/g;
   const index = p => props.indexOf(p);
@@ -376,9 +457,13 @@ export function extractStructure(notVisual, shorthands, inherited, resolved) {
     pseudos.push([k, host, which]);
     return k;
   };
+  // What an element is, to know it again when a script makes it anew (adopt): its tag, what it points at, how much is in it.
+  const signs = [];
+  const sign = el => `${el.tagName}|${el.getAttribute('src') ?? el.getAttribute('href') ?? ''}|${el.childElementCount}|${el.textContent.length}|${el.textContent.slice(0, 40)}`;
   const walk = (el, parent) => {
     const i = nodes.length;
     el.setAttribute('data-sq-n', String(i));
+    signs[i] = sign(el);
     const node = { tag: el.tagName.toLowerCase(), parent, attrs: {}, children: [] };
     // The UA styles a[href] and input[type=…] apart from a bare tag; their defaults are measured apart too.
     const ua = ['href', 'type'].filter(a => el.hasAttribute(a)).map(a => (a === 'type' ? `[type=${el.getAttribute(a).toLowerCase()}]` : `[${a}]`)).join('');
@@ -533,7 +618,28 @@ export function extractStructure(notVisual, shorthands, inherited, resolved) {
     }
     return found;
   };
-  globalThis.__sq = { props, keys, defaults, value, pseudoStyles, latePseudos };
+  // A script may make parts of the page anew when the window changes (a slider renders its dots again at every
+  // resize; its copies of the slides at every breakpoint of its own): the new elements have no number, the numbered
+  // ones are gone — and the part was missing from the copy (the Astra demo's sliders had no dots). `adopt()`: an
+  // element without a number that is what a gone child of the same parent was (same tag, same address, as much in it)
+  // is that child, and so on down. Every reader that goes by number starts with it.
+  const adopt = () => {
+    const here = new Set([...document.querySelectorAll('[data-sq-n]')].map(el => +el.getAttribute('data-sq-n')));
+    const into = (el, n) => {
+      const fresh = [...el.children].filter(c => !c.hasAttribute('data-sq-n') && !SKIP.has(c.tagName));
+      const gone = fresh.length ? nodes[n].children.filter(c => typeof c === 'number' && !here.has(c)) : [];
+      for (const c of fresh) {
+        const its = sign(c), k = gone.findIndex(g => signs[g] === its);
+        if (k < 0) continue;
+        const [g] = gone.splice(k, 1);
+        c.setAttribute('data-sq-n', String(g));
+        here.add(g);
+        into(c, g);
+      }
+    };
+    for (const el of document.querySelectorAll('[data-sq-n]')) into(el, +el.getAttribute('data-sq-n'));
+  };
+  globalThis.__sq = { props, keys, defaults, value, pseudoStyles, latePseudos, adopt };
   const jsonLd = [...document.querySelectorAll('script[type="application/ld+json"]')].map(s => s.textContent);
   const icons = [...document.querySelectorAll('link[rel~="icon" i], link[rel="apple-touch-icon" i]')].filter(l => /^https?:/.test(l.href)).slice(0, 8)
     .map(l => ({ rel: l.rel.toLowerCase(), href: l.href, sizes: l.getAttribute('sizes') ?? '', type: l.type }));

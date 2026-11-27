@@ -196,19 +196,20 @@ function decodeNode(ir: WpIr, i: number, ctx: DecodeContext): OutNode | null {
   if (!n) return null;
   if (DROP.has(n.tag)) { if (LEFT.has(n.tag)) ctx.miss?.('left', n.tag); return null; }
   const classes: string[] = [];
-  let prev = new Map<string, Decl>();
+  const said = new Map<string, string>(); // prop → its class in force from the samples so far
   const rest: Array<Map<string, Decl>> = [];
   // The breakpoint a sample starts: none for the first (the phone's look is the base), else its name in the project.
   const screen = (r: number) => (r === 0 ? '' : ctx.screens?.get(ir.ranges[r].width) ?? ir.ranges[r].bp ?? `w${ir.ranges[r].width}`);
   ir.ranges.forEach((_, r) => {
-    const cur = rest[r] = decls(ir, i, r, ctx);
     const prefix = screen(r) && `${screen(r)}:`;
-    for (const [slot, d] of cur) {
-      const before = prev.get(slot);
+    for (const [slot, d] of rest[r] = decls(ir, i, r, ctx)) {
+      // Said where it differs from what is in force: a value that says nothing here (a flex item's `align-self` while
+      // its row isn't flex yet) waits until it does, and only takes back what an earlier sample said.
+      if (said.get(slot) === d.cls || (d.isDefault && !said.has(slot))) continue;
+      said.set(slot, d.cls);
       // A raw class (wpx-…) is not Tailwind: its breakpoint is a suffix that rawCss turns into a media query.
-      if (!before ? !d.isDefault : before.cls !== d.cls) classes.push(d.cls.startsWith('wpx-') ? (prefix ? `${d.cls}-${screen(r)}` : d.cls) : prefix + d.cls);
+      classes.push(d.cls.startsWith('wpx-') ? (prefix ? `${d.cls}-${screen(r)}` : d.cls) : prefix + d.cls);
     }
-    prev = cur;
   });
   if (isGroup(ir, i)) classes.push(`group/${groupName(ir, i)}`);
   // A look (under the pointer; while a control is open): what the node says then, by the same rules as at rest — a value
@@ -249,6 +250,9 @@ function decodeNode(ir: WpIr, i: number, ctx: DecodeContext): OutNode | null {
   else if (opening.backs.has(i)) attrs['data-sq-pick'] = groupName(ir, opening.backs.get(i)!);
   // …and keeps the state it told assistive tech on the live page: the layout's script keeps it true.
   if (attrs['data-sq-toggle'] ?? attrs['data-sq-pick']) for (const state of ['aria-expanded', 'aria-selected']) if (n.attrs[state] !== undefined) attrs[state] = n.attrs[state];
+  // A slider's row and what turns it (growth ledger, R): the layout's other script reads these.
+  if (n.track) { attrs['data-sq-track'] = n.track.loop ? 'loop' : ''; if (n.track.auto) attrs['data-sq-auto'] = String(n.track.auto); }
+  if (n.turns) attrs['data-sq-slide'] = n.turns;
   // A <source> renders nothing itself; one left without a file (its srcset wasn't whole) goes.
   if (tag === 'source') return attrs.src || attrs.srcset ? { tag, attrs, classes: [], children: [] } : null;
   // An inline SVG is an element like any other (its classes, its viewBox); only its inside is raw markup.

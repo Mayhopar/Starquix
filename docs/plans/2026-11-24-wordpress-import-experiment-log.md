@@ -600,9 +600,10 @@ moves it — a carousel, a masonry grid, a typed demo, a breakpoint of its own �
    slide the capture happened to see at each width, and how many slides show comes from the slider's own script
    (three at 1024 live, two in the copy). Needs three things: the page sampled before time moves it (autoplay held),
    a start found where a script — not a stylesheet — changes the layout (O11), and a script in the copy that slides.
-1a. **A grid a script lays out** (masonry: wpbakery.com `/awesome-testimonials/`, 7.6 / 5.8 / 1.8 at 375 / 768 / 1440
-   built against live). Each card's `top` and `left` are px a script worked out from the cards' heights at that width:
-   exact at a sampled width, off between samples (a card 50–77 px too low at 1440) — no line of the window describes it.
+1a. *(wrong, corrected the next day)* wpbakery.com `/awesome-testimonials/` (7.6 / 5.8 / 1.8) was read as a masonry
+   grid a script lays out. It is a plain flex row. Below 992 px the difference was the row's clearfix `::after`, there
+   only at those widths (Q6, already built when this was written — the page had not been imported again); at 1440 the
+   cards' `align-self`, lost by the decoder (Q7).
 2. **Scripted motion** (generatepress.com's hero: a demo that types and rearranges itself, 2.6–4.4 %): the copy is one
    frame of it.
 3. *(done, Q6)* A pseudo-element that exists only at some widths (themeisle.com `/`: a card's dark overlay below
@@ -620,3 +621,92 @@ moves it — a carousel, a masonry grid, a typed demo, a breakpoint of its own �
    widths under 375; the editor's canvas presets against the project's breakpoints; menus opening on the canvas.
 10. **The fit of a bending length** is three cases with their own tolerances; one rule — "the first of: one line, the
     end line, min/max of start and end line that passes through every look" — would replace them (review, not done).
+
+## Sliders turn in the copy (2026-11-27, day)
+
+The call on what a site's scripts lay out: **a generic replay** — one small script in the layout turns sliders from what
+the capture measured, the way menus already open (L); the site's own slider code is not carried over. Decisions: growth
+ledger R (and O11, Q7).
+
+### What was built
+
+- **Tracks (R1–R18).** A slider is told by what it is on the page — a row wider than the part that clips it, which a
+  script moves sideways — never by a library's name. The copy holds its slides at rest: the copies a script made for an
+  endless loop are out, and so is the offset the script gave the row (the px of whichever width and moment it was read
+  at). The Astra demo's `/projects/` had its three carousels shifted by a stale offset at every width.
+- **Parts a script makes anew (R18a).** Swiper renders its dots again at every resize: the numbered elements were gone
+  and the new ones unknown, so the copy had no dots at all. An element that is what a gone child of the same parent was
+  takes its place.
+- **A start no stylesheet names (O11, R19).** Elementor's carousel shows three slides from 1024 px, its CSS turns to
+  desktop at 1025; two from 767, its CSS at 768. What the page's scripts made of it is noted at every sample; where two
+  neighbouring samples differ and the stylesheet's start between them doesn't explain it, the width where it flips is
+  found by halving, and the page is sampled again with it.
+- **What turns a track (R20–R27).** The click probe tells a control that turns a track from one that opens something:
+  where each track rests is read just before a click and at once after it. Pressed twice, it is an arrow (a step) or a
+  dot (a slide); a dot's siblings are told from the one measured.
+- **The script (R28–R35).** In the layout of a site that has a track: arrows and dots turn the nearest track, a swipe
+  turns one step, an endless row goes on (the slides coming in are appended as copies, the ones that left removed), one
+  that ends stops at its last slide. The dot that is on follows. A track the capture saw turn twice by itself turns by
+  itself, as often.
+- **Said from where it matters (Q7).** A flex item's `align-self`, the same at every width, in a row that is flex only
+  from 992 px, was never written: the decoder compared each sample with the one before, also where that one said
+  nothing.
+- **One pixel is a stretch (O4).** A site with rules at both `min-width: 768px` and `max-width: 768px` has two starts a
+  pixel apart; starts closer than 8 px used to be merged. websitedemos.net/interior-designer-02/ was the phone layout
+  at 768 on every page.
+- **What a review found.** Four reviewers read the change (reuse, simplification, efficiency, depth). Taken: a dot's
+  slide is told by the slide's content, not by counting from where the row happened to rest; the script state is kept
+  part by part, so a picture's "loaded" class arriving between two samples no longer ends the search for the page;
+  slides with a width of their own (a logo strip) no longer make a start at every slide's width of window; no wait
+  added to every page (the first build had one of 0.6–3 s); the sibling rule is bounded by the number of slides; only
+  an inline `transform` makes a track; a second look, after a script's own start is found, only takes the stretches
+  that start changed.
+
+### Measured (built copy against live, % of pixels that differ at 375 / 768 / 1024 / 1280 / 1440 / 1920)
+
+| Site | Page | Before | After |
+|---|---|---|---|
+| websitedemos.net/outdoor-adventure-02/ | `/projects/` (three carousels, dots) | 34.9 / – / 60.3 / – / 27.3 / – | 0.0 / 0.0 / 0.1 / 0.1 / 0.1 / 0.1 |
+| | `/`, `/about/`, `/services/`, `/contact/` | 0.0 × 6 | 0.0 × 6 |
+| websitedemos.net/interior-designer-02/ (first measured today) | `/about/` | 0.0 / 25.8 / 0.0 / 0.0 / 0.0 / 0.0 | 0.0 × 6 |
+| | `/services/` | 0.0 / 31.9 / 0.0 / 0.0 / 0.0 / 0.0 | 0.0 × 6 |
+| | `/` (a carousel that turns by itself; a background slideshow) | 4.2 / 52.3 / 7.7 / 8.6 / 7.7 / 5.7 | 0.5 / 0.7 / 1.2 / 0.4 / 0.3 / 0.2 |
+| websitedemos.net/hotel-02/ (first measured today) | `/` (a carousel that turns by itself) | — | 2.4 / 2.3 / 2.5 / 3.4 / 3.1 / 1.2 — the carousel's band only: which slide is in front when the shot is taken |
+| | two room pages | — | 0.0–0.1 |
+| wpbakery.com | `/awesome-testimonials/` | 7.6 / 5.8 / – / – / 1.8 / – | 0.0 / 0.0 / 0.0 / 0.1 / 0.1 / 0.1 |
+| wordpress.org | every page, between 930 and 959 px | one menu item fewer than the site (its navigation script shows it from 930: no stylesheet says so) | a breakpoint of the copy (`w930`) |
+
+("Before" for the two sites first measured today is the same day's build before O4 and before copies marked `inert`
+were told as copies.)
+
+In a plain browser on the built copies (not the editor): outdoor-adventure's dots go to their slides and the dot that
+is on follows, a mouse or finger swipe turns one step; generatepress.com's "Previous quotes" / "Next quotes" step, the
+row stops with its last card at the window's right edge and the arrow that leads no further is disabled; the two
+sliders that turn by themselves came out endless with intervals of 5.5 s and 5 s, arrows and dots wired.
+
+Nothing else moved (round 20, the four older sites, the first three pages of each built and compared): wordpress.org
+0.0 × 6 on two pages and ≤ 0.2 on the third; wpbakery.com `/` 0.0 at 768–1440 (at 375 and 1920 the live page showed
+its "please accept cookies" placeholder again: 15.0, 34.7) and `/checkout/` ≤ 0.1; themeisle.com `/` 4.0 / 1.3 / 2.0 /
+1.8 / 0.9 / 0.7 and its two inner pages ≤ 1.4, as before; generatepress.com `/` 0.0 / 4.4 / 2.6 / 3.8 / 4.3 / 3.0 and
+its two inner pages ≤ 0.9, as before.
+
+Import, five pages: wordpress.org 85 s (51 before: every page has the navigation's own start — found, and two
+stretches looked at again — and more one-pixel stretches); outdoor-adventure 102 s (88); themeisle.com 80 s (66);
+wpbakery.com 68 s (62); generatepress.com 47–50 s (as before); interior-designer 86 s; hotel 104 s.
+
+### Not exact yet (most valuable first)
+
+1. **A slider that turns by itself can't be compared still**: the copy starts on the same slide as the site and turns
+   as often, but a shot taken seconds after load catches each on its own slide (hotel-02 `/`: 1–3 %).
+2. **Scripted motion** (generatepress.com's hero: a demo that types and rearranges itself, 2.6–4.4 %): the copy is one
+   frame of it. A background slideshow (interior-designer-02 `/`) likewise.
+3. **A picture scaled by the browser instead of the site's image CDN** (themeisle.com `/`: 4.0 / 1.3 / 2.0 / 1.8 / 0.9 /
+   0.7): a fraction of a pixel a picture, as before.
+4. **Sliders the track rule leaves as they were captured** (R5–R8): slides placed one by one or faded, a row that rests
+   on a centred slide, a slider a script only makes on phones, one whose script starts its turn a moment after the
+   click (its controls stay "Reacts to clicks" items).
+5. **Looks that move with the slide in front** (a bigger middle slide; a greyed arrow): stay where the capture saw them.
+6. **A script's own start past the page's last stylesheet start** isn't looked for (R19d).
+7. **Not measured:** Slick, Owl or Splide sliders (the five sliders seen are all Swiper, in three shapes); how a track
+   behaves on the editor's canvas; widths under 375; a Divi site.
+

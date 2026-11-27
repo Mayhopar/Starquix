@@ -5,20 +5,22 @@
 import { BrowserWindow, nativeImage, session } from 'electron';
 import { setTimeout as delay } from 'node:timers/promises';
 import { responseBytes } from '../ipc.mjs';
-import { RESOLVED, INHERITED, NOT_VISUAL, SHORTHANDS, extractStructure, extractStyles, hoverLooks, hoverRules, hoverTargets, imageFiles, latePseudos, layoutStarts, movedLengths, settle, steady, unpin } from './extract.mjs';
+import { RESOLVED, INHERITED, NOT_VISUAL, SHORTHANDS, extractStructure, extractStyles, hoverLooks, hoverRules, hoverTargets, imageFiles, latePseudos, layoutStarts, movedLengths, scriptState, settle, steady, tracks, unpin } from './extract.mjs';
 import { twinRules } from './hover.mjs';
-import { compact } from './compact.mjs';
+import { compact, gone } from './compact.mjs';
 import { END, sampleWidths, sampledAt } from './widths.mjs';
 import { fitLengths, rewrite } from './fluid.mjs';
+import { atRest } from './tracks.mjs';
 import { discoverPages } from './discover.mjs';
 import { collectFonts } from './fonts.mjs';
 import { answerConsent } from './consent.mjs';
-import { WATCHED, watch, loops, probeClicks, openLooks, collect, nameAreas } from './behavior.mjs';
+import { WATCHED, watch, loops, selfTurns, probeClicks, openLooks, collect, nameAreas } from './behavior.mjs';
 import { diffBitmaps } from './diff.mjs';
 
 const WORLD = 1999;
 const MAX_ASSET = 25 * 1024 * 1024;
 const STILL_MS = 5500; // the last wait with no input: common slider autoplay is 3–5 s
+const TURN_MS = 14_000; // …and as long as this for a slider seen to turn once: its next turn says how often
 const CLICKS = { max: 16, wait: 350 }; // per probed width
 const MAX_FINDINGS = 500;
 const MAX_SHOT = 16_000; // px: a compare shot stops there (and says so)
@@ -171,17 +173,47 @@ export function createWpCapture({ maxPages } = {}) {
     }
   }
 
+  // Where a script lays the page out anew at a width no stylesheet names (growth ledger, R19): Elementor's carousel shows
+  // three slides from 1024 px, its CSS turns to desktop at 1025. Two neighbouring samples that differ in what the
+  // scripts made of the page (extract.mjs scriptState) have a flip between them. The lower sample's state a pixel before
+  // the start between them: that start is the place (O14). The lower sample's own width looked at again says what
+  // only changed with time (a picture's "loaded" class): those parts say nothing from then on. What is left is looked
+  // for a pixel further down — most such starts are a pixel before a stylesheet's — then by halving the stretch, down
+  // to the first width with another state: a start of its own. `most` of them, in half a minute at most.
+  async function scriptStarts(win, { ranges, sampled, states }, most) {
+    const found = [], calm = new Set(), until = Date.now() + 30_000;
+    const state = async width => { await sized(win, width); return run(win, scriptState); };
+    // The parts whose state differs between two looks (a part in one look only differs too).
+    const changed = (a, b) => Array.from({ length: Math.max(a.parts.length, b.parts.length) }, (_, n) => n).filter(n => (a.parts[n] ?? null) !== (b.parts[n] ?? null));
+    const differ = (a, b) => a.per.join() !== b.per.join() || changed(a, b).some(n => !calm.has(n));
+    for (let k = 0; k + 1 < ranges.length && found.length < most && Date.now() < until; k++) {
+      let lo = sampled[k].width, hi = ranges[k + 1].width - 1;
+      if (hi <= lo || !differ(states[k], states[k + 1])) continue;
+      const before = await state(hi);
+      if (!differ(states[k], before)) continue;
+      changed(states[k], await state(lo)).forEach(n => calm.add(n));
+      if (!differ(states[k], before)) continue;
+      const narrow = async width => { if (width > lo && width < hi) { if (differ(states[k], await state(width))) hi = width; else lo = width; } };
+      await narrow(hi - 1);
+      while (hi - lo > 1 && Date.now() < until) await narrow((lo + hi) >> 1);
+      if (hi - lo === 1) found.push(hi);
+    }
+    return found;
+  }
+
   // What the copy won't do, observed after the samples: a still wait (`still`: the importer skips it on later pages of a
   // long URL group — one template), what changed, then clicks at the widest and narrowest width (`skip`: click
   // signatures probed on earlier pages). A step that fails keeps what the others saw; the capture never fails for it.
-  async function observe(win, ranges, { skip, still }, popups, consent) {
+  // `turning`: a track's row → what the copy does with it (tracks.mjs) — one seen to turn by itself gets its interval
+  // (`auto`); `kept`: per track, the slides the copy holds (for the click probe).
+  async function observe(win, ranges, { skip, still }, popups, consent, turning, kept) {
     const findings = [];
     const step = async (what, act) => { // each on its own: one failing keeps what the others saw
       try { await act(); } catch (error) { console.warn(`[wp-import] ${what} not observed`, error?.message); }
     };
     if (still) await step('motion', async () => {
       await run(win, watch, 'still', WATCHED);
-      await delay(STILL_MS);
+      for (const [row, every] of await withTimeout(run(win, selfTurns, STILL_MS, TURN_MS), TURN_MS + 5000)) if (every >= 500) turning.get(row).auto = every;
       await run(win, watch, 'off', WATCHED);
     });
     await step('changes', async () => { findings.push(...await run(win, collect)); });
@@ -191,8 +223,8 @@ export function createWpCapture({ maxPages } = {}) {
       // The window is at the widest width after the samples: probe there first.
       for (const [k, width] of [...new Set([ranges.at(-1).width, ranges[0].width])].entries()) {
         if (k > 0) (await sized(win, width)).forEach(p => popups.add(p));
-        const clicks = await withTimeout(run(win, probeClicks, known, CLICKS.max, CLICKS.wait, WATCHED), 45_000); // the probe stops itself at 25 s
-        clicks.forEach(c => { if (c.probed) known.push(c.sig); if (c.sets) opening.add(c.sig); });
+        const clicks = await withTimeout(run(win, probeClicks, known, CLICKS.max, CLICKS.wait, WATCHED, kept), 45_000); // the probe stops itself at 25 s
+        clicks.forEach(c => { if (c.probed) known.push(c.sig); if (c.sets || c.turns) opening.add(c.sig); });
         findings.push(...clicks);
       }
     });
@@ -262,45 +294,69 @@ export function createWpCapture({ maxPages } = {}) {
       await run(win, loops); // before steady() stops them
       const popups = new Set(await rest(win));
       const structure = await run(win, extractStructure, NOT_VISUAL.source, SHORTHANDS, INHERITED, RESOLVED);
+      const sliders = await run(win, tracks); // read where the tree is: a resize may make their copies anew (growth ledger, R)
       const texts = new Map();
-      const ranges = sampleWidths((await sheetsRead(win, layoutStarts, texts)).starts); // growth ledger, O
+      const { starts } = await sheetsRead(win, layoutStarts, texts); // growth ledger, O
       const twins = await hoverTwins(win, texts);
-      const sampled = ranges.map(r => ({ width: sampledAt(r.width) })); // where each is looked at (widths.mjs)
-      const perWidth = [], hover = [], transitions = new Map();
+      const transitions = new Map();
       // An image's file is the widest one it showed or named (extract.mjs imageFiles), now or at any sample: a site that
       // loads another file for another window (themeisle.com, Optimole) had the first look's 556 px file in the copy,
       // and a card shrank around it where the site shows 678 px.
       const files = new Map(); // image node → { src, wide }
       const filed = async () => { for (const [n, src, wide] of await run(win, imageFiles)) if (wide > (files.get(n)?.wide ?? 0)) files.set(n, { src, wide }); };
       await filed();
-      for (const [k, { width }] of sampled.entries()) {
-        (await sized(win, width)).forEach(p => popups.add(p));
-        // A pseudo-element the tree lacks (the stylesheet makes it only at some widths): a node from here on — first or
-        // last in its host, gone at the samples before.
-        for (const [n, host, which, text, image] of await run(win, latePseudos)) {
-          if (image) structure.assets.push(image);
-          structure.nodes[n] = { tag: 'span', parent: host, attrs: {}, children: text ? [text] : [] };
-          structure.nodes[host].children[which === '::before' ? 'unshift' : 'push'](n);
-          for (const sample of perWidth) sample[n] = { s: { [structure.props.indexOf('display')]: 'none' }, w: 0, h: 0 };
+      // The page looked at over each of its stretches — the ones its stylesheets start, and those `own` (the starts its
+      // scripts turned out to have): `sampled`, where (widths.mjs); `states`, what its scripts had made of it there. A
+      // stretch looked at before (the same width, up to the same start) is not looked at again.
+      const seen = new Map(); // where it was looked at and where the stretch ends → its sample, hover looks, script state
+      const look = async own => {
+        const ranges = sampleWidths(starts, own);
+        const sampled = ranges.map((r, k) => ({ width: sampledAt(r.width, ranges[k + 1]?.width ?? END) }));
+        for (const [k, { width }] of sampled.entries()) {
+          const next = ranges[k + 1]?.width ?? END, stretch = `${width} ${next}`;
+          if (seen.has(stretch)) continue;
+          (await sized(win, width)).forEach(p => popups.add(p));
+          const state = await run(win, scriptState);
+          // A pseudo-element the tree lacks (the stylesheet makes it only at some widths): a node from here on — first or
+          // last in its host, gone at every look before.
+          for (const [n, host, which, text, image] of await run(win, latePseudos)) {
+            if (image) structure.assets.push(image);
+            structure.nodes[n] = { tag: 'span', parent: host, attrs: {}, children: text ? [text] : [] };
+            structure.nodes[host].children[which === '::before' ? 'unshift' : 'push'](n);
+            for (const before of seen.values()) before.sample[n] = gone(structure.props);
+          }
+          const sample = await run(win, extractStyles);
+          await filed();
+          const under = twins ? await hovered(win, twins) : null;
+          for (const [n, text] of under?.transitions ?? []) if (!transitions.has(n)) transitions.set(n, text);
+          await fluid(win, sample, width, next); // its first look also ends the transitions back to rest
+          seen.set(stretch, { sample, hover: under?.looks, state });
         }
-        perWidth.push(await run(win, extractStyles));
-        await filed();
-        if (twins) {
-          const under = await hovered(win, twins);
-          hover.push(under.looks);
-          for (const [n, text] of under.transitions) if (!transitions.has(n)) transitions.set(n, text);
-        }
-        await fluid(win, perWidth.at(-1), width, ranges[k + 1]?.width ?? END); // its first look also ends the transitions back to rest
+        const looks = sampled.map(({ width }, k) => seen.get(`${width} ${ranges[k + 1]?.width ?? END}`));
+        return { ranges, sampled, perWidth: looks.map(l => l.sample), hover: twins ? looks.map(l => l.hover) : [], states: looks.map(l => l.state) };
+      };
+      // …and again with what scriptStarts found, twice at most: a look with a new start may show another. Six such
+      // starts a page.
+      let own = [], looked = await look(own);
+      for (let again = 0; again < 2 && own.length < 6; again++) {
+        const found = await scriptStarts(win, looked, 6 - own.length);
+        if (!found.length) break;
+        looked = await look(own = [...own, ...found]);
       }
+      const { ranges, sampled, perWidth, hover } = looked;
       for (const [n, { src }] of files) {
         const node = structure.nodes[n], shown = node.attrs.src;
         if (shown === src) continue;
         node.attrs.src = src;
         if (!structure.assets.includes(src)) structure.assets.splice(structure.assets.indexOf(shown) + 1, 0, src); // in its place: the cap on files keeps the first ones
       }
+      const rested = atRest(sliders, perWidth, structure.props), turning = new Map(rested.map(([row, does]) => [row, does]));
       await resize(win, sampled.at(-1).width); // the size the last sample had (clicks are probed there first)
       await delay(200);
-      const findings = await observe(win, sampled, options, popups, consent);
+      const findings = await observe(win, sampled, options, popups, consent, turning, rested.map(([row, , kept]) => [row, kept]));
+      // What turns a track (behavior.mjs probeClicks): the control says so in the copy, the finding doesn't carry it.
+      const turns = findings.filter(f => f.turns).map(f => [f.node, f.turns]);
+      for (const f of findings) delete f.turns;
       const { open, controls } = await opened(win, sampled, perWidth, findings, transitions).catch(error => {
         console.warn('[wp-import] open looks not read', error?.message); // the copy without them: never the capture lost
         return { open: [], controls: [] };
@@ -311,7 +367,7 @@ export function createWpCapture({ maxPages } = {}) {
       const finalUrl = contents.getURL();
       const nodes = compact({ nodes: structure.nodes, defaults: structure.defaults, uaSets: structure.uaSets,
         followsColor: structure.followsColor, perWidth, props: structure.props, inherited: INHERITED, hover, open, controls,
-        transitions: [...transitions], revealed: revealed.nodes });
+        transitions: [...transitions], revealed: revealed.nodes, tracks: turning, turns });
       // Defaults only for what the IR uses: the props nodes carry, and what decoding reads off any node.
       const used = new Set(['display', 'position', 'color', 'outline-style', ...['top', 'right', 'bottom', 'left'].map(s => `border-${s}-width`),
         ...nodes.flatMap(n => (n ? Object.keys(n.style) : []))]);

@@ -113,6 +113,85 @@ describe('buildProject', () => {
     expect(home).toContain('group-data-[sq-open=c1]/d1:block');
   });
 
+  it('a site with a slider gets the script that turns it — in the layout; a site without has none', () => {
+    const layout = (track: boolean) => text(buildProject([{ url: 'https://ex.com/', ir: makeIr([{ tag: 'body', children: [1] },
+      { tag: 'div', children: ['x'], ...(track ? { track: { loop: true } } : {}) }]) }], [], { css: '', files: [] }), 'src/layouts/SiteLayout.astro');
+    expect(layout(true)).toMatch(/<script>[\s\S]*data-sq-track[\s\S]*<\/script>\s*<\/body>/);
+    expect(layout(true)).not.toContain('data-sq-toggle');
+    expect(layout(false)).not.toContain('<script>');
+  });
+
+  describe('the script that turns a track', () => {
+    // jsdom lays nothing out: slides are 100 px wide, 110 apart, in the order they are in the row; the window shows two.
+    const stage = (track: string, more = '', controls = '') => {
+      const ir = makeIr([{ tag: 'body', children: [1] }, { tag: 'div', children: ['x'], track: { loop: true } }]);
+      const script = text(buildProject([{ url: 'https://ex.com/', ir }], [], { css: '', files: [] }), 'src/layouts/SiteLayout.astro').match(/<script>([\s\S]*?)<\/script>/)![1];
+      document.body.innerHTML = `<div id="w"><div id="win" style="overflow-x: hidden"><div id="row" ${track}><p>1</p><p>2</p><p>3</p><p>4</p></div></div>
+        <a id="next" href="#" data-sq-slide="+1">›</a><button id="prev" data-sq-slide="-1">‹</button>${controls}
+        <i id="d0" class="dot on" aria-current="true" data-sq-slide="0"></i><i id="d1" class="dot" data-sq-slide="1"></i><i id="d2" class="dot" data-sq-slide="2"></i><i id="d3" class="dot" data-sq-slide="3"></i></div>${more}`;
+      const row = document.getElementById('row')!;
+      Object.defineProperty(document.getElementById('win')!, 'clientWidth', { value: 210, configurable: true });
+      Object.defineProperty(HTMLElement.prototype, 'offsetWidth', { configurable: true, get() { return 100; } });
+      Element.prototype.getBoundingClientRect = function rect(this: Element) {
+        const k = this.parentElement === row ? [...row.children].indexOf(this) : 0;
+        return { left: k * 110, right: k * 110 + 100, top: 0, bottom: 0, width: 100, height: 0, x: 0, y: 0, toJSON: () => ({}) };
+      };
+      vi.useFakeTimers();
+      new Function(script)();
+      return { row, order: () => [...row.children].map((s) => s.textContent).join(''), click: (id: string) => {
+        const e = new MouseEvent('click', { bubbles: true, cancelable: true }); document.getElementById(id)!.dispatchEvent(e); return e.defaultPrevented; },
+      lit: () => [...document.querySelectorAll('.dot')].map((d) => (d.classList.contains('on') ? d.id + (d.getAttribute('aria-current') ?? '') : '')).join('') };
+    };
+    afterEach(() => { vi.useRealTimers(); });
+
+    it('an endless one: a step appends copies of the slides that come in, slides, and drops the ones that left — the row rests at its start again; the dot that is on follows', () => {
+      const { row, order, click, lit } = stage('data-sq-track="loop"');
+      expect(click('next')).toBe(true);                                                  // a "#" link doesn't jump
+      expect([order(), row.style.transform]).toEqual(['12341', 'translateX(-110px)']);  // slide 1 again after 4, while it turns
+      vi.advanceTimersByTime(300);
+      expect([order(), row.style.transform, lit()]).toEqual(['2341', 'translateX(0px)', 'd1true']);
+      click('prev'); click('prev');                                                      // a turn cut short ends where it was going
+      vi.advanceTimersByTime(300);
+      expect([order(), lit()]).toEqual(['4123', 'd3true']);
+      click('d1');                                                                       // a dot: to that slide, the way the numbers run
+      expect(order()).toBe('234123');
+      vi.advanceTimersByTime(300);
+      expect([order(), row.style.transform, lit()]).toEqual(['2341', 'translateX(0px)', 'd1true']);
+    });
+
+    it('one that ends: it stops with its last slide at the window’s right edge, and at its start — a button that leads no further is disabled there', () => {
+      const { row, order, click, lit } = stage('data-sq-track=""', '', '<button id="on" data-sq-slide="+1">›</button>');
+      const off = () => ['prev', 'on'].map((id) => (document.getElementById(id) as HTMLButtonElement).disabled);
+      document.getElementById('prev')!.setAttribute('disabled', '');                    // as the site had it at rest (generatepress.com's quotes)
+      click('next');
+      expect([row.style.transform, off()]).toEqual(['translateX(-110px)', [false, false]]);
+      click('next'); click('next'); click('next');
+      expect([order(), row.style.transform, lit(), off()]).toEqual(['1234', 'translateX(-220px)', 'd2true', [false, true]]); // 4 slides, 2 show: two steps
+      click('d0');
+      expect([row.style.transform, lit(), off()]).toEqual(['translateX(0px)', 'd0true', [true, false]]);
+    });
+
+    it('a control turns the track nearest to it; a sideways swipe on the window turns one step; a row that fits its window stays', () => {
+      const { row, order } = stage('data-sq-track="loop"', '<section><div style="overflow-x: hidden"><div id="other" data-sq-track=""><p>a</p><p>b</p></div></div><b id="far" data-sq-slide="+1">›</b></section>');
+      document.getElementById('far')!.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+      expect([order(), row.style.transform]).toEqual(['1234', '']);                     // not this one's control
+      const swipe = (dx: number, dy: number) => { const win = document.getElementById('win')!;
+        win.dispatchEvent(new MouseEvent('pointerdown', { clientX: 200, clientY: 50 })); win.dispatchEvent(new MouseEvent('pointerup', { clientX: 200 + dx, clientY: 50 + dy })); vi.advanceTimersByTime(300); };
+      swipe(-60, 5);
+      expect(order()).toBe('2341');
+      swipe(10, 80); swipe(-20, 0);                                                      // scrolling the page, a tap
+      expect(order()).toBe('2341');
+      swipe(60, 0);
+      expect(order()).toBe('1234');
+      const drag = new Event('dragstart', { bubbles: true, cancelable: true });          // a mouse on a slide's picture: a swipe, not the browser dragging the picture off
+      document.querySelector('#row p')!.dispatchEvent(drag);
+      expect(drag.defaultPrevented).toBe(true);
+      Object.defineProperty(document.getElementById('win')!, 'clientWidth', { value: 500 });
+      swipe(-60, 0);
+      expect([order(), row.style.transform]).toEqual(['1234', 'translateX(0px)']);
+    });
+  });
+
   it('the script: a toggle opens and closes its own group (also on Escape); a pick stays and its way back clears it; aria follows; a "#" link doesn’t jump', () => {
     const ir = makeIr([{ tag: 'body', children: [1] }, { tag: 'a', attrs: { href: '#' }, children: ['x'], control: { pick: false }, open: [{ by: 1, style: { color: six('red') } }] }]);
     const script = text(buildProject([{ url: 'https://ex.com/', ir }], [], { css: '', files: [] }), 'src/layouts/SiteLayout.astro').match(/<script>([\s\S]*?)<\/script>/)![1];

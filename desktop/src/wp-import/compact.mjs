@@ -10,8 +10,12 @@
 // `hover`: per sample, what differs under the pointer as [node, prop index, value, the node whose hover it waits for]
 // (extract.mjs hoverLooks); `open`: the same after a click on a control, the last number being the control (behavior.mjs
 // openLooks; growth ledger, L); `controls`: [control, { pick, back }]; `transitions`: [node, its computed transition].
-// → each node's `hover`, `open`, `control` and `transition`.
-export function compact({ nodes, defaults, uaSets = {}, followsColor = [], perWidth, props, inherited, hover = [], open = [], controls = [], transitions = [], revealed = [] }) {
+// `tracks`: [a slider's row, { loop, auto }] (tracks.mjs); `turns`: [a control, what it turns its track to].
+// → each node's `hover`, `open`, `control`, `transition`, `track` and `turns`.
+/** A sample of a node that is not in the page at that width. */
+export const gone = props => ({ s: { [props.indexOf('display')]: 'none' }, w: 0, h: 0 });
+
+export function compact({ nodes, defaults, uaSets = {}, followsColor = [], perWidth, props, inherited, hover = [], open = [], controls = [], transitions = [], revealed = [], tracks = [], turns = [] }) {
   const ci = props.indexOf('color');
   const follows = new Set(followsColor);
   const inh = new Set(inherited);
@@ -25,7 +29,7 @@ export function compact({ nodes, defaults, uaSets = {}, followsColor = [], perWi
   });
   const wrapper = (s, i) => !perWidth[s][i] && live[s][i];
   const di = props.indexOf('display');
-  const WRAPPER = { s: {}, w: 0, h: 0 }, GONE = { s: { [di]: 'none' }, w: 0, h: 0 }; // GONE: never in the page by itself
+  const WRAPPER = { s: {}, w: 0, h: 0 }, GONE = gone(props); // GONE: never in the page by itself
   const at = (s, i) => perWidth[s][i] ?? (live[s][i] ? WRAPPER : perWidth.find(p => p[i])?.[i] ?? GONE);
   // A sample holds only what differs from the node's UA default: the rest is that default.
   const val = (s, i, k) => {
@@ -66,7 +70,7 @@ export function compact({ nodes, defaults, uaSets = {}, followsColor = [], perWi
   });
   const kept = m => [...m].filter(([by]) => !hidden[by]).map(([by, look]) => ({ by, style: look }));
   const waited = new Set(nodes.flatMap((_, i) => (hidden[i] ? [] : [...opens[i].keys()])));
-  const how = new Map(controls);
+  const how = new Map(controls), rows = new Map(tracks), turning = new Map(turns);
   return nodes.map((node, i) => {
     if (hidden[i]) return null;
     const samples = perWidth.map((_, s) => at(s, i));
@@ -90,6 +94,7 @@ export function compact({ nodes, defaults, uaSets = {}, followsColor = [], perWi
       ...((hovered.length || whenOpen.length) && moving.has(i) ? { transition: moving.get(i) } : {}),
       // A control: something in the copy waits for it. `back`: the control that puts its pick back (when the copy has it).
       ...(control ? { control: { pick: !!control.pick, ...(nodes[control.back] && !hidden[control.back] ? { back: control.back } : {}) } } : {}),
+      ...(rows.has(i) ? { track: rows.get(i) } : {}), ...(turning.has(i) ? { turns: turning.get(i) } : {}),
     };
   });
 }

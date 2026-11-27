@@ -29,6 +29,11 @@ export interface IrNode {
   control?: { pick: boolean; back?: number };
   /** Its computed `transition`, when a look of its own is animated. */
   transition?: string;
+  /** A slider's row (growth ledger, R), at rest in the copy: the layout's script turns it. `loop`: endlessly; `auto`:
+   *  by itself, every so many ms. */
+  track?: { loop: boolean; auto?: number };
+  /** A control that turns the track nearest to it: by so many slides (`+1`, `-1`) or to a slide (`2`). */
+  turns?: string;
 }
 /** What the copy won't do, as observed on the live page (desktop behavior.mjs; docs/plans/2026-11-25-…-needs-ai-ledger.md). */
 export const FINDING_KINDS = ['motion', 'scroll', 'click', 'popup', 'form'] as const;
@@ -146,6 +151,9 @@ export function parseIr(value: unknown): WpIr {
     if (c !== undefined && !(c && typeof c.pick === 'boolean'
       && (c.back === undefined || (Number.isInteger(c.back) && c.back >= 0 && c.back < ir.nodes.length)))) fail(`node ${i} control`);
     if (!short(n.transition, 2000)) fail(`node ${i} transition`);
+    const t = n.track;
+    if (t !== undefined && !(t && typeof t.loop === 'boolean' && (t.auto === undefined || (Number.isInteger(t.auto) && t.auto >= 500 && t.auto <= 600_000)))) fail(`node ${i} track`);
+    if (n.turns !== undefined && !(isStr(n.turns) && /^[+-]?\d{1,3}$/.test(n.turns))) fail(`node ${i} turns`);
   });
   if (ir.findings !== undefined && (!Array.isArray(ir.findings) || ir.findings.length > MAX_FINDINGS
     || !ir.findings.every((f) => finding(f, ir.nodes.length)))) fail('findings');

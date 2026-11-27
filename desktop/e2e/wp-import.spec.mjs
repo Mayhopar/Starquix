@@ -41,6 +41,9 @@ ${title === 'About hero' ? '<meta name="robots" content="noindex, follow"><link 
   @media (max-width: 1300px) { .wide-only { display: none; } }
   .hov { color: rgb(0, 0, 0); transition: color 0.2s ease; } .hov:hover { color: rgb(0, 0, 255); }
   .dd .sub { display: none; } @media (min-width: 768px) { .dd:hover > .sub { display: block; } }
+  .gal { margin: 0 20px; } .gal-win { overflow: hidden; } .gal-row { display: flex; } .gal-row > div { flex: none; height: 40px; background: rgb(200, 200, 255); }
+  .tick-win, .step-win { overflow: hidden; width: 200px; } .tick-row, .step-row { display: flex; } .tick-row > div, .step-row > div { flex: none; width: 200px; }
+  .gal-dots span { display: inline-block; width: 10px; height: 10px; margin: 4px; border-radius: 50%; background: rgb(200, 200, 200); cursor: pointer; } .gal-dots .on { background: rgb(0, 0, 0); }
 </style></head><body>
 <div class="elementor"><div class="e-con"><div class="e-con-inner"><section class="hero"><div class="wrap"><h1>${title}</h1></div></section></div></div></div>
 <div class="wrap"><div class="row"><div class="col-a"><img src="/img/pic.png" alt="Pic" style="width:100%;height:auto"></div>
@@ -59,6 +62,10 @@ ${title === 'About hero' ? '<meta name="robots" content="noindex, follow"><link 
 <div class="through"><p class="lead">Margin through</p></div>
 <div class="fluid">Fluid text</div><div class="bleed">Bleed</div><div class="clamp">Clamp</div><div class="late">Late</div><div class="veil">Veiled</div><div class="back">Backed</div><div class="card">Carded</div><div class="tick">Ticked</div><div class="mark">Marked</div><div class="stripe">Striped</div><p class="lines">Lines of text</p><p class="thirds">Thirds</p><div class="wide-only">Wide menu</div>
 <div class="hovers"><a class="hov" href="/category/news/">Hover link</a><div class="dd">Products<div class="sub">Submenu item</div></div></div>
+<div class="gal"><div class="gal-win"><div class="gal-row"><div>Shot one</div><div>Shot two</div><div>Shot three</div><div>Shot four</div></div></div>
+<div class="tick-win"><div class="tick-row"><div>News one</div><div>News two</div><div>News three</div></div></div>
+<div class="steps"><div class="step-win"><div class="step-row"><div>Step one</div><div>Step two</div><div>Step three</div></div></div><button class="step-back">Back</button><button class="step-on">On</button></div>
+<button class="gal-prev">Earlier</button><button class="gal-next">Later</button><div class="gal-dots"><span class="on"></span><span></span><span></span><span></span></div></div>
 <div id="cmplz-cookiebanner-container"><div class="cmplz-cookiebanner" style="position: fixed; left: 0; right: 0; bottom: 0; padding: 16px; background: rgb(255, 255, 255);">
 <p>We use cookies</p><button class="cmplz-accept">Accept</button>
 <button class="cmplz-deny" onclick="document.cookie = 'cmplz_banner-status=dismissed'; document.getElementById('cmplz-cookiebanner-container').remove();">Deny</button></div></div>
@@ -102,6 +109,34 @@ addEventListener('scroll', function more() { // the next page of the feed at the
   removeEventListener('scroll', more);
   document.querySelector('.feed').insertAdjacentHTML('beforeend', '<div style="height:1200px">Older posts</div>'); });
 new IntersectionObserver(([e], o) => { if (e.isIntersecting) { e.target.classList.add('shown'); o.disconnect(); } }).observe(document.querySelector('.reveal'));
+// An endless slider the way slider scripts build one: copies of the slides before and after them, every width and the
+// row's offset in px — laid out again on a resize. How many slides show is the script's own: two from 500 px, three
+// from 1100 (no stylesheet of the page starts anything there).
+const gal = document.querySelector('.gal-row'), shots = [...gal.children], GAP = 10, COPIES = 3; let at = 0;
+const copy = s => { const c = s.cloneNode(true); c.classList.add('copy'); c.setAttribute('inert', ''); return c; }; // (Swiper marks its copies so)
+gal.prepend(...shots.slice(-COPIES).map(copy)); gal.append(...shots.slice(0, COPIES).map(copy));
+const lay = resized => {
+  const n = innerWidth >= 1100 ? 3 : innerWidth >= 500 ? 2 : 1, w = (gal.parentElement.clientWidth - GAP * (n - 1)) / n;
+  for (const s of gal.children) { s.style.width = w + 'px'; s.style.marginRight = GAP + 'px'; }
+  gal.style.transform = 'translate3d(' + -(COPIES + at) * (w + GAP) + 'px, 0px, 0px)';
+  // …and its dots made anew at every resize (Swiper renders its pagination again whenever the window changes).
+  const dots = document.querySelector('.gal-dots');
+  if (resized) dots.innerHTML = shots.map(() => '<span></span>').join('');
+  [...dots.children].forEach((d, k) => d.classList.toggle('on', k === at));
+};
+lay(true); addEventListener('resize', () => lay(true));
+const turn = to => { at = (to + shots.length) % shots.length; lay(false); };
+document.querySelector('.gal-next').addEventListener('click', () => turn(at + 1));
+document.querySelector('.gal-prev').addEventListener('click', () => turn(at - 1));
+document.querySelector('.gal-dots').addEventListener('click', e => { const k = [...e.currentTarget.children].indexOf(e.target); if (k >= 0) turn(k); });
+// A row that ends, with arrows: at its start the one back does nothing.
+const steps = document.querySelector('.step-row'); let stepAt = 0; steps.style.transform = 'translateX(0px)';
+const stepTo = to => { stepAt = Math.max(0, Math.min(2, to)); steps.style.transform = 'translateX(' + -200 * stepAt + 'px)'; };
+document.querySelector('.step-on').addEventListener('click', () => stepTo(stepAt + 1));
+document.querySelector('.step-back').addEventListener('click', () => stepTo(stepAt - 1));
+// A row that ends and turns by itself, back to its start after the last slide.
+const news = document.querySelector('.tick-row'); let item = 0; news.style.transform = 'translateX(0px)';
+setInterval(() => { item = (item + 1) % 3; news.style.transform = 'translateX(' + -200 * item + 'px)'; }, 1200);
 </script>
 <script>document.body.dataset.js = '1';
 setTimeout(() => { document.body.classList.add('modal-open'); // a popup: transient, with a scroll lock
@@ -290,6 +325,41 @@ test('W1: a WordPress-like site imports by URL as an Astro project', async () =>
     // …and the copy's breakpoints are the site's (N): the site shows that menu from 1301 px, so `xl` starts there in the
     // project — not at the editor's 1280.
     expect(await fs.readFile(path.join(dir, 'tailwind.config.mjs'), 'utf8')).toMatch(/screens: \{[^}]*xl: '1301px'[^}]*\}/);
+    // A slider (growth ledger, R). The copies its script made of the slides are gone and the row rests on its first
+    // slide, without the offset the script gave it: a track, for the layout's script to turn. The Astra demo's
+    // /projects/ came out with ten slides at every width, shifted by the offset of a width it wasn't at.
+    expect([...home.matchAll(/<div [^>]*>Shot (\w+)<\/div>/g)].map(m => m[1])).toEqual(['one', 'two', 'three', 'four']);
+    const row = home.match(/<div ([^>]*)>\s*<div [^>]*>Shot one<\/div>/)?.[1] ?? 'no row';
+    expect(row).toContain('data-sq-track="loop"');
+    expect(row).not.toMatch(/transform|translate/);
+    // Each slide's width follows the window, as many as the site's script shows at that width — which changes where
+    // the script says (500 and 1100 px: no stylesheet starts there), found by measuring: those are breakpoints of the
+    // copy too (O11).
+    const shot = tag(/<div [^>]*>Shot one<\/div>/);
+    expect(shot).toMatch(/[" ]w-\[calc\(-40px_\+_100vw\)\]/);
+    expect(shot).toMatch(/ w500:w-\[calc\(-25px_\+_50vw\)\]/);
+    expect(shot).toMatch(/ lg:w-\[calc\(-20(\.\d+)?px_\+_33\.33\d*vw\)\]/); // (a third of a pixel, as far as px say)
+    expect(await fs.readFile(path.join(dir, 'tailwind.config.mjs'), 'utf8')).toMatch(/screens: \{[^}]*w500: '500px'[^}]*lg: '1100px'[^}]*\}/);
+    // What turns it was found by clicking (R20–R22): an arrow steps, a dot goes to its slide — the dots that weren't
+    // clicked are told from the one that was — and the layout carries the script that turns a track.
+    expect(tag(/<button [^>]*>Later<\/button>/)).toContain('data-sq-slide="+1"');
+    expect(tag(/<button [^>]*>Earlier<\/button>/)).toContain('data-sq-slide="-1"');
+    // (Its dots are made anew on every resize: an element a script makes again in the place of one that is gone is
+    // that element — the Astra demo's sliders came out with no dots at all.)
+    expect([...home.matchAll(/<span [^>]*data-sq-slide="(\d)"[^>]*><\/span>/g)].map(m => m[1])).toEqual(['0', '1', '2', '3']);
+    const dotLooks = [...home.matchAll(/<span [^>]*data-sq-slide="\d" class="([^"]*)"><\/span>/g)].map(m => m[1]);
+    expect(dotLooks[0]).toContain('bg-[rgb(0,0,0)]');                                            // the dot that is on
+    expect(dotLooks[1]).toContain('bg-[rgb(200,200,200)]');
+    expect(await fs.readFile(path.join(dir, 'src/layouts/SiteLayout.astro'), 'utf8')).toMatch(/<script>[\s\S]*data-sq-track[\s\S]*<\/script>\s*<\/body>/);
+    // An arrow that does nothing where the row rests (back, at the start of a row that ends) is tried again once the
+    // other one has turned the row (R23).
+    expect(tag(/<button [^>]*>On<\/button>/)).toContain('data-sq-slide="+1"');
+    expect(tag(/<button [^>]*>Back<\/button>/)).toContain('data-sq-slide="-1"');
+    // A row that turns by itself (R29): how often is measured, and it rests on its first slide whatever slide it was
+    // on when each width was looked at.
+    const ticker = home.match(/<div ([^>]*)>\s*<div [^>]*>News one<\/div>/)?.[1] ?? 'no ticker';
+    expect(ticker).toMatch(/data-sq-track="" data-sq-auto="1[123]00"/);
+    expect(ticker).not.toMatch(/transform|translate/);
     // What a probed click opened (the menu behind the Menu button) is in the copy, hidden — not lost with its links.
     expect(home).toMatch(/<ul [^>]*class="[^"]*\bhidden\b[^"]*"[^>]*>\s*<li[^>]*>\s*<a [^>]*>About us<\/a>/);
     // …and the button opens it there (growth ledger, L): the click's look was measured, the menu waits for the button's
@@ -378,6 +448,7 @@ test('W1: a WordPress-like site imports by URL as an Astro project', async () =>
     expect(report.items.some(i => /Revealed once/.test(i.what))).toBe(false);              // …once is an entrance: its end state is copied
     expect(item('scroll', /Feed start/)?.detail).toEqual({ changes: ['content'] });         // a screen of content at the end: loads more
     expect(item('click', /^button "Menu"/)).toBeUndefined();                                // works in the copy (its click is replayed): nothing to rebuild
+    expect(report.items.some(i => /Later|Earlier|News one|Shot one|Step one|"On"|"Back"/.test(i.what))).toBe(false); // the sliders turn in the copy: nothing to rebuild
     const details = item('click', /^button "Details"/);                                     // builds what it shows with a script: can't be replayed
     expect(details?.pages).toEqual(['/', '/about/', '/über-uns/']);                                       // one item for every page with it
     expect(details?.content).toBe('Built on click');                                        // what the click showed

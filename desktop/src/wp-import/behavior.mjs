@@ -37,6 +37,9 @@ export function watch(phase, attrs) {
       if (m.type === 'childList') for (const n of m.addedNodes) if (n.nodeType === 1) p.added += n.getBoundingClientRect().height;
     }
   };
+  // What moves by itself, or with scrolling: changed in the last wait, more than once (≥ 1 s apart) while waiting to
+  // settle, or at two scroll positions.
+  w.restless ??= () => new Set([...w.seen].filter(([, r]) => r.still || (r.quiet && r.quiet.last - r.quiet.first >= 1000) || r.scroll?.at.length >= 2).map(([el]) => el));
   w.observer ??= new MutationObserver(w.record);
   w.observer.observe(document, { subtree: true, childList: true, characterData: true, attributes: true, attributeFilter: attrs });
 }
@@ -50,14 +53,32 @@ export function loops() {
   }
 }
 
+/** The wait with no input, `least` ms of it: which tracks (extract.mjs tracks) turn by themselves, and how often (growth
+ *  ledger, R29) — as [row, ms between two turns]. A track seen to turn once is waited for until it turns again, `most`
+ *  ms in all: one turn says nothing of how often. */
+export async function selfTurns(least, most) {
+  const { rows = [], rest } = globalThis.__sq ?? {};
+  const began = performance.now(), last = rows.map(t => rest(t).at), seen = rows.map(() => []);
+  while (performance.now() - began < least || (seen.some(times => times.length === 1) && performance.now() - began < most)) {
+    await new Promise(r => setTimeout(r, 100));
+    rows.forEach((t, k) => { const at = rest(t).at; if (at !== last[k]) { last[k] = at; seen[k].push(performance.now()); } });
+  }
+  return rows.flatMap((t, k) => (seen[k].length > 1 ? [[t.n, Math.round((seen[k][1] - seen[k][0]) / 100) * 100]] : []));
+}
+
 /** Clicks what a script answers to — ARIA toggles, buttons outside forms, `href="#"` links, and whatever else the page
  *  marks as clickable (`cursor: pointer` of its own) that is no link to a page and no form's control: a menu button is
  *  often a plain <div> — at this width, one at a time, and reports what each click changed. A signature in `skip` was
  *  probed on an earlier page: reported (`probed: false`), not clicked. An element that changes by itself or with
  *  scrolling (seen while capture waited and scrolled, or in a look before the first click) is never a click's doing: a
- *  slider ticking, or a sticky header reacting to the scroll a click caused, isn't its effect. */
-export async function probeClicks(skip, max, wait, attrs, budget = 25_000) {
+ *  slider ticking, or a sticky header reacting to the scroll a click caused, isn't its effect.
+ *  A click after which a track (extract.mjs tracks) rests on another slide turns that track (growth ledger, R20–R23):
+ *  pressed once more, it says whether it steps (`turns: '+1'`) or goes to one slide (`'2'`) — in the copy the layout's
+ *  script does that, so nothing else of the click is kept. `kept`: per track, [its row, the slides the copy holds, in
+ *  the copy's order] (tracks.mjs). `max`: controls, not counting a dot told from its sibling. */
+export async function probeClicks(skip, max, wait, attrs, kept = [], budget = 25_000) {
   const began = performance.now();
+  globalThis.__sq?.adopt(); // what a script made anew since the last look is what it took out (extract.mjs)
   const SEL = '[aria-expanded], [aria-controls], [aria-haspopup], [role="tab"], button, a[href="#"], a[href^="javascript:"]';
   const shown = el => { const r = el.getBoundingClientRect(); return r.width > 0 && r.height > 0 && el.checkVisibility({ opacityProperty: true, visibilityProperty: true }); };
   const text = el => (el.innerText || el.getAttribute('aria-label') || '').replace(/\s+/g, ' ').trim();
@@ -68,9 +89,10 @@ export async function probeClicks(skip, max, wait, attrs, budget = 25_000) {
   const NOT = 'a[href]:not([href="#"]):not([href^="javascript:"]), form, label, summary, video, audio, iframe';
   const marked = el => getComputedStyle(el).cursor === 'pointer' && getComputedStyle(el.parentElement).cursor !== 'pointer' && !el.closest(NOT);
   const isControl = el => (el.matches(SEL) ? !el.form : marked(el)) && el.closest('[data-sq-n]') && shown(el);
-  const all = outermost([...document.body.querySelectorAll('*')].filter(isControl)).slice(0, max);
+  const all = outermost([...document.body.querySelectorAll('*')].filter(isControl));
   const known = new Set(all); // every control seen so far, at rest or inside something open
   const sig = el => [el.tagName, el.id, [...el.classList].slice(0, 4).join('.'), text(el).slice(0, 40)].join('|');
+  const numbered = el => +el.closest('[data-sq-n]').getAttribute('data-sq-n');
   const out = [];
   const sleep = ms => new Promise(r => setTimeout(r, ms));
   const built = n => n.nodeType === 1 && !/^(SCRIPT|STYLE|LINK|NOSCRIPT|META)$/.test(n.tagName); // an <iframe> that arrives is content (a video in a lightbox)
@@ -98,8 +120,7 @@ export async function probeClicks(skip, max, wait, attrs, budget = 25_000) {
     mo.disconnect();
     return { changed, was, grown };
   };
-  const restless = new Set([...(globalThis.__sqWatch?.seen ?? [])] // moving by itself, or with scrolling (a click may scroll)
-    .filter(([, r]) => r.still || (r.quiet && r.quiet.last - r.quiet.first >= 1000) || r.scroll?.at.length >= 2).map(([el]) => el));
+  const restless = globalThis.__sqWatch?.restless() ?? new Set(); // moving by itself, or with scrolling (a click may scroll)
   // Is the attribute back as it was? By what it does, not how it is written: a script that closes a panel leaves
   // `style="display: none;"` where the stylesheet alone hid it before, or a class it marks things with once. So where
   // the text differs, the element is looked at with the old value put in for a moment: the same look is the same state.
@@ -120,15 +141,70 @@ export async function probeClicks(skip, max, wait, attrs, budget = 25_000) {
   const probes = [];
   const idle = []; // clicked, and nothing changed
   const click = c => { try { c.click(); } catch { /* the page's handler failed: nothing to rebuild */ } };
+  // Tracks: where each rests, a turn read where it ends — just before a click and at once after it, with nothing in
+  // between: a row that turns by itself is on another slide a moment later whatever was clicked. (A slider whose
+  // script only starts its turn later isn't told: its controls stay clicks to rebuild.)
+  const { rows = [], rest, said } = globalThis.__sq ?? {};
+  const slides = new Map(kept), tracks = rows.filter(t => slides.has(t.n));
+  const places = () => tracks.map(t => {
+    for (const a of rest(t).row?.getAnimations({ subtree: true }) ?? []) { try { a.finish(); } catch { a.cancel(); } }
+    return rest(t);
+  });
+  const press = async c => { let from, to; const did = await changes(() => { from = places(); click(c); to = places(); }, true); return { did, from, to }; };
+  // A control turns the track nearest to it, as the copy's script will take it: the first one inside the smallest
+  // part around the control that has one.
+  const nearest = el => {
+    const here = tracks.map(t => rest(t).row);
+    for (let p = el.parentElement; p; p = p.parentElement) { const k = here.findIndex(row => row && p.contains(row)); if (k >= 0) return tracks[k]; }
+  };
+  // How far a turn went, in slides. A row with copies of its slides turns endlessly: every place is one of `period`,
+  // and the nearer way round is the way it went.
+  const mod = (x, m) => ((x % m) + m) % m;
+  const way = (t, d) => { if (slides.get(t.n).length === t.count) return d; const m = mod(d, t.period); return m > t.period / 2 ? m - t.period : m; };
+  const step = d => (d > 0 ? '+' : '') + d;
+  // Which of the copy's slides the one in front is: itself, or — a copy a script made of one — the slide that says the same.
+  const slideOf = (t, front) => {
+    const own = slides.get(t.n).indexOf(+(front?.getAttribute('data-sq-n') ?? -1)), says = own < 0 && front ? said(front) : '';
+    return own >= 0 || !front ? own : slides.get(t.n).findIndex(n => { const el = document.querySelector(`[data-sq-n="${n}"]`); return el && said(el) === says; });
+  };
+  const measured = new Set(); // the controls a press of their own told about
+  const told = new Map(); // control → what it turns its track to, known without one
+  let tried = 0;
   for (const el of all) {
-    if (performance.now() - began > budget) break; // out of time: what was clicked so far is the answer (no click outlives the probe)
-    if (!el.isConnected || !shown(el)) continue; // an earlier click hid it
-    const s = sig(el), node = +el.closest('[data-sq-n]').getAttribute('data-sq-n');
+    if (performance.now() - began > budget || tried >= max) break; // out of time or controls: what was clicked so far is the answer (no click outlives the probe)
+    if (!el.isConnected || !shown(el) || told.has(el)) continue; // an earlier click hid it, or told what it does
+    tried++;
+    const s = sig(el), node = numbered(el);
     if (skip.includes(s)) { out.push({ kind: 'click', node, sig: s, probed: false }); continue; }
     if (!looked) { (await changes(() => {}, false)).changed.forEach(t => restless.add(t)); looked = true; }
     // Each element that moved by itself was seen doing so: only those are left out (a sticky header is restless; the
     // menu inside it that the click opens is not).
-    const did = await changes(() => click(el), true);
+    const first = await press(el), did = first.did;
+    const j = first.to.findIndex((now, k) => now.at !== first.from[k].at);
+    if (j >= 0) { // it turned a track: pressed once more, to tell an arrow from a dot
+      const t = tracks[j], went = p => way(t, p.to[j].at - p.from[j].at);
+      const again = await press(el);
+      let turns; // (none: not the track the copy's script would take, or neither a step nor a slide — a click to rebuild)
+      if (nearest(el) === t && !went(again)) {
+        // The same slide both times: its dot — and its same-tag siblings are the other slides' dots, in step with it.
+        const to = slideOf(t, again.to[j].front);
+        const dots = [...(el.parentElement?.children ?? [])].filter(c => c.tagName === el.tagName && isControl(c)), k = dots.indexOf(el);
+        if (k > 0 && to > 0 && to % k === 0) dots.forEach((c, n) => { if (!measured.has(c) && c !== el && n * to / k < slides.get(t.n).length) told.set(c, String(n * to / k)); });
+        if (to >= 0) turns = String(to);
+      } else if (nearest(el) === t && went(again) === went(first)) {
+        // Another step of the same size: an arrow — and a control around it that did nothing at rest (back, at the
+        // start of a row that ends) is tried again now that the row is turned.
+        turns = step(went(first));
+        for (const c of idle.filter(c => nearest(c) === t && !told.has(c) && c.isConnected && shown(c)).slice(0, 3)) {
+          if (performance.now() - began > budget) break;
+          const back = went(await press(c));
+          if (back && went(await press(c)) === back) told.set(c, step(back));
+        }
+      }
+      measured.add(el);
+      out.push({ kind: 'click', node, sig: s, probed: true, changed: did.changed.size, ...(turns ? { turns } : {}) });
+      continue;
+    }
     const changed = [...did.changed];
     // What the click set: each watched attribute that ended other than it was. Set again, it is the click's look
     // (openLooks).
@@ -171,7 +247,7 @@ export async function probeClicks(skip, max, wait, attrs, budget = 25_000) {
         let scope = c;
         while (scope.parentElement && !its.every(x => scope.contains(x.t))) scope = scope.parentElement;
         if ([...then.grown].some(t => scope.contains(t))) continue;
-        inner.push({ el: c, node: +c.closest('[data-sq-n]').getAttribute('data-sq-n'), s: sig(c), changed: [], seen: [], sets: its, pick: !undone.length, back: undefined, under: node });
+        inner.push({ el: c, node: numbered(c), s: sig(c), changed: [], seen: [], sets: its, pick: !undone.length, back: undefined, under: node });
       }
     }
     // Put it back: most toggles close on a second click or Escape — and what the second click undid is what the first
@@ -206,7 +282,9 @@ export async function probeClicks(skip, max, wait, attrs, budget = 25_000) {
   for (const p of probes) for (const t of new Set(p.changed)) times.set(t, (times.get(t) ?? 0) + 1);
   const own = t => times.get(t) === 1;
   const number = t => (t === document.documentElement ? -1 : t.hasAttribute('data-sq-n') ? +t.getAttribute('data-sq-n') : null);
+  for (const [el, turns] of told) out.push({ kind: 'click', node: numbered(el), sig: sig(el), probed: true, changed: 0, turns });
   for (const { el, node, s, changed, seen, sets, pick, back, under } of probes) {
+    if (told.has(el)) continue;
     // What the click showed: what was on screen after it inside the smallest ancestor holding all its own changes (an
     // FAQ item, the slider it turns, the tabs and their panels, the menu it opens), outermost first: their links, and
     // their words unless the links say it all (a menu).
@@ -234,7 +312,8 @@ export async function probeClicks(skip, max, wait, attrs, budget = 25_000) {
  *  the change can reach (the changed elements, their siblings and everything under those: `.open + .panel`), as
  *  [node, prop, value, the control], with each such part's transition. Then the attributes are put back. */
 export function openLooks(recs) {
-  const { props, value } = globalThis.__sq;
+  const { props, value, adopt } = globalThis.__sq;
+  adopt();
   const find = n => (n < 0 ? document.documentElement : document.querySelector(`[data-sq-n="${n}"]`));
   const finish = () => { void document.body.offsetWidth; for (const a of document.getAnimations()) { try { a.finish(); } catch { a.cancel(); } } }; // a transition is read where it ends
   const read = el => { const cs = getComputedStyle(el), map = el.computedStyleMap(); return props.map(p => value(p, cs, map)); };

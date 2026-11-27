@@ -80,6 +80,19 @@ describe('decodePage', () => {
     expect(first(wrapper).classes).toEqual(['z-[1]', 'grow-[1]']);
   });
 
+  it('what says nothing on a phone and the same thing where it matters is said from there: a card’s `align-self` in a row that is flex from tablet up', () => {
+    // wpbakery.com /awesome-testimonials/: cards `align-self: flex-start` at every width, their row `display: flex;
+    // align-items: center` from 992 px — the copy centred them (1.8 % of the page at 1440).
+    const ir = makeIr([{ tag: 'body', children: [1] },
+      { tag: 'div', style: { display: six('block', 'block', 'flex', 'flex', 'flex', 'flex') }, children: [2] },
+      { tag: 'p', parent: 1, style: { 'align-self': six('flex-start') }, children: ['card'] }]);
+    expect(first(first(decodePage(ir, ctx(ir)))).classes).toEqual(['md:self-start']);
+    // …and a value that only follows its parent is not said again where the parent changes.
+    const follows = makeIr([{ tag: 'body', style: { color: six('rgb(1, 1, 1)', 'rgb(1, 1, 1)', 'rgb(2, 2, 2)', 'rgb(2, 2, 2)', 'rgb(2, 2, 2)', 'rgb(3, 3, 3)') }, children: [1] },
+      { tag: 'p', style: { color: six('rgb(1, 1, 1)', 'rgb(1, 1, 1)', 'rgb(2, 2, 2)', 'rgb(2, 2, 2)', 'rgb(2, 2, 2)', 'rgb(9, 9, 9)') }, children: ['x'] }]);
+    expect(first(decodePage(follows, ctx(follows))).classes).toEqual(['2xl:text-[rgb(9,9,9)]']);
+  });
+
   it('`content` on the span that stands for a pseudo-element: a string says nothing (it is the span’s text), a picture is the span’s own ::before', () => {
     // themeisle.com: list check marks are `li::before { content: url(check.svg) }` — an image of its own size inside the pseudo-element's box.
     const ir = makeIr([{ tag: 'body', children: [1, 2] },
@@ -205,6 +218,17 @@ describe('hover looks', () => {
     const ir = makeIr([{ tag: 'body', children: [1] },
       { tag: 'a', attrs: { href: '/x' }, children: ['x'], hover: [{ by: 1, style: { 'font-family': six(`"A", 'B'`), 'background-image': six('url("https://ex.com/h.png")') } }] }]);
     expect(first(decodePage(ir, ctx(ir, { assetMap: new Map([['https://ex.com/h.png', '/wp-assets/h.png']]) }))).classes).toEqual(["hover:bg-[url('/wp-assets/h.png')]"]);
+  });
+});
+
+// Growth ledger, R: a slider's row, at rest in the copy; the layout's script turns it.
+describe('tracks', () => {
+  it('a track says so — and that it turns endlessly, or by itself; a control says where it turns its track', () => {
+    const ir = makeIr([{ tag: 'body', children: [1, 2, 3, 4] }, { tag: 'div', track: { loop: true, auto: 4000 }, children: ['a'] },
+      { tag: 'div', track: { loop: false }, children: ['b'] }, { tag: 'a', attrs: { href: '#' }, turns: '+1', children: ['Next'] },
+      { tag: 'span', turns: '2', children: ['•'] }]);
+    expect(decodePage(ir, ctx(ir)).children.map((c) => (c as OutNode).attrs)).toEqual([
+      { 'data-sq-track': 'loop', 'data-sq-auto': '4000' }, { 'data-sq-track': '' }, { href: '#', 'data-sq-slide': '+1' }, { 'data-sq-slide': '2' }]);
   });
 });
 

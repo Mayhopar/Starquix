@@ -81,11 +81,109 @@ const TOGGLES = `    <script>
       });
     </script>
 `;
+/** The script that turns sliders (growth ledger, R), in the layout of a site that has one. */
+const TRACKS = `    <script>
+      // Sliders — measured by the import. A row marked data-sq-track rests with its first slide at the left edge of the
+      // part that clips it; this turns it. A control says how — data-sq-slide="+1" or "-1" (a step), or a slide's number
+      // (a dot) — and turns the track nearest to it; a sideways swipe turns one step. "loop": the row turns endlessly;
+      // data-sq-auto: by itself, every so many ms (not for a visitor who asked for less motion).
+      const SPEED = 300;
+      const left = (el) => el.getBoundingClientRect().left;
+      const put = (el, name, value) => (value === null ? el.removeAttribute(name) : el.setAttribute(name, value));
+      const trackOf = (control) => {
+        for (let part = control.parentElement; part; part = part.parentElement) { const row = part.querySelector('[data-sq-track]'); if (row) return row; }
+      };
+      const turns = new Map();
+      for (const row of document.querySelectorAll('[data-sq-track]')) {
+        let win = row.parentElement; // its window: the first part around it that clips
+        while (win.parentElement && getComputedStyle(win).overflowX === 'visible') win = win.parentElement;
+        const loop = row.dataset.sqTrack === 'loop';
+        const slides = () => [...row.children].filter((slide) => slide.offsetWidth);
+        const controls = [...document.querySelectorAll('[data-sq-slide]')].filter((c) => trackOf(c) === row);
+        const dots = controls.filter((c) => /^\\d+$/.test(c.dataset.sqSlide));
+        let at = 0, lit = dots.find((dot) => dot.dataset.sqSlide === '0'), ending = null;
+        const move = (x, ms) => { row.style.transition = ms ? 'transform ' + ms + 'ms' : 'none'; row.style.transform = 'translateX(' + -x + 'px)'; };
+        const end = () => { if (ending) { clearTimeout(ending.timer); ending.act(); ending = null; } }; // a turn cut short ends where it was going
+        // The dot that is on: the two swap what they say (class, aria) — they differ by that state alone. In a row that
+        // ends (\`last\`: its last place), a button that leads no further is disabled there.
+        const mark = (last) => {
+          if (last !== undefined) for (const c of controls) if ('disabled' in c && /^[+-]/.test(c.dataset.sqSlide)) c.disabled = c.dataset.sqSlide[0] === '-' ? at === 0 : at >= last;
+          const now = dots.filter((dot) => +dot.dataset.sqSlide <= at).sort((a, b) => b.dataset.sqSlide - a.dataset.sqSlide)[0];
+          if (!now || !lit || now === lit) return;
+          for (const name of ['class', 'aria-current', 'aria-selected']) { const was = lit.getAttribute(name); put(lit, name, now.getAttribute(name)); put(now, name, was); }
+          lit = now;
+        };
+        // \`to\`: a slide's number, or — \`step\` — so many slides on from the one in front.
+        const turn = (to, step) => {
+          end();
+          const all = slides(), cs = getComputedStyle(win);
+          const wide = all.length > 1 ? left(all[1]) - left(all[0]) : 0;
+          const room = all.length ? all[all.length - 1].getBoundingClientRect().right - left(all[0]) - (win.clientWidth - (parseFloat(cs.paddingLeft) || 0) - (parseFloat(cs.paddingRight) || 0)) : 0;
+          if (!(wide > 0) || room < 1) { at = 0; move(0); return mark(); } // everything shows: the row rests
+          if (!loop) { // it ends: its last slide stops at the window's right edge
+            const last = Math.ceil(room / wide);
+            at = Math.max(0, Math.min(step ? at + to : to, last));
+            move(Math.min(at * wide, room), SPEED);
+            return mark(last);
+          }
+          // Endless: the slides coming in are appended as copies, the row slides, the ones that left go — and the row
+          // rests at its start again.
+          const by = step ? to : to - at, n = Math.min(Math.abs(by), all.length);
+          at = (((at + by) % all.length) + all.length) % all.length;
+          if (by > 0) {
+            row.append(...all.slice(0, n).map((slide) => slide.cloneNode(true)));
+            move(n * wide, SPEED);
+            ending = { act: () => { all.slice(0, n).forEach((slide) => slide.remove()); move(0); } };
+          } else if (by < 0) {
+            row.prepend(...all.slice(-n).map((slide) => slide.cloneNode(true)));
+            move(n * wide);
+            row.getBoundingClientRect(); // laid out there first: the slide back is seen
+            move(0, SPEED);
+            ending = { act: () => all.slice(-n).forEach((slide) => slide.remove()) };
+          }
+          if (ending) ending.timer = setTimeout(end, SPEED);
+          mark();
+        };
+        turns.set(row, turn);
+        addEventListener('resize', () => { end(); if (!loop && at) turn(at); });
+        if (window.top !== window) continue; // in a frame (the editor's canvas) a drag moves parts, and nothing moves by itself
+        // A swipe: sideways, 40 px or more. Up and down stays the page's scroll; a mouse doesn't drag a slide's picture
+        // off instead; the click a drag ends in is not one.
+        win.style.touchAction = 'pan-y';
+        let from = null, swiped = false;
+        win.addEventListener('dragstart', (event) => event.preventDefault());
+        win.addEventListener('pointerdown', (event) => { from = [event.clientX, event.clientY]; swiped = false; });
+        win.addEventListener('pointerup', (event) => {
+          if (!from) return;
+          const [dx, dy] = [event.clientX - from[0], event.clientY - from[1]];
+          from = null;
+          swiped = Math.abs(dx) >= 40 && Math.abs(dx) > Math.abs(dy);
+          if (swiped) turn(dx < 0 ? 1 : -1, true);
+        });
+        win.addEventListener('click', (event) => { if (swiped) { event.preventDefault(); event.stopPropagation(); swiped = false; } }, true);
+        const every = +row.dataset.sqAuto;
+        if (every && !matchMedia('(prefers-reduced-motion: reduce)').matches) setInterval(() => {
+          if (document.hidden || win.matches(':hover')) return;
+          const was = at;
+          turn(1, true);
+          if (at === was) turn(0); // at its end: from the start again
+        }, every);
+      }
+      document.addEventListener('click', (event) => {
+        const control = event.target.closest('[data-sq-slide]');
+        const turn = control && turns.get(trackOf(control));
+        if (!turn) return;
+        const href = control.getAttribute('href');
+        if (!href || href[0] === '#') event.preventDefault();
+        turn(+control.dataset.sqSlide, /^[+-]/.test(control.dataset.sqSlide));
+      });
+    </script>
+`;
 /** The site layout: <head> (head.ts: the editor's SEO shape), the page column's wrappers, header and footer components
  * around the page's <slot />, and a named slot beside a wrapper where some page has parts of its own there.
  * `bodyClass`: the body's classes when every page has the same (written once, here); undefined: a prop per page — as
- * `head.lang` is for the language. `toggles`: some page has a control that opens something. */
-function layoutSource(site: Site, head: SiteHead, bodyClass: string | undefined, toggles: boolean): string {
+ * `head.lang` is for the language. `scripts`: what the site's pages need to work (TOGGLES, TRACKS). */
+function layoutSource(site: Site, head: SiteHead, bodyClass: string | undefined, scripts: string): string {
   // A page outside the shared header, footer or wrappers says so on its layout tag (site.ts): each is a switch only then.
   const some = (flag: 'bare' | 'noHeader' | 'noFooter') => site.pages.some((p) => p[flag]);
   const part = (name: string, nodes: OutNode[], prop: string, optional: boolean): OutNode[] => {
@@ -118,7 +216,7 @@ ${headTags(head).map((line) => `    ${line}`).join('\n')}
   </head>
   <body${bodyProp ? ' class={bodyClass}' : bodyClass ? ` class="${bodyClass.replace(/"/g, '&quot;')}"` : ''}>
 ${some('bare') ? `    {bare ? <slot /> : (\n      <>\n${render(4)}\n      </>\n    )}` : render(2)}
-${toggles ? TOGGLES : ''}  </body>
+${scripts}  </body>
 </html>
 `;
 }
@@ -324,7 +422,8 @@ export function buildProject(pages: CapturedPage[], assets: CapturedAsset[], fon
   const layoutAttrs = (k: number) => { const p = site.pages[k]; return (head.lang === undefined ? ` lang={${JSON.stringify(heads[k].lang)}}` : '')
     + (bodyClass === undefined ? ` bodyClass={${JSON.stringify(bodies[k])}}` : '') + (p.bare ? ' bare' : '') + (p.noHeader ? ' header={false}' : '')
     + (p.noFooter ? ' footer={false}' : '') + (p.active ? ` active={${JSON.stringify(p.active)}}` : ''); };
-  const layout = layoutSource(site, head, bodyClass, decoded.some((d) => d.page.ir.nodes.some((n) => n?.control)));
+  const has = (what: 'control' | 'track') => decoded.some((d) => d.page.ir.nodes.some((n) => n?.[what]));
+  const layout = layoutSource(site, head, bodyClass, (has('control') ? TOGGLES : '') + (has('track') ? TRACKS : ''));
   text(LAYOUT, layout);
   if (site.header.length) text('src/components/SiteHeader.astro', componentSource(site.header));
   if (site.footer.length) text('src/components/SiteFooter.astro', componentSource(site.footer));

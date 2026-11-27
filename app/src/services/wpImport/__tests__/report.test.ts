@@ -49,6 +49,19 @@ describe('buildReport', () => {
     expect(items(buildReport('https://ex.com/', [home]))).toEqual(['click | button "Slide 1" | Reacts to a click: it shows or changes other parts of the page | /']);
   });
 
+  it('a slider the copy turns (growth ledger, R): its dots and arrows are no items; one that turns by itself there doesn’t “move by itself” either', () => {
+    const slider = (auto?: number) => {
+      const home = at('/', [{ kind: 'click', node: 10, sig: 'A', probed: true, changed: 2 }, { kind: 'click', node: 3, sig: 'S', probed: true, changed: 1 },
+        { kind: 'motion', node: 6, changes: ['style'] }, { kind: 'motion', node: 7, changes: ['class'] }, { kind: 'motion', node: 10, changes: ['class'] }]);
+      home.ir.nodes[6]!.track = { loop: true, ...(auto ? { auto } : {}) };
+      home.ir.nodes[10]!.turns = '1';
+      return items(buildReport('https://ex.com/', [home]));
+    };
+    expect(slider(4000)).toEqual(['click | button "Menu" | Reacts to a click: it shows or changes other parts of the page | /']);
+    // …one the capture didn't see turn twice stays still in the copy: that is said.
+    expect(slider()).toEqual(['motion | div "One Two" | Changes by itself (style, class) | /', 'click | button "Menu" | Reacts to a click: it shows or changes other parts of the page | /']);
+  });
+
   it('a click probed with no effect, or never probed anywhere, is not an item', () => {
     const r = buildReport('https://ex.com/', [at('/', [{ kind: 'click', node: 3, sig: 'S', probed: true, changed: 0 }, { kind: 'click', node: 11, sig: 'T', probed: false }])]);
     expect(r.items).toEqual([]);

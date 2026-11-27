@@ -13,6 +13,8 @@ describe('parseIr', () => {
     const opened = makeIr([{ tag: 'body', children: [1, 2], open: [{ by: 2, style: { color: six('red') } }] }, { tag: 'a', children: ['One'] },
       { tag: 'a', children: ['Two'], control: { pick: true, back: 1 } }]);
     expect(parseIr(opened)).toBe(opened);
+    const turned = makeIr([{ tag: 'body', children: [1, 2, 3] }, { tag: 'div', track: { loop: true, auto: 4000 } }, { tag: 'a', turns: '-1' }, { tag: 'a', turns: '3' }]);
+    expect(parseIr(turned)).toBe(turned); // a slider's row, an arrow, a dot (growth ledger, R)
     expect(parseIr({ ...ir, findings: [{ kind: 'click', node: 1, sig: 'BUTTON||menu|Menu', probed: true, changed: 2 },
       { kind: 'popup', what: 'Subscribe', source: 'overlay' }, { kind: 'form', node: 0, form: { method: 'GET', action: '/', fields: ['search'] } }] })).toBeTruthy();
   });
@@ -33,6 +35,9 @@ describe('parseIr', () => {
     ['an open look with the wrong sample count', { nodes: makeIr([{ tag: 'body', open: [{ by: 0, style: { color: ['a'] } }] }]).nodes }],
     ['a control without its kind', { nodes: makeIr([{ tag: 'body', control: {} as { pick: boolean } }]).nodes }],
     ['a control whose way back is no node', { nodes: makeIr([{ tag: 'body', control: { pick: true, back: 3 } }]).nodes }],
+    ['a track that doesn’t say whether it is endless', { nodes: makeIr([{ tag: 'body', track: {} as { loop: boolean } }]).nodes }],
+    ['a track that turns by itself faster than a slide can be read', { nodes: makeIr([{ tag: 'body', track: { loop: true, auto: 20 } }]).nodes }],
+    ['a control that turns its track to nowhere', { nodes: makeIr([{ tag: 'body', turns: 'onclick=alert(1)' }]).nodes }],
     ['sample widths that don’t rise', { ranges: [{ width: 783 }, { width: 375 }] }],
     ['a sample width that is no number', { ranges: [{ width: 'wide' }] }],
     ['a transition that is not text', { nodes: makeIr([{ tag: 'body', transition: 5 as unknown as string }]).nodes }],

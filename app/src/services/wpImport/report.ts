@@ -210,14 +210,16 @@ function pageItems(ir: WpIr, clicks: Map<string, IrFinding>): PageItem[] {
     }
     return group(ir, page, m, 2, merge);
   };
-  const motion = nodesOf('motion');
+  // A slider the copy turns (growth ledger, R35): what turns it is no item, and one that turns by itself there too
+  // doesn't "change by itself" — nor do its slides and dots.
+  const motion = nodesOf('motion', new Set(ir.nodes.flatMap((n, k) => (n?.turns || n?.track?.auto ? [k] : []))));
   for (const [i, detail] of motion) out.push({ kind: 'motion', ...at(ir, i), detail });
   for (const [i, detail] of nodesOf('scroll', new Set(motion.keys()))) out.push({ kind: 'scroll', ...at(ir, i), detail });
   // Clicks: the controls of one widget are one item, with everything they showed (an FAQ's answers, a menu's links).
-  // A control the copy replays (types.ts `control`) works there: not an item.
+  // A control the copy replays (types.ts `control`, `turns`) works there: not an item.
   const controls = new Map<number, string[]>();
   for (const f of findings) {
-    const probed = f.kind === 'click' && f.sig && f.node !== undefined && !ir.nodes[f.node]?.control ? clicks.get(f.sig) : undefined;
+    const probed = f.kind === 'click' && f.sig && f.node !== undefined && !ir.nodes[f.node]?.control && !ir.nodes[f.node]?.turns ? clicks.get(f.sig) : undefined;
     if (probed?.changed) controls.set(f.node!, union(controls.get(f.node!), probed.content ? [probed.content] : []));
   }
   for (const [i, shown] of group(ir, page, controls, 3, union)) {

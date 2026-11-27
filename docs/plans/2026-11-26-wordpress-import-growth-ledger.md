@@ -357,14 +357,14 @@ can't be "exactly the Astro equivalent" of a site with eight layouts.
 | O1 | Where a page is sampled | At 375 px and at every width where its own layout can change: the widths its media queries name, for the queries that hold a rule matching something on the page (a query for a widget this page doesn't have changes nothing here) |
 | O2 | Stylesheets the page can't read (another origin's) | Fetched by the app and read too — the same ones the hover rules are read from |
 | O3 | Rules that only match in a state (`:hover`, `::before`) | Counted: the state part is left out of the match |
-| O4 | Two changes within a few px (`max-width: 782px` and `min-width: 782px`) | A stretch under 8 px gets no sample of its own: the copy changes at the next start |
-| O5 | A page with very many changes | The 11 that hold over the widest ranges, plus the phone: 12 samples. shortcut: the rest stay as the sample before them |
+| O4 | Two changes a pixel apart (`min-width: 768px` beside `max-width: 768px`: at 768 both hold) | Two starts, two samples; the one-pixel stretch is looked at at its own width (was: a stretch under 8 px got no sample and the copy changed at the next start — websitedemos.net/interior-designer-02/, Elementor's tablet layout from 768 and the theme's rules up to 768, was the phone layout at 768, an iPad's width: 25–80 % of every page's pixels off) |
+| O5 | A page with very many changes | The 11 that hold over the widest ranges, plus the phone: 12 samples — a script's own starts (six at most, R19) among them first. shortcut: the rest stay as the sample before them; one-pixel stretches are the first to go |
 | O6 | Changes below 375 px (small phones) | Not sampled: the copy below 375 is the 375 look. open |
 | O7 | The project's breakpoints | Every width any page was sampled at — one `theme.screens` for the site. Inside each of the editor's ranges the change that holds over the widest stretch gets the editor's name (`md`), so the editor's own breakpoints stay meaningful; the others are named by their width (`w600:`). An editor name the site never uses keeps the editor's width, so a class added in the editor still works |
 | O8 | A page that doesn't change at one of the site's widths | Has no class for it — nothing to say there |
 | O9 | N2, N3, N7 (the first page sets the widths; widths handed to every later capture) | Gone: each page is sampled by its own stylesheet again, and the names are given when the project is built. Pages are captured three at once from the first one |
 | O10 | Raw CSS (`wp-raw.css`, post styles) | The same names and widths |
-| O11 | A script that changes the layout at a width (`matchMedia`, a slider's own breakpoints) | Seen where it switches within a pixel of a stylesheet's start (O14). Further from every start: not seen — only stylesheets say where to look. open |
+| O11 | A script that changes the layout at a width (`matchMedia`, a slider's own breakpoints) | Found by measuring (R, below): at each sample the page's script state is noted, and where two neighbouring samples differ the width where it flips is looked for. A flip no stylesheet's start explains is a start of its own |
 | O12 | Cost | One more sample per change (about a second each). wordpress.org, 5 pages: 12 samples a page, import 51 s (69 s with six samples and the first page alone; 47–49 s before N) |
 | O13 | Proof | The built site against live, plain browser, wordpress.org `/` at 375 / 600 / 700 / 768 / 783 / 900 / 1024 / 1199 / 1200 / 1440: 0.5 / 0.4 / 0.2 / 0.3 / 0.0 / 0.0 / 1.3 / 0.4 / 0.3 / 0.3 % of the pixels differ (six samples: 20.1 at 700, 33.4 at 1024; before N: 65.6 at 768) |
 | O14 | A script and the stylesheet read the same breakpoint a pixel apart (Astra: its CSS turns to the desktop header from 922 px, its script — `>` where the CSS says `>=` — from 923). Sampled at 922, the copy had the phone header up to 1024 | A stretch is sampled one pixel past its start, where both have switched; it still starts at its start (the class says 922). At 922 itself the copy shows the desktop header a pixel early. The phone's width (375) is no start |
@@ -417,6 +417,76 @@ flex child's property outside a flex container).
 | Q4 | `content` on the span that stands for a pseudo-element, a string | Says nothing: the string is the span's text (was: a `[content:'']` class on every such span) |
 | Q5 | A pseudo-element that is a picture (`content: url(…)`: themeisle.com's green check marks in lists) | In the copy (was: left out). The span that stands for the pseudo-element stays empty and shows the picture as its own `::before` (`before:[content:url('/wp-assets/…')]`) — an image of its own size inside the pseudo-element's box, as on the site. The file is an asset. An address the class can't carry is left out. `counter()`, `attr()` and mixed contents: still left out |
 | Q6 | A pseudo-element a stylesheet makes only from or up to some width (themeisle.com: a card's dark overlay below 960 px, `::before` with no `content` at 1440, where the tree is read) | In the copy: looked for at every sample among the hosts the tree has; one the tree lacks becomes a node there — first or last in its host — and is `display: none` at the samples before. A pseudo-element that is gone at a width (no content, or `display: none`) is `display: none` there (was: an empty span with whatever its other rules said). Its text is the one it had where it was first seen |
+| Q7 | A declaration that says nothing on a phone and the same thing where it starts to matter (wpbakery.com's testimonial cards: `align-self: flex-start` at every width, their row `display: flex; align-items: center` from 992 px) | Said from where it matters. A property's class is written where it differs from what is in force, and a value that says nothing waits until it does (was: compared with the sample before, also when that one was never written — the cards lost their `align-self` and sat centred, 1.8 % of the page at 1440). A value that only follows its parent is no longer said again where the parent changes |
+
+## R. What a script lays out sideways: tracks (2026-11-27)
+
+A slider's script lays its row out: slide widths, the row's offset, copies of the slides for an endless loop — and it
+does so again at widths of its own. The copy held what the capture happened to see (the Astra demo's `/projects/`:
+27–60 % off). Same stance as hover (J) and toggles (L): measured on the page, never recognised by a library's name.
+The copy carries the slides and where they rest; one script in the layout turns them.
+
+### What a track is
+
+| # | Case | Decision |
+|---|---|---|
+| R1 | A row of children wider than the part that clips it, which a script moves sideways (an inline `transform` on the row) | A track: the row, its window (the first part around it whose `overflow-x` isn't `visible`, when that is `hidden` or `clip`), its slides (the row's children in the flow that have a box). Found by that geometry and that inline offset |
+| R2 | A row that scrolls (the first part around it that clips is `overflow: auto` / `scroll`: scroll-snap) | Not a track: the copy scrolls as the site does |
+| R3 | A row a stylesheet moves (a marquee: `@keyframes`, no inline position) | Not a track: a "moves by itself" item, as before |
+| R4 | A row that fits its window (fewer slides than show) | Not a track: nothing turns |
+| R5 | Slides a script places one by one (`position: absolute`), stacks or fades; a row moved with `left` or a margin | Not a track: as captured, and an item in the report as before |
+| R6 | A row that runs top to bottom, or right to left | Not a track: as captured |
+| R7 | A track that rests with its first slide away from the window's left edge (a centred slide, a peek on the left) | Not a track: as captured. open |
+| R8 | A row with no box where the tree is read (inside a closed tab, a slider a script only makes on phones) | Not found: as captured. open |
+| R9 | A track in a shared header or footer, or in every item of a list | The same on every page: nothing in the copy names a track by number (R20) |
+| R10 | A track inside a slide of another | Each is its own; a control turns the nearest (R20) |
+
+### What the copy holds at rest
+
+| # | Case | Decision |
+|---|---|---|
+| R11 | Copies of the slides a script made for an endless loop (Swiper: three before, three after — and a different number after a resize) | Out of the copy. Looked for only where the row doesn't rest on its first child: slides whose content repeats with one period through the whole row — their markup without what a script marks state with (classes, `aria-*`, `data-*`, `inert` on a copy), of an inline style only the pictures it shows. Of each content one slide is kept: the one that is in the page at the most sampled widths (a script makes its copies anew when it lays out again; the slides themselves stay), and where that ties, the one from the slide at the window's left edge onward. Such a track turns endlessly in the copy |
+| R12 | Slides that are alike but no copies (the same logo twice), in a row that rests on its first child | All kept: nothing is looked for |
+| R13 | A period found, but the slides kept wouldn't fill the window | All kept: those were slides, not copies |
+| R14 | Where the row rests | Its first slide at the window's left edge: the offset its script gave it is left out at every sample, whatever it was there — the copies' width, or a turn the slider was caught in (one that turns by itself is on another slide at every look). With only the slides in it, the row rests on its first one by itself |
+| R15 | Slide widths and gaps | Nothing new: each slide's width is a length that follows the window (P), fitted per stretch. How many show is never written down: as many as fit |
+| R16 | A look only the slide in front has (bigger, brighter) | Stays on the slide that had it. shortcut: the look doesn't move with the turn |
+| R17 | A window whose height a script fits to the slide in front | As captured at each sample. shortcut |
+| R18 | No script (the copy read without JavaScript) | The slides that fit show, as at rest |
+| R18a | Parts a script makes anew when the window changes (Swiper renders its dots again at every resize, its copies of the slides at every breakpoint of its own): the numbered elements are gone, the new ones have no number — the Astra demo's sliders came out with no dots at all | An element without a number that is what a gone child of the same parent was — the same tag, the same address (`src`, `href`), as many children, as much text starting alike — is that child, and so on down. Every reader that goes by number starts with it (a sample, the lengths that moved, the script state, the click probe, the open looks). One that came back different is another element: not in the copy, as before. shortcut: a part made anew by a click is not followed |
+
+### A start no stylesheet names (O11)
+
+| # | Case | Decision |
+|---|---|---|
+| R19 | A script lays the page out anew at a width of its own (Elementor's carousel shows three slides from 1024 px; its CSS turns to desktop at 1025) | Measured. At every sample the page's script state is noted, part by part: its classes, its inline style with the numbers left out, how many children it has — and, per track, how many slides its script lays the window out for. Where two neighbouring samples differ, the page is looked at one pixel before the stylesheet's start between them: the lower sample's state there means that start is the place (O14). Otherwise the first width with another state is looked for — a pixel further down first (most such starts are a pixel before a stylesheet's), then by halving the stretch: a start of its own, and the page is sampled again with it (twice at most). Six such starts a page, half a minute a search |
+| R19a | A start a pixel before a stylesheet's (1024 beside 1025) | A start like any other (O4): sampled at its own width; what follows the window along one line on both sides of it keeps that line. Never one of the starts given up for the limit (O5) |
+| R19b | A difference that came with time, not with width (a picture's "loaded" class arriving between two samples) | Told apart: the lower sample's own width is looked at again, and the parts that changed there say nothing from then on — the search goes on without them. The parts seen to change by themselves while the capture scrolled and waited, and the inside of a track's window (the slide in front has a class of its own), never say anything |
+| R19c | Slides with a width of their own in a window that grows (a logo strip, generatepress.com's quotes: 300 px cards) | Hold more of themselves in a wider window with no script deciding anything: how many a track's script lays its window out for counts only when the window is a whole number of slides wide |
+| R19d | A start of a script's own past the page's last stylesheet start | Not looked for: a flip is only seen between two samples. shortcut |
+| R19e | The look after a start is found | Only the stretches that start changed are looked at again (the one it cut, and its own); the others keep their samples |
+
+### Turning it in the copy
+
+| # | Case | Decision |
+|---|---|---|
+| R20 | What turns a track | Found by clicking, in the probe that finds toggles (L): a control after whose click a track rests on another slide turns that track. Where it rests is read just before the click and at once after it, with nothing in between — a row that turns by itself can't be taken for the click's doing. In the copy the control says what it does (`data-sq-slide`) and turns the track nearest to it: the first inside the smallest part around the control that has one. A control that turned another track than that, and a slider whose script only starts its turn a moment later, aren't wired: they stay "Reacts to clicks" items |
+| R21 | Dot or arrow | Pressed twice. Nowhere further the second time: it goes to that slide (a dot, `data-sq-slide="2"`) — which of the copy's slides, told by the slide now in front: itself, or the kept slide that says the same when it is a copy. Another step of the same size: it steps (an arrow, `"+1"` or `"-1"`). Anything else: not wired |
+| R22 | The other dots | Not each clicked: a dot's same-tag siblings that are controls go to their place among them times the measured dot's stride — as far as the track has slides. A dot pressed itself keeps what its own press said |
+| R23 | An arrow that does nothing at rest (back, at the start of a row that ends) | Tried again while another control has the track turned |
+| R24 | A control that turns two tracks (a gallery and its thumbnails) | Turns the first it moved. shortcut |
+| R25 | Controls past the probe's limits (16 controls a width — a dot told from its sibling isn't counted — and 25 s) | Not wired; the track still answers a swipe |
+| R26 | The dot that is on | The script swaps the class lists of the dot that was on and the one that is on now (they differ by that state alone); `aria-current` and `aria-selected` follow |
+| R27 | An arrow at an end of a row that ends | A button that leads no further is disabled there, as the site's is at rest (generatepress.com's "Previous quotes"); a row that turns endlessly has no end. shortcut: its greyed look stays where the capture saw it |
+| R28 | A swipe | A sideways drag of 40 px or more on the window turns one step; the row doesn't follow the finger, and a mouse doesn't drag a slide's picture off instead. Up-and-down scrolling stays the page's. Not inside a frame (the editor's canvas, where a drag moves parts) |
+| R29 | Turning by itself | Where the capture saw the track turn twice with no input, the time between is its interval (`data-sq-auto`); a track seen to turn once is waited for, 14 s in all. Not seen twice — or on a later page of a long group, where that wait is skipped (H) — it doesn't turn by itself, and stays a "moves by itself" item. Never inside a frame (the editor's canvas), nor for a visitor who asked for less motion; it waits while the pointer is over the window or the tab is hidden |
+| R30 | An endless track at its end | Goes on: as it turns, the next slides are appended as copies and the passed ones removed — the row always starts at the window's left edge |
+| R31 | A track that ends | Stops with its last slide at the window's right edge; turning by itself, it starts over |
+| R32 | How fast | 300 ms. shortcut: the site's own speed isn't measured |
+| R33 | The window resized while turned | The offset is worked out again from the slide in front; a row that now fits its window rests |
+| R34 | In the editor's canvas | Clicks select there (L19): a track doesn't turn. Slides outside the window are reached in Layers |
+| R35 | The Import tab | A control that turns a track in the copy is no "Reacts to clicks" item; a track that turns by itself in the copy is no "Moves by itself" item |
+| R36 | Cost | A page with nothing a script lays out by width: one look at the script state per sample, and one more look per pair of samples that differ (a theme's script toggling a class at its CSS breakpoint). A page with a start of its own: the search (about ten looks) and two stretches sampled again. Measured, five pages: wordpress.org 51 → 85 s (every page has the navigation's own start), the Astra demo 88 → 102 s, themeisle.com 66 → 80 s and wpbakery.com 62 → 68 s (one-pixel stretches, O4), generatepress.com unchanged (47–50 s) |
 
 ## Taste pass (A, B)
 
