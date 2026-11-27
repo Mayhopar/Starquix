@@ -203,9 +203,15 @@ function collectionsFromFiles(files: Record<string, string>): DiscoveredCollecti
     const entry = contentEntryOf(filePath);
     if (!entry) continue;
     const { frontmatter, body } = parseFrontmatter(raw);
-    const readOnlyPropertyKeys = readOnlyFrontmatterKeys(raw, frontmatter);
+    const post: PostMeta = { slug: entry.slug, frontmatter, body, filePath };
+    // Which of its keys the source lets the editor write is a patch attempt per key: worked out when a post is asked
+    // (the post editor, about the one it opens), not for every post of every listing — that froze the editor for
+    // about a minute on a blog of 5,730 posts. undefined when it has none, as before.
+    let readOnly: string[] | undefined;
+    Object.defineProperty(post, 'readOnlyPropertyKeys', { enumerable: true, configurable: true,
+      get: () => { readOnly ??= readOnlyFrontmatterKeys(raw, frontmatter); return readOnly.length ? readOnly : undefined; } });
     const posts = byCollection.get(entry.collection) || [];
-    posts.push({ slug: entry.slug, frontmatter, body, filePath, ...(readOnlyPropertyKeys.length ? { readOnlyPropertyKeys } : {}) });
+    posts.push(post);
     byCollection.set(entry.collection, posts);
   }
   return Array.from(byCollection.entries()).map(([name, posts]) => {
