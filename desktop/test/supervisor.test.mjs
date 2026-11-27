@@ -4,7 +4,7 @@ import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
-import { createInstance, prepareSpare, closeSpare, currentSparePid, SPARE_REPLENISH_MS, killTree, exitOf } from '../src/supervisor.mjs';
+import { createInstance, prepareSpare, closeSpare, currentSparePid, SPARE_REPLENISH_MS, killTree, exitOf, bootBudget } from '../src/supervisor.mjs';
 const roots = []; const instances = [];
 const templateDir = path.resolve(import.meta.dirname, '../../preview-template');
 const depsDir = path.resolve(import.meta.dirname, '../runtime-deps/node_modules');
@@ -24,6 +24,14 @@ function start(projectDir, extra = {}) {
 afterEach(async () => {
   await Promise.all(instances.splice(0).map(i => i.stop()));
   await Promise.all(roots.splice(0).map(p => fs.rm(p, { recursive: true, force: true })));
+});
+it('a project with thousands of posts gets longer to start: the dev server reads every entry before it is up', async () => {
+  const projectDir = await fixture();
+  expect(await bootBudget(projectDir)).toBe(45_000);                       // no content: the usual
+  await fs.mkdir(path.join(projectDir, 'src/content/posts/2026'), { recursive: true });
+  await Promise.all(Array.from({ length: 200 }, (_, i) => fs.writeFile(path.join(projectDir, `src/content/posts/2026/p${i}.${i % 2 ? 'md' : 'mdx'}`), '---\ntitle: x\n---\n')));
+  await fs.writeFile(path.join(projectDir, 'src/content/posts/.gitkeep'), '');
+  expect(await bootBudget(projectDir)).toBe(45_000 + 200 * 30);            // measured: 5,737 posts need 31 s idle, more on a busy disk
 });
 it('cancels a pending startup and leaves no child or restart timer', async () => {
   const inst = start(await fixture(), { runnerFile: new URL('./fixtures/hung-runner.mjs', import.meta.url), bootMs: 300 });

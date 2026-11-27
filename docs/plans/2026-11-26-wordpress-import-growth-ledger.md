@@ -575,7 +575,7 @@ content comes from the site's data and is poured into that look.** The user stil
 | # | Case | Decision |
 |---|---|---|
 | S40 | 5,735 entries and the 2,000-file limit | The limit guards picked folders; entries from the site's data come on top of it. The size limit (500 MB) stays |
-| S40a | The editor with thousands of posts | Measured on ma.tt (5,733 entries): the preview is up 65 s after the import; `astro build` makes 5,758 pages in 3 min. The Content tab reads every post in one answer (62 MB): the desktop's cap on an answer from the project's server goes from 50 to 256 MB. shortcut: a listing without the posts' bodies is the editor's to grow |
+| S40a | The editor with thousands of posts | Measured on ma.tt (5,733 entries): the preview is up 65 s after the import; `astro build` makes 5,758 pages in 3 min. The Content tab reads every post in one answer (62 MB): the desktop's cap on an answer from the project's server goes from 50 to 256 MB. The preview's server gets longer to start the more posts it has to read first — 45 s and 30 ms an entry (measured: 31 s idle for 5,737 posts, past 45 s while the files were still being written; three such starts and the packaged app's preview never came). shortcut: a listing without the posts' bodies is the editor's to grow |
 | S41 | The import window | "Reading the site's posts…" with the count; M's question counts only the pages that are captured |
 | S42 | The Import tab | How much came from the data, what stayed on the old site, what no recipe writes — never silent (F) |
 
