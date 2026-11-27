@@ -166,3 +166,16 @@ describe('Pages panel rename gesture ownership', () => {
     expect(shown()).toBe('/page-2');
   });
 });
+
+// ⌘\ hides the sidebars and dispatches `resize`: the row menu (kit Menu) closes once its row leaves the layout.
+describe('Pages panel row menu', () => {
+  it('closes when its row leaves the layout', () => {
+    renderNode(page({ id: 'p2', name: 'Page 2' }));
+    const row = screen.getByTestId('page-item');
+    fireEvent.contextMenu(row);
+    expect(screen.getByText('Delete')).toBeTruthy();
+    row.parentElement!.checkVisibility = () => false; // the menu's trigger, Row's outer element, under display: none
+    fireEvent(window, new Event('resize'));
+    expect(screen.queryByText('Delete')).toBeNull();
+  });
+});

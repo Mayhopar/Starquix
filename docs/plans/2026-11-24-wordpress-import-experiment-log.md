@@ -506,3 +506,10 @@ attribute filter in the probe's observer (`data-state`, `aria-pressed`).
 Gate after (this worktree, before merging main): desktop 46 files, 492 passed / 5 skipped / 0 failed (before: 489 / 5);
 app 1120 files passed / 1 skipped, 10,092 passed / 33 todo / 0 failed (before: 10,071 passed); the three lints,
 `tsc --noEmit` and the snapshot check exit 0; `e2e/wp-import.spec.mjs` 1 passed.
+
+Main merged in (`origin/main` at `34361ae`, 69 commits): three conflicts — the generated snapshot (rebuilt), the left
+panel in `Editor.tsx` (main's floating panel, with the preview address this branch passes to it) and the import window
+(main's rule that a folder import can't be stopped, #29, and its file count, #47; a website import still cancels). Gate on
+the merged tree: desktop 48 files, 502 passed / 5 skipped / 0 failed; app 1155 files passed / 1 skipped, 10,506 passed /
+33 todo / 0 failed; the three lints and the snapshot check exit 0; `e2e/wp-import.spec.mjs` 1 passed. Main's own counts
+were not run apart: these are the merged tree's.

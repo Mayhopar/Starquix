@@ -7,6 +7,7 @@ import React, { useCallback, useRef, useState } from 'react';
 import { Button, Field, Modal, OperationNotice, Row } from '@/components/ui';
 import { CloseIcon } from '@/assets/icons';
 import { entriesFromFileList } from '@/services/projectImport/processFolder';
+import { isSkippedDir, stripPickedFolderPaths } from '@/services/projectImport/importValidation';
 import { importFilesTruthProject } from '@/services/projectImport/createFilesTruthProject';
 import { importFeedback } from '@/services/projectImport/importFeedback';
 import { desktopWpImport, importFailure, importFromUrl, importMinutes, normalizeSiteUrl, pagesTaken, progressLabel, type ImportProgress, type PageGroup } from '@/services/wpImport/importFromUrl';
@@ -41,8 +42,11 @@ export const ImportProjectModal: React.FC<ImportProjectModalProps> = ({ isOpen, 
     setFiles([]); setName(''); setUrl(''); setProgress({ phase: 'finding' }); autoName.current = ''; setState('idle'); setError(null);
     setGroups([]); answer.current = null;
   }, []);
-  // Closing the window while a website is being imported cancels the import (it used to go on and open the project).
-  const handleClose = useCallback(() => { stop.current?.abort(); reset(); onClose(); }, [reset, onClose]);
+  // A folder import can't be stopped (#29): the window stays until it lands or fails. A website import can: closing the
+  // window cancels it (it used to go on and open the project).
+  const folderBusy = state === 'reading' || state === 'importing';
+  const busy = folderBusy || state === 'capturing';
+  const handleClose = useCallback(() => { if (folderBusy) return; stop.current?.abort(); reset(); onClose(); }, [folderBusy, reset, onClose]);
 
   const handlePick = useCallback((e: React.ChangeEvent<HTMLInputElement>) => {
     const list = Array.from(e.target.files ?? []);
@@ -113,14 +117,17 @@ export const ImportProjectModal: React.FC<ImportProjectModalProps> = ({ isOpen, 
     }
   }, [files, name, url, ticked, reset, onImported]);
 
-  const busy = state === 'reading' || state === 'importing' || state === 'capturing';
   const taking = pagesTaken(groups, ticked);
+  // The import's own rule (prepareImportMetadata), so node_modules and the like don't count (#47).
+  const importable = stripPickedFolderPaths(files.map((file) => (file as File & { webkitRelativePath?: string }).webkitRelativePath || file.name))
+    .filter((path) => !isSkippedDir(path)).length;
+  const title = canImportUrl ? 'Import project' : 'Import Astro project';
 
   return (
-    <Modal isOpen={isOpen} onClose={handleClose} size="sm" className="flex flex-col">
-      <Row title={canImportUrl ? 'Import project' : 'Import Astro project'} className="pl-4 pr-2 border-b border-stroke" hover={false}
+    <Modal isOpen={isOpen} onClose={handleClose} aria-label={title} size="sm" className="flex flex-col">
+      <Row title={title} className="pl-4 pr-2 border-b border-stroke" hover={false}
         right={[{ type: 'custom', unboxed: true, node: (
-          <Button variant="ghost" size="sm" iconOnly aria-label="Close" icon={<CloseIcon className="w-4 h-4" />} onClick={handleClose} />
+          <Button variant="ghost" size="sm" iconOnly aria-label="Close" icon={<CloseIcon className="w-4 h-4" />} onClick={handleClose} disabled={folderBusy} />
         ) }]} />
 
       {state === 'choosing' ? (
@@ -149,7 +156,7 @@ export const ImportProjectModal: React.FC<ImportProjectModalProps> = ({ isOpen, 
               size="sm"
               onClick={() => inputRef.current?.click()}
               disabled={busy}
-              label={files.length > 0 ? `${files.length} files selected` : 'Choose folder…'}
+              label={files.length > 0 ? `${importable} files selected` : 'Choose folder…'}
             />
           ) }]} />
 
@@ -176,13 +183,13 @@ export const ImportProjectModal: React.FC<ImportProjectModalProps> = ({ isOpen, 
 
         <div className="text-2xs text-text-secondary">{url.trim()
           ? 'Copies what a browser shows: pages, images and fonts — not the site’s scripts. Up to 500 pages.'
-          : 'Skips node_modules, build output and hidden files like .env. Up to 2,000 files / 500 MB.'}</div>
+          : 'Skips node_modules, .git and build output. Up to 2,000 files / 500 MB.'}</div>
       </div>
       )}
 
       <div className="flex items-center gap-2 border-t border-stroke px-4 py-2">
         <div className="flex-1 text-2xs text-text-secondary">{state === 'choosing' && `About ${importMinutes(taking)} min`}</div>
-        <Button variant="ghost" size="md" onClick={handleClose} label="Cancel" />
+        <Button variant="ghost" size="md" onClick={handleClose} disabled={folderBusy} label="Cancel" />
         <Button
           variant="primary"
           size="md"
