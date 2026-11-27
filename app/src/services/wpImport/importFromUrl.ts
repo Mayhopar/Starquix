@@ -1,7 +1,7 @@
 /** WordPress import (experiment): live site URL → captured by the desktop app → a files-truth Astro project. */
 import { importFilesTruthProject, type FilesTruthImportResult } from '@/services/projectImport/createFilesTruthProject';
 import { MAX_FILE_COUNT, MAX_TOTAL_SIZE } from '@/services/projectImport/importValidation';
-import { buildProject, collectAssetUrls, routeOf, type CapturedAsset, type CapturedFonts, type CapturedPage } from './emit';
+import { buildProject, collectAssetUrls, folderOf, routeOf, type CapturedAsset, type CapturedFonts, type CapturedPage } from './emit';
 import { buildReport, REPORT_FILE, serializeReport, type Loss } from './report';
 import { firstOfGroups, groupOf } from './collections';
 import type { ComparedWidth } from './compare';
@@ -90,7 +90,8 @@ export async function importFromUrl(siteUrl: string, name: string,
   signal?.throwIfAborted();
   const site = all[0].url; // where the address led (www, https): the site's own
   const losses: Loss[] = []; // what the copy won't have (report.ts): never dropped silently
-  const group = (p: { url: string; type?: string | null }) => groupOf(routeOf(p.url), p.type);
+  const folder = folderOf(site);
+  const group = (p: { url: string; type?: string | null }) => groupOf(routeOf(p.url, folder), p.type);
   const keyOf = (p: { url: string; type?: string | null }) => group(p) ?? ''; // '': a page on its own
   let found = all;
   if (choose && all.length > ASK_OVER) {
@@ -168,6 +169,6 @@ export async function importFromUrl(siteUrl: string, name: string,
     }
     built = build();
   }
-  const report = buildReport(site, pages.map((p) => ({ route: routeOf(p.url), ir: p.ir, group: group(p) })), [...losses, ...built.noticed]);
+  const report = buildReport(site, pages.map((p) => ({ route: routeOf(p.url, folder), ir: p.ir, group: group(p) })), [...losses, ...built.noticed]);
   return importFilesTruthProject(built.entries, name, [{ path: REPORT_FILE, content: new TextEncoder().encode(serializeReport(report)) }]);
 }

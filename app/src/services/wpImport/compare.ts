@@ -6,12 +6,9 @@
 import { BREAKPOINTS } from '@/store/types';
 import { firstOfGroups, groupOf } from './collections';
 import { desktopWpImport } from './importFromUrl';
-import { partLabel, type CompareResult, type ImportReport, type ReportItem } from './report';
+import { liveUrl, partLabel, type CompareResult, type ImportReport, type ReportItem } from './report';
 
 export const COMPARE_WIDTHS = [BREAKPOINTS.base, BREAKPOINTS.md, 1440];
-/** A phone, the copy's own tablet breakpoint (the site's: growth ledger, N6 — the preview carries the canvas's class
- *  engine, which still starts `md` at the editor's 768), a desktop. */
-export const compareWidths = (report: ImportReport): number[] => [BREAKPOINTS.base, report.breakpoints?.md ?? BREAKPOINTS.md, 1440];
 const MAX_PAGES = 12;
 
 /** What the desktop returns per width. */
@@ -41,7 +38,7 @@ export async function compareWithLive(report: ImportReport, previewUrl: string,
     if (signal?.aborted) break;
     onProgress?.(rows.length, routes.length);
     try {
-      const shots = await wp.compare(new URL(route, report.site).href, new URL(route, previewUrl).href, compareWidths(report));
+      const shots = await wp.compare(liveUrl(report, route), new URL(route, previewUrl).href, COMPARE_WIDTHS);
       rows.push({ route, widths: shots.map((s) => ({ width: s.width, mismatch: round(s.mismatch), ...(s.capped ? { capped: true } : {}) })) });
       for (const s of shots) for (const a of s.areas) {
         const part = a.part ? { tag: a.part.tag, ...(a.part.id ? { id: a.part.id } : {}), ...(a.part.name ? { name: a.part.name } : {}) } : undefined;

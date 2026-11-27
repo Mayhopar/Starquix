@@ -4,7 +4,7 @@
 // where an editor's breakpoints are: WordPress at 782, Elementor at 1025 — and between two of the editor's five a site
 // may change twice.
 const PHONE = 375;
-const END = 1920; // where the last stretch is taken to end
+export const END = 1920; // where the last stretch is taken to end
 const SHORT = 8; // px: a stretch shorter than this gets no sample of its own (`max-width: 782px` beside `min-width: 782px`)
 const MOST = 12; // samples a page (about a second each). shortcut: a page with more starts keeps the widest stretches
 

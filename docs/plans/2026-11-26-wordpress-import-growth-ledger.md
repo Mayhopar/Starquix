@@ -209,7 +209,7 @@ The report said what the copy doesn't *do*. It now also says what the copy doesn
 | H6 | A file over 25 MB | Not read past the limit; reported (F) |
 | H7 | Two imports at once | The Import button is busy while one runs (as before) |
 | H8 | The window says | "Import project" where there are two ways in (the desktop app: a folder, a website); in the browser, where only a folder can be imported, it stays "Import Astro project". One hint line, about the way in use: a typed address wins over a picked folder, in the hint as in the import |
-| H11 | A site that lives in a folder of its address (a multisite's `/shop/`, a blog at `/blog/`) | A site is where its sitemap is: a sitemap in the folder the address names makes that folder the site — its pages are the ones inside it, the folder is its home (was: the site at the top of the address, i.e. the wrong site). No sitemap there: the site at the top, whatever page of it was pasted. Its pages keep their addresses (`/shop/tents/`): the copy has no page at `/` — open |
+| H11 | A site that lives in a folder of its address (a multisite's `/shop/`, a blog at `/blog/`) | A site is where its sitemap is: a sitemap in the folder the address names makes that folder the site — its pages are the ones inside it, the folder is its home (was: the site at the top of the address, i.e. the wrong site). No sitemap there: the site at the top, whatever page of it was pasted. A site in a folder is a site of its own: its home is the copy's `/` and its pages' routes are told from the folder (`/shop/tents/` → `/tents/`) — with the whole path, every page shared one first segment and four separate pages of an Astra demo were folded into one collection. A page's live address is its route inside that folder (compare, the Import tab, the agent's prompt). Serving the built site under the folder again is Astro's `base` — not set by the import |
 | H9 | After the import | The editor opens on the Import tab while the report is untouched: something in it, nothing resolved, never compared. Once the user has worked with it, the project opens on Layers like any other |
 
 ## I. Where each breakpoint is sampled (found while measuring)
@@ -298,7 +298,7 @@ by library — here "while this control is open" instead of "while the pointer i
 | L12 | Content hidden at rest that an open look shows | Kept, like a hover's submenu; a `role="dialog"` an open look shows is kept too (was: always left out) |
 | L13 | Parts that move by themselves near the change | Not a look: their changes never count as the click's, and rest is read at the same moment as the look |
 | L14 | Pseudo-elements (a `+` turning into `−`) | Not in the look, as with hover (J8) |
-| L15 | Controls that only appear after a click (a panel's own close button, submenus inside a mobile menu) | Not probed: no nested probing. Escape closes every open toggle in the copy, so a panel that covers its own button can still be left by keyboard; on a phone only a link leads out — open |
+| L15 | Controls that only appear after a click (a panel's own close button, submenus inside a phone menu) | Clicked while their panel is open — four a panel. One that puts the panel back is its way back (in the copy it clears the panel's state, so a panel that covers its own button can be left); one that changes something of its own is a control like any other, measured wherever its panel's control shows. Not gone further in: a control inside a submenu inside a menu. Escape still closes every open toggle |
 | L22 | Is the click undone? | Judged by what the attribute does, not how it is written: a script that closes a panel leaves `style="display: none;"` where the stylesheet alone hid it. Where the text differs the element is looked at with the old value put in for a moment — the same look is the same state |
 | L23 | What else changed while the click settled (a widget loading elsewhere) | Not the click's: what the second click undid is what the first did; elements built outside the part the click acts in don't stop the replay |
 | L24 | Time | The probe has 25 s a width and stops clicking when it is out; whatever was clicked is the answer. The window only reads the site from the first probed click until it closes |
@@ -340,7 +340,7 @@ differ at 768, under 2 % at 375 and 1440).
 | N3 | The first page fails | The next page captured sets the widths |
 | N4 | A site whose layouts start at the editor's widths | The same widths, written all the same: one path |
 | N5 | The editor's canvas | Its live class engine (bridge.js + tailwind.js) wrote CSS at its built-in widths (`md:` from 768) on top of the project's built CSS: with the site's own breakpoints in the project, the copy came out 80 % off on the canvas while its build was exact. The preview server now reads the project's `theme.screens` and hands them to the engine (`window.__SQ_SCREENS__`): any project with breakpoints of its own looks on the canvas as it builds. A project without: nothing changes. Still open: the editor's breakpoint presets (the canvas at "md" is 768 wide) don't follow the project's |
-| N6 | "Compare with live site" | Measures at the copy's own tablet breakpoint (the report carries the site's widths), not at 768: the preview it shoots carries the canvas engine (N5). A report from before has none: 768 |
+| N6 | "Compare with live site" | At a phone's, a tablet's and a desktop's width (375, 768, 1440), as before: with N5 the preview it shoots is the built site |
 | N7 | What crosses to the capture | The six ranges, checked on the desktop side: the editor's breakpoint names in order, whole widths, rising |
 | N8 | Cost | The first page is captured before the others start (about one page's time once a site) |
 
@@ -366,6 +366,38 @@ can't be "exactly the Astro equivalent" of a site with eight layouts.
 | O11 | A script that changes the layout at a width (`matchMedia`, a slider's own breakpoints) | Not seen: only stylesheets are read. open |
 | O12 | Cost | One more sample per change (about a second each). wordpress.org, 5 pages: 12 samples a page, import 51 s (69 s with six samples and the first page alone; 47–49 s before N) |
 | O13 | Proof | The built site against live, plain browser, wordpress.org `/` at 375 / 600 / 700 / 768 / 783 / 900 / 1024 / 1199 / 1200 / 1440: 0.5 / 0.4 / 0.2 / 0.3 / 0.0 / 0.0 / 1.3 / 0.4 / 0.3 / 0.3 % of the pixels differ (six samples: 20.1 at 700, 33.4 at 1024; before N: 65.6 at 768) |
+
+## P. Lengths that follow the window, wherever they hide (2026-11-27)
+
+B wrote a px that moved in line with the width back as `Nvw` or `calc(a px + b vw)`. Comparing built copies with live at
+device widths (not only at the sampled ones) showed what that missed:
+
+| # | Case | Decision |
+|---|---|---|
+| P1 | A length that is 0 at the sampled width and grows from there (wpbakery.com: a full-width row's padding is 0 exactly where its container meets the window — the hero lost its container above 1200 px) | The sample holds only what differs from the default, so such a length was never looked at. Margins and paddings are looked at by name, also at their default |
+| P2 | A px inside a larger value (themeisle.com: a full-bleed block's `margin: calc(50% - 50vw)` arrives as `calc(50% - 600px)`; content sat 120 px off at 1440) | Every px part of a value is followed on its own and written back in place: `calc(50% - 50vw)`. A value that became another one altogether (other parts, another shape) is no movement |
+| P3 | A length that bends inside the stretch (a `clamp()` reaching its limit, a `max()` leaving its floor; generatepress.com: an h1 capped at 46 px was 52 px in the copy at 1920; wpbakery.com at 1024) | The stretch is looked at again at its end (and 8 px before): where the line from its start doesn't arrive, the length is written as the two lines it runs along — `min(5vw, 40px)`, `max(0px, calc(-500px + 50vw))` |
+| P4 | Two flat levels (a rule of a start no sample covers) | Not two lines: left as sampled |
+| P5 | A stretch under 32 px | No end look: the line at its start |
+| P6 | The end look and starts too close to get a sample of their own (O4) | Taken 9 px before the next sample: clear of them |
+| P7 | `transform-origin`, `perspective-origin` | Left alone: they follow the element's own box, not the window. open: they arrive as px of the box (`50% 50%` of a 0×0 span is `0px 0px`) — noise classes, and wrong for a transformed element whose size changes |
+| P8 | More than one bend in a stretch | The first and the last line. open |
+| P9 | Cost | Two more looks a sample (five in all). Measured below |
+| P10 | How exact a line is | Told from both ends of the stretch where it holds all the way, not from the first 8 px: a browser reports px to four decimals, and a font size off by 0.002 px moved every line of generatepress.com's text pages by a pixel (5–15 % of the pixels) |
+
+Two more ways a capture could see a page too early, found on websitedemos.net (Astra + Elementor):
+
+| # | Case | Decision |
+|---|---|---|
+| P11 | A script answers a resize late (Astra swaps its header's class in a delayed handler): the sample at the new width still had the old header, and the copy showed the phone header up to the next breakpoint | After a resize the capture waits as it does after the load: until no request is in flight and nothing in the DOM (attributes too) changed for 250 ms — 600 ms at least, 3 s at most (was: a fixed 400 ms). A page that never comes to rest is waited for once, then only the 600 ms. "Compare" prepares its shots the same way |
+| P13 | A site that loads its images anew for each width (themeisle.com, Optimole): an icon was sampled while still its placeholder — 228 × 150 instead of 80 × 80, on other widths in other runs | The same wait: a request in flight is not rest |
+| P14 | A pseudo-element's `auto` size (Elementor's overlay over a hero: `::before`, `inset: 0`): its computed style says the px the box came to — the copy's overlay was 375, 545, … 1025 px wide and covered 70 % of the photo at 1440 | A width or height that doesn't move when a rule forces it to `auto` is `auto`: not said. An origin at the centre of its own box is the default one |
+| P12 | Parts loaded when they come into view (Elementor's lazy section backgrounds): scrolled through at 150 ms a screen with other captures running, a screen could pass without a painted frame — a section's photo was missing from the copy | A step of the scroll-through is over when the page has been painted there twice and 150 ms have passed; a frame is waited for up to 3 s (with three real pages captured at once one could take over half a second: measured — the photo arrived only with the longer wait) |
+
+Found on the way (the measuring script, not the importer): taking an element out of a live page changes what the page's
+own `:nth-child` rules see — every other row of wpbakery.com's home page swapped sides once the cookie banner was removed.
+The capture did the same with overlays it cleared (`steady`): they are now hidden in place (`display: none`), so the page
+is sampled in a layout a visitor can see. Hidden at every sample, an overlay still isn't in the copy.
 
 ## Taste pass (A, B)
 

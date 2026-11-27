@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import { ArrowUpRightIcon, CheckIcon, CompareIcon, CopyIcon, CursorIcon, DownloadIcon, FileTextIcon, FormIcon, HiddenIcon, LinkIcon, MotionIcon, PageIcon, PopupIcon, ScrollIcon, UndoIcon, type IconComponent } from '@/assets/icons';
 import { Button, EmptyState, OperationNotice, Row, Spinner, type RowSlotSpec } from '@/components/ui';
-import { describe, itemId, KIND_LABEL, KIND_ORDER, list, plainName, promptFor, type ImportReport, type ItemKind, type ReportItem } from '@/services/wpImport/report';
+import { describe, itemId, KIND_LABEL, KIND_ORDER, list, liveUrl, plainName, promptFor, type ImportReport, type ItemKind, type ReportItem } from '@/services/wpImport/report';
 import { useRevealPart } from './useRevealPart';
 
 const percent = (n: number) => `${(n * 100).toFixed(1)} %`;
@@ -78,7 +78,7 @@ export const ImportReportPanel: React.FC<Props> = ({ report, previewUrl, onCompa
     const id = itemId(item), name = plainName(item);
     // Its page on the live site — to see what "moves by itself" means there; for a page that wasn't imported, that page.
     const live = item.pages[0] ?? (item.kind === 'page' && item.what.startsWith('/') ? item.what : undefined);
-    const toLive = live === undefined ? [] : [action('Open the live page', name, ArrowUpRightIcon, () => { window.open(new URL(live, report.site).href, '_blank', 'noopener,noreferrer'); })];
+    const toLive = live === undefined ? [] : [action('Open the live page', name, ArrowUpRightIcon, () => { window.open(liveUrl(report, live), '_blank', 'noopener,noreferrer'); })];
     return (
       <Row key={id} size="sm" className="pl-9 pr-1" title={name} selected={shown === id} rowProps={{ title: where(item) ? `${describe(item)}\nOn ${where(item)}` : describe(item) }}
         rightText={copied === id ? 'Copied' : place(item)}

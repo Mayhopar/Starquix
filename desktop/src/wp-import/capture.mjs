@@ -8,7 +8,8 @@ import { responseBytes } from '../ipc.mjs';
 import { RESOLVED, INHERITED, NOT_VISUAL, SHORTHANDS, extractStructure, extractStyles, hoverLooks, hoverRules, hoverTargets, layoutStarts, movedLengths, settle, steady, unpin } from './extract.mjs';
 import { twinRules } from './hover.mjs';
 import { compact } from './compact.mjs';
-import { sampleWidths } from './widths.mjs';
+import { END, sampleWidths } from './widths.mjs';
+import { fitLengths, rewrite } from './fluid.mjs';
 import { discoverPages } from './discover.mjs';
 import { collectFonts } from './fonts.mjs';
 import { answerConsent } from './consent.mjs';
@@ -80,30 +81,44 @@ export function createWpCapture({ maxPages } = {}) {
     await dbg.sendCommand('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: false });
     widths.set(win, width);
   }
-  // The window at another width, at rest. → what the overlays removed there said.
-  // shortcut: fixed settle time after a resize; wait on a layout signal if captures come out mixed.
-  const sized = async (win, width) => { await resize(win, width); await delay(400); return rest(win); };
+  // The window at another width, once the page has answered the resize and is at rest. A script may answer late (Astra
+  // swaps its header's class in a delayed handler: the copy had the phone header up to the next breakpoint), and some
+  // sites load their images anew for the new width (themeisle.com: an 80 px icon was sampled while still its 228 × 150
+  // placeholder): quiet() — nothing in flight, nothing changed — 600 ms at least, 3 s at most. A page that never comes to
+  // rest (a ticker) is waited for once, then only the 600 ms. → what the overlays cleared there said.
+  const RESIZE = { least: 600, still: 250, most: 3000, attributes: true };
+  const IDLE = { busy: () => false };
+  const unresting = new WeakSet();
+  const answered = async win => {
+    if (unresting.has(win)) await delay(RESIZE.least);
+    else if (!await quiet(win, IDLE, RESIZE)) unresting.add(win);
+  };
+  const sized = async (win, width) => { await resize(win, width); await answered(win); return rest(win); };
   // Content that comes after load (related posts, comments, embeds by XHR) is in before sampling: wait until no request is in
-  // flight, no consent popup is being answered and the DOM hasn't changed for 500 ms, at most 8 s (a page that polls or
-  // rewrites itself forever is taken as it is).
-  async function quiet(win, consent) {
+  // flight, no consent popup is being answered and the DOM hasn't changed for `still` ms — `least` ms at least, `most` at
+  // most (a page that polls or rewrites itself forever is taken as it is). → whether it came to rest. `attributes`: a
+  // changed attribute counts too (after a resize a script may only swap a class).
+  async function quiet(win, consent, { still = 500, least = 0, most = 8000, attributes = false } = {}) {
     const id = win.webContents.id, start = Date.now();
-    let changes = -1, still = start;
-    while (Date.now() - start < 8000) {
-      if (inflight.get(id).size || consent.busy()) still = Date.now();
+    let changes = -1, since = start;
+    while (Date.now() - start < most) {
+      if (inflight.get(id)?.size || consent.busy()) since = Date.now();
       else {
-        const now = await run(win, () => {
-          if (!globalThis.__sqObserver) {
-            globalThis.__sqChanges = 0;
-            globalThis.__sqObserver = new MutationObserver(list => { globalThis.__sqChanges += list.length; });
-            globalThis.__sqObserver.observe(document, { childList: true, subtree: true, characterData: true });
-          }
-          return globalThis.__sqChanges;
-        });
-        if (now !== changes) { changes = now; still = Date.now(); } else if (Date.now() - still >= 500) return;
+        const now = await run(win, attrs => {
+          const seen = globalThis.__sqObserver;
+          if (seen?.attrs === attrs) return seen.count.n;
+          seen?.mo.disconnect();
+          const count = { n: 0 };
+          const mo = new MutationObserver(list => { count.n += list.length; });
+          mo.observe(document, { childList: true, subtree: true, characterData: true, attributes: attrs });
+          globalThis.__sqObserver = { mo, attrs, count };
+          return 0;
+        }, attributes);
+        if (now !== changes) { changes = now; since = Date.now(); } else if (Date.now() - since >= still && Date.now() - start >= least) return true;
       }
       await delay(100);
     }
+    return false;
   }
 
   // What a page-side reader of the stylesheets found (hoverRules, layoutStarts) — the sheets the page can't read itself
@@ -128,28 +143,31 @@ export function createWpCapture({ maxPages } = {}) {
     try { return await run(win, hoverLooks); } finally { await win.webContents.removeInsertedCSS(key); }
   }
 
-  // Lengths that follow the viewport (5vw, 80vh, calc(1rem + 2vw)) arrive as the px they came to at this width and a
-  // 900 px tall window. One more look a little wider (twice: a media query's step is no slope) and one shorter: a px
-  // length that moved in line with the width or the height is written back as that line — `5vw`, `calc(10px + 2vw)`.
-  async function fluid(win, sample, width) {
-    const look = async (w, h) => { await resize(win, w, h); await delay(120); return new Map((await run(win, movedLengths)).map(([n, k, v]) => [`${n} ${k}`, { n, k, v }])); };
-    const round = x => Math.round(x * 1000) / 1000;
-    const line = (at0, slope, unit) => (Math.abs(at0) < 0.05 ? `${round(slope)}${unit}` : `calc(${round(at0)}px + ${round(slope)}${unit})`);
-    const wider = await look(width + 8, 900);
-    const widest = wider.size ? await look(width + 16, 900) : wider;
+  // Lengths that follow the viewport (fluid.mjs) arrive as the px they came to at this width and a 900 px tall window.
+  // More looks say what they follow: a little wider (twice: a media query's step is no slope), a little shorter, and —
+  // where this sample's layout holds long enough to bend in — at its end (`next`: where the next sample starts; clear of
+  // the few px before it, where a start too close to get a sample of its own may already hold) and 8 px before that.
+  async function fluid(win, sample, width, next) {
+    const look = async (w, h = 900) => {
+      await resize(win, w, h);
+      await delay(120);
+      return new Map((await run(win, movedLengths)).map(([n, k, v, v0, part]) => [`${n} ${k} ${part}`, { v, v0 }]));
+    };
+    const wider = await look(width + 8);
+    const widest = wider.size ? await look(width + 16) : wider;
     const shorter = await look(width, 800);
-    for (const [key, { n, k, v }] of wider) {
-      const v0 = parseFloat(sample[n].s[k]);
-      const twice = widest.get(key)?.v;
-      if (shorter.has(key) || twice === undefined || Math.abs((twice - v0) - 2 * (v - v0)) > 0.02) continue; // both, or a step
-      const slope = (v - v0) / 8 * 100;
-      if (Math.abs(slope) <= 200) sample[n].s[k] = line(v0 - slope * width / 100, slope, 'vw');
+    const end = next - 9 - width >= 32 ? next - 9 : undefined;
+    const far = end ? await look(end) : new Map();
+    const near = far.size ? await look(end - 8) : far;
+    const fits = new Map(); // node and prop → the px parts of its value that follow the window
+    for (const [key, css] of fitLengths({ width, end, wider, widest, shorter, far, near })) {
+      const [n, k, part] = key.split(' ').map(Number);
+      const at = `${n} ${k}`;
+      (fits.get(at) ?? fits.set(at, new Map()).get(at)).set(part, css);
     }
-    for (const [key, { n, k, v }] of shorter) {
-      if (wider.has(key)) continue;
-      const v0 = parseFloat(sample[n].s[k]);
-      const slope = v0 - v; // per 100 px of height
-      if (Math.abs(slope) <= 200) sample[n].s[k] = line(v0 - slope * 9, slope, 'vh');
+    for (const [at, parts] of fits) {
+      const [n, k] = at.split(' ').map(Number);
+      sample[n].s[k] = sample[n].s[k] === undefined ? parts.get(0) : rewrite(sample[n].s[k], parts); // not in the sample: a default (one px)
     }
   }
 
@@ -193,12 +211,14 @@ export function createWpCapture({ maxPages } = {}) {
     const recs = new Map();
     for (const f of findings) {
       if (!f.sets) continue;
-      if (!recs.has(f.node)) recs.set(f.node, { sets: f.sets, pick: f.pick, back: f.back });
-      for (const k of ['sets', 'pick', 'back']) delete f[k]; // the capture's own: not part of the finding
+      if (!recs.has(f.node)) recs.set(f.node, { sets: f.sets, pick: f.pick, back: f.back, under: f.under });
+      for (const k of ['sets', 'pick', 'back', 'under']) delete f[k]; // the capture's own: not part of the finding
     }
     const open = ranges.map(() => []);
     for (const [s, { width }] of ranges.entries()) {
-      const here = [...recs].filter(([by]) => perWidth[s][by]?.w > 0 && perWidth[s][by].h > 0).map(([by, { sets }]) => ({ by, sets }));
+      const box = n => perWidth[s][n]?.w > 0 && perWidth[s][n].h > 0;
+      // A control shows where it has a box — one inside a panel (`under`: the panel's control) where that control has one.
+      const here = [...recs].filter(([by, rec]) => box(by) || (rec.under !== undefined && box(rec.under))).map(([by, { sets }]) => ({ by, sets }));
       if (!here.length) continue;
       if (width !== widths.get(win)) await sized(win, width);
       const got = await withTimeout(run(win, openLooks, here), 20_000);
@@ -246,7 +266,7 @@ export function createWpCapture({ maxPages } = {}) {
       const ranges = sampleWidths((await sheetsRead(win, layoutStarts, texts)).starts); // growth ledger, O
       const twins = await hoverTwins(win, texts);
       const perWidth = [], hover = [], transitions = new Map();
-      for (const { width } of ranges) {
+      for (const [k, { width }] of ranges.entries()) {
         (await sized(win, width)).forEach(p => popups.add(p));
         perWidth.push(await run(win, extractStyles));
         if (twins) {
@@ -254,7 +274,7 @@ export function createWpCapture({ maxPages } = {}) {
           hover.push(under.looks);
           for (const [n, text] of under.transitions) if (!transitions.has(n)) transitions.set(n, text);
         }
-        await fluid(win, perWidth.at(-1), width); // its first look also ends the transitions back to rest
+        await fluid(win, perWidth.at(-1), width, ranges[k + 1]?.width ?? END); // its first look also ends the transitions back to rest
       }
       await resize(win, ranges.at(-1).width); // the size the last sample had (clicks are probed there first)
       await delay(200);
@@ -291,7 +311,7 @@ export function createWpCapture({ maxPages } = {}) {
   async function prepare(win, width, opened) {
     await resize(win, width);
     if (width !== opened) {
-      await delay(400);
+      await answered(win);
       await withTimeout(run(win, settle), 30_000);
     }
     await rest(win);

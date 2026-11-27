@@ -27,9 +27,13 @@ export const INHERITED = ['color', 'font-family', 'font-size', 'font-weight', 'f
   'stroke-miterlimit', 'stroke-opacity', 'stroke-width'];
 
 export async function settle() {
+  // A step is over once the page has been painted there — twice: what waits for a part to come into view (a lazy
+  // background, an entrance) is told after a frame — and 150 ms have passed. With other captures running, 150 ms alone
+  // could pass without a frame: a section's background photo was missing from the copy (websitedemos.net).
+  const painted = () => new Promise(r => { const late = setTimeout(r, 3000); requestAnimationFrame(() => requestAnimationFrame(() => { clearTimeout(late); r(); })); });
   for (let step = 0, y = 0; step < 40 && y < document.documentElement.scrollHeight; step++, y += innerHeight) {
     scrollTo(0, y);
-    await new Promise(r => setTimeout(r, 150));
+    await Promise.all([new Promise(r => setTimeout(r, 150)), painted()]);
   }
   scrollTo(0, 0);
   await new Promise(r => setTimeout(r, 150)); // like every step: what reacts to the scroll back reacts now
@@ -44,7 +48,8 @@ export async function settle() {
  *  scroll lock they leave on <html>/<body> lifted, animations and transitions at their end. Runs before every sample.
  *  Returns what each removed overlay says (its label, heading or text) for the import report. */
 export function steady() {
-  globalThis.__sqObserver?.disconnect(); // capture.mjs quiet() is done counting DOM changes
+  globalThis.__sqObserver?.mo.disconnect(); // capture.mjs quiet() is done counting DOM changes
+  globalThis.__sqObserver = null;
   const removed = [];
   for (const d of document.querySelectorAll('dialog[open], [aria-modal="true"], [role="dialog"], [role="alertdialog"]')) {
     const r = d.getBoundingClientRect(); // a closed one (hidden, or parked off-screen like an off-canvas menu) is left alone
@@ -54,7 +59,9 @@ export function steady() {
     for (let e = d; e && e !== document.body; e = e.parentElement) if (getComputedStyle(e).position === 'fixed') overlay = e;
     if (!overlay) continue;
     removed.push((d.getAttribute('aria-label') || d.querySelector('h1, h2, h3, h4')?.innerText || d.innerText || '').replace(/\s+/g, ' ').trim().slice(0, 120));
-    overlay.remove();
+    // Hidden, not taken out: without it the page's own rules would count its siblings anew (`:nth-child`, `:last-child`,
+    // `+`) and the page would be sampled in a layout no visitor sees. Hidden at every sample, it isn't in the copy.
+    overlay.style.setProperty('display', 'none', 'important');
   }
   // Locked = the page can't show its own length: the viewport (html's overflow, else body's) or body clips it, or a root is fixed.
   const html = document.documentElement, body = document.body;
@@ -118,37 +125,66 @@ export function extractStyles() {
     });
     out[n] = { s, w: r.width, h: r.height };
   }
-  // Pseudo-element spans: their host's ::before/::after (no typed OM for pseudo-elements: getComputedStyle).
-  for (const [k, host, which] of pseudos) {
-    const el = document.querySelector(`[data-sq-n="${host}"]`);
-    if (!el) continue;
+  // Pseudo-element spans: their host's ::before/::after (no typed OM for pseudo-elements: getComputedStyle — which says
+  // `auto` as the px the box came to). A hero's overlay, sized by its insets, would be copied 375 px wide and cover part
+  // of the hero between samples: a width or height that doesn't move when a rule forces it to `auto` is `auto`. Likewise
+  // an origin at the centre of its own box is the default one, not a px pair.
+  const own = pseudos.map(([k, host, which]) => ({ k, host, which, el: document.querySelector(`[data-sq-n="${host}"]`) })).filter(x => x.el);
+  const forcedAuto = prop => {
+    const sheet = document.createElement('style');
+    sheet.textContent = own.map(x => `${`[data-sq-n="${x.host}"]`.repeat(5)}${x.which} { ${prop}: auto !important; }`).join('\n');
+    document.head.appendChild(sheet);
+    const got = own.map(x => getComputedStyle(x.el, x.which).getPropertyValue(prop));
+    sheet.remove();
+    return got;
+  };
+  const auto = own.length ? { width: forcedAuto('width'), height: forcedAuto('height') } : {};
+  own.forEach(({ k, which, el }, at) => {
     const cs = getComputedStyle(el, which);
     const d = defaults[keys[k]];
     const s = {};
-    props.forEach((p, j) => { const v = cs.getPropertyValue(p); if (v !== d[p]) s[j] = v; });
-    out[k] = { s, w: parseFloat(cs.width) || 0, h: parseFloat(cs.height) || 0 };
-  }
+    const [w, h] = [parseFloat(cs.width) || 0, parseFloat(cs.height) || 0];
+    props.forEach((p, j) => {
+      const v = cs.getPropertyValue(p);
+      if (auto[p]?.[at] === v) return; // the default for a span: nothing to say
+      if (p === 'transform-origin' || p === 'perspective-origin') { const [x, y] = v.split(' ').map(parseFloat); if (Math.abs(x - w / 2) < 0.01 && Math.abs(y - h / 2) < 0.01) return; }
+      if (v !== d[p]) s[j] = v;
+    });
+    out[k] = { s, w, h };
+  });
   globalThis.__sq.sample = out; // for movedLengths
   return out;
 }
 
-/** After the window changed size a little: the plain px lengths of the last sample that moved, as [node, prop, px] — what
- *  follows the viewport (vw, vh, a calc of them) moves with it; an authored px, %, or auto does not. */
+/** After the window changed size: the px parts of the last sample's values that moved, as
+ *  [node, prop, px now, px in the sample, the part's place among the value's px parts] — what follows the viewport
+ *  (vw, vh, a calc or clamp of them, also inside `calc(50% - 600px)`) moves with it; an authored px, %, or auto does not.
+ *  A value that became another one altogether (`none` → a length, two parts → three) is no movement. A margin or padding
+ *  that is 0 in the sample is looked at too: the sample holds only what differs from the default, and a full-width row's
+ *  padding is 0 just where its container meets the window — and grows from there. */
 export function movedLengths() {
-  const { props, sample, value } = globalThis.__sq;
+  const { props, keys, defaults, sample, value } = globalThis.__sq;
   for (const a of document.getAnimations()) { try { a.finish(); } catch { a.cancel(); } } // a resize can start a transition: read where it ends
-  const px = /^-?[\d.]+px$/;
+  const PX = /-?[\d.]+px/g;
+  const index = p => props.indexOf(p);
+  const OWN = new Set(['transform-origin', 'perspective-origin'].map(index)); // these follow the element's own box, not the window
+  const BOX = ['top', 'right', 'bottom', 'left'].flatMap(side => [`margin-${side}`, `padding-${side}`]).map(index).filter(k => k >= 0);
   const out = [];
   for (const el of document.querySelectorAll('[data-sq-n]')) {
     const n = +el.getAttribute('data-sq-n');
     const was = sample[n]?.s;
+    if (!was) continue;
     let cs, map;
-    for (const k in was) {
-      if (!px.test(was[k])) continue;
-      const p = props[k];
-      const v = value(p, cs ??= getComputedStyle(el), map ??= el.computedStyleMap());
-      if (v !== was[k] && px.test(v)) out.push([n, +k, parseFloat(v)]);
-    }
+    const check = (k, before) => {
+      if (!before.includes('px') || OWN.has(+k)) return;
+      const v = value(props[k], cs ??= getComputedStyle(el), map ??= el.computedStyleMap());
+      if (v === before) return;
+      const then = before.match(PX), now = v.match(PX);
+      if (!then || !now || now.length !== then.length || v.replace(PX, '#') !== before.replace(PX, '#')) return;
+      then.forEach((px, i) => { if (px !== now[i]) out.push([n, +k, parseFloat(now[i]), parseFloat(px), i]); });
+    };
+    for (const k in was) check(k, was[k]);
+    for (const k of BOX) if (!(k in was)) check(k, defaults[keys[n]][props[k]] ?? '');
   }
   return out;
 }

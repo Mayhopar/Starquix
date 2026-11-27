@@ -67,7 +67,9 @@ export async function probeClicks(skip, max, wait, attrs, budget = 25_000) {
   };
   const NOT = 'a[href]:not([href="#"]):not([href^="javascript:"]), form, label, summary, video, audio, iframe';
   const marked = el => getComputedStyle(el).cursor === 'pointer' && getComputedStyle(el.parentElement).cursor !== 'pointer' && !el.closest(NOT);
-  const all = outermost([...document.body.querySelectorAll('*')].filter(el => (el.matches(SEL) ? !el.form : marked(el)) && el.closest('[data-sq-n]') && shown(el))).slice(0, max);
+  const isControl = el => (el.matches(SEL) ? !el.form : marked(el)) && el.closest('[data-sq-n]') && shown(el);
+  const all = outermost([...document.body.querySelectorAll('*')].filter(isControl)).slice(0, max);
+  const known = new Set(all); // every control seen so far, at rest or inside something open
   const sig = el => [el.tagName, el.id, [...el.classList].slice(0, 4).join('.'), text(el).slice(0, 40)].join('|');
   const out = [];
   const sleep = ms => new Promise(r => setTimeout(r, ms));
@@ -112,6 +114,8 @@ export async function probeClicks(skip, max, wait, attrs, budget = 25_000) {
     put(x.t, x.attr, now);
     return mine === then;
   };
+  /** Every watched attribute a click touched: on which element, what it was, what it is now. */
+  const setsOf = did => [...did.was].flatMap(([t, old]) => [...old].map(([attr, before]) => ({ t, attr, before, now: t.getAttribute(attr) })));
   let looked = false;
   const probes = [];
   const idle = []; // clicked, and nothing changed
@@ -128,7 +132,7 @@ export async function probeClicks(skip, max, wait, attrs, budget = 25_000) {
     const changed = [...did.changed];
     // What the click set: each watched attribute that ended other than it was. Set again, it is the click's look
     // (openLooks).
-    let sets = [...did.was].flatMap(([t, old]) => [...old].map(([attr, before]) => ({ t, attr, before, now: t.getAttribute(attr) }))).filter(x => !rested(x));
+    let sets = setsOf(did).filter(x => !rested(x));
     // What is on screen now, read before the click is put back (a click that re-renders much: the first 200).
     const seen = changed.filter(t => t !== el && t.isConnected && shown(t)).slice(0, 200).map(t => ({ t, words: text(t),
       links: [...t.querySelectorAll('a[href]')].slice(0, 20).map(a => `${text(a).slice(0, 60)} → ${a.getAttribute('href').slice(0, 200)}`) }));
@@ -145,16 +149,40 @@ export async function probeClicks(skip, max, wait, attrs, budget = 25_000) {
         globalThis.__sq.revealed.by.add(s); // this control opens content: capture.mjs clicks it on every page
       }
     }
+    // What shows only now — the open panel's own controls: its close button, the submenus inside a phone menu. Each is
+    // clicked while the panel is open (four at most). One that puts the panel back is its way back; one that changes
+    // something of its own is a control like any other, clickable wherever its panel's control is (`under`).
+    const around = () => { let scope = el; while (scope.parentElement && !sets.every(x => scope.contains(x.t))) scope = scope.parentElement; return scope; };
+    const inner = [];
+    let closer;
+    if (sets.length) {
+      const mine = new Set(sets.map(x => x.t));
+      for (const c of outermost([...around().querySelectorAll('*')].filter(c => !known.has(c) && !el.contains(c) && isControl(c))).slice(0, 4)) {
+        if (performance.now() - began > budget) break;
+        known.add(c);
+        if (sets.every(rested)) { await changes(() => click(el), true); if (sets.every(rested)) break; } // closed meanwhile: open it for this one
+        const then = await changes(() => click(c), true);
+        if (sets.every(rested)) { closer ??= c; continue; }
+        let its = setsOf(then).filter(x => !mine.has(x.t) && !rested(x));
+        if (!its.length) continue;
+        await changes(() => click(c), true);
+        const undone = its.filter(rested);
+        if (undone.length) its = undone; else for (const x of its) put(x.t, x.attr, x.before);
+        let scope = c;
+        while (scope.parentElement && !its.every(x => scope.contains(x.t))) scope = scope.parentElement;
+        if ([...then.grown].some(t => scope.contains(t))) continue;
+        inner.push({ el: c, node: +c.closest('[data-sq-n]').getAttribute('data-sq-n'), s: sig(c), changed: [], seen: [], sets: its, pick: !undone.length, back: undefined, under: node });
+      }
+    }
     // Put it back: most toggles close on a second click or Escape — and what the second click undid is what the first
     // one did: anything else that changed meanwhile (a widget loading elsewhere on the page) was not the click's. One
     // that undoes nothing is a pick (a tab): the way back is another control — tried: the ones around it that did
     // nothing at rest (the tab already picked), three at most. No way back found: the attributes are set back as they
     // were, so the next click starts from rest.
-    const around = () => { let scope = el; while (scope.parentElement && !sets.every(x => scope.contains(x.t))) scope = scope.parentElement; return scope; };
     const atRest = () => sets.every(rested);
-    let pick = false, back;
+    let pick = false, back = closer;
     if (changed.length || sets.length) {
-      await changes(() => { click(el); document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); }, true);
+      if (!sets.length || !atRest()) await changes(() => { click(el); document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); }, true); // (its own close button may have closed it already)
       const undone = sets.filter(rested);
       if (undone.length) sets = undone;
       else if (sets.length) {
@@ -170,7 +198,7 @@ export async function probeClicks(skip, max, wait, attrs, budget = 25_000) {
     // A click that also built or removed elements where it acts can't be set again: nothing to replay.
     const scope = around();
     if ([...did.grown].some(t => scope.contains(t))) sets = [];
-    probes.push({ el, node, s, changed, seen, sets, pick, back });
+    probes.push({ el, node, s, changed, seen, sets, pick, back }, ...inner);
   }
   // An element that changed after clicks on two or more controls wasn't one click's doing: a carousel that started
   // ticking, a header following the page. What's left is each click's own.
@@ -178,7 +206,7 @@ export async function probeClicks(skip, max, wait, attrs, budget = 25_000) {
   for (const p of probes) for (const t of new Set(p.changed)) times.set(t, (times.get(t) ?? 0) + 1);
   const own = t => times.get(t) === 1;
   const number = t => (t === document.documentElement ? -1 : t.hasAttribute('data-sq-n') ? +t.getAttribute('data-sq-n') : null);
-  for (const { el, node, s, changed, seen, sets, pick, back } of probes) {
+  for (const { el, node, s, changed, seen, sets, pick, back, under } of probes) {
     // What the click showed: what was on screen after it inside the smallest ancestor holding all its own changes (an
     // FAQ item, the slider it turns, the tabs and their panels, the menu it opens), outermost first: their links, and
     // their words unless the links say it all (a menu).
@@ -196,7 +224,7 @@ export async function probeClicks(skip, max, wait, attrs, budget = 25_000) {
     const record = sets.map(x => [number(x.t), x.attr, x.now]).filter(([n]) => n !== null);
     const way = back?.closest('[data-sq-n]')?.getAttribute('data-sq-n');
     out.push({ kind: 'click', node, sig: s, probed: true, changed: changed.filter(own).length, ...(content ? { content } : {}),
-      ...(record.length ? { sets: record, pick, ...(way ? { back: +way } : {}) } : {}) });
+      ...(record.length ? { sets: record, pick, ...(way ? { back: +way } : {}), ...(under === undefined ? {} : { under }) } : {}) });
   }
   return out;
 }

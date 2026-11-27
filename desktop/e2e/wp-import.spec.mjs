@@ -27,7 +27,10 @@ ${title === 'About hero' ? '<meta name="robots" content="noindex, follow"><link 
   .icon { fill: rgb(255, 0, 0); width: 24px; height: 24px; margin-left: 12px; }
   .cell { float: left; width: 50%; } .cf:after { content: " "; display: table; clear: both; }
   .through { background: rgb(200, 220, 240); } .lead { margin: 40px 0 0; }
-  .fluid { font-size: 5vw; min-height: 50vh; margin-left: calc(10px + 2vw); }
+  .fluid { font-size: 5vw; min-height: 50vh; margin-left: calc(10px + 2vw); padding-left: calc(50vw - 650.5px); }
+  .bleed { margin-left: calc(50% - 50vw); width: 100vw; } .clamp { padding-top: clamp(10px, 5vw, 40px); }
+  .late { color: rgb(0, 0, 0); } .wide .late { color: rgb(255, 0, 0); }
+  .veil { position: relative; } .veil::before { content: ""; position: absolute; top: 0; right: 0; bottom: 0; left: 0; background: rgba(0, 0, 0, 0.5); }
   @media (max-width: 1300px) { .wide-only { display: none; } }
   .hov { color: rgb(0, 0, 0); transition: color 0.2s ease; } .hov:hover { color: rgb(0, 0, 255); }
   .dd .sub { display: none; } @media (min-width: 768px) { .dd:hover > .sub { display: block; } }
@@ -45,14 +48,15 @@ ${title === 'About hero' ? '<meta name="robots" content="noindex, follow"><link 
 <p><a href="/category/news/">News archive</a></p><canvas width="10" height="10"></canvas></div>
 <div class="floats"><div class="cell" style="height:60px">Cell A</div><div class="cell" style="height:30px">Cell B</div><div class="cf"></div><div class="cell">Cell C</div><div class="cf"></div></div>
 <div class="through"><p class="lead">Margin through</p></div>
-<div class="fluid">Fluid text</div><div class="wide-only">Wide menu</div>
+<div class="fluid">Fluid text</div><div class="bleed">Bleed</div><div class="clamp">Clamp</div><div class="late">Late</div><div class="veil">Veiled</div><div class="wide-only">Wide menu</div>
 <div class="hovers"><a class="hov" href="/category/news/">Hover link</a><div class="dd">Products<div class="sub">Submenu item</div></div></div>
 <div id="cmplz-cookiebanner-container"><div class="cmplz-cookiebanner" style="position: fixed; left: 0; right: 0; bottom: 0; padding: 16px; background: rgb(255, 255, 255);">
 <p>We use cookies</p><button class="cmplz-accept">Accept</button>
 <button class="cmplz-deny" onclick="document.cookie = 'cmplz_banner-status=dismissed'; document.getElementById('cmplz-cookiebanner-container').remove();">Deny</button></div></div>
 <div class="pinned"><p>Pinned section</p></div>
 <header><button class="menu-toggle" aria-expanded="false" aria-controls="menu">Menu</button>
-<ul id="menu" hidden><li><a href="/about/">About us</a></li></ul><span class="spin">*</span>
+<ul id="menu" hidden><li><a href="/about/">About us</a></li><li><button class="close">Close</button></li>
+<li><button class="more" aria-expanded="false">More</button><ul class="deep" hidden><li><a href="/about/">Deep link</a></li></ul></li></ul><span class="spin">*</span>
 <div class="burger" style="cursor: pointer">Burger</div><nav class="drawer" style="display: none"><a href="/about/">Drawer link</a></nav></header>
 <div class="slider"><div class="track"><div>Slide one</div><div>Slide two</div></div></div>
 <button class="like">Like</button><div><button class="details">Details</button><div class="slot"></div></div>
@@ -68,6 +72,12 @@ window.ScrollTrigger = { getAll: () => pins };
 setInterval(() => document.querySelector('.track').classList.toggle('moved'), 700);
 document.querySelector('.menu-toggle').addEventListener('click', e => {
   const menu = document.getElementById('menu'); menu.hidden = !menu.hidden; e.currentTarget.setAttribute('aria-expanded', String(!menu.hidden)); });
+// A layout a script switches, half a second after the window stops changing size (a theme's header does this).
+const widen = () => document.body.classList.toggle('wide', innerWidth >= 768); widen();
+let resized; addEventListener('resize', () => { clearTimeout(resized); resized = setTimeout(widen, 500); });
+// Inside the open menu: its own close button, and a submenu.
+document.querySelector('.close').addEventListener('click', () => { document.getElementById('menu').hidden = true; document.querySelector('.menu-toggle').setAttribute('aria-expanded', 'false'); });
+document.querySelector('.more').addEventListener('click', e => { const deep = document.querySelector('.deep'); deep.hidden = !deep.hidden; e.currentTarget.setAttribute('aria-expanded', String(!deep.hidden)); });
 document.querySelector('.burger').addEventListener('click', () => { // a menu button that is a plain <div>, its state a class on <body>
   document.body.classList.toggle('drawer-open'); document.querySelector('.drawer').style.display = document.body.classList.contains('drawer-open') ? 'block' : 'none'; });
 document.querySelector('.details').addEventListener('click', e => { // builds what it shows: a copy can't replay that
@@ -212,6 +222,24 @@ test('W1: a WordPress-like site imports by URL as an Astro project', async () =>
     // holds over most of its range (I): hidden up to 1300 px, the menu is the copy's from `xl` (1280), not from `2xl`.
     const fluid = tag(/<div class="[^"]*">Fluid text<\/div>/);
     for (const cls of ['text-[5vw]', 'min-h-[50vh]', 'ml-[calc(10px_+_2vw)]']) expect(fluid).toContain(cls);
+    // …also one that is 0 exactly where a layout starts and grows from there (a full-width row's padding): the default
+    // at the sampled width, so it has to be looked for by name.
+    expect(fluid).toContain('xl:pl-[calc(-650.5px_+_50vw)]');
+    // …a px inside a calc (a full-bleed block: `calc(50% - 50vw)` arrives as `calc(50% - 187.5px)`), and a length that
+    // grows and then stops (a clamp): the two lines it runs along, from the breakpoint where it bends.
+    expect(tag(/<div class="[^"]*">Bleed<\/div>/)).toContain('ml-[calc(50%_-_50vw)]');
+    const clamp = tag(/<div class="[^"]*">Clamp<\/div>/);
+    expect(clamp).toContain('pt-[5vw]');
+    expect(clamp).toMatch(/md:pt-\[min\(5vw,_?40px\)\]/);
+    expect(clamp).toMatch(/:pt-\[40px\]/);
+    // A pseudo-element whose size is its insets (an overlay over a hero) is not given the px it came to at each sampled
+    // width: between them it would cover only part of the hero.
+    const veil = home.match(/<div class="[^"]*\brelative\b[^"]*">\s*<span class="([^"]*)"><\/span>\s*Veiled/)?.[1] ?? 'no veil';
+    for (const cls of ['absolute', 'top-[0px]', 'right-[0px]', 'bottom-[0px]', 'left-[0px]']) expect(veil.split(' ')).toContain(cls);
+    expect(veil).not.toMatch(/(^| )([a-z0-9]+:)?[wh]-\[/);
+    // A layout a script switches a moment after a resize is sampled once the page has answered — at its own breakpoint,
+    // not one sample late.
+    expect(tag(/<div class="[^"]*">Late<\/div>/)).toMatch(/class="text-\[rgb\(0,0,0\)\] md:text-\[rgb\(255,0,0\)\]"/);
     expect(tag(/<div class="[^"]*">Wide menu<\/div>/)).toMatch(/class="hidden xl:block"/);
     // …and the copy's breakpoints are the site's (N): the site shows that menu from 1301 px, so `xl` starts there in the
     // project — not at the editor's 1280.
@@ -225,6 +253,12 @@ test('W1: a WordPress-like site imports by URL as an Astro project', async () =>
     expect(tag(/<ul [^>]*>\s*<li[^>]*>\s*<a [^>]*>About us<\/a>/)).toContain(`group-data-[sq-open=${toggle[2]}]/${toggle[1]}:block`);
     expect(home).toMatch(new RegExp(`<header class="[^"]*group/${toggle[1]}[^"]*">`));
     expect(await fs.readFile(path.join(dir, 'src/layouts/SiteLayout.astro'), 'utf8')).toMatch(/<script>[\s\S]*data-sq-toggle[\s\S]*<\/script>\s*<\/body>/);
+    // Controls that show only inside the open menu are clicked there too (L15): its own close button leads back, the
+    // submenu's button opens the submenu.
+    expect(tag(/<button [^>]*>Close<\/button>/)).toContain(`data-sq-pick="${toggle[1]}"`);
+    const more = tag(/<button [^>]*>More<\/button>/).match(/data-sq-toggle="(d\d+) (c\d+)"/);
+    expect(more).not.toBeNull();
+    expect(tag(/<ul [^>]*>\s*<li[^>]*>\s*<a [^>]*>Deep link<\/a>/)).toContain(`group-data-[sq-open=${more[2]}]/${more[1]}:block`);
     // A control needs no ARIA and no <button>: a <div> the page marks as clickable is clicked too, wherever the site
     // keeps the state (here a class on <body>).
     const burger = tag(/<div [^>]*>Burger<\/div>/).match(/data-sq-toggle="(d\d+) (c\d+)"/);

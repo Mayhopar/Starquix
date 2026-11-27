@@ -22,6 +22,11 @@ describe('paths', () => {
     expect(pagePath(url)).toBe(file);
     expect(routeOf(url)).toBe(route);
   });
+  it('a site that lives in a folder of its address: routes and files are told from that folder (growth ledger, H11)', () => {
+    expect([routeOf('https://ex.com/shop/', '/shop/'), routeOf('https://ex.com/shop/tents/', '/shop/')]).toEqual(['/', '/tents/']);
+    expect([pagePath('https://ex.com/shop/', '/shop/'), pagePath('https://ex.com/shop/tents/', '/shop/')]).toEqual(['src/pages/index.astro', 'src/pages/tents/index.astro']);
+    expect(routeOf('https://ex.com/about/', '/shop/')).toBe('/about/'); // a page outside the folder keeps its whole path
+  });
 });
 
 describe('renderNode', () => {
@@ -68,6 +73,15 @@ describe('buildProject', () => {
     expect(text(entries, 'src/pages/about/index.astro')).toContain("import SiteLayout from '../../layouts/SiteLayout.astro';");
     expect(text(entries, 'src/pages/index.astro')).toContain('<h1>Hello</h1>');
     expect(text(entries, 'src/styles/wp-base.css')).toContain('box-sizing: border-box');
+  });
+
+  it('a site in a folder is a site of its own: its home is the copy’s home, its links lead to the copy’s pages', () => {
+    const page = (url: string, to: string) => ({ url, ir: { ...makeIr([{ tag: 'body', children: [1] }, { tag: 'a', attrs: { href: to }, children: ['go'] }]), url } });
+    const entries = buildProject([page('https://ex.com/shop/', 'https://ex.com/shop/tents/'), page('https://ex.com/shop/tents/', 'https://ex.com/shop/')], [],
+      { css: '', files: [] }, { url: 'https://ex.com/shop/', sitemap: false });
+    expect(entries.map((e) => e.path).filter((f) => f.startsWith('src/pages/')).sort()).toEqual(['src/pages/index.astro', 'src/pages/tents/index.astro']);
+    expect(text(entries, 'src/pages/index.astro')).toContain('<a href="/tents/">go</a>');
+    expect(text(entries, 'src/pages/tents/index.astro')).toContain('<a href="/">go</a>');
   });
 
   it('shared header and footer become components inside the site layout; pages keep only their content', () => {

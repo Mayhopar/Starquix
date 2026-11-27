@@ -3,7 +3,6 @@
  * observed, per page, what the copy won't do (IR `findings`); here they become items — one per thing, however many pages
  * have it — saved in the project as `.starquix/import-report.json`. Items are data; `describe` and `promptFor` word them.
  */
-import { siteScreens } from './screens';
 import { FINDING_KINDS, isStr, type FindingKind, type IrFinding, type WpIr } from './types';
 import { plural } from '@/utils/plural';
 
@@ -73,9 +72,10 @@ export interface ImportReport {
   groups?: Array<string | null>;
   items: ReportItem[];
   compare?: CompareResult;
-  /** Where the copy's breakpoints start, px by name: the site's own (screens.ts). Absent in reports from before. */
-  breakpoints?: Record<string, number>;
 }
+
+/** A page's address on the live site: its route inside the folder the site lives in (`site`: its home — H11). */
+export const liveUrl = (report: Pick<ImportReport, 'site'>, route: string): string => new URL(route.replace(/^\//, ''), report.site).href;
 
 /** A report nobody has worked with yet: something to see, nothing ticked, never compared — the editor opens on it. */
 export const untouched = (r: ImportReport) => r.items.length > 0 && !r.compare && !r.items.some((i) => i.done);
@@ -271,8 +271,7 @@ export function buildReport(site: string, pages: Array<{ route: string; ir: WpIr
   }
   const sorted = [...lossItems(losses), ...items.values()] // a stable sort: first seen first among equals; losses keep their own order
     .sort((a, b) => KIND_ORDER.indexOf(a.kind) - KIND_ORDER.indexOf(b.kind) || (isLoss(a.kind) ? 0 : b.pages.length - a.pages.length));
-  const breakpoints = pages.length ? siteScreens(pages).starts : undefined;
-  return { version: 1, site, pages: pages.map((p) => p.route), groups: pages.map((p) => p.group ?? null), items: sorted.slice(0, MAX_ITEMS), ...(breakpoints ? { breakpoints } : {}) };
+  return { version: 1, site, pages: pages.map((p) => p.route), groups: pages.map((p) => p.group ?? null), items: sorted.slice(0, MAX_ITEMS) };
 }
 
 /** The saved file's text. */
@@ -301,9 +300,7 @@ export function parseReport(text: string): ImportReport | null {
     && (p.widths === undefined || (Array.isArray(p.widths) && p.widths.every((w) => Number.isFinite(w?.width) && Number.isFinite(w.mismatch)))))
     ? c : undefined;
   const groups = Array.isArray(o.groups) && o.groups.length === o.pages.length && o.groups.every((g) => g === null || isStr(g)) ? o.groups : undefined;
-  const b = o.breakpoints;
-  const breakpoints = b && typeof b === 'object' && Object.values(b).every((w) => Number.isFinite(w) && w > 0) ? b : undefined;
-  return { version: 1, site: o.site, pages: o.pages, ...(groups ? { groups } : {}), items, ...(compare ? { compare } : {}), ...(breakpoints ? { breakpoints } : {}) };
+  return { version: 1, site: o.site, pages: o.pages, ...(groups ? { groups } : {}), items, ...(compare ? { compare } : {}) };
 }
 
 // ── words ───────────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -381,7 +378,7 @@ const MAX_QUOTE = 800; // per task when a prompt carries many: the report file h
 /** The task for an AI agent — for one item or all of them: context (what the import did, where things are), how parts
  *  of these kinds are usually rebuilt, then each task with its live pages and the site's own text as quoted data. */
 export function promptFor(items: ReportItem[], report: ImportReport): string {
-  const live = (route: string) => { try { return new URL(route, report.site).href; } catch { return route; } };
+  const live = (route: string) => { try { return liveUrl(report, route); } catch { return route; } };
   const quote = (text: string) => (items.length > 1 && text.length > MAX_QUOTE
     ? `${text.slice(0, MAX_QUOTE)}\n… (the rest: .starquix/import-report.json)` : text);
   const task = (item: ReportItem, n: number) => {

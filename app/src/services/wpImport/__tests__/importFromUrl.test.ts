@@ -142,6 +142,19 @@ describe('importFromUrl', () => {
     expect(big.capture).not.toHaveBeenCalled();
   });
 
+  it('a site in a folder: its pages are told apart by their routes inside it — not one group because they share the folder', async () => {
+    const { importFilesTruthProject } = await import('@/services/projectImport/createFilesTruthProject');
+    vi.mocked(importFilesTruthProject).mockClear();
+    const urls = ['https://ex.com/shop/', ...['about', 'services', 'projects', 'contact'].map((s) => `https://ex.com/shop/${s}/`)];
+    const capture = vi.fn(async (url: string, _options?: { still?: boolean }) => ({ ...makeIr([{ tag: 'body', children: [1] }, { tag: 'h1', children: [url] }]), url }));
+    (globalThis as { sqDesktop?: unknown }).sqDesktop = { wpImport: { discover: vi.fn(async () => found(urls)), capture, assets: vi.fn(async () => []), fonts: vi.fn(async () => ({ css: '', files: [] })) } };
+    await importFromUrl('https://ex.com/shop/', 'Shop');
+    expect(capture.mock.calls.map(([, o]) => o?.still)).toEqual([true, true, true, true, true]); // five pages on their own, not one template
+    const [entries, , metadata] = vi.mocked(importFilesTruthProject).mock.calls[0];
+    expect(entries.map((e) => e.path).filter((f) => f.startsWith('src/pages/')).sort()).toEqual(['about', 'contact', 'projects', 'services'].map((s) => `src/pages/${s}/index.astro`).concat('src/pages/index.astro').sort());
+    expect(JSON.parse(new TextDecoder().decode(metadata![0].content)).pages).toEqual(['/', '/about/', '/services/', '/projects/', '/contact/']);
+  });
+
   it('a project over the importer’s limits drops files from the end of the wanted list instead of failing after the whole capture', async () => {
     const { importFilesTruthProject } = await import('@/services/projectImport/createFilesTruthProject');
     vi.mocked(importFilesTruthProject).mockClear();

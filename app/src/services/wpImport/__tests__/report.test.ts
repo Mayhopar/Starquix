@@ -49,16 +49,6 @@ describe('buildReport', () => {
     expect(items(buildReport('https://ex.com/', [home]))).toEqual(['click | button "Slide 1" | Reacts to a click: it shows or changes other parts of the page | /']);
   });
 
-  it('carries the site’s breakpoints (the first page’s sample widths), and reads them back; ones that aren’t widths are dropped', () => {
-    const home = at('/', []);
-    home.ir.ranges[2].width = 782;
-    const r = buildReport('https://ex.com/', [home, at('/about/', [])]);
-    expect(r.breakpoints).toEqual({ sm: 640, w768: 768, md: 782, lg: 1024, xl: 1280, '2xl': 1536 }); // both pages' widths: in `md`'s range 782 holds wider (782–1023) than 768 (768–781)
-    expect(parseReport(JSON.stringify(r))?.breakpoints).toEqual(r.breakpoints);
-    expect(parseReport(JSON.stringify({ ...r, breakpoints: { md: 'wide' } }))).toMatchObject({ pages: ['/', '/about/'] });
-    expect(parseReport(JSON.stringify({ ...r, breakpoints: { md: 'wide' } }))?.breakpoints).toBeUndefined();
-  });
-
   it('a click probed with no effect, or never probed anywhere, is not an item', () => {
     const r = buildReport('https://ex.com/', [at('/', [{ kind: 'click', node: 3, sig: 'S', probed: true, changed: 0 }, { kind: 'click', node: 11, sig: 'T', probed: false }])]);
     expect(r.items).toEqual([]);

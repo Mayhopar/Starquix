@@ -147,16 +147,20 @@ function assetLocalPath(url: string): string {
 }
 /** A URL's path as route folders. Letters of any script stay (the address must not change: /über-uns/, /о-нас/); only
  *  what a route file can't carry (brackets, ?, %, a leading underscore — Astro skips those files…) becomes `-`. */
-function segments(url: string): string[] {
-  return new URL(url).pathname.split('/').filter(Boolean).map((s) => {
+function segments(url: string, folder = '/'): string[] {
+  const { pathname } = new URL(url);
+  return (pathname.startsWith(folder) ? pathname.slice(folder.length) : pathname).split('/').filter(Boolean).map((s) => {
     let decoded = s;
     try { decoded = decodeURIComponent(s); } catch { /* keep it raw */ }
     const name = decoded.replace(/[^\p{L}\p{N}\p{M}_.~-]/gu, '-').replace(/^_+/, (lead) => '-'.repeat(lead.length));
     return /^\.*$/.test(name) ? 'page' : name;
   });
 }
-export const routeOf = (url: string) => { const s = segments(url); return s.length ? `/${s.join('/')}/` : '/'; };
-export const pagePath = (url: string) => { const s = segments(url); return s.length ? `src/pages/${s.join('/')}/index.astro` : 'src/pages/index.astro'; };
+/** The folder a site lives in, from its home's address (`https://ex.com/shop/` → `/shop/`; a site at the top: `/`). A site
+ *  in a folder is a site of its own (growth ledger, H11): its home is the copy's `/`, its pages' routes are told from there. */
+export const folderOf = (home: string) => new URL('.', home).pathname;
+export const routeOf = (url: string, folder = '/') => { const s = segments(url, folder); return s.length ? `/${s.join('/')}/` : '/'; };
+export const pagePath = (url: string, folder = '/') => { const s = segments(url, folder); return s.length ? `src/pages/${s.join('/')}/index.astro` : 'src/pages/index.astro'; };
 
 /** No icon tag anywhere: the browser asks for /favicon.ico by itself, so the copy wants the site's. */
 const fallbackIcon = (irs: WpIr[]) => (irs.length && !irs.some((ir) => ir.head.icons?.length) ? new URL('/favicon.ico', irs[0].url).href : null);
@@ -250,6 +254,7 @@ export function buildProject(pages: CapturedPage[], assets: CapturedAsset[], fon
   const files = new Map<string, Uint8Array>();
   const text = (path: string, body: string) => files.set(path, enc.encode(body));
   for (const [path, body] of Object.entries(SCAFFOLD_FILES)) if (path !== 'src/pages/index.astro') text(path, body);
+  const folder = live ? folderOf(live.url) : '/';
   const { names: screens, starts } = siteScreens(pages);
   text('tailwind.config.mjs', tailwindConfig(SCAFFOLD_FILES['tailwind.config.mjs'], starts));
   let config = literalMarkdown(SCAFFOLD_FILES['astro.config.mjs']);
@@ -279,11 +284,11 @@ export function buildProject(pages: CapturedPage[], assets: CapturedAsset[], fon
   const kept = new Map<string, CapturedPage>();
   const linkMap = new Map<string, string>();
   for (const p of pages) {
-    const key = pagePath(p.url).normalize('NFC').toLowerCase();
+    const key = pagePath(p.url, folder).normalize('NFC').toLowerCase();
     const page = kept.get(key) ?? kept.set(key, p).get(key)!;
-    if (page !== p) losses.push({ kind: 'page', what: new URL(p.url).pathname, why: `twin of ${routeOf(page.url)}` });
-    linkMap.set(p.url, routeOf(page.url));
-    linkMap.set(p.ir.url, routeOf(page.url));
+    if (page !== p) losses.push({ kind: 'page', what: new URL(p.url).pathname, why: `twin of ${routeOf(page.url, folder)}` });
+    linkMap.set(p.url, routeOf(page.url, folder));
+    linkMap.set(p.ir.url, routeOf(page.url, folder));
   }
   const missing = new Map(assets.flatMap((a) => (a.bytes ? [] : [[a.url, a.why] as const])));
   const noticed = new Set<string>(); // once per page: a style is decoded at every breakpoint
@@ -291,7 +296,7 @@ export function buildProject(pages: CapturedPage[], assets: CapturedAsset[], fon
     const defaults = borderBox
       ? Object.fromEntries(Object.entries(page.ir.defaults).map(([tag, d]) => [tag, { ...d, 'box-sizing': 'border-box' }]))
       : page.ir.defaults;
-    const route = routeOf(page.url);
+    const route = routeOf(page.url, folder);
     const miss: DecodeContext['miss'] = (kind, what, why) => {
       if (noticed.has(`${kind} ${what} ${route}`)) return;
       noticed.add(`${kind} ${what} ${route}`);
@@ -299,7 +304,7 @@ export function buildProject(pages: CapturedPage[], assets: CapturedAsset[], fon
     };
     // A page this code can't turn into a copy is one page not imported, with the reason — never the import lost after
     // the whole capture.
-    try { return [{ page, path: pagePath(page.url), route, body: decodePage(page.ir, { assetMap, linkMap, defaults, miss, screens }) }]; } catch (error) {
+    try { return [{ page, path: pagePath(page.url, folder), route, body: decodePage(page.ir, { assetMap, linkMap, defaults, miss, screens }) }]; } catch (error) {
       console.warn('[wp-import] page not built', page.url, error);
       losses.push({ kind: 'page', what: new URL(page.url).pathname, why: `build: ${error instanceof Error ? error.message : String(error)}`.slice(0, 160) });
       return [];
