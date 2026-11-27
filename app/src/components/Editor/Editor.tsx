@@ -392,11 +392,12 @@ function EditorContent({ projectId, onProjectMissing }: EditorContentProps) {
   const currentPageFile = useMemo(() => {
     return resolveLocalPageFile({
       currentPageId,
+      currentPageName,
       pages: localInstance.pages,
       dynamicInstances: localInstance.dynamicInstances,
       componentViewFile: localComponentFile,
     });
-  }, [localInstance.pages, localInstance.dynamicInstances, currentPageId, localComponentFile]);
+  }, [localInstance.pages, localInstance.dynamicInstances, currentPageId, currentPageName, localComponentFile]);
 
   // task-133 Task 9: LIVE getter for the AI structural tools (Footer →
   // useAIAgent → ToolExecutionContext). The AI can select_page mid-run — a

@@ -88,6 +88,12 @@ describe('a collection poured from the site’s data (growth ledger, S)', () => 
     expect(entry('echo')).toContain('itemsLink: ["https://ex.com/category/travel/","https://ex.com/category/news/"]');
   });
 
+  it('every entry says its WordPress categories and tags by name, captured or not: what a list of posts is grouped by', () => {
+    expect(entry('alpha')).toContain('categories: ["News","Travel"]');
+    expect(entry('echo')).toContain('categories: ["Travel","News"]');
+    expect(entry('echo')).not.toMatch(/^tags:/m); // no post of the site has a tag: no such field
+  });
+
   it('a poured body takes the look its kind of element has in the samples; its links lead into the copy', () => {
     expect(entry('echo')).toContain('<figure class="my-[32px]"><img src="https://ex.com/files/e.jpg" alt="E" /></figure>');
     expect(entry('echo')).toContain('See [Alpha](/2026/alpha/).');

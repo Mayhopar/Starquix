@@ -101,6 +101,25 @@ test('W2: a blog that says what it holds: every post comes in, comments are data
     expect(await (await fetch(new URL('/2026/p14/', frame.url()))).text()).not.toContain('Comments (');
     // The home page's list of the newest posts is the collection's Blog list.
     expect(await fs.readFile(path.join(dir, 'src/pages/index.astro'), 'utf8')).toContain('BlogSlot');
+    // Pages (growth ledger, T): the posts' route keeps its row — no page rows for the few posts the home page links to —
+    // and every post unfolds under it, by year and month; a click shows that post, one that was never captured too.
+    const pagesList = page.getByTestId('pages-list');
+    const routeRow = pagesList.locator('[data-testid="page-item"][title="/[...slug]"]');
+    await expect(routeRow).toBeVisible({ timeout: 30_000 });
+    await expect(pagesList.locator('[data-testid="page-item"][title^="/2026/"]')).toHaveCount(0);
+    await routeRow.getByRole('button', { name: 'Expand' }).click();
+    const groups = pagesList.getByTestId('route-group');
+    await expect(groups).toHaveText(['202616'], { timeout: 30_000 });
+    await groups.getByText('2026').click();
+    await expect(groups).toHaveText(['202616', 'March4', 'February6', 'January6']);
+    await routeRow.scrollIntoViewIfNeeded();
+    await page.screenshot({ path: test.info().outputPath('pages-groups.png') });
+    await groups.getByText('January').click();
+    await expect(pagesList.getByTestId('route-post')).toHaveText(['Post 6', 'Post 5', 'Post 4', 'Post 3', 'Post 2', 'Post 1']);
+    await pagesList.getByTestId('route-post').getByText('Post 2').click();
+    await expect(preview(page).locator('h1')).toHaveText('Post 2', { timeout: BOOT });
+    await expect(preview(page).getByText('Comments (2)')).toBeVisible();
+    await page.screenshot({ path: test.info().outputPath('pages-grouped.png') });
     // The editor knows the posts as a collection: they are listed under Content.
     await page.getByText('Content', { exact: true }).first().click();
     await expect(page.getByText('posts', { exact: true }).first()).toBeVisible({ timeout: 30_000 });

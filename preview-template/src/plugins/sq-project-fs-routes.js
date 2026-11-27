@@ -493,7 +493,8 @@ export function registerProjectFsRoutes(server, opts) {
     if (req.method !== 'GET') return next();
     const dir = resolveRoot(req);
     if (!dir || !existsSync(dir)) return json(res, 400, { error: 'unknown project folder' });
-    json(res, 200, { files: listLocalContentFiles(dir) });
+    // ?collection=<name>&heads=1: one collection's entries without their bodies (the Pages list of a big blog).
+    json(res, 200, { files: listLocalContentFiles(dir, { collection: query(req).get('collection') ?? undefined, heads: query(req).get('heads') === '1' }) });
   });
 
   // Generic text write (src/** or public/**) — files-truth features that own

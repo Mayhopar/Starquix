@@ -2,7 +2,8 @@
 // The host TS modules re-export from the JS; these declarations keep them typed.
 import type { IncomingMessage, ServerResponse } from 'node:http';
 
-export interface LocalPage { route: string; file: string; editable: boolean; dynamic?: boolean }
+export interface LocalPage { route: string; file: string; editable: boolean; dynamic?: boolean;
+  /** A dynamic route: the collection its getStaticPaths reads. */ collection?: string }
 export interface DeletedLocalPage extends LocalPage { content: string }
 export interface RenamedLocalPage extends LocalPage { oldRoute: string; oldFile: string }
 export interface ContentUsage { file: string; collection: string; slug: string }
@@ -46,7 +47,8 @@ export function writeLocalContentAsset(dir: string, postFile: string, name: stri
 export function writeLocalFontFile(dir: string, name: string, data: Buffer): { src: string };
 export function mergeLocalFontCss(dir: string, family: string, css: string): Promise<{ file: string }>;
 export function ensureLocalFontsLink(dir: string): Promise<{ linked: boolean; updatedFiles: string[] }>;
-export function listLocalContentFiles(dir: string): Record<string, string>;
+export function routeCollection(source: string): string | undefined;
+export function listLocalContentFiles(dir: string, options?: { collection?: string; heads?: boolean }): Record<string, string>;
 export function listLocalAssets(dir: string): LocalAsset[];
 export function resolveBoundAsset(dir: string, assetPath: string): string;
 export function repointContentRefs(dir: string, oldAbs: string, newName: string): Promise<string[]>;

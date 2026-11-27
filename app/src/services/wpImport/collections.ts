@@ -286,6 +286,14 @@ export function buildCollections(pages: SitePage[], starts?: Starts, poured?: Po
       if (!known) b.fields.unshift({ name: field, kind, optional: false });
       b.values.forEach((v, k) => { if (v[field] === undefined && of(b.records![k])) v[field] = of(b.records![k]); });
     }
+    // …and its WordPress categories and tags, by name: what the editor's list of a blog's posts is grouped by (growth
+    // ledger, T4). A taxonomy no record uses has no field; nor does one whose name the template took.
+    for (const [taxonomy, field] of [['category', 'categories'], ['post_tag', 'tags']] as const) {
+      if (b.fields.some((f) => f.name === field) || !b.records.some((r) => r.terms[taxonomy]?.length)) continue;
+      b.fields.push({ name: field, kind: 'list', optional: false });
+      b.tried.add(field);
+      b.values.forEach((v, k) => { v[field] = (b.records![k].terms[taxonomy] ?? []).map((t) => t.name); });
+    }
   }
 
   // 2. A list whose items link to another collection's entries holds their slugs: what it shows of an entry (the same in

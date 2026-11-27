@@ -39,6 +39,7 @@ vi.mock('@/hooks/useContentCollections', () => ({
 vi.mock('@/store/hooks', () => ({
   useYjsValue: () => [],
   useEditorDoc: () => ({}),
+  useProjectId: () => 'p1',
 }));
 vi.mock('@/store/selectors', () => ({
   selectIsPostPage: () => false,

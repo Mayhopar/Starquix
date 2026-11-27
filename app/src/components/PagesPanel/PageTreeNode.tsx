@@ -5,10 +5,13 @@ import { SortableContext, verticalListSortingStrategy } from '@dnd-kit/sortable'
 import { usePages } from '@/context/PagesContext';
 import { usePostEditor } from '@/context/PostEditorContext';
 import { useContentCollections } from '@/hooks/useContentCollections';
-import { useYjsValue, useEditorDoc } from '@/store/hooks';
+import { useYjsValue, useEditorDoc, useProjectId } from '@/store/hooks';
 import { selectIsPageRowVisible, selectPageBlogCollectionIds } from '@/store/selectors';
 import { selectContentCollections } from '@/store/collectionSelectors';
 import { useGoToPost } from '@/hooks/useGoToPost';
+import { useRoutePosts } from '@/hooks/useRoutePosts';
+import type { PostGrouping } from '@/utils/groupPosts';
+import { RoutePosts, PostRow } from './RoutePosts';
 import { DRAG_TYPES } from '@/types/drag';
 import type { PageData } from '@/store/types';
 import { pageRoute } from '@/store/pageRoute';
@@ -93,7 +96,17 @@ export function PageTreeNode({
     [page.children, pages, doc],
   );
 
-  const hasChildren = childPages.length > 0 || hasBlogSlots;
+  // A route whose pages are a collection's entries (a blog's /[...slug]): they unfold under its row, grouped (growth ledger, T).
+  const projectId = useProjectId();
+  const routePosts = useRoutePosts(page.name, projectId);
+  const groupingKey = `sq:pages-group:${projectId}:${page.name}`;
+  const [chosen, setChosen] = useState(() => (routePosts ? localStorage.getItem(groupingKey) : null));
+  const setGrouping = (by: PostGrouping) => { localStorage.setItem(groupingKey, by); setChosen(by); setShowMenu(false); };
+  const groupings = (['date', 'tags', 'categories'] as const).filter((by) => by === 'date' || routePosts?.posts.some((post) => post[by].length));
+  const grouping = groupings.find((by) => by === chosen) ?? 'date'; // one no post has any more falls back to the date
+  const hasPosts = !!routePosts && (routePosts.loading || routePosts.posts.length > 0);
+
+  const hasChildren = childPages.length > 0 || hasBlogSlots || hasPosts;
 
   const canDelete = pages.length > 1;
 
@@ -121,9 +134,11 @@ export function PageTreeNode({
   const { clearPreviewPost } = usePostEditor();
 
   const handleClick = useCallback(() => {
+    // A route whose posts unfold has no page of its own to show (its address is a pattern): its row opens and closes.
+    if (hasPosts) { toggleExpanded(page.id); return; }
     setActivePage(page.id);
     clearPreviewPost();
-  }, [setActivePage, page.id, clearPreviewPost]);
+  }, [setActivePage, page.id, clearPreviewPost, hasPosts, toggleExpanded]);
 
   const handleContextMenu = useCallback((e: React.MouseEvent) => {
     e.preventDefault();
@@ -258,6 +273,9 @@ export function PageTreeNode({
 
       {/* No "Set as home": a project's home is its index.astro, so that item could only fail (#35). */}
       <Menu isOpen={showMenu} onClose={() => setShowMenu(false)} triggerRef={rowRef} placement="bottom-end">
+        {hasPosts && groupings.map((by) => (
+          <MenuItem key={by} label={`Group by ${by}`} selected={grouping === by} onSelect={() => setGrouping(by)} />
+        ))}
         <MenuItem
           label="Delete"
           onSelect={handleDelete}
@@ -292,6 +310,8 @@ export function PageTreeNode({
               depth={depth}
             />
           )}
+
+          {hasPosts && <RoutePosts route={page.name} found={routePosts} grouping={grouping} depth={depth + 1} memory={`${groupingKey}:open`} />}
         </>
       )}
     </div>
@@ -340,22 +360,8 @@ function BlogPostChildren({ pageId, blogCollectionIds, depth }: {
       {blogPosts.map(post => {
         const isPostActive = previewPost?.collection === post.collectionName && previewPost?.slug === post.slug;
         return (
-          <Row
-            key={`${post.collectionName}/${post.slug}`}
-            depth={depth + 1}
-            selected={isPostActive}
-            left={[
-              { type: 'chevron', expanded: false, visible: false },
-              {
-                type: 'icon',
-                icon: <PageIcon className={isPostActive ? 'w-4 h-4 text-text-muted' : 'w-4 h-4'} />,
-              },
-            ]}
-            title={<span className="text-xs truncate select-none font-normal">{post.title}</span>}
-            className="h-7 px-2 rounded gap-1"
-            onClick={() => handleClickPost(post)}
-            onDoubleClick={() => openPost(post.collectionName, post.slug)}
-          />
+          <PostRow key={`${post.collectionName}/${post.slug}`} depth={depth + 1} selected={isPostActive} title={post.title}
+            onClick={() => handleClickPost(post)} onDoubleClick={() => openPost(post.collectionName, post.slug)} />
         );
       })}
     </>

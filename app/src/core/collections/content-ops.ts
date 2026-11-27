@@ -1,6 +1,9 @@
 import { load as yamlLoad, dump as yamlDump, JSON_SCHEMA } from 'js-yaml';
+import { listedPost, type ListedPost } from '@/utils/groupPosts';
 import type { DiscoveredCollection, PostMeta, ContentCollection, FieldType } from './types';
 import { localFetch } from '../../utils/sqLocalBase';
+import { fetchLocalPages } from '@/utils/localPageSync';
+import { unfoldsPosts } from '@/utils/localMode';
 import { acceptPostFileChange } from '@/services/durableEdits/postCrudAcceptance';
 import type { MutationSnapshot } from '@/store/documentMutation';
 import { acceptPostWrite } from '@/services/durableEdits/featureAcceptance';
@@ -242,9 +245,11 @@ export async function readLocalContentConfig(): Promise<{ file: string; content:
   return null;
 }
 
-async function localFetchCollections(dirPath: string): Promise<DiscoveredCollection[]> {
+/** The project's content files as accepted: the disk overlaid with the journal's rows not yet written.
+ *  `only`: one collection's entries without their bodies (`&collection=<name>&heads=1`) — a big blog's list. */
+async function localContentFiles(dirPath: string, only = ''): Promise<Record<string, string> | null> {
   const readDisk = async (): Promise<Record<string, string> | null> => {
-    const resp = await localFetch(`/__sq/local/content?path=${encodeURIComponent(dirPath)}`);
+    const resp = await localFetch(`/__sq/local/content?path=${encodeURIComponent(dirPath)}${only}`);
     return resp.ok ? ((await resp.json()) as { files: Record<string, string> }).files : null;
   };
   const projectId = dirPath.slice(5);
@@ -255,7 +260,7 @@ async function localFetchCollections(dirPath: string): Promise<DiscoveredCollect
   // projected. Reading the disk first left a post accepted-but-not-yet-written
   // invisible (2026-09-16: the auto-bound BlogSlot's Collection showed "None"
   // because every refetch fired by createPost landed in that ~100ms gap).
-  const files = await inspectAcceptedProject(projectId, revision => withProjectedSource(projectId, revision, async () => {
+  return inspectAcceptedProject(projectId, revision => withProjectedSource(projectId, revision, async () => {
     const files = await readDisk();
     if (!files) return null;
     for (const change of projectedSourceFiles(projectId)) if (change.file.startsWith('src/content/') && /\.mdx?$/.test(change.file)) {
@@ -263,6 +268,10 @@ async function localFetchCollections(dirPath: string): Promise<DiscoveredCollect
     }
     return files;
   }));
+}
+
+async function localFetchCollections(dirPath: string): Promise<DiscoveredCollection[]> {
+  const files = await localContentFiles(dirPath);
   return files ? collectionsFromFiles(files) : [];
 }
 
@@ -328,6 +337,22 @@ const NO_PROJECT = 'No project is open — the content files are not available y
 function armedProject(): string {
   if (!localContentPath) throw new Error(NO_PROJECT);
   return localContentPath;
+}
+
+/** The posts a dynamic route's pages are (growth ledger, T): the entries of the collection its getStaticPaths reads,
+ *  as the Pages list shows them — read without their bodies. null: the route reads no collection, or no project is armed. */
+export async function fetchRoutePosts(route: string): Promise<{ collection: string; posts: ListedPost[] } | null> {
+  if (!localContentPath) return null;
+  const collection = (await fetchLocalPages(localContentPath)).find((p) => p.route === route)?.collection;
+  if (!collection || !unfoldsPosts(route, collection)) return null;
+  const files = await localContentFiles(localContentPath, `&collection=${encodeURIComponent(collection)}&heads=1`) ?? {};
+  // Each file is read for what a row says and no more: what the post editor needs of a post (which of its keys the
+  // source lets it write) is seconds of work over a blog's thousands.
+  const posts = Object.entries(files).flatMap(([file, raw]) => {
+    const entry = contentEntryOf(file);
+    return entry?.collection === collection ? [listedPost(entry.slug, parseFrontmatter(raw).frontmatter)] : [];
+  });
+  return { collection, posts };
 }
 
 export const contentOps = {

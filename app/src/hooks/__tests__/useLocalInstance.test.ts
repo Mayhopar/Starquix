@@ -294,6 +294,22 @@ describe('discoverDynamicInstances from the collection itself', () => {
     }]);
   });
 
+  it('a rest route fed by a collection gets no page rows from links: the Pages list unfolds its entries itself (growth ledger, T3)', async () => {
+    vi.stubGlobal('fetch', mockFetch('<a href="/2026/11/a">A</a><a href="/works/petcube">P</a>', { 'src/content/works/a.mdx': '' }));
+    const pages = [...PAGES, { route: '/[...slug]', file: 'src/pages/[...slug].astro', editable: true, dynamic: true, collection: 'posts' }];
+    const found = await discoverDynamicInstances('http://x', pages, '/proj');
+    expect(found.map((f) => f.route)).toEqual(['/works/[slug]']); // the route shaped /<collection>/[slug] lists its posts as before
+  });
+
+  it('…whatever its one parameter is: a site’s posts at /<post-name> (/[slug]) or under a folder (/blog/[...slug])', async () => {
+    vi.stubGlobal('fetch', mockFetch('<a href="/hello">A</a><a href="/blog/2026/a">B</a><a href="/journal/x">C</a>', {}));
+    const pages = [{ route: '/', file: 'src/pages/index.astro', editable: true },
+      { route: '/[slug]', file: 'src/pages/[slug].astro', editable: true, dynamic: true, collection: 'posts' },
+      { route: '/blog/[...slug]', file: 'src/pages/blog/[...slug].astro', editable: true, dynamic: true, collection: 'notes' },
+      { route: '/journal/[slug]', file: 'src/pages/journal/[slug].astro', editable: true, dynamic: true, collection: 'entries' }];
+    expect(await discoverDynamicInstances('http://x', pages, '/proj')).toEqual([]);
+  });
+
   it('ignores collection assets and subfolders', async () => {
     vi.stubGlobal('fetch', mockFetch('<html></html>', {
       'src/content/works/a.mdx': '',

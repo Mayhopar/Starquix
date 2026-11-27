@@ -24,6 +24,7 @@ import { escapeAstroBraces } from './sq-prop-fallback.js';
 import { withSourceFileLock, withSourceFileLocks } from './sq-file-write-lock.js';
 import { writeFileAtomic } from './sq-atomic-write.js';
 import { libraryTags } from './sq-library-tags.js';
+import { FENCE_RE } from './sq-inline-layout.js';
 
 /** THE way a writer here replaces a user's file (audit 2026-10-18 follow-up).
  *  `compute(current)` runs under the file's source lock, so a source-command
@@ -128,7 +129,12 @@ export function discoverLocalPages(dir) {
         file: path.join('src', 'pages', rel).replace(/\\/g, '/'),
         editable: ext === '.astro',
       };
-      if (route.includes('[')) page.dynamic = true;
+      if (route.includes('[')) {
+        page.dynamic = true;
+        // The collection its pages are the entries of: the Pages list unfolds them under its row (growth ledger, T).
+        const collection = ext === '.astro' ? routeCollection(readFileSync(full, 'utf8')) : undefined;
+        if (collection) page.collection = collection;
+      }
       pages.push(page);
     }
   };
@@ -601,11 +607,27 @@ export async function ensureLocalFontsLink(dir) {
   return { linked, updatedFiles };
 }
 
+/** The collection a dynamic route's pages are the entries of: its getStaticPaths — either spelling — reads exactly one
+ *  and gives the route's parameter an entry's id (its slug, in older projects). undefined for anything else: a
+ *  paginated list, several collections, paths from elsewhere. */
+export function routeCollection(source) {
+  const at = source.search(/\bgetStaticPaths\b/);
+  if (at < 0) return undefined;
+  // The function's own text: up to the next statement that starts a line, or the script's end.
+  const rest = source.slice(at);
+  const end = rest.search(/\n(?=[A-Za-z]|---)/);
+  const body = end < 0 ? rest : rest.slice(0, end);
+  const read = new Set([...body.matchAll(/getCollection\(\s*['"]([\w-]+)['"]/g)].map((m) => m[1]));
+  return read.size === 1 && /params\s*:\s*\{\s*\w+\s*:\s*\w+\.(id|slug)\b/.test(body) ? [...read][0] : undefined;
+}
+
 // ── content ──────────────────────────────────────────────────────────────────
 
-/** task-138: {repo-relative path -> raw} for every .md/.mdx under src/content. */
-export function listLocalContentFiles(dir) {
-  const root = path.join(dir, 'src', 'content');
+/** task-138: {repo-relative path -> raw} for every .md/.mdx under src/content.
+ *  `collection`: that collection's only. `heads`: each file's front matter alone, without its body — what a list of
+ *  thousands of posts needs (a big blog's whole content is tens of megabytes). */
+export function listLocalContentFiles(dir, { collection, heads = false } = {}) {
+  const root = path.join(dir, 'src', 'content', ...(collection && /^[\w-]+$/.test(collection) ? [collection] : []));
   if (!existsSync(root)) return {};
   const files = {};
   const walk = (d) => {
@@ -613,7 +635,8 @@ export function listLocalContentFiles(dir) {
       const full = path.join(d, entry.name);
       if (entry.isDirectory()) { walk(full); continue; }
       if (!/\.mdx?$/.test(entry.name)) continue;
-      files[path.relative(dir, full).replace(/\\/g, '/')] = readFileSync(full, 'utf8');
+      const raw = readFileSync(full, 'utf8');
+      files[path.relative(dir, full).replace(/\\/g, '/')] = heads ? raw.match(FENCE_RE)?.[0] ?? '' : raw;
     }
   };
   walk(root);

@@ -454,14 +454,14 @@ export async function fetchLocalPageSource(
  * instance discovery reads). [] on any failure — a missing list only means
  * "no detail route detected", never an error surface (task-240 post links).
  */
-export async function fetchLocalPages(projectPath: string): Promise<Array<{ route: string; file: string }>> {
+export async function fetchLocalPages(projectPath: string): Promise<Array<{ route: string; file: string; /** A dynamic route: the collection it reads. */ collection?: string }>> {
   try {
     const r = await localFetch(`/__sq/local/pages?path=${encodeURIComponent(projectPath)}`);
     if (!r.ok) return [];
-    const body = (await r.json()) as { pages?: Array<{ route?: unknown; file?: unknown }> };
+    const body = (await r.json()) as { pages?: Array<{ route?: unknown; file?: unknown; collection?: unknown }> };
     return (body?.pages ?? [])
-      .filter((p): p is { route: string; file: string } => typeof p.route === 'string' && typeof p.file === 'string')
-      .map((p) => ({ route: p.route, file: p.file }));
+      .filter((p): p is { route: string; file: string; collection?: unknown } => typeof p.route === 'string' && typeof p.file === 'string')
+      .map((p) => ({ route: p.route, file: p.file, ...(typeof p.collection === 'string' ? { collection: p.collection } : {}) }));
   } catch {
     return [];
   }

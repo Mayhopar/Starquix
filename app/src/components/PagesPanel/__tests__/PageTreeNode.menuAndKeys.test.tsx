@@ -19,7 +19,7 @@ vi.mock('@/context/PagesContext', () => ({
 }));
 vi.mock('@/context/PostEditorContext', () => ({ usePostEditor: () => ({ clearPreviewPost: vi.fn(), previewPost: null, openPost: vi.fn() }) }));
 vi.mock('@/hooks/useContentCollections', () => ({ useContentCollections: () => ({ collections: [] }) }));
-vi.mock('@/store/hooks', () => ({ useYjsValue: () => [], useEditorDoc: () => ({}) }));
+vi.mock('@/store/hooks', () => ({ useYjsValue: () => [], useEditorDoc: () => ({}), useProjectId: () => 'p1' }));
 vi.mock('@/store/selectors', () => ({ selectPageBlogCollectionIds: () => [], selectIsPageRowVisible: () => true }));
 vi.mock('@/store/collectionSelectors', () => ({ selectContentCollections: () => [] }));
 vi.mock('@/hooks/useGoToPost', () => ({ useGoToPost: () => vi.fn() }));

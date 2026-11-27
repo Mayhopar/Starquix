@@ -3,7 +3,7 @@
 // before we trust the url — squatter guard, ledger #4) → running → NO further
 // polling (task-108 R1 discipline). Unmount stops the instance — we booted it.
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { isLocalProjectId, PROJECT_NOT_READY, dynamicRoutePattern } from '@/utils/localMode';
+import { isLocalProjectId, PROJECT_NOT_READY, dynamicRoutePattern, unfoldsPosts } from '@/utils/localMode';
 import { slugify } from '@/utils/slugify';
 import type { LocalPage } from '@/vite-plugin/project-fs';
 import { localFetch } from '../utils/sqLocalBase';
@@ -159,6 +159,9 @@ export async function discoverDynamicInstances(
   }));
   const found: LocalDynamicInstances[] = [];
   for (const d of dynamic) {
+    // A route whose collection unfolds under its row in Pages (PagesPanel/RoutePosts — a blog's /2026/11/<post>) has
+    // no page rows of its own: the rows links would give are a misleading few of thousands.
+    if (d.collection && unfoldsPosts(d.route, d.collection)) continue;
     const pattern = dynamicRoutePattern(d.route);
     let parentRoute: string | null = null;
     const paths = new Set<string>();

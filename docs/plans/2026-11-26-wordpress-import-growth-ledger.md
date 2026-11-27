@@ -579,6 +579,35 @@ content comes from the site's data and is poured into that look.** The user stil
 | S41 | The import window | "Reading the site's posts…" with the count; M's question counts only the pages that are captured |
 | S42 | The Import tab | How much came from the data, what stayed on the old site, what no recipe writes — never silent (F) |
 
+## T. A big blog's posts in the Pages list, grouped (2026-11-27, owner)
+
+The owner imported ma.tt and saw some twenty posts in Pages: "it has all those pages, but not ALL". All 5,730 were in
+the project; the list showed the ones other pages link to — the editor lists every entry as a page only for a route
+shaped `/<collection>/[slug]`, and ma.tt's posts live at the site's root (`/[...slug]`). He asked for them grouped:
+"by date or tags. if years then inside there can be months, and if tags there are years and months".
+
+| # | Case | Decision |
+|---|---|---|
+| T1 | Which routes | A dynamic route with one parameter — so an entry's id tells its address — whose pages are the entries of one collection, other than the blog convention's `/<that collection>/[slug]`: `/[...slug]`, `/blog/[...slug]`, `/[slug]`, and `/blog/[slug]` reading `posts`. Its row stays in Pages and every entry unfolds under it, grouped. One rule (`unfoldsPosts`) for the list and for discovery. A route `/<collection>/[slug]` lists its posts as before (pages under the page that links them). shortcut: group those the same way when a site with hundreds of posts there needs it |
+| T1a | Which collection a route's pages are the entries of | The one its `getStaticPaths` reads — either spelling, within the function — when it reads exactly one and gives the parameter an entry's id (or slug). A paginated list of posts, two collections, paths from elsewhere: none, as T2 |
+| T2 | A dynamic route that reads no collection, or several | As before: the pages other pages link to |
+| T3 | The partial list from links | Gone for a T1 route: no page rows are made from links to it. shortcut: a project opened before this keeps the rows it already had |
+| T4 | Groups | By date (the default): year → month → posts. By tags or by categories — offered when some entry has a `tags` / `categories` list: term → year → month → posts; a post with several terms is under each. The website import writes both fields (the names of a post's WordPress tags and categories) |
+| T5 | No date (missing, not a date) | A last group "No date", its posts directly in it. The date is the first of the keys a post's page reads it from (`date`, `pubDate`, `publishDate`), read as written: a post never moves month by the viewer's time zone |
+| T6 | No term (by tags / categories) | A last group "No tags" / "No categories" |
+| T7 | Order | Years, months and posts newest first; terms A–Z; the "No …" group last |
+| T8 | Words | A year is "2026", a month "November", a post its title (its id's last part without one); a group's count on the right; a post row's tooltip is its address |
+| T9 | Size | A group's rows exist only while it is open: 5,730 posts cost what the open month costs. The list is read without the posts' bodies (their front matter only), and each for what a row says only — not the post editor's per-key source scan (29 s over 5,730 posts, measured). Read once per project and route while the editor is open: the panel unmounts on every switch of tabs. shortcut: the answer still carries every front-matter key (7.9 MB at 5,730 posts) — send only the listed keys if it shows; a month with thousands of posts renders them all |
+| T10 | Loading | The route's row has its chevron once the entries are read and there is at least one; opened before that it shows skeleton rows |
+| T11 | Nothing to list (no entries; the read failed; an older preview server) | No chevron: the row is as it was before |
+| T12 | Click a post | The canvas shows that post's page (a page made for it then, attached nowhere: no row of its own); its row is selected while it shows. Edits of its design go to the route's file — the route that serves the address, as the site's router picks it. Double click opens the post for editing, as a Blog page's post rows do |
+| T12a | A rescan while a post's page shows (its text edited, another post added) | The page stays, whatever its address looks like (`/2026/a` is shaped like a route's instance): pruning takes back only pages seeding attached |
+| T12b | The post is deleted while its page shows | Its row goes; the canvas shows the site's own "not found" until another row is picked |
+| T13 | Choosing the grouping | The route row's menu: Group by date / tags / categories, the current one checked. Kept for the project (by its id) across reloads; which groups are open is kept for the window's session |
+| T14 | Dragging | Groups and posts are not pages of the tree: they don't drag and nothing drops on them |
+| T15 | The content changes (a post added, renamed, deleted) | Read again, the way the Content tab reads: a post accepted but not yet written to disk is in it; an answer that arrives after a newer one is dropped; a burst of announcements (a post's creation makes several) is one read |
+| T16 | Click the route's own row | Opens and closes it. It has no page of its own to show — its address is a pattern (the canvas would say "not found"); any post shows the template |
+
 ## Taste pass (A, B)
 
 - One asset list with an order, not a second pipeline for `srcset`.
