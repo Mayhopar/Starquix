@@ -213,6 +213,9 @@ test('W1: a WordPress-like site imports by URL as an Astro project', async () =>
     const fluid = tag(/<div class="[^"]*">Fluid text<\/div>/);
     for (const cls of ['text-[5vw]', 'min-h-[50vh]', 'ml-[calc(10px_+_2vw)]']) expect(fluid).toContain(cls);
     expect(tag(/<div class="[^"]*">Wide menu<\/div>/)).toMatch(/class="hidden xl:block"/);
+    // …and the copy's breakpoints are the site's (N): the site shows that menu from 1301 px, so `xl` starts there in the
+    // project — not at the editor's 1280.
+    expect(await fs.readFile(path.join(dir, 'tailwind.config.mjs'), 'utf8')).toMatch(/screens: \{[^}]*xl: '1301px'[^}]*\}/);
     // What a probed click opened (the menu behind the Menu button) is in the copy, hidden — not lost with its links.
     expect(home).toMatch(/<ul [^>]*class="[^"]*\bhidden\b[^"]*"[^>]*>\s*<li[^>]*>\s*<a [^>]*>About us<\/a>/);
     // …and the button opens it there (growth ledger, L): the click's look was measured, the menu waits for the button's

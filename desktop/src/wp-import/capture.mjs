@@ -238,7 +238,8 @@ export function createWpCapture({ maxPages } = {}) {
       await run(win, loops); // before steady() stops them
       const popups = new Set(await rest(win));
       const structure = await run(win, extractStructure, NOT_VISUAL.source, SHORTHANDS, INHERITED, RESOLVED);
-      const ranges = captureRanges(structure.starts);
+      // One set of breakpoints a site (growth ledger, N): its first page's, handed back for every other page.
+      const ranges = options.ranges ?? captureRanges(structure.starts);
       const twins = await hoverTwins(win);
       const perWidth = [], hover = [], transitions = new Map();
       for (const { width } of ranges) {

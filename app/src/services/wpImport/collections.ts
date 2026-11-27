@@ -5,7 +5,7 @@
  * list item (`src/components/<C>/…Item.astro`), and the bodies' prose CSS.
  */
 import type { OutNode } from './decode';
-import { edgeClasses } from './classes';
+import { edgeClasses, type Starts } from './classes';
 import { toHtml } from './decode';
 import { renderNode } from './emit';
 import { proseCss, proseRules, toMdx } from './mdx';
@@ -151,7 +151,7 @@ function folderOf(routes: string[]): string {
   return firsts.every((f) => f === firsts[0]) ? firsts[0] ?? '' : '';
 }
 
-export function buildCollections(pages: SitePage[]): { files: Record<string, string>; entries: Set<number>;
+export function buildCollections(pages: SitePage[], starts?: Starts): { files: Record<string, string>; entries: Set<number>;
   /** Route files whose entries had structured data. */ structured: string[];
   /** Pages with Blog lists: their content (a BlogSlot where each list was) and the slots' queries. */
   pages: Map<number, { content: Node[]; slots: Slot[] }> } {
@@ -370,7 +370,7 @@ export function buildCollections(pages: SitePage[]): { files: Record<string, str
       const front = fields.filter((f) => values[k][f.name] !== undefined).map((f) => `${f.name}: ${yaml(values[k][f.name], f)}`);
       files[`src/content/${name}/${id}.mdx`] = `---\n${front.join('\n')}\n---\n\n${toMdx(t.entries[k].body, rules)}`;
     });
-    if (rules.size) files[`src/styles/${scope}.css`] = proseCss(scope, rules);
+    if (rules.size) files[`src/styles/${scope}.css`] = proseCss(scope, rules, starts);
 
     // One component per list item; the route maps the entry's list fields onto it. A list of other entries: their cards.
     const components: string[] = [];

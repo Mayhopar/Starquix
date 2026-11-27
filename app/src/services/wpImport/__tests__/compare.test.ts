@@ -24,6 +24,12 @@ describe('pagesToCompare', () => {
 });
 
 describe('compareWithLive', () => {
+  it('measures at the copy’s own tablet breakpoint when the report carries the site’s (growth ledger, N6)', async () => {
+    const compare = desktop(async () => [shot(375, 0), shot(782, 0), shot(1440, 0)]);
+    await compareWithLive({ ...report(['/']), breakpoints: { base: 375, sm: 641, md: 782, lg: 1025, xl: 1280, '2xl': 1536 } }, 'http://127.0.0.1:4321');
+    expect(compare).toHaveBeenCalledWith('https://ex.com/', 'http://127.0.0.1:4321/', [375, 782, 1440]);
+  });
+
   it('shoots live and copy at 375/768/1440; an area that differs at several widths is one item', async () => {
     const compare = desktop(async () => [shot(375, 0.02, [hero]), shot(768, 0.01, [hero]), shot(1440, 0)]);
     const progress = vi.fn();

@@ -77,25 +77,27 @@ function fnv(text: string): string {
 }
 /** A raw class: `wpx-<hash>`, then a breakpoint (`-md`), then a list-position variant (`-notlast`; `-w…` through the
  *  editor's card wrapper) — the suffixes Tailwind's `md:` and `[&:not(:last-child)]:` would be. */
-const MIN: Record<string, number> = { sm: 640, md: 768, lg: 1024, xl: 1280, '2xl': 1536 };
+/** Where each breakpoint starts, in px. The editor's, unless the site's own are given (growth ledger, N). */
+export type Starts = Record<string, number>;
+const MIN: Starts = { sm: 640, md: 768, lg: 1024, xl: 1280, '2xl': 1536 };
 const BP = Object.keys(MIN).join('|');
 export const RAW_CLASS = new RegExp(`\\bwpx-[0-9a-f]{8}(?:-(?:${BP}))?(?:-w?(?:not)?(?:first|last))?\\b`, 'g');
 const RAW_PARTS = new RegExp(`^(wpx-[0-9a-f]{8})(?:-(${BP}))?(?:-(w?)(not)?(first|last))?$`);
 export const rawDecl = (cls: string) => RAW.get(cls.match(RAW_PARTS)?.[1] ?? '');
 /** A raw class's CSS for `selector` (its own class by default): its breakpoint a media query, its list position a
  *  structural selector. null for a class that isn't raw. */
-export function rawRule(cls: string, selector = `.${cls}`): string | null {
+export function rawRule(cls: string, selector = `.${cls}`, starts: Starts = MIN): string | null {
   const d = rawDecl(cls);
   if (!d) return null;
   const [, , bp, wrapped, not, at] = cls.match(RAW_PARTS)!;
   const child = at ? (not ? `:not(:${at}-child)` : `:${at}-child`) : '';
   const rule = `${!at ? selector : wrapped ? `[data-sq-post-slug]${child} > ${selector}` : `${selector}${child}`} { ${d.prop}: ${d.value}; }`;
-  return bp ? `@media (min-width: ${MIN[bp]}px) { ${rule} }` : rule;
+  return bp ? `@media (min-width: ${starts[bp] ?? MIN[bp]}px) { ${rule} }` : rule;
 }
 /** CSS for the raw classes in use (`wpx-…` at base, `wpx-…-md` from md up), smallest breakpoint first. */
-export function rawCss(used: Iterable<string>): string {
+export function rawCss(used: Iterable<string>, starts: Starts = MIN): string {
   const order = (c: string) => MIN[c.match(RAW_PARTS)?.[2] ?? ''] ?? 0;
-  return [...new Set(used)].sort((a, b) => order(a) - order(b)).flatMap((c) => rawRule(c) ?? []).join('\n') + '\n';
+  return [...new Set(used)].sort((a, b) => order(a) - order(b)).flatMap((c) => rawRule(c, undefined, starts) ?? []).join('\n') + '\n';
 }
 
 /** An item look only the first or last of a list has, said as the site's CSS says it: the classes both looks share,

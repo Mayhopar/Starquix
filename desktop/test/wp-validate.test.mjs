@@ -28,6 +28,14 @@ describe('wp-import IPC validation', () => {
     expect(captureOptions({ skip: ['S'], still: false })).toEqual({ skip: ['S'], still: false });
     for (const bad of [null, 'x', { skip: 'S' }]) expect(() => captureOptions(bad)).toThrow();
   });
+  // Growth ledger, N: the site's breakpoints, set by its first page, come back for every other page.
+  it('capture options: the widths to sample at — the six breakpoints in order, whole widths, rising; anything else is refused', () => {
+    const ranges = [{ bp: 'base', width: 375 }, { bp: 'sm', width: 641 }, { bp: 'md', width: 782 }, { bp: 'lg', width: 1025 }, { bp: 'xl', width: 1280 }, { bp: '2xl', width: 1536 }];
+    expect(captureOptions({ ranges })).toEqual({ skip: [], still: true, ranges });
+    const at = (k, patch) => ranges.map((r, i) => (i === k ? { ...r, ...patch } : r));
+    for (const bad of [ranges.slice(1), at(2, { bp: 'lg' }), at(2, { width: 782.5 }), at(2, { width: 600 }), at(5, { width: 9000 }), 'md', [null]])
+      expect(() => captureOptions({ ranges: bad })).toThrow();
+  });
 });
 
 describe('captureRanges', () => {

@@ -326,6 +326,46 @@ by library — here "while this control is open" instead of "while the pointer i
 | M11 | Many groups | The list scrolls inside the window |
 | M12 | The form while choosing | Replaced by the list: the address and the name are settled; Cancel is the way back |
 
+## N. The copy's breakpoints are the site's (2026-11-27)
+
+The goal, in the owner's words: "You add url of your wp site, you get exactly astro equivalent." Until now the copy
+switched layouts at the editor's widths (640, 768, 1024, 1280, 1536) whatever the site's own were: WordPress and its
+block themes switch at 782, so from 768 to 781 the copy showed the wider layout (wordpress.org: 77 % of the pixels
+differ at 768, under 2 % at 375 and 1440).
+
+| # | Case | Decision |
+|---|---|---|
+| N1 | Where the copy switches layout | Where the site does: each breakpoint starts at the width its look was sampled at (ledger I: the start of the site's longest stretch in that range). Written into the project's `tailwind.config.mjs` as `theme.screens`; the raw CSS (`wp-raw.css`, post styles) uses the same widths |
+| N2 | One project, many pages | One set of widths a site: the first page captured sets them and every other page is sampled there (was: each page by its own stylesheet — two pages could mean two different things by `md`). A page with a cut of its own inside a range is sampled at the site's width all the same |
+| N3 | The first page fails | The next page captured sets the widths |
+| N4 | A site whose layouts start at the editor's widths | The same widths, written all the same: one path |
+| N5 | The editor's canvas | Its live class engine keeps the editor's widths (768 for `md`): at a canvas width between the editor's start and the site's, the canvas shows the wider look, the built site does not. The canvas presets following the project's own breakpoints is the editor's to do — open |
+| N6 | "Compare with live site" | Measures at the copy's own tablet breakpoint (the report carries the site's widths), not at 768: the preview it shoots carries the canvas engine (N5). A report from before has none: 768 |
+| N7 | What crosses to the capture | The six ranges, checked on the desktop side: the editor's breakpoint names in order, whole widths, rising |
+| N8 | Cost | The first page is captured before the others start (about one page's time once a site) |
+
+## O. A sample wherever the site's layout changes (2026-11-27)
+
+N made the copy switch where the site does — at five widths. Measured on the built site (static build, plain browser)
+against live wordpress.org: exact at every sampled width (375, 783, 1200, 1440: 0.0–0.5 %), and wrong in between where the
+site has a layout the six samples never saw — 20 % at 700 px, 33 % at 1024 px. Six samples in the editor's five buckets
+can't be "exactly the Astro equivalent" of a site with eight layouts.
+
+| # | Case | Decision |
+|---|---|---|
+| O1 | Where a page is sampled | At 375 px and at every width where its own layout can change: the widths its media queries name, for the queries that hold a rule matching something on the page (a query for a widget this page doesn't have changes nothing here) |
+| O2 | Stylesheets the page can't read (another origin's) | Fetched by the app and read too — the same ones the hover rules are read from |
+| O3 | Rules that only match in a state (`:hover`, `::before`) | Counted: the state part is left out of the match |
+| O4 | Two changes within a few px (`max-width: 782px` and `min-width: 782px`) | A stretch under 8 px gets no sample of its own: the copy changes at the next start |
+| O5 | A page with very many changes | The 11 that hold over the widest ranges, plus the phone: 12 samples. shortcut: the rest stay as the sample before them |
+| O6 | Changes below 375 px (small phones) | Not sampled: the copy below 375 is the 375 look. open |
+| O7 | The project's breakpoints | Every width any page was sampled at — one `theme.screens` for the site. Inside each of the editor's ranges the change that holds over the widest stretch gets the editor's name (`md`), so the editor's own breakpoints stay meaningful; the others are named by their width (`w600:`). An editor name the site never uses keeps the editor's width, so a class added in the editor still works |
+| O8 | A page that doesn't change at one of the site's widths | Has no class for it — nothing to say there |
+| O9 | N2, N3, N7 (the first page sets the widths; widths handed to every later capture) | Gone: each page is sampled by its own stylesheet again, and the names are given when the project is built. Pages are captured three at once from the first one |
+| O10 | Raw CSS (`wp-raw.css`, post styles) | The same names and widths |
+| O11 | A script that changes the layout at a width (`matchMedia`, a slider's own breakpoints) | Not seen: only stylesheets are read. open |
+| O12 | Cost | One more sample per change (about a second each). Measured below |
+
 ## Taste pass (A, B)
 
 - One asset list with an order, not a second pipeline for `srcset`.

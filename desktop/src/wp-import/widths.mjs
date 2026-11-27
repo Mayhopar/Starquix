@@ -5,6 +5,8 @@
 // 1280: sampled at 1280, `xl` showed it, without the desktop menu, all the way to 1535.) The phone sample stays 375.
 const EDITOR = [['base', 375], ['sm', 640], ['md', 768], ['lg', 1024], ['xl', 1280], ['2xl', 1536]];
 const END = 1920; // where the last range is taken to end
+/** The editor's breakpoints, narrowest first. */
+export const BREAKPOINT_NAMES = EDITOR.map(([bp]) => bp);
 
 /** `starts`: the widths at which the page's media queries start another layout (`max-width: 1280px` → 1281). */
 export function captureRanges(starts = []) {

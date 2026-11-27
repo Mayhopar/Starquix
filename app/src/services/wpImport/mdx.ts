@@ -9,7 +9,7 @@ import type { PhrasingContent, Root, RootContent } from 'mdast';
 import type { MdxJsxAttribute } from 'mdast-util-mdx-jsx';
 import { mdxParser, stringifyBlockMdast } from '@/postmodel/postModel';
 import { toHtml, type OutNode } from './decode';
-import { rawDecl, rawRule } from './classes';
+import { rawDecl, rawRule, type Starts } from './classes';
 
 type Node = OutNode | string;
 const INLINE = new Set(['a', 'strong', 'em', 'code', 'img', 'br']);
@@ -32,12 +32,12 @@ export function proseRules(bodies: Node[][]): Map<string, string[]> {
   return new Map([...counts].map(([k, c]) => [k, [...c].sort((a, b) => b[1] - a[1])[0][0].split(' ').filter(Boolean)]));
 }
 
-export function proseCss(scope: string, rules: Map<string, string[]>): string {
+export function proseCss(scope: string, rules: Map<string, string[]>, starts?: Starts): string {
   // Tailwind classes by @apply; a value only a raw class carries (classes.ts) is its own declaration (@apply can't).
   const lines = [...rules].filter(([, c]) => c.length).flatMap(([k, c]) => {
     const selector = `:where(.${scope}) :where(${k}):not([class])`;
     const tailwind = c.filter((x) => !rawDecl(x));
-    return [...(tailwind.length ? [`${selector} { @apply ${tailwind.join(' ')}; }`] : []), ...c.flatMap((x) => rawRule(x, selector) ?? [])];
+    return [...(tailwind.length ? [`${selector} { @apply ${tailwind.join(' ')}; }`] : []), ...c.flatMap((x) => rawRule(x, selector, starts) ?? [])];
   });
   return `/* WordPress import: the look of Markdown elements in this collection's bodies (their most common classes). */\n${lines.join('\n')}\n`;
 }

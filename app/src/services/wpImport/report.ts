@@ -72,6 +72,8 @@ export interface ImportReport {
   groups?: Array<string | null>;
   items: ReportItem[];
   compare?: CompareResult;
+  /** Where the copy's breakpoints start, in px: the site's own (growth ledger, N). Absent in reports from before. */
+  breakpoints?: Record<string, number>;
 }
 
 /** A report nobody has worked with yet: something to see, nothing ticked, never compared — the editor opens on it. */
@@ -268,7 +270,8 @@ export function buildReport(site: string, pages: Array<{ route: string; ir: WpIr
   }
   const sorted = [...lossItems(losses), ...items.values()] // a stable sort: first seen first among equals; losses keep their own order
     .sort((a, b) => KIND_ORDER.indexOf(a.kind) - KIND_ORDER.indexOf(b.kind) || (isLoss(a.kind) ? 0 : b.pages.length - a.pages.length));
-  return { version: 1, site, pages: pages.map((p) => p.route), groups: pages.map((p) => p.group ?? null), items: sorted.slice(0, MAX_ITEMS) };
+  const breakpoints = pages[0] ? Object.fromEntries(pages[0].ir.ranges.map((r) => [r.bp, r.width])) : undefined;
+  return { version: 1, site, pages: pages.map((p) => p.route), groups: pages.map((p) => p.group ?? null), items: sorted.slice(0, MAX_ITEMS), ...(breakpoints ? { breakpoints } : {}) };
 }
 
 /** The saved file's text. */
@@ -297,7 +300,9 @@ export function parseReport(text: string): ImportReport | null {
     && (p.widths === undefined || (Array.isArray(p.widths) && p.widths.every((w) => Number.isFinite(w?.width) && Number.isFinite(w.mismatch)))))
     ? c : undefined;
   const groups = Array.isArray(o.groups) && o.groups.length === o.pages.length && o.groups.every((g) => g === null || isStr(g)) ? o.groups : undefined;
-  return { version: 1, site: o.site, pages: o.pages, ...(groups ? { groups } : {}), items, ...(compare ? { compare } : {}) };
+  const b = o.breakpoints;
+  const breakpoints = b && typeof b === 'object' && Object.values(b).every((w) => Number.isFinite(w) && w > 0) ? b : undefined;
+  return { version: 1, site: o.site, pages: o.pages, ...(groups ? { groups } : {}), items, ...(compare ? { compare } : {}), ...(breakpoints ? { breakpoints } : {}) };
 }
 
 // ── words ───────────────────────────────────────────────────────────────────────────────────────────────────────────

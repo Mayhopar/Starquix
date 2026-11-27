@@ -12,7 +12,7 @@ import { decodePage, type DecodeContext, type OutNode } from './decode';
 import { splitSite, type Site } from './site';
 import { bindSlots, buildCollections } from './collections';
 import { extractComponents } from './components';
-import { RAW_CLASS, rawCss } from './classes';
+import { RAW_CLASS, rawCss, type Starts } from './classes';
 import { headTags, pageSeo, seoAttrs, siteHead, SEO_NAMES, SEO_PROPS, type SiteHead } from './head';
 import { editStructuredData, normalizeJsonLd, SeoEditError } from '@/store/seo/headSeo';
 import { robotsTxt, setPackageDep, setSiteAddress, setSitemap, sitemapUrlOf, SITEMAP_PKG, SITEMAP_RANGE } from '@/store/seo/siteConfig';
@@ -33,11 +33,16 @@ function literalMarkdown(config: string): string {
   return out;
 }
 
-function noPreflight(config: string): string {
-  const out = config.replace('  theme:', '  corePlugins: { preflight: false }, // styles were captured against browser defaults\n  theme:');
+/** The scaffold's Tailwind config for a copy: no preflight, and the breakpoints where the site's own layouts start
+ *  (growth ledger, N) — `md:` in the copy switches where the site does, not at the editor's 768. */
+function tailwindConfig(config: string, starts: Starts): string {
+  const screens = Object.entries(starts).map(([bp, px]) => `${/^\d/.test(bp) ? `'${bp}'` : bp}: '${px}px'`).join(', ');
+  const out = config.replace('  theme: {', `  corePlugins: { preflight: false }, // styles were captured against browser defaults\n  // \`screens\`: where this site's own layouts start.\n  theme: { screens: { ${screens} },`);
   if (out === config) throw new Error('wpImport: the scaffold tailwind.config.mjs changed shape');
   return out;
 }
+/** Where each breakpoint starts in this copy: the widths its first page was sampled at (every page is: importFromUrl). */
+const startsOf = (ir: WpIr): Starts => Object.fromEntries(ir.ranges.filter((r) => r.bp !== 'base').map((r) => [r.bp, r.width]));
 
 const usesActive = (nodes: Array<OutNode | string>): boolean =>
   nodes.some((n) => typeof n !== 'string' && (!!n.expr?.class || usesActive(n.children)));
@@ -246,7 +251,8 @@ export function buildProject(pages: CapturedPage[], assets: CapturedAsset[], fon
   const files = new Map<string, Uint8Array>();
   const text = (path: string, body: string) => files.set(path, enc.encode(body));
   for (const [path, body] of Object.entries(SCAFFOLD_FILES)) if (path !== 'src/pages/index.astro') text(path, body);
-  text('tailwind.config.mjs', noPreflight(SCAFFOLD_FILES['tailwind.config.mjs']));
+  const starts = startsOf(pages[0].ir);
+  text('tailwind.config.mjs', tailwindConfig(SCAFFOLD_FILES['tailwind.config.mjs'], starts));
   let config = literalMarkdown(SCAFFOLD_FILES['astro.config.mjs']);
   if (live) { // a migration keeps its domain; both are the editor's own settings (SEO → Site)
     const origin = new URL(live.url).origin;
@@ -319,7 +325,7 @@ export function buildProject(pages: CapturedPage[], assets: CapturedAsset[], fon
   if (site.header.length) text('src/components/SiteHeader.astro', componentSource(site.header));
   if (site.footer.length) text('src/components/SiteFooter.astro', componentSource(site.footer));
   const collections = buildCollections(decoded.map((d, k) => ({ route: d.route, type: d.page.type, head: d.page.ir.head, seo: seo[k], attrs: layoutAttrs(k),
-    content: site.pages[k].content, beside: Object.keys(site.pages[k].slots).length > 0 })));
+    content: site.pages[k].content, beside: Object.keys(site.pages[k].slots).length > 0 })), starts);
   for (const [path, body] of Object.entries(collections.files)) text(path, collections.structured.includes(path) ? withPostData(body, path, layout) : body);
   // Pages that stay pages: their entry lists became Blog lists (collections), their repeated blocks components.
   const standalone = decoded.flatMap((d, k) => (collections.entries.has(k) ? [] : [k]));
@@ -348,6 +354,6 @@ export function buildProject(pages: CapturedPage[], assets: CapturedAsset[], fon
   decoded.forEach((d, k) => { if (seo[k].noindex) losses.push({ kind: 'note', what: 'noindex', route: d.route }); });
   // Raw classes in use anywhere (pages, layout, components, entries) → their CSS.
   const used = [...files].flatMap(([path, b]) => (path.startsWith('src/') ? new TextDecoder().decode(b).match(RAW_CLASS) ?? [] : [])); // never the images and videos
-  text('src/styles/wp-raw.css', rawCss(used));
+  text('src/styles/wp-raw.css', rawCss(used, starts));
   return [...files].map(([path, content]) => ({ path, content }));
 }

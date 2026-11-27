@@ -124,6 +124,21 @@ describe('buildProject', () => {
     expect([tabs.dataset.sqOpen, el('one').getAttribute('aria-selected')]).toEqual([undefined, 'true']);
   });
 
+  // Growth ledger, N: the copy switches layout where the site does.
+  it('the widths the first page was sampled at are the project’s breakpoints: Tailwind’s screens and the raw CSS’s media queries', () => {
+    const ir = { ...makeIr([{ tag: 'body', children: [1] },
+      { tag: 'p', style: { 'font-family': ['Arial', 'Arial', `"A", 'B'`, `"A", 'B'`, `"A", 'B'`, `"A", 'B'`] }, children: ['x'] }]),
+      ranges: [{ bp: 'base', width: 375 }, { bp: 'sm', width: 641 }, { bp: 'md', width: 782 }, { bp: 'lg', width: 1025 }, { bp: 'xl', width: 1280 }, { bp: '2xl', width: 1536 }] as WpIr['ranges'] };
+    const entries = buildProject([{ url: 'https://ex.com/', ir }], [], { css: '', files: [] });
+    // The config is read as Tailwind reads it: a module whose default export is the object (a comment in the wrong
+    // place once cut the rest of its line off — every class of the copy went with it).
+    const config = new Function(`return ${text(entries, 'tailwind.config.mjs').replace(/^[\s\S]*?export default/, '').replace(/;\s*$/, '')}`)();
+    expect(config.theme).toEqual({ screens: { sm: '641px', md: '782px', lg: '1025px', xl: '1280px', '2xl': '1536px' }, extend: {} });
+    expect(config.corePlugins).toEqual({ preflight: false });
+    expect(text(entries, 'src/styles/wp-raw.css')).toMatch(/@media \(min-width: 782px\) \{ \.wpx-[0-9a-f]{8}-md \{ font-family:/);
+    expect(validateAstroFolder(entries)).toEqual({ ok: true });
+  });
+
   it('most pages share the header, one has none: the layout shows it where it belongs, that page says `header={false}`', () => {
     const page = (url: string, text: string, header = true) => ({ url, ir: { ...makeIr([{ tag: 'body', children: header ? [1, 3, 4] : [3, 4] },
       { tag: 'nav', children: [2] }, { tag: 'a', parent: 1, attrs: { href: 'https://ex.com/' }, children: ['Home'] },
