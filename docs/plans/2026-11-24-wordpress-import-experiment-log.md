@@ -513,3 +513,102 @@ panel in `Editor.tsx` (main's floating panel, with the preview address this bran
 the merged tree: desktop 48 files, 502 passed / 5 skipped / 0 failed; app 1155 files passed / 1 skipped, 10,506 passed /
 33 todo / 0 failed; the three lints and the snapshot check exit 0; `e2e/wp-import.spec.mjs` 1 passed. Main's own counts
 were not run apart: these are the merged tree's.
+
+## "Exactly the Astro equivalent" (2026-11-27, night)
+
+The owner's bar: "You add url of your wp site, you get exactly astro equivalent." From here on the measure is the copy
+**built as a static site** (`astro build`) and opened in a plain browser, against the live page, at six device widths
+(375 / 768 / 1024 / 1280 / 1440 / 1920) — not the editor's canvas at three. Decisions: growth ledger N, O, P, Q, A1,
+O14.
+
+### What was built
+
+- **The copy's breakpoints are the site's (N, O).** A page is sampled at 375 px and at every width where its own
+  stylesheets start another layout (for the rules that match something on it) — up to 12 samples; the project's
+  `theme.screens` are those widths (`md` keeps its name where a start falls in its range, the others are `w600:`). The
+  editor's canvas reads the project's screens.
+- **Lengths that follow the window (P).** Any px part of a value that moves with the window is written as the line it
+  moves along (`5vw`, `calc(10px + 2vw)`), a bend as `min()` / `max()` of two lines — also a bend a few px after a
+  sample (P16), a zero that grows (P1), a px inside a `calc()` (P2). A line height written as a number stays that number
+  (P15).
+- **The page at rest (P11–P13, O14).** After a resize the capture waits for the page to answer; the scroll-through
+  arrives at once on a theme with `scroll-behavior: smooth` (P12: it used to end a fifth of the way down, and lazy
+  section backgrounds were missing); a stretch is sampled a pixel past its start, where a theme's script and its
+  stylesheet agree (O14, Astra's header).
+- **Pseudo-elements like any node (P14).** Their box is read while they have none (`display: none` for the read): the
+  browser then says `auto`, `100%`, `calc(100% - 40px)` instead of the px it came to. They are in the fluid looks too.
+- **`z-index` on a flex or grid item is kept (Q1).**
+- **An image's file is the widest it shows or names (A1).**
+- **"Compare with live site" loads the live page anew at each width**: what a visitor with that window gets.
+
+### What each was, measured (built copy against live, % of pixels that differ)
+
+| What | Where | Before | After |
+|---|---|---|---|
+| Breakpoints at the editor's widths | wordpress.org `/` at 768 | 65.6 | 0.0 |
+| Six samples for eight layouts | wordpress.org `/` at 700 / 1024 | 20.1 / 33.4 | 0.2 / 0.0 |
+| Smooth scroll: lazy backgrounds missing | websitedemos.net home at 375 / 768 | 6.6 / 13.8 | 0.0 / 0.0 |
+| A pseudo-element's box as px | websitedemos.net home at 1280 / 1440 / 1920 | 7.3 / 10.8 / 17.7 | 0.0 / 0.0 / 0.0 |
+| Script and stylesheet a pixel apart | websitedemos.net home at 1024 | 3.8 | 0.0 |
+| `z-index` on flex items dropped | themeisle.com home at 375 / 1024 | 12.7 / 5.4 | 3.7 / 2.6 |
+| The first look's image file | themeisle.com home at 768 | 30.5 | 3.5 |
+| A numeric line height as px | generatepress.com `/terms-usage/` at 375 | 15 | 0.0 |
+| A bend 7 px after a sample | wpbakery.com home at 1024 (after O14) | 13.3 | 0.0 |
+
+Three of tonight's first fixes were wrong and were taken out again: waiting for a painted frame, then for an observer of
+our own (the cause was the smooth scroll); reading the page's rules and working out the cascade by hand for
+pseudo-elements (the overlay stayed px wide on the real site — the browser says the computed value by itself once the
+pseudo-element has no box).
+
+### Where it stands (round 11: five sites, five pages each, the first three built and compared)
+
+Built copy against live, % of pixels that differ at 375 / 768 / 1024 / 1280 / 1440 / 1920:
+
+| Site | Page | |
+|---|---|---|
+| wordpress.org | `/` | 0.0 / 0.0 / 0.0 / 0.0 / 0.0 / 0.0 |
+| | `/about/privacy/cookies/` | 0.0 × 6 |
+| | `/about/privacy/data-export-request/` | 0.0 / 0.2 / 0.2 / 0.0 / 0.0 / 0.0 |
+| wpbakery.com | `/` | 0.0 × 6 (round 8; in round 11 the live page showed a "please accept cookies" placeholder at 1440 — 28.1 — and 0.0 again at 1400 / 1440 / 1500 when measured once more) |
+| | `/checkout/` | 0.0 / 0.0 / 0.0 / 0.1 / 0.1 / 0.0 |
+| | `/out/` | a redirect: nothing to compare |
+| websitedemos.net/outdoor-adventure-02/ (Astra + Elementor) | `/` | 0.0 × 6 |
+| | `/about/` | 0.0 × 6 |
+| | `/services/` | 0.0 × 6 |
+| | `/projects/` (measured apart, 375 / 1024 / 1440) | 34.9 / 60.3 / 27.3 — image carousels, see below |
+| | `/contact/` (the same three) | 0.0 / 0.0 / 0.0 |
+| generatepress.com | `/` | 0.0 / 4.4 / 2.6 / 3.8 / 4.3 / 3.0 — the hero's scripted demo, see below |
+| | `/terms-usage/` | 0.0 / 0.1 / 0.1 / 0.9 / 0.0 / 0.0 |
+| | `/lightweight-social-icons/` | 0.0 / 0.0 / 0.0 / 0.0 / 0.1 / 0.0 |
+| themeisle.com | `/` | 5.9 / 3.5 / 2.0 / 1.8 / 0.9 / 0.7 |
+| | `/why-join/` | 0.3 / 0.3 / 0.2 / 0.2 / 0.3 / 0.4 |
+| | `/cookie-policy/` | 1.4 / 0.8 / 0.5 / 0.5 / 0.6 / 0.9 |
+
+In the app ("Compare with live site", 375 / 768 / 1440, all five pages): wordpress.org ≤ 0.1; wpbakery.com 0.0 on four
+pages (`/` 1.4 at 1440 — the same placeholder), `/awesome-testimonials/` 7.9 / 6.7 / 1.9 (not diagnosed; the live page's
+texts are the same on two loads); the Astra demo 0.0–0.2 on four pages, `/projects/` 36.7 / 33.5 / 28.6; generatepress.com
+≤ 0.2 on four pages, `/` 0.0 / 4.5 / 10.8; themeisle.com ≤ 1.4 on four pages, `/` 5.9 / 8.9 / 9.3.
+
+Import: 47–88 s for five pages (as before). Compare: 70–125 s (was 25–55 s: both sides are loaded anew at each width).
+
+### Not exact yet (most valuable first)
+
+1. **Carousels and sliders** (Elementor's image carousel: the Astra demo's `/projects/`, 27–60 %). The copy holds the
+   slide the capture happened to see at each width, and how many slides show comes from the slider's own script
+   (three at 1024 live, two in the copy). Needs three things: the page sampled before time moves it (autoplay held),
+   a start found where a script — not a stylesheet — changes the layout (O11), and a script in the copy that slides.
+2. **Scripted motion** (generatepress.com's hero: a demo that types and rearranges itself, 2.6–4.4 %): the copy is one
+   frame of it.
+3. **A pseudo-element that exists only at some widths** (themeisle.com `/`: a card's dark overlay below 960 px —
+   `::before` with no `content` at 1440, where the tree is read): not in the copy. The other way round (one that is gone
+   at some widths) stays an empty span there.
+4. **`content: url(…)`** on a pseudo-element (themeisle.com's green check marks in lists): left out, as before.
+5. **A script that switches a layout further than a pixel from every stylesheet's start** (O11): not seen.
+6. **A picture scaled by the browser instead of the site's image CDN** (themeisle.com: 0.3 → 0.9 at 1440 after A1): the
+   same picture in the same box, resampled differently.
+7. **A `%` transform on a pseudo-element** arrives as a px matrix (no box-less read for transforms).
+8. **Smooth scrolling** (`scroll-behavior`) isn't copied: the copy jumps where the site glides.
+9. **Not measured:** an Elementor or Divi site of its makers (elementor.com, elegantthemes.com answer with a challenge);
+   widths under 375; the editor's canvas presets against the project's breakpoints; menus opening on the canvas.
+10. **The fit of a bending length** is three cases with their own tolerances; one rule — "the first of: one line, the
+    end line, min/max of start and end line that passes through every look" — would replace them (review, not done).

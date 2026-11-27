@@ -10,8 +10,8 @@ Every case below has a decided behaviour. "Reported" means an item in the import
 
 | # | Case | Decision |
 |---|---|---|
-| A1 | `<img src>` only | As before: the file the browser shows (`currentSrc`, else `src`), downloaded |
-| A2 | `<img srcset sizes>` | `srcset` and `sizes` kept. Every candidate is an asset; `src` stays the file the capture showed |
+| A1 | `<img src>` only | The widest file the image shows or names, downloaded. Shows: `currentSrc` (else `src`), now and at every sampled width. Names: an attribute of its own whose name ends in `src` and holds one address (`data-src`, an image CDN's `data-opt-src`) — when it is the same picture, wider: the same shape to 2 % (a `data-hover-src` or `data-zoom-src` names another picture). Every file is loaded once and measured in its own pixels (an image's `naturalWidth` is its `sizes` slot when a `srcset` picked it). themeisle.com (Optimole) picks a file by the size the image has at that moment: the first look got a 556 px file, and a card that shrinks to its picture was 556 px wide in the copy where the site shows 678 (a third of the home page's pixels at 768); resized, the page settles on files no visitor gets (126 px) — the full one is only named. Ties keep the one shown first; the file it replaces is still downloaded (something else may show it). shortcut: other names a loader may use (`data-orig-file`) aren't asked |
+| A2 | `<img srcset sizes>` | `srcset` and `sizes` kept. Every candidate is an asset; `src` is the widest file the capture showed (A1) |
 | A3 | A candidate URL with a comma in it (`/cdn-cgi/image/f=auto,w=1232/…`) | Parsed by the HTML rule: a URL is a run of non-spaces, a comma ends a candidate only before a space or the end |
 | A4 | A candidate that wasn't downloaded (failed, too big, over the cap) | The `srcset` is kept whole or not at all. With `w` descriptors the browser picks only among what is listed, so a subset without the large sizes would show a blurry image; without `srcset` it shows the image's own file. `sizes` goes with it |
 | A5 | `<picture>` with `<source srcset media type sizes>` | Sources kept with those attributes; a source whose `srcset` is not whole (A4) goes, and the browser falls through to the next source or the `<img>` |
@@ -234,6 +234,7 @@ to every sample — `@media (min-device-width: 1200px) and (max-device-width: 16
 |---|---|---|
 | I6 | What screen the page is sampled on | A plain one of the sampled size: one CSS pixel per device pixel, the screen as wide as the page (the same emulation "Compare with live site" already used) — never the importing computer's display. The copy no longer depends on which machine imported it |
 | I7 | Which image file a `srcset` picks | Still read when the page has loaded (on the real display); the whole `srcset` is kept where every file downloads, so the visitor's browser picks by its own screen |
+| I8 | "Compare with live site": how each side gets to a width | Both are loaded anew at each width — what a visitor with that window gets (was: opened once at 1440 and resized down). Resized, a page may sit in a state no visitor sees: themeisle.com's image CDN picks each file by the size its image had before the resize, and a browser keeps the larger file of a `srcset` it has already loaded — with only the live side loaded anew the copy's pictures differed at 375. Cost: a load per width and side — a compare of five pages took 25–55 s, now about two minutes |
 
 ## J. Hover looks (review zone 2)
 
@@ -363,9 +364,10 @@ can't be "exactly the Astro equivalent" of a site with eight layouts.
 | O8 | A page that doesn't change at one of the site's widths | Has no class for it — nothing to say there |
 | O9 | N2, N3, N7 (the first page sets the widths; widths handed to every later capture) | Gone: each page is sampled by its own stylesheet again, and the names are given when the project is built. Pages are captured three at once from the first one |
 | O10 | Raw CSS (`wp-raw.css`, post styles) | The same names and widths |
-| O11 | A script that changes the layout at a width (`matchMedia`, a slider's own breakpoints) | Not seen: only stylesheets are read. open |
+| O11 | A script that changes the layout at a width (`matchMedia`, a slider's own breakpoints) | Seen where it switches within a pixel of a stylesheet's start (O14). Further from every start: not seen — only stylesheets say where to look. open |
 | O12 | Cost | One more sample per change (about a second each). wordpress.org, 5 pages: 12 samples a page, import 51 s (69 s with six samples and the first page alone; 47–49 s before N) |
 | O13 | Proof | The built site against live, plain browser, wordpress.org `/` at 375 / 600 / 700 / 768 / 783 / 900 / 1024 / 1199 / 1200 / 1440: 0.5 / 0.4 / 0.2 / 0.3 / 0.0 / 0.0 / 1.3 / 0.4 / 0.3 / 0.3 % of the pixels differ (six samples: 20.1 at 700, 33.4 at 1024; before N: 65.6 at 768) |
+| O14 | A script and the stylesheet read the same breakpoint a pixel apart (Astra: its CSS turns to the desktop header from 922 px, its script — `>` where the CSS says `>=` — from 923). Sampled at 922, the copy had the phone header up to 1024 | A stretch is sampled one pixel past its start, where both have switched; it still starts at its start (the class says 922). At 922 itself the copy shows the desktop header a pixel early. The phone's width (375) is no start |
 
 ## P. Lengths that follow the window, wherever they hide (2026-11-27)
 
@@ -378,6 +380,7 @@ device widths (not only at the sampled ones) showed what that missed:
 | P2 | A px inside a larger value (themeisle.com: a full-bleed block's `margin: calc(50% - 50vw)` arrives as `calc(50% - 600px)`; content sat 120 px off at 1440) | Every px part of a value is followed on its own and written back in place: `calc(50% - 50vw)`. A value that became another one altogether (other parts, another shape) is no movement |
 | P3 | A length that bends inside the stretch (a `clamp()` reaching its limit, a `max()` leaving its floor; generatepress.com: an h1 capped at 46 px was 52 px in the copy at 1920; wpbakery.com at 1024) | The stretch is looked at again at its end (and 8 px before): where the line from its start doesn't arrive, the length is written as the two lines it runs along — `min(5vw, 40px)`, `max(0px, calc(-500px + 50vw))` |
 | P4 | Two flat levels (a rule of a start no sample covers) | Not two lines: left as sampled |
+| P16 | A bend within the first 16 px of a stretch, further than a px from the sample (wpbakery.com: a row its script stretches to the window sits at `left: 0` until its container meets the window at 1000 px — 7 px into the stretch sampled at 993; left at 0, the hero sat 12 px off at 1024, 13 % of the pixels) | Two lines here too: before the bend flat (the first look is already on the end line) or the line through the first look; after it the line it ends on. Taken when their min or max passes through both first looks. Else, as before: the end line alone when it passes within a px of the sample (a clamp a hair from its limit); else a step, left as sampled |
 | P5 | A stretch under 32 px | No end look: the line at its start |
 | P6 | The end look and starts too close to get a sample of their own (O4) | Taken 9 px before the next sample: clear of them |
 | P7 | `transform-origin`, `perspective-origin` | Left alone: they follow the element's own box, not the window. open: they arrive as px of the box (`50% 50%` of a 0×0 span is `0px 0px`) — noise classes, and wrong for a transformed element whose size changes |
@@ -385,19 +388,32 @@ device widths (not only at the sampled ones) showed what that missed:
 | P9 | Cost | Two more looks a sample (five in all). Measured below |
 | P10 | How exact a line is | Told from both ends of the stretch where it holds all the way, not from the first 8 px: a browser reports px to four decimals, and a font size off by 0.002 px moved every line of generatepress.com's text pages by a pixel (5–15 % of the pixels) |
 
+| P15 | A line height written as a number (`1.65`) | Stays that number, to its last digit (was: its px). The browser lays out a numeric line height rounded down to a 64th of a pixel and a px one rounded to the nearest: line by line the copy drifted — 8 px by the end of generatepress.com's terms page, 15 % of its pixels at 375. It also inherits as on the site (each child by its own font size) and needs no fit to the window |
+
 Two more ways a capture could see a page too early, found on websitedemos.net (Astra + Elementor):
 
 | # | Case | Decision |
 |---|---|---|
-| P11 | A script answers a resize late (Astra swaps its header's class in a delayed handler): the sample at the new width still had the old header, and the copy showed the phone header up to the next breakpoint | After a resize the capture waits as it does after the load: until no request is in flight and nothing in the DOM (attributes too) changed for 250 ms — 600 ms at least, 3 s at most (was: a fixed 400 ms). A page that never comes to rest is waited for once, then only the 600 ms. "Compare" prepares its shots the same way |
+| P11 | A script answers a resize late (a handler on a timer; first laid to Astra's header, wrongly — that was a pixel's disagreement, O14): the sample at the new width still had the old header, and the copy showed the phone header up to the next breakpoint | After a resize the capture waits as it does after the load: until no request is in flight and nothing in the DOM (attributes too) changed for 250 ms — 600 ms at least, 3 s at most (was: a fixed 400 ms). A page that never comes to rest is waited for once, then only the 600 ms. "Compare" prepares its shots the same way |
 | P13 | A site that loads its images anew for each width (themeisle.com, Optimole): an icon was sampled while still its placeholder — 228 × 150 instead of 80 × 80, on other widths in other runs | The same wait: a request in flight is not rest |
-| P14 | A pseudo-element's `auto` size (Elementor's overlay over a hero: `::before`, `inset: 0`): its computed style says the px the box came to — the copy's overlay was 375, 545, … 1025 px wide and covered 70 % of the photo at 1440 | A width or height that doesn't move when a rule forces it to `auto` is `auto`: not said. An origin at the centre of its own box is the default one |
-| P12 | Parts loaded when they come into view (Elementor's lazy section backgrounds): scrolled through at 150 ms a screen with other captures running, a screen could pass without a painted frame — a section's photo was missing from the copy | A step of the scroll-through is over when the page has been painted there twice and 150 ms have passed; a frame is waited for up to 3 s (with three real pages captured at once one could take over half a second: measured — the photo arrived only with the longer wait) |
+| P14 | A pseudo-element's box (Elementor's overlay over a hero: `::before`, `inset: 0`; themeisle.com's backdrop: `width: 100%`): no typed OM, and its computed style says every size, inset, margin and padding as the px it came to — the copy's overlay was 375, 545, … 1025 px wide and covered 70 % of the photo at 1440 | Read while it has no box: for the moment of the read every pseudo-element in the copy is `display: none`, and the browser then says its computed value — `auto`, `100%`, `calc(100% - 40px)`, variables and rem worked out, whatever sheet, layer or origin the rule came from — the same thing `computedStyleMap` says for an element. Only the box is read this way (size, insets, margins, paddings, grid tracks): a transform reads `none` without a box. A length that follows the window arrives as px, like any node's: pseudo-elements are in the fluid looks too (B, P). A page whose own `display … !important` outweighs ours keeps the px. A box that comes back starts its CSS animation again: animations are finished once more after the read (an overlay with an entrance was sampled at `opacity: 0`). Dropped on the way: forcing `auto` and seeing whether the box moves (two more layouts a sample, width and height only); reading the page's rules and working out the cascade by hand (no other origin's sheets, no layers, selector lists cut wrong — the Astra overlay stayed px wide with it); asking the debugger for the matched rules (exact, 15 ms and 150 KB a pseudo-element a sample). Measured: websitedemos.net home at 1280 / 1440 / 1920: 7.3 / 10.8 / 17.7 → 0.0 / 0.0 / 0.0 % |
+| P12 | Parts loaded when they come into view (Elementor's lazy section backgrounds) on a theme with `scroll-behavior: smooth` (Astra): the capture's scroll-through glided instead of arriving — after a step's 150 ms the page was a quarter of a screen on, and the walk ended a fifth of the way down. A section's photo was missing from the copy, most runs | The capture's own scrolling is `behavior: 'instant'` (the walk, and the look at a compared area): it arrives whatever the theme says. A step stays 150 ms. Dropped: waiting for a painted frame, then for an observer of our own — both built on the wrong cause ("a screen passed without a frame"); a longer wait only let the glide get further. Measured with three real pages captured at once: every lazy section loaded, the photo in 3 runs of 3 (was 1 of 3) |
 
 Found on the way (the measuring script, not the importer): taking an element out of a live page changes what the page's
 own `:nth-child` rules see — every other row of wpbakery.com's home page swapped sides once the cookie banner was removed.
 The capture did the same with overlays it cleared (`steady`): they are now hidden in place (`display: none`), so the page
 is sampled in a layout a visitor can see. Hidden at every sample, an overlay still isn't in the copy.
+
+## Q. What says nothing — and what only seemed to (2026-11-27)
+
+The decoder leaves out a declaration that does nothing where it stands (an offset on an element that isn't positioned, a
+flex child's property outside a flex container).
+
+| # | Case | Decision |
+|---|---|---|
+| Q1 | `z-index` on an element that isn't positioned | Says nothing — unless the element is a flex or grid item: there it orders the item all the same. themeisle.com lifts its cards (`z-index: 1`, static, in a flex row) over the row's backdrop (`::before`, `z-index: 0`); dropped, the backdrop covered the cards — 13 % of the home page's pixels at 375, 37 % at 768 |
+| Q2 | `top`, `right`, `bottom`, `left` on an element that isn't positioned | Say nothing, as before |
+| Q3 | A flex or grid item under a wrapper with `display: contents` | Still an item of that container: the box it is laid out in is looked for past wrappers that make none (this also keeps its `flex-grow`, `order`, `align-self`, grid lines) |
 
 ## Taste pass (A, B)
 

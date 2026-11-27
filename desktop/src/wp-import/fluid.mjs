@@ -16,23 +16,31 @@ export function fitLengths({ width, end, wider, widest, shorter, far = new Map()
   for (const key of new Set([...wider.keys(), ...far.keys()])) {
     if (shorter.has(key)) continue; // follows the height too: not a line of the width
     const { v0 } = wider.get(key) ?? far.get(key);
+    const atEnd = far.get(key)?.v ?? v0;
+    const last = (atEnd - (near.get(key)?.v ?? v0)) / 8; // px per px of width, where this layout ends
+    const ends = w => atEnd - last * (end - w); // the line it ends on
+    const tail = () => line(ends(0), last * 100, 'vw');
     let rise = 0; // px per px of width, where this layout starts
     if (wider.has(key)) {
-      const twice = widest.get(key)?.v;
-      rise = (wider.get(key).v - v0) / 8;
+      const once = wider.get(key).v, twice = widest.get(key)?.v;
+      rise = (once - v0) / 8;
       if (twice === undefined || Math.abs((twice - v0) - 16 * rise) > 0.02 || Math.abs(rise) > STEEP) {
-        // Not one slope over its first 16 px. A bend right there (a clamp a hair from its limit): the line it ends on is
-        // the line of all but its first px — taken when it passes within a px of the sample. Else a step: left as sampled.
-        if (end !== undefined && far.has(key)) {
-          const last = (far.get(key).v - (near.get(key)?.v ?? v0)) / 8;
-          const there = far.get(key).v - last * (end - width);
-          if (Math.abs(last) <= STEEP && Math.abs(there - v0) <= 1) out.set(key, line(far.get(key).v - last * end, last * 100, 'vw'));
+        // Not one slope over its first 16 px: a bend right there, running into the line it ends on. Before the bend it
+        // is flat (the first look is on the end line already: a row a script stretches to the window sits at 0 until
+        // its container meets it, 7 px in — wpbakery.com) or the line through the first look. Taken when the two
+        // lines' min or max passes through both first looks. Else, when the end line passes within a px of the sample
+        // (a clamp a hair from its limit), that line alone. Else a step: left as sampled.
+        if (end !== undefined && far.has(key) && Math.abs(last) <= STEEP) {
+          const first = Math.abs(ends(width + 8) - once) <= 0.05 ? 0 : rise;
+          const through = pick => [[8, once], [16, twice ?? v0]].every(([d, v]) => Math.abs(Math[pick](v0 + first * d, ends(width + d)) - v) <= 0.05);
+          const pick = (first || last) && Math.abs(first) <= STEEP && ['max', 'min'].find(through); // two flat levels are a step
+          if (pick) out.set(key, `${pick}(${line(v0 - first * width, first * 100, 'vw')}, ${tail()})`);
+          else if (Math.abs(ends(width) - v0) <= 1) out.set(key, tail());
         }
         continue;
       }
     }
     const start = line(v0 - rise * width, rise * 100, 'vw');
-    const atEnd = far.get(key)?.v ?? v0;
     if (end === undefined) { if (rise) out.set(key, start); continue; }
     if (Math.abs(v0 + rise * (end - width) - atEnd) <= 0.5) { // one line all the way: told from both its ends — px arrive rounded, and 8 px is a short ruler
       const whole = (atEnd - v0) / (end - width);
@@ -40,12 +48,11 @@ export function fitLengths({ width, end, wider, widest, shorter, far = new Map()
       continue;
     }
     // It bends: the line it ends on, through its last px and the one 8 px before.
-    const last = (atEnd - (near.get(key)?.v ?? v0)) / 8;
     if (Math.abs(last) > STEEP || (!rise && !last)) continue; // two flat levels: a step (a rule no sample covers), not two lines
-    const startAtEnd = v0 + rise * (end - width), endAtStart = atEnd - last * (end - width);
+    const startAtEnd = v0 + rise * (end - width), endAtStart = ends(width);
     const upper = endAtStart <= v0 + 0.5 && startAtEnd <= atEnd + 0.5; // each line runs under the other's end: the length is the higher one
     const lower = endAtStart >= v0 - 0.5 && startAtEnd >= atEnd - 0.5;
-    if (upper || lower) out.set(key, `${upper ? 'max' : 'min'}(${start}, ${line(atEnd - last * end, last * 100, 'vw')})`);
+    if (upper || lower) out.set(key, `${upper ? 'max' : 'min'}(${start}, ${tail()})`);
   }
   for (const [key, { v, v0 }] of shorter) {
     if (wider.has(key) || far.has(key)) continue;

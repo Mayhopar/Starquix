@@ -30,7 +30,13 @@ describe('fitLengths: a px length that follows the window, written as what it fo
   });
   it('it bends within its first px (a heading a hair from its clamp’s limit — wordpress.org’s h2 was 49.8 px in the copy, 50 live): the line it ends on, when that is the sample to within a px', () => {
     expect(fit(w => Math.min(0.0389 * w, 50), 1281, 1527)).toBe('50px');
-    expect(fit(w => Math.max(0.01 * w, 3.8), 375, 767)).toBe('1vw'); // leaves its floor 5 px in
+    expect(fit(w => Math.max(0.01 * w, 3.8), 375, 767)).toBe('max(3.8px, 1vw)'); // leaves its floor 5 px in: flat until then
+  });
+  it('it bends within its first 16 px, further than a px from the sample (wpbakery.com: a row its script stretches to the window sits at 0 until the container meets it, 7 px in): flat, or the line through the first look, then the line it ends on — when that passes through both first looks', () => {
+    expect(fit(w => Math.min(0, 500 - 0.5 * w), 993, 1191)).toBe('min(0px, calc(500px + -50vw))');   // bends before the first look
+    expect(fit(w => Math.max(0, 0.5 * w - 500), 993, 1191)).toBe('max(0px, calc(-500px + 50vw))');
+    expect(fit(w => Math.max(0.1 * w, 0.5 * w - 400), 990, 1191)).toBe('max(10vw, calc(-400px + 50vw))'); // bends between the two first looks
+    expect(fit(w => (w >= 1000 ? 30 : 20), 993, 1191)).toBeUndefined();                              // a step is still no line
   });
   it('a stretch with no end look (too short to bend in): the line at its start', () => {
     const l = looks(w => 0.05 * w, 768, 780);

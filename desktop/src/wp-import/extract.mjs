@@ -7,7 +7,10 @@ export const NOT_VISUAL = /^(--|animation|transition|will-change|cursor|pointer-
 export const SHORTHANDS = ['white-space', 'border-spacing'];
 // Values are read as computed (computedStyleMap: `auto`, `40%`, `50% 50%`, translate(-50%)), never resolved against the
 // element's box (getComputedStyle turns those into the pixels one page and width happened to produce). Except
-// line-height: the typed OM rounds a unitless 1.3333… to 1.33333 and text drifts by sub-pixels; its px value is exact.
+// line-height, read with care (`value`, in extractStructure): written as a number it stays that number, to its last
+// digit — the typed OM's text rounds 1.3333… to 1.33333, and the same height in px lays lines out a 64th of a pixel
+// apart from the number (the browser rounds one down and the other to the nearest: 8 px over a long page of
+// generatepress.com); written as a length it is its exact px.
 export const RESOLVED = ['line-height'];
 // The CSS properties that inherit (the specs' "Inherited: yes"), as Chromium names them. Travels in the IR (`inherited`).
 export const INHERITED = ['color', 'font-family', 'font-size', 'font-weight', 'font-style', 'font-stretch', 'font-variant-ligatures',
@@ -27,16 +30,12 @@ export const INHERITED = ['color', 'font-family', 'font-size', 'font-weight', 'f
   'stroke-miterlimit', 'stroke-opacity', 'stroke-width'];
 
 export async function settle() {
-  // A step is over once the page has been painted there — twice: what waits for a part to come into view (a lazy
-  // background, an entrance) is told after a frame — and 150 ms have passed. With other captures running, 150 ms alone
-  // could pass without a frame: a section's background photo was missing from the copy (websitedemos.net).
-  const painted = () => new Promise(r => { const late = setTimeout(r, 3000); requestAnimationFrame(() => requestAnimationFrame(() => { clearTimeout(late); r(); })); });
-  for (let step = 0, y = 0; step < 40 && y < document.documentElement.scrollHeight; step++, y += innerHeight) {
-    scrollTo(0, y);
-    await Promise.all([new Promise(r => setTimeout(r, 150)), painted()]);
-  }
-  scrollTo(0, 0);
-  await new Promise(r => setTimeout(r, 150)); // like every step: what reacts to the scroll back reacts now
+  // 'instant': under a theme's `scroll-behavior: smooth` a plain scrollTo glides — 150 ms on the page was a quarter of a
+  // screen further, and the walk ended a fifth of the way down: what loads when it comes into view (a section's lazy
+  // background photo, websitedemos.net) was missing from the copy, most runs.
+  const jump = top => { scrollTo({ top, behavior: 'instant' }); return new Promise(r => setTimeout(r, 150)); };
+  for (let step = 0, y = 0; step < 40 && y < document.documentElement.scrollHeight; step++, y += innerHeight) await jump(y);
+  await jump(0); // like every step: what reacts to the scroll back reacts now
   const pending = [...document.images].filter(img => !img.complete);
   await Promise.all(pending.map(img => new Promise(r => {
     img.addEventListener('load', r); img.addEventListener('error', r); setTimeout(r, 5000);
@@ -110,7 +109,7 @@ export function unpin() {
 /** One sample at the current width: every numbered node's box and the props that differ from its UA default
  *  (extractStructure left the props and defaults in this isolated world). */
 export function extractStyles() {
-  const { props, keys, defaults, pseudos, value } = globalThis.__sq;
+  const { props, keys, defaults, pseudoStyles, value } = globalThis.__sq;
   const out = [];
   for (const el of document.querySelectorAll('[data-sq-n]')) {
     const cs = getComputedStyle(el);
@@ -125,35 +124,50 @@ export function extractStyles() {
     });
     out[n] = { s, w: r.width, h: r.height };
   }
-  // Pseudo-element spans: their host's ::before/::after (no typed OM for pseudo-elements: getComputedStyle — which says
-  // `auto` as the px the box came to). A hero's overlay, sized by its insets, would be copied 375 px wide and cover part
-  // of the hero between samples: a width or height that doesn't move when a rule forces it to `auto` is `auto`. Likewise
-  // an origin at the centre of its own box is the default one, not a px pair.
-  const own = pseudos.map(([k, host, which]) => ({ k, host, which, el: document.querySelector(`[data-sq-n="${host}"]`) })).filter(x => x.el);
-  const forcedAuto = prop => {
-    const sheet = document.createElement('style');
-    sheet.textContent = own.map(x => `${`[data-sq-n="${x.host}"]`.repeat(5)}${x.which} { ${prop}: auto !important; }`).join('\n');
-    document.head.appendChild(sheet);
-    const got = own.map(x => getComputedStyle(x.el, x.which).getPropertyValue(prop));
-    sheet.remove();
-    return got;
-  };
-  const auto = own.length ? { width: forcedAuto('width'), height: forcedAuto('height') } : {};
-  own.forEach(({ k, which, el }, at) => {
-    const cs = getComputedStyle(el, which);
+  // Pseudo-element spans: their host's ::before/::after, read like any node (extractStructure pseudoStyles). An origin
+  // at the centre of its own box is the default one, not a px pair.
+  for (const { k, cs, read } of pseudoStyles()) {
     const d = defaults[keys[k]];
     const s = {};
     const [w, h] = [parseFloat(cs.width) || 0, parseFloat(cs.height) || 0];
     props.forEach((p, j) => {
-      const v = cs.getPropertyValue(p);
-      if (auto[p]?.[at] === v) return; // the default for a span: nothing to say
+      const v = read(p);
       if (p === 'transform-origin' || p === 'perspective-origin') { const [x, y] = v.split(' ').map(parseFloat); if (Math.abs(x - w / 2) < 0.01 && Math.abs(y - h / 2) < 0.01) return; }
       if (v !== d[p]) s[j] = v;
     });
     out[k] = { s, w, h };
-  });
+  }
   globalThis.__sq.sample = out; // for movedLengths
   return out;
+}
+
+/** For each image, the widest file it shows now or names, as [node, address, the file's width]. Names: an attribute of
+ *  its own whose name ends in `src` and holds one address (`data-src`, an image CDN's `data-opt-src`) — taken when it
+ *  is the same picture, wider: the same shape (not the one a hover or a zoom shows). Every file is loaded once to see
+ *  its size. A site may show another file for another window: the copy keeps the widest it saw (capture.mjs).
+ *  shortcut: other names a loader may use (`data-orig-file`) aren't asked; add them when a site needs one. */
+export async function imageFiles() {
+  const known = globalThis.__sq.fileSizes ??= new Map(); // address → its file's [width, height], loading or loaded ([0, 0]: no image)
+  const size = src => known.get(src) ?? known.set(src, new Promise(done => {
+    const probe = new Image();
+    const late = setTimeout(() => { probe.src = ''; done([0, 0]); }, 5000); // dropped: a request in flight keeps the page from rest
+    probe.onload = () => { clearTimeout(late); done([probe.naturalWidth, probe.naturalHeight]); };
+    probe.onerror = () => { clearTimeout(late); done([0, 0]); };
+    probe.src = src;
+  })).get(src);
+  const address = value => { try { return /^\S+$/.test(value) ? new URL(value, document.baseURI).href : ''; } catch { return ''; } };
+  return (await Promise.all([...document.querySelectorAll('img[data-sq-n]')].map(async img => {
+    let src = img.currentSrc || img.src;
+    if (!/^https?:/.test(src)) return null;
+    let [wide, tall] = await size(src);
+    for (const a of img.attributes) {
+      const named = /.src$/.test(a.name) ? address(a.value) : '';
+      if (!/^https?:/.test(named) || named === src) continue;
+      const [w, h] = await size(named);
+      if (w > wide && Math.abs(w * tall - h * wide) <= 0.02 * h * wide) [src, wide, tall] = [named, w, h];
+    }
+    return wide > 0 ? [+img.getAttribute('data-sq-n'), src, wide] : null;
+  }))).filter(Boolean);
 }
 
 /** After the window changed size: the px parts of the last sample's values that moved, as
@@ -163,21 +177,19 @@ export function extractStyles() {
  *  that is 0 in the sample is looked at too: the sample holds only what differs from the default, and a full-width row's
  *  padding is 0 just where its container meets the window — and grows from there. */
 export function movedLengths() {
-  const { props, keys, defaults, sample, value } = globalThis.__sq;
+  const { props, keys, defaults, sample, value, pseudoStyles } = globalThis.__sq;
   for (const a of document.getAnimations()) { try { a.finish(); } catch { a.cancel(); } } // a resize can start a transition: read where it ends
   const PX = /-?[\d.]+px/g;
   const index = p => props.indexOf(p);
   const OWN = new Set(['transform-origin', 'perspective-origin'].map(index)); // these follow the element's own box, not the window
   const BOX = ['top', 'right', 'bottom', 'left'].flatMap(side => [`margin-${side}`, `padding-${side}`]).map(index).filter(k => k >= 0);
   const out = [];
-  for (const el of document.querySelectorAll('[data-sq-n]')) {
-    const n = +el.getAttribute('data-sq-n');
+  const moved = (n, read) => { // one node: its sample against what it says now
     const was = sample[n]?.s;
-    if (!was) continue;
-    let cs, map;
+    if (!was) return;
     const check = (k, before) => {
       if (!before.includes('px') || OWN.has(+k)) return;
-      const v = value(props[k], cs ??= getComputedStyle(el), map ??= el.computedStyleMap());
+      const v = read(props[k]);
       if (v === before) return;
       const then = before.match(PX), now = v.match(PX);
       if (!then || !now || now.length !== then.length || v.replace(PX, '#') !== before.replace(PX, '#')) return;
@@ -185,7 +197,12 @@ export function movedLengths() {
     };
     for (const k in was) check(k, was[k]);
     for (const k of BOX) if (!(k in was)) check(k, defaults[keys[n]][props[k]] ?? '');
+  };
+  for (const el of document.querySelectorAll('[data-sq-n]')) {
+    let cs, map;
+    moved(+el.getAttribute('data-sq-n'), p => value(p, cs ??= getComputedStyle(el), map ??= el.computedStyleMap()));
   }
+  for (const { k, read } of pseudoStyles()) moved(k, read);
   return out;
 }
 
@@ -455,8 +472,31 @@ export function extractStructure(notVisual, shorthands, inherited, resolved) {
 
   // For the samples that follow, in this same world. `value`: a prop as computed (see RESOLVED for the ones read resolved).
   const own = new Set(resolved);
-  const value = (p, cs, map) => (own.has(p) ? cs.getPropertyValue(p) : map.get(p)?.toString() ?? cs.getPropertyValue(p));
-  globalThis.__sq = { props, keys: nodes.map(n => n.ua ?? n.tag), defaults, pseudos, value };
+  const value = (p, cs, map) => {
+    const typed = map.get(p);
+    if (own.has(p)) return typed?.unit === 'number' ? String(typed.value) : cs.getPropertyValue(p);
+    return typed?.toString() ?? cs.getPropertyValue(p);
+  };
+  // A pseudo-element has no typed OM, and getComputedStyle says its box — size, insets, margins, paddings, grid tracks —
+  // as the px it came to, `auto` and `100%` alike: a hero's overlay (`inset: 0`) or a section's backdrop (`width: 100%`)
+  // would be copied 375 px wide and cover part of it between samples. Without a box it says what computedStyleMap says
+  // for an element: the page's own value, variables and rem worked out, whatever sheet or layer it came from.
+  // `pseudoStyles()`: for each pseudo-element in the copy its node, its style and `read(prop)` — the box read while it
+  // was `display: none`, the rest as it stands (without a box a transform reads `none`). A page whose own
+  // `display … !important` outweighs ours keeps the px.
+  const BOX = props.filter(p => /^(width|height|(margin-|padding-)?(top|right|bottom|left)|grid-template-(columns|rows))$/.test(p));
+  const pseudoStyles = () => {
+    const live = pseudos.map(([k, host, which]) => ({ k, host, which, el: document.querySelector(`[data-sq-n="${host}"]`) })).filter(x => x.el);
+    if (!live.length) return [];
+    const sheet = document.createElement('style');
+    sheet.textContent = live.map(x => `${`[data-sq-n="${x.host}"]`.repeat(5)}${x.which} { display: none !important; }`).join('\n');
+    document.head.appendChild(sheet);
+    const bare = live.map(x => { const cs = getComputedStyle(x.el, x.which); return Object.fromEntries(BOX.map(p => [p, cs.getPropertyValue(p)])); });
+    sheet.remove();
+    for (const a of document.getAnimations()) { try { a.finish(); } catch { a.cancel(); } } // a box that comes back starts its animation again: read where it ends
+    return live.map(({ k, which, el }, at) => { const cs = getComputedStyle(el, which); return { k, cs, read: p => bare[at][p] ?? cs.getPropertyValue(p) }; });
+  };
+  globalThis.__sq = { props, keys: nodes.map(n => n.ua ?? n.tag), defaults, value, pseudoStyles };
   const jsonLd = [...document.querySelectorAll('script[type="application/ld+json"]')].map(s => s.textContent);
   const icons = [...document.querySelectorAll('link[rel~="icon" i], link[rel="apple-touch-icon" i]')].filter(l => /^https?:/.test(l.href)).slice(0, 8)
     .map(l => ({ rel: l.rel.toLowerCase(), href: l.href, sizes: l.getAttribute('sizes') ?? '', type: l.type }));

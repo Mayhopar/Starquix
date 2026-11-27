@@ -16,6 +16,7 @@ ${title === 'About hero' ? '<meta name="robots" content="noindex, follow"><link 
 <script type="application/ld+json">{"@context":"https://schema.org","@type":"WebSite","name":"${title}"}</script>
 <style>
   * { box-sizing: border-box; } body { margin: 0; font-family: Arial, sans-serif; color: rgb(34, 34, 34); }
+  html { scroll-behavior: smooth; } /* a theme's smooth scroll: the capture's own scrolling must still arrive at once */
   .hero { padding: 80px 40px; min-height: 1000px; background: rgb(240, 240, 240); } .hero h1 { font-size: 48px; margin: 0; }
   .hero h1 { animation: rise 30s linear both; } @keyframes rise { from { opacity: 0; } to { opacity: 1; } }
   .modal-open { overflow: hidden; max-height: 100vh; } .overlay { position: fixed; inset: 0; background: rgba(0, 0, 0, 0.5); }
@@ -30,7 +31,10 @@ ${title === 'About hero' ? '<meta name="robots" content="noindex, follow"><link 
   .fluid { font-size: 5vw; min-height: 50vh; margin-left: calc(10px + 2vw); padding-left: calc(50vw - 650.5px); }
   .bleed { margin-left: calc(50% - 50vw); width: 100vw; } .clamp { padding-top: clamp(10px, 5vw, 40px); }
   .late { color: rgb(0, 0, 0); } .wide .late { color: rgb(255, 0, 0); }
-  .veil { position: relative; } .veil::before { content: ""; position: absolute; top: 0; right: 0; bottom: 0; left: 0; background: rgba(0, 0, 0, 0.5); }
+  .lines { font-size: 17px; line-height: 1.65; } .thirds { font-size: 15px; line-height: 1.3333333; }
+  .back { position: relative; } .back::after { content: ""; position: absolute; top: 0; left: 0; width: 100%; height: 50%; background: rgb(0, 0, 255); }
+  .stripe { position: relative; --half: 50%; } .stripe::before { content: ""; position: absolute; top: 0; left: 0; width: var(--half); height: calc(100% - 1rem); margin-left: 2vw; background: rgb(0, 128, 0); }
+  .veil { position: relative; } .veil::before { content: ""; position: absolute; top: 0; right: 0; bottom: 0; left: 0; background: rgba(0, 0, 0, 0.5); animation: rise 30s linear both; }
   @media (max-width: 1300px) { .wide-only { display: none; } }
   .hov { color: rgb(0, 0, 0); transition: color 0.2s ease; } .hov:hover { color: rgb(0, 0, 255); }
   .dd .sub { display: none; } @media (min-width: 768px) { .dd:hover > .sub { display: block; } }
@@ -39,6 +43,8 @@ ${title === 'About hero' ? '<meta name="robots" content="noindex, follow"><link 
 <div class="wrap"><div class="row"><div class="col-a"><img src="/img/pic.png" alt="Pic" style="width:100%;height:auto"></div>
 <div class="col-b"><p>Hello <strong>world</strong> and <a href="/about/">about us</a>.</p><span class="badge">New</span></div></div></div>
 <div class="media"><img src="/img/pic.png" srcset="/cdn/f=auto,w=400/pic.png 400w, /img/pic.png 1200w" sizes="(max-width: 767px) 100vw, 40vw" alt="Sized" style="width:40px;height:40px">
+<img class="fit" src="/img/fit-200.svg" alt="Fit" style="width:40px;height:40px">
+<img src="/img/fit-200.svg" data-opt-src="/img/fit-900.svg" data-note="/about/" alt="Named" style="width:40px;height:40px">
 <picture><source srcset="/img/pic-m.png" media="(max-width: 600px)" type="image/png"><img src="/img/pic.png" alt="Art" style="width:40px;height:40px"></picture>
 <video autoplay muted loop playsinline poster="/img/poster.png" style="width:320px;height:180px"><source src="/media/v.mp4" type="video/mp4"></video>
 <svg class="icon" viewBox="0 0 24 24"><rect width="24" height="24"/></svg>
@@ -48,7 +54,7 @@ ${title === 'About hero' ? '<meta name="robots" content="noindex, follow"><link 
 <p><a href="/category/news/">News archive</a></p><canvas width="10" height="10"></canvas></div>
 <div class="floats"><div class="cell" style="height:60px">Cell A</div><div class="cell" style="height:30px">Cell B</div><div class="cf"></div><div class="cell">Cell C</div><div class="cf"></div></div>
 <div class="through"><p class="lead">Margin through</p></div>
-<div class="fluid">Fluid text</div><div class="bleed">Bleed</div><div class="clamp">Clamp</div><div class="late">Late</div><div class="veil">Veiled</div><div class="wide-only">Wide menu</div>
+<div class="fluid">Fluid text</div><div class="bleed">Bleed</div><div class="clamp">Clamp</div><div class="late">Late</div><div class="veil">Veiled</div><div class="back">Backed</div><div class="stripe">Striped</div><p class="lines">Lines of text</p><p class="thirds">Thirds</p><div class="wide-only">Wide menu</div>
 <div class="hovers"><a class="hov" href="/category/news/">Hover link</a><div class="dd">Products<div class="sub">Submenu item</div></div></div>
 <div id="cmplz-cookiebanner-container"><div class="cmplz-cookiebanner" style="position: fixed; left: 0; right: 0; bottom: 0; padding: 16px; background: rgb(255, 255, 255);">
 <p>We use cookies</p><button class="cmplz-accept">Accept</button>
@@ -72,9 +78,13 @@ window.ScrollTrigger = { getAll: () => pins };
 setInterval(() => document.querySelector('.track').classList.toggle('moved'), 700);
 document.querySelector('.menu-toggle').addEventListener('click', e => {
   const menu = document.getElementById('menu'); menu.hidden = !menu.hidden; e.currentTarget.setAttribute('aria-expanded', String(!menu.hidden)); });
-// A layout a script switches, half a second after the window stops changing size (a theme's header does this).
-const widen = () => document.body.classList.toggle('wide', innerWidth >= 768); widen();
+// A layout a script switches, half a second after the window stops changing size (a theme's header does this) — and a
+// pixel past where the stylesheet switches (768: Astra's script reads its breakpoint as 'more than' where its CSS says 'from').
+const widen = () => document.body.classList.toggle('wide', innerWidth > 768); widen();
 let resized; addEventListener('resize', () => { clearTimeout(resized); resized = setTimeout(widen, 500); });
+// An image whose file a script picks by the window (an image CDN does this): the phone gets the widest.
+const fit = () => { const img = document.querySelector('.fit'), src = innerWidth < 500 ? '/img/fit-600.svg' : '/img/fit-200.svg'; if (!img.src.endsWith(src)) img.src = src; };
+fit(); addEventListener('resize', fit);
 // Inside the open menu: its own close button, and a submenu.
 document.querySelector('.close').addEventListener('click', () => { document.getElementById('menu').hidden = true; document.querySelector('.menu-toggle').setAttribute('aria-expanded', 'false'); });
 document.querySelector('.more').addEventListener('click', e => { const deep = document.querySelector('.deep'); deep.hidden = !deep.hidden; e.currentTarget.setAttribute('aria-expanded', String(!deep.hidden)); });
@@ -128,6 +138,9 @@ test('W1: a WordPress-like site imports by URL as an Astro project', async () =>
       + ['a', 'b', 'c'].map(s => `<url><loc>${origin}/posts/${s}/</loc></url>`).join('') + '</urlset>'],
     '/img/pic.png': ['image/png', () => PNG],
     '/img/pic-m.png': ['image/png', () => PNG],
+    '/img/fit-200.svg': ['image/svg+xml', () => '<svg xmlns="http://www.w3.org/2000/svg" width="200" height="200"><rect width="200" height="200"/></svg>'],
+    '/img/fit-600.svg': ['image/svg+xml', () => '<svg xmlns="http://www.w3.org/2000/svg" width="600" height="600"><rect width="600" height="600"/></svg>'],
+    '/img/fit-900.svg': ['image/svg+xml', () => '<svg xmlns="http://www.w3.org/2000/svg" width="900" height="900"><rect width="900" height="900"/></svg>'],
     '/img/poster.png': ['image/png', () => PNG],
     '/cdn/f=auto,w=400/pic.png': ['image/png', () => PNG],
     '/media/v.mp4': ['video/mp4', () => Buffer.from('not a real video')],
@@ -206,6 +219,14 @@ test('W1: a WordPress-like site imports by URL as an Astro project', async () =>
     const sized = tag(/<img [^>]*alt="Sized"[^>]*>/);
     expect(sized).toMatch(new RegExp(`srcset="${file('png')} 400w, ${file('png')} 1200w"`));                 // a comma inside a URL is not a separator
     expect(sized).toContain('sizes="(max-width: 767px) 100vw, 40vw"');
+    // An image the site loads another file of for another window (themeisle.com: a card's picture was the 556 px file the
+    // first look got, and shrank its card where the site shows 678): the copy keeps the widest file it showed.
+    const fit = tag(/<img [^>]*alt="Fit"[^>]*>/).match(/src="(\/wp-assets\/[0-9a-f]{8}\.svg)"/)?.[1] ?? 'no file';
+    expect(await fs.readFile(path.join(dir, 'public', fit), 'utf8').catch(() => fit)).toContain('width="600"');
+    // …or names: an image CDN's script picks a file by the size the image has now, and after a resize settles on a small
+    // one no visitor gets (themeisle.com: 126 px); the full file is the one its own `…src` attribute names.
+    const named = tag(/<img [^>]*alt="Named"[^>]*>/).match(/src="(\/wp-assets\/[0-9a-f]{8}\.svg)"/)?.[1] ?? 'no file';
+    expect(await fs.readFile(path.join(dir, 'public', named), 'utf8').catch(() => named)).toContain('width="900"');
     const source = tag(/<source [^>]*media=[^>]*>/);
     for (const attr of [new RegExp(`srcset="${file('png')}"`), /media="\(max-width: 600px\)"/, /type="image\/png"/]) expect(source).toMatch(attr);
     const video = tag(/<video [^>]*>/);
@@ -232,13 +253,25 @@ test('W1: a WordPress-like site imports by URL as an Astro project', async () =>
     expect(clamp).toContain('pt-[5vw]');
     expect(clamp).toMatch(/md:pt-\[min\(5vw,_?40px\)\]/);
     expect(clamp).toMatch(/:pt-\[40px\]/);
+    // A line height written as a number stays that number, to its last digit: the same height in px lays lines out a
+    // 64th of a pixel apart from it — a long page of text ends 8 px off (generatepress.com).
+    expect(tag(/<p class="[^"]*">Lines of text<\/p>/).split(/[" ]/)).toContain('leading-[1.65]');
+    expect(tag(/<p class="[^"]*">Thirds<\/p>/)).toMatch(/leading-\[1\.33333\d{6,}\]/); // every digit the browser holds (1.3333333 is 1.33333328… to it)
     // A pseudo-element whose size is its insets (an overlay over a hero) is not given the px it came to at each sampled
     // width: between them it would cover only part of the hero.
     const veil = home.match(/<div class="[^"]*\brelative\b[^"]*">\s*<span class="([^"]*)"><\/span>\s*Veiled/)?.[1] ?? 'no veil';
     for (const cls of ['absolute', 'top-[0px]', 'right-[0px]', 'bottom-[0px]', 'left-[0px]']) expect(veil.split(' ')).toContain(cls);
     expect(veil).not.toMatch(/(^| )([a-z0-9]+:)?[wh]-\[/);
+    expect(veil).not.toMatch(/opacity-/); // its entrance is over, as for any node — reading its box (no box for a moment) doesn't start it again
+    // …and one sized as a share of its host (`width: 100%; height: 50%`) says that share, not the px it was at 375.
+    const back = home.match(/<div class="[^"]*\brelative\b[^"]*">\s*Backed\s*<span class="([^"]*)"><\/span>/)?.[1] ?? 'no backdrop';
+    for (const cls of ['absolute', 'w-full', 'h-[50%]']) expect(back.split(' ')).toContain(cls);
+    // …whatever way the page wrote it (a variable, a calc with rem, a rule the page's sheets hold anywhere): the browser's
+    // own computed value, read while the pseudo-element has no box. A length that follows the window is fitted like any node's.
+    const stripe = home.match(/<div class="[^"]*\brelative\b[^"]*">\s*<span class="([^"]*)"><\/span>\s*Striped/)?.[1] ?? 'no stripe';
+    for (const cls of ['absolute', 'w-[50%]', 'h-[calc(100%_-_16px)]', 'ml-[2vw]']) expect(stripe.split(' ')).toContain(cls);
     // A layout a script switches a moment after a resize is sampled once the page has answered — at its own breakpoint,
-    // not one sample late.
+    // not one sample late; a stretch is sampled a pixel past its start, where the script and the stylesheet agree.
     expect(tag(/<div class="[^"]*">Late<\/div>/)).toMatch(/class="text-\[rgb\(0,0,0\)\] md:text-\[rgb\(255,0,0\)\]"/);
     expect(tag(/<div class="[^"]*">Wide menu<\/div>/)).toMatch(/class="hidden xl:block"/);
     // …and the copy's breakpoints are the site's (N): the site shows that menu from 1301 px, so `xl` starts there in the

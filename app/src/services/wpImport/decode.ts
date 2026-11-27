@@ -47,7 +47,7 @@ const ATTRS = new Set(['href', 'src', 'alt', 'id', 'title', 'target', 'rel', 'ty
   'checked', 'selected', 'disabled', 'required', 'multiple', 'readonly', 'min', 'max', 'step', 'viewBox', 'preserveAspectRatio']);
 const CHILD_OF_FLEX = ['flex-grow', 'flex-shrink', 'flex-basis', 'order', 'align-self',
   'grid-column-start', 'grid-column-end', 'grid-row-start', 'grid-row-end'];
-const OFFSETS = ['top', 'right', 'bottom', 'left', 'z-index'];
+const OFFSETS = ['top', 'right', 'bottom', 'left'];
 // Initial value currentcolor: computed styles resolve it, so a value equal to the element's colour is the default. The
 // capture measures which props do (followsColor); older captures: these.
 const CURRENT_COLOR = ['text-decoration-color', 'border-top-color', 'border-right-color', 'border-bottom-color', 'border-left-color'];
@@ -58,7 +58,10 @@ const SIDES = ['top', 'right', 'bottom', 'left'];
 function decls(ir: WpIr, i: number, r: number, ctx: DecodeContext, over: Record<string, string> = {}): Map<string, Decl> {
   const n = ir.nodes[i]!;
   const read = (prop: string) => over[prop] ?? valueAt(ir, i, prop, r);
-  const parentDisplay = n.parent >= 0 ? valueAt(ir, n.parent, 'display', r) : 'block';
+  // The box it is laid out in: past wrappers that make no box of their own (`display: contents`).
+  let box = n.parent;
+  while (box >= 0 && valueAt(ir, box, 'display', r) === 'contents') box = ir.nodes[box]!.parent;
+  const parentDisplay = box >= 0 ? valueAt(ir, box, 'display', r) : 'block';
   const inFlexOrGrid = /flex|grid/.test(parentDisplay);
   const position = read('position');
   const out = new Map<string, Decl>();
@@ -73,6 +76,8 @@ function decls(ir: WpIr, i: number, r: number, ctx: DecodeContext, over: Record<
     if (side && read(`border-${side}-width`) === '0px') isDefault = true;
     if (/^outline-(color|width|offset)$/.test(prop) && read('outline-style') === 'none') isDefault = true; // no outline is drawn
     if (OFFSETS.includes(prop) && position === 'static') isDefault = true;
+    // z-index also orders a flex or grid item that isn't positioned (themeisle.com: cards over their row's backdrop).
+    if (prop === 'z-index' && position === 'static' && !inFlexOrGrid) isDefault = true;
     if (CHILD_OF_FLEX.includes(prop) && !inFlexOrGrid) isDefault = true;
     if (prop === 'background-image') value = localUrls(value, ctx);
     out.set(prop, { cls: classFor(prop, value), isDefault });

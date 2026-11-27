@@ -296,7 +296,7 @@ export function collect() {
  *  area — as tag, id and name (aria-label, else its first words); the app names it the way it names every part. */
 export function nameAreas(areas) {
   return areas.map(a => {
-    scrollTo(0, Math.max(0, a.y + a.h / 2 - innerHeight / 2));
+    scrollTo({ top: Math.max(0, a.y + a.h / 2 - innerHeight / 2), behavior: 'instant' }); // not a smooth theme's glide: scrollY is read next
     let el = document.elementFromPoint(Math.min(a.x + a.w / 2, innerWidth - 1), a.y + a.h / 2 - scrollY);
     for (; el && el !== document.body && el.parentElement; el = el.parentElement) {
       const r = el.getBoundingClientRect();

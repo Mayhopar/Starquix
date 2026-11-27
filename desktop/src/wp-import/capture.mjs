@@ -5,10 +5,10 @@
 import { BrowserWindow, nativeImage, session } from 'electron';
 import { setTimeout as delay } from 'node:timers/promises';
 import { responseBytes } from '../ipc.mjs';
-import { RESOLVED, INHERITED, NOT_VISUAL, SHORTHANDS, extractStructure, extractStyles, hoverLooks, hoverRules, hoverTargets, layoutStarts, movedLengths, settle, steady, unpin } from './extract.mjs';
+import { RESOLVED, INHERITED, NOT_VISUAL, SHORTHANDS, extractStructure, extractStyles, hoverLooks, hoverRules, hoverTargets, imageFiles, layoutStarts, movedLengths, settle, steady, unpin } from './extract.mjs';
 import { twinRules } from './hover.mjs';
 import { compact } from './compact.mjs';
-import { END, sampleWidths } from './widths.mjs';
+import { END, sampleWidths, sampledAt } from './widths.mjs';
 import { fitLengths, rewrite } from './fluid.mjs';
 import { discoverPages } from './discover.mjs';
 import { collectFonts } from './fonts.mjs';
@@ -81,8 +81,8 @@ export function createWpCapture({ maxPages } = {}) {
     await dbg.sendCommand('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: false });
     widths.set(win, width);
   }
-  // The window at another width, once the page has answered the resize and is at rest. A script may answer late (Astra
-  // swaps its header's class in a delayed handler: the copy had the phone header up to the next breakpoint), and some
+  // The window at another width, once the page has answered the resize and is at rest. A script may answer late (a
+  // header that swaps its class in a delayed handler would be sampled a breakpoint late), and some
   // sites load their images anew for the new width (themeisle.com: an 80 px icon was sampled while still its 228 × 150
   // placeholder): quiet() — nothing in flight, nothing changed — 600 ms at least, 3 s at most. A page that never comes to
   // rest (a ticker) is waited for once, then only the 600 ms. → what the overlays cleared there said.
@@ -265,10 +265,18 @@ export function createWpCapture({ maxPages } = {}) {
       const texts = new Map();
       const ranges = sampleWidths((await sheetsRead(win, layoutStarts, texts)).starts); // growth ledger, O
       const twins = await hoverTwins(win, texts);
+      const sampled = ranges.map(r => ({ width: sampledAt(r.width) })); // where each is looked at (widths.mjs)
       const perWidth = [], hover = [], transitions = new Map();
-      for (const [k, { width }] of ranges.entries()) {
+      // An image's file is the widest one it showed or named (extract.mjs imageFiles), now or at any sample: a site that
+      // loads another file for another window (themeisle.com, Optimole) had the first look's 556 px file in the copy,
+      // and a card shrank around it where the site shows 678 px.
+      const files = new Map(); // image node → { src, wide }
+      const filed = async () => { for (const [n, src, wide] of await run(win, imageFiles)) if (wide > (files.get(n)?.wide ?? 0)) files.set(n, { src, wide }); };
+      await filed();
+      for (const [k, { width }] of sampled.entries()) {
         (await sized(win, width)).forEach(p => popups.add(p));
         perWidth.push(await run(win, extractStyles));
+        await filed();
         if (twins) {
           const under = await hovered(win, twins);
           hover.push(under.looks);
@@ -276,10 +284,16 @@ export function createWpCapture({ maxPages } = {}) {
         }
         await fluid(win, perWidth.at(-1), width, ranges[k + 1]?.width ?? END); // its first look also ends the transitions back to rest
       }
-      await resize(win, ranges.at(-1).width); // the size the last sample had (clicks are probed there first)
+      for (const [n, { src }] of files) {
+        const node = structure.nodes[n], shown = node.attrs.src;
+        if (shown === src) continue;
+        node.attrs.src = src;
+        if (!structure.assets.includes(src)) structure.assets.splice(structure.assets.indexOf(shown) + 1, 0, src); // in its place: the cap on files keeps the first ones
+      }
+      await resize(win, sampled.at(-1).width); // the size the last sample had (clicks are probed there first)
       await delay(200);
-      const findings = await observe(win, ranges, options, popups, consent);
-      const { open, controls } = await opened(win, ranges, perWidth, findings, transitions).catch(error => {
+      const findings = await observe(win, sampled, options, popups, consent);
+      const { open, controls } = await opened(win, sampled, perWidth, findings, transitions).catch(error => {
         console.warn('[wp-import] open looks not read', error?.message); // the copy without them: never the capture lost
         return { open: [], controls: [] };
       });
@@ -306,16 +320,6 @@ export function createWpCapture({ maxPages } = {}) {
     }
   }
 
-  // A page ready for a shot at this width, one CSS pixel per pixel (the display's scale left out): resized, scrolled
-  // through (images at this width) and at rest. Opened at 1440, a window shot first there isn't scrolled through again.
-  async function prepare(win, width, opened) {
-    await resize(win, width);
-    if (width !== opened) {
-      await answered(win);
-      await withTimeout(run(win, settle), 30_000);
-    }
-    await rest(win);
-  }
   // The shot, at most MAX_SHOT tall. One at a time: two pages painting at once slow each other's shots.
   async function shoot(win, width) {
     const full = await run(win, () => document.documentElement.scrollHeight);
@@ -326,33 +330,34 @@ export function createWpCapture({ maxPages } = {}) {
     return { ...image.getSize(), data: image.toBitmap(), capped: full > height };
   }
 
-  // "Compare with live site" (needs-ai ledger cases 24–31): the live page and the copy, loaded, answered (live),
-  // scrolled through and at rest the way a capture does it — side by side — then shot in turn at each width (widest
-  // first) and diffed; each area that differs is named by the copy's element there.
+  // "Compare with live site" (needs-ai ledger cases 24–31): the live page and the copy side by side, shot at each
+  // width and diffed; each area that differs is named by the copy's element there. Both are loaded anew at each width
+  // — what a visitor with that window gets — one CSS pixel per pixel, answered (live), scrolled through and at rest
+  // the way a capture does it. Resized instead, a page may sit in a state no visitor sees: themeisle.com's image CDN
+  // picks each file by the size its image had before the resize (a card stayed small), and a browser keeps the larger
+  // file of a `srcset` it has already loaded.
   async function compare(liveUrl, copyUrl, widths) {
-    const OPENED = 1440; // hiddenWindow's width
     const wins = [];
-    const open = async (url, live) => {
-      const win = hiddenWindow();
-      wins.push(win);
+    const open = async () => { const win = hiddenWindow(); wins.push(win); await win.loadURL('about:blank'); return win; }; // a first load: the size is set after one (resize)
+    const shown = async (win, url, width, live) => {
+      await resize(win, width);
       await withTimeout(win.loadURL(url), 60_000);
-      const consent = live ? answerConsent(win.webContents, WORLD) : { busy: () => false, stop: async () => {} };
+      const consent = live ? answerConsent(win.webContents, WORLD) : { ...IDLE, stop: async () => {} };
       await withTimeout(run(win, settle), 30_000);
       await quiet(win, consent);
       await consent.stop();
-      return win;
+      await rest(win);
     };
     try {
-      const [live, copy] = await Promise.all([open(liveUrl, true), open(copyUrl, false)]);
+      const [live, copy] = await Promise.all([open(), open()]);
       const out = [];
-      for (const [k, width] of [...widths].sort((p, q) => q - p).entries()) {
-        const opened = k === 0 ? OPENED : null;
-        await Promise.all([prepare(live, width, opened), prepare(copy, width, opened)]);
+      for (const width of [...widths].sort((p, q) => p - q)) {
+        await Promise.all([shown(live, liveUrl, width, true), shown(copy, copyUrl, width, false)]);
         const a = await shoot(live, width), b = await shoot(copy, width);
         const d = diffBitmaps(a, b);
         out.push({ width, mismatch: d.mismatch, capped: a.capped || b.capped, areas: d.areas.length ? await run(copy, nameAreas, d.areas) : [] });
       }
-      return out.sort((p, q) => p.width - q.width);
+      return out;
     } finally {
       wins.forEach(close);
     }

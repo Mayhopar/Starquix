@@ -59,6 +59,27 @@ describe('decodePage', () => {
     expect(first(decodePage(ir, ctx(ir))).attrs).toEqual({ rows: '8', cols: '40', name: 'msg' });
   });
 
+  it('z-index on a flex or grid item is kept though it is not positioned; on a plain static element it says nothing', () => {
+    // themeisle.com: cards are `z-index: 1` flex items over their row's backdrop (::before, z-index 0) — dropped, the
+    // backdrop covered them.
+    const ir = makeIr([{ tag: 'body', children: [1, 3] },
+      { tag: 'div', style: { display: six('flex') }, children: [2] },
+      { tag: 'div', parent: 1, style: { 'z-index': six('1'), top: six('5px') }, children: ['card'] },
+      { tag: 'div', style: { 'z-index': six('1') }, children: ['plain'] }]);
+    const body = decodePage(ir, ctx(ir));
+    expect(first(first(body)).classes).toEqual(['z-[1]']); // top without a position still says nothing
+    expect((body.children[1] as OutNode).classes).toEqual([]);
+  });
+
+  it('a flex item under a `display: contents` wrapper is still a flex item: what it says as one is kept', () => {
+    const ir = makeIr([{ tag: 'body', children: [1] },
+      { tag: 'div', style: { display: six('flex') }, children: [2] },
+      { tag: 'div', parent: 1, style: { display: six('contents') }, children: [3] },
+      { tag: 'div', parent: 2, style: { 'z-index': six('1'), 'flex-grow': six('1') }, children: ['card'] }]);
+    const wrapper = first(first(decodePage(ir, ctx(ir))));
+    expect(first(wrapper).classes).toEqual(['z-[1]', 'grow-[1]']);
+  });
+
   it('auto margins centre a capped block', () => {
     const ir = makeIr([{ tag: 'body', children: [1] }, { tag: 'div', children: ['x'],
       style: { 'margin-left': six('auto'), 'margin-right': six('auto'), 'max-width': six('800px') } }]);
