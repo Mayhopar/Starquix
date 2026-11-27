@@ -654,6 +654,11 @@ ledger R (and O11, Q7).
 - **One pixel is a stretch (O4).** A site with rules at both `min-width: 768px` and `max-width: 768px` has two starts a
   pixel apart; starts closer than 8 px used to be merged. websitedemos.net/interior-designer-02/ was the phone layout
   at 768 on every page.
+- **Which number a line height is (P15a).** eidel.io, a site imported here before: every part in place, 0.6–3.2 % of
+  the built site's pixels off (0.0 in the editor's preview). Two things at once. A site build keeps six digits of a
+  number, so a line height "to its last digit" never reached a built page. And the browser tells the same number for
+  `1.3333333` as written (19.984 px on 15 px of type) and for Tailwind 4's `calc(2 / 1.5)` (32 px on 24): only the
+  line the element lays out says which. The copy now carries the six-digit number that gives that height.
 - **What a review found.** Four reviewers read the change (reuse, simplification, efficiency, depth). Taken: a dot's
   slide is told by the slide's content, not by counting from where the row happened to rest; the script state is kept
   part by part, so a picture's "loaded" class arriving between two samples no longer ends the search for the page;
@@ -674,6 +679,9 @@ ledger R (and O11, Q7).
 | websitedemos.net/hotel-02/ (first measured today) | `/` (a carousel that turns by itself) | — | 2.4 / 2.3 / 2.5 / 3.4 / 3.1 / 1.2 — the carousel's band only: which slide is in front when the shot is taken |
 | | two room pages | — | 0.0–0.1 |
 | wpbakery.com | `/awesome-testimonials/` | 7.6 / 5.8 / – / – / 1.8 / – | 0.0 / 0.0 / 0.0 / 0.1 / 0.1 / 0.1 |
+| eidel.io | `/` | 3.2 / 1.6 / 1.2 / 1.0 / 0.9 / 0.6 | 0.0 × 6 |
+| | `/about/` | 0.7 / 0.5 / 0.4 / 0.3 / 0.3 / 0.2 | 0.0 × 6 |
+| | `/contact/` | 1.8 / 1.9 / 1.4 / 1.2 / 1.0 / 0.8 | 7.2 / 1.9 / 1.4 / 1.2 / 1.0 / 0.8 — the site's "verify you are human" box (Cloudflare) is not in the copy; nothing else differs |
 | wordpress.org | every page, between 930 and 959 px | one menu item fewer than the site (its navigation script shows it from 930: no stylesheet says so) | a breakpoint of the copy (`w930`) |
 
 ("Before" for the two sites first measured today is the same day's build before O4 and before copies marked `inert`
@@ -707,6 +715,8 @@ wpbakery.com 68 s (62); generatepress.com 47–50 s (as before); interior-design
    click (its controls stay "Reacts to clicks" items).
 5. **Looks that move with the slide in front** (a bigger middle slide; a greyed arrow): stay where the capture saw them.
 6. **A script's own start past the page's last stylesheet start** isn't looked for (R19d).
-7. **Not measured:** Slick, Owl or Splide sliders (the five sliders seen are all Swiper, in three shapes); how a track
+7. **A third party's widget a script puts in** (eidel.io `/contact/`: Cloudflare's "verify you are human" box in the
+   form) is not in the copy; the form itself is an item of the report.
+8. **Not measured:** Slick, Owl or Splide sliders (the five sliders seen are all Swiper, in three shapes); how a track
    behaves on the editor's canvas; widths under 375; a Divi site.
 

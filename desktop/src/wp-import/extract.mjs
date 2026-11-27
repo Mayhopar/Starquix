@@ -120,7 +120,7 @@ export function extractStyles() {
     const d = defaults[keys[n]];
     const s = {};
     props.forEach((p, k) => {
-      const v = value(p, cs, map);
+      const v = value(p, cs, map, el);
       if (v !== d[p]) s[k] = v;
     });
     out[n] = { s, w: r.width, h: r.height };
@@ -287,7 +287,7 @@ export function movedLengths() {
   };
   for (const el of document.querySelectorAll('[data-sq-n]')) {
     let cs, map;
-    moved(+el.getAttribute('data-sq-n'), p => value(p, cs ??= getComputedStyle(el), map ??= el.computedStyleMap()));
+    moved(+el.getAttribute('data-sq-n'), p => value(p, cs ??= getComputedStyle(el), map ??= el.computedStyleMap(), el));
   }
   for (const { k, read } of pseudoStyles()) moved(k, read);
   return out;
@@ -401,7 +401,7 @@ export function hoverLooks() {
     let any = false;
     for (const k of (mine.wide === null ? mine.by.keys() : props.keys())) {
       const p = props[k];
-      const v = value(p, cs, map);
+      const v = value(p, cs, map, el);
       if (v === (was[k] ?? d[p])) continue;
       looks.push([n, k, v, mine.by.get(k) ?? mine.wide]);
       any = true;
@@ -574,10 +574,41 @@ export function extractStructure(notVisual, shorthands, inherited, resolved) {
 
   // For the samples that follow, in this same world. `value`: a prop as computed (see RESOLVED for the ones read resolved).
   const own = new Set(resolved);
-  const value = (p, cs, map) => {
+  // A line as high as the element lays one out, in 64ths of a px (what layout counts in): one line of its own type,
+  // looked at inside it for a moment. undefined where it can't hold one (an image).
+  const lineOf = el => {
+    const probe = document.createElement('span');
+    probe.style.cssText = 'display:block;position:absolute;visibility:hidden;margin:0;border:0;padding:0;font:inherit;white-space:nowrap';
+    probe.textContent = 'x';
+    try { el.append(probe); } catch { return undefined; }
+    const high = probe.getBoundingClientRect().height;
+    probe.remove();
+    return high > 0 ? Math.floor(high * 64 + 1e-6) : undefined;
+  };
+  const lines = new WeakMap(); // element → the number its line height is, for what the browser told of it
+  const value = (p, cs, map, el) => {
     const typed = map.get(p);
-    if (own.has(p)) return typed?.unit === 'number' ? String(typed.value) : cs.getPropertyValue(p);
-    return typed?.toString() ?? cs.getPropertyValue(p);
+    if (!own.has(p)) return typed?.toString() ?? cs.getPropertyValue(p);
+    if (typed?.unit !== 'number') return cs.getPropertyValue(p);
+    // A number, in the six digits a site build keeps of one (its CSS minifier writes `1.3333333` as `1.33333`): the one
+    // that lays a line out as high as the page does, to the 64th of a px. Mostly that is the number itself (`1.65`).
+    // But the browser tells one number for two it lays out differently: `1.3333333` as a stylesheet wrote it comes to
+    // 19.984 px on 15 px of type, `calc(2 / 1.5)` to 32 px on 24 (Tailwind 4 writes its line heights so) — where
+    // `1.33333` would make 31.984 and every line below sit a 64th lower. Where the number told and the height
+    // computed disagree, the element's own line says which; a child with the same number and type size as its parent
+    // is the same.
+    const six = v => Number(v.toPrecision(6)), told = six(typed.value);
+    const px = parseFloat(cs.getPropertyValue(p)), size = parseFloat(cs.fontSize);
+    if (!(px > 0 && size > 0 && told > 0)) return String(told);
+    const key = `${typed.value} ${size}`, above = el && lines.get(el.parentElement);
+    if (above?.key === key) { lines.set(el, above); return above.number; }
+    const lays = number => Math.floor(Math.fround(Math.fround(number) * size) * 64 + 1e-6); // as a written number lays out
+    let high = lays(typed.value);
+    if (high !== Math.floor(px * 64 + 1e-6)) high = (el && lineOf(el)) ?? high;
+    const digit = 10 ** (Math.floor(Math.log10(told)) - 5); // one in its sixth digit
+    const number = String([told, six(told + digit), six(told - digit)].find(v => lays(v) === high) ?? told);
+    if (el) lines.set(el, { key, number });
+    return number;
   };
   // A pseudo-element has no typed OM, and getComputedStyle says its box — size, insets, margins, paddings, grid tracks —
   // as the px it came to, `auto` and `100%` alike: a hero's overlay (`inset: 0`) or a section's backdrop (`width: 100%`)

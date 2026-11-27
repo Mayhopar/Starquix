@@ -182,7 +182,8 @@ export function createWpCapture({ maxPages } = {}) {
   // to the first width with another state: a start of its own. `most` of them, in half a minute at most.
   async function scriptStarts(win, { ranges, sampled, states }, most) {
     const found = [], calm = new Set(), until = Date.now() + 30_000;
-    const state = async width => { await sized(win, width); return run(win, scriptState); };
+    let away = false; // the window was taken to another stretch
+    const state = async width => { away = true; await sized(win, width); return run(win, scriptState); };
     // The parts whose state differs between two looks (a part in one look only differs too).
     const changed = (a, b) => Array.from({ length: Math.max(a.parts.length, b.parts.length) }, (_, n) => n).filter(n => (a.parts[n] ?? null) !== (b.parts[n] ?? null));
     const differ = (a, b) => a.per.join() !== b.per.join() || changed(a, b).some(n => !calm.has(n));
@@ -198,6 +199,9 @@ export function createWpCapture({ maxPages } = {}) {
       while (hi - lo > 1 && Date.now() < until) await narrow((lo + hi) >> 1);
       if (hi - lo === 1) found.push(hi);
     }
+    // Back where the last sample was taken, and waited for: what comes next (the click probe) must not start while the
+    // page still answers the resize — a class a late handler sets would pass for a click's doing.
+    if (away) await sized(win, sampled.at(-1).width);
     return found;
   }
 

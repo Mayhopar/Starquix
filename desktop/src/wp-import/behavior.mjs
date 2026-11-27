@@ -316,7 +316,7 @@ export function openLooks(recs) {
   adopt();
   const find = n => (n < 0 ? document.documentElement : document.querySelector(`[data-sq-n="${n}"]`));
   const finish = () => { void document.body.offsetWidth; for (const a of document.getAnimations()) { try { a.finish(); } catch { a.cancel(); } } }; // a transition is read where it ends
-  const read = el => { const cs = getComputedStyle(el), map = el.computedStyleMap(); return props.map(p => value(p, cs, map)); };
+  const read = el => { const cs = getComputedStyle(el), map = el.computedStyleMap(); return props.map(p => value(p, cs, map, el)); };
   const put = (el, attr, v) => (v === null ? el.removeAttribute(attr) : el.setAttribute(attr, v));
   const rest = new Map();
   const looks = [], transitions = [];
@@ -330,7 +330,7 @@ export function openLooks(recs) {
     for (const el of parts) {
       const was = rest.get(el), cs = getComputedStyle(el), map = el.computedStyleMap(), n = +el.getAttribute('data-sq-n');
       let any = false;
-      props.forEach((p, k) => { const v = value(p, cs, map); if (v !== was[k]) { looks.push([n, k, v, by]); any = true; } });
+      props.forEach((p, k) => { const v = value(p, cs, map, el); if (v !== was[k]) { looks.push([n, k, v, by]); any = true; } });
       if (any) transitions.push([n, cs.transition]);
     }
     targets.forEach((x, j) => put(x.el, x.attr, before[j]));

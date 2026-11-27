@@ -31,7 +31,7 @@ ${title === 'About hero' ? '<meta name="robots" content="noindex, follow"><link 
   .fluid { font-size: 5vw; min-height: 50vh; margin-left: calc(10px + 2vw); padding-left: calc(50vw - 650.5px); }
   .bleed { margin-left: calc(50% - 50vw); width: 100vw; } .clamp { padding-top: clamp(10px, 5vw, 40px); }
   .late { color: rgb(0, 0, 0); } .wide .late { color: rgb(255, 0, 0); }
-  .lines { font-size: 17px; line-height: 1.65; } .thirds { font-size: 15px; line-height: 1.3333333; }
+  .lines { font-size: 17px; line-height: 1.65; } .thirds { font-size: 15px; line-height: 1.3333333; } .calced { --lh: calc(2 / 1.5); font-size: 24px; line-height: var(--lh); }
   .back { position: relative; } .back::after { content: ""; position: absolute; top: 0; left: 0; width: 100%; height: 50%; background: rgb(0, 0, 255); }
   .stripe { position: relative; --half: 50%; } .stripe::before { content: ""; position: absolute; top: 0; left: 0; width: var(--half); height: calc(100% - 1rem); margin-left: 2vw; background: rgb(0, 128, 0); }
   .card { position: relative; } .mark { position: relative; } .tick::before { content: url("/img/pic.png"); }
@@ -60,7 +60,7 @@ ${title === 'About hero' ? '<meta name="robots" content="noindex, follow"><link 
 <p><a href="/category/news/">News archive</a></p><canvas width="10" height="10"></canvas></div>
 <div class="floats"><div class="cell" style="height:60px">Cell A</div><div class="cell" style="height:30px">Cell B</div><div class="cf"></div><div class="cell">Cell C</div><div class="cf"></div></div>
 <div class="through"><p class="lead">Margin through</p></div>
-<div class="fluid">Fluid text</div><div class="bleed">Bleed</div><div class="clamp">Clamp</div><div class="late">Late</div><div class="veil">Veiled</div><div class="back">Backed</div><div class="card">Carded</div><div class="tick">Ticked</div><div class="mark">Marked</div><div class="stripe">Striped</div><p class="lines">Lines of text</p><p class="thirds">Thirds</p><div class="wide-only">Wide menu</div>
+<div class="fluid">Fluid text</div><div class="bleed">Bleed</div><div class="clamp">Clamp</div><div class="late">Late</div><div class="veil">Veiled</div><div class="back">Backed</div><div class="card">Carded</div><div class="tick">Ticked</div><div class="mark">Marked</div><div class="stripe">Striped</div><p class="lines">Lines of text</p><p class="thirds">Thirds</p><p class="calced">Calced</p><div class="wide-only">Wide menu</div>
 <div class="hovers"><a class="hov" href="/category/news/">Hover link</a><div class="dd">Products<div class="sub">Submenu item</div></div></div>
 <div class="gal"><div class="gal-win"><div class="gal-row"><div>Shot one</div><div>Shot two</div><div>Shot three</div><div>Shot four</div></div></div>
 <div class="tick-win"><div class="tick-row"><div>News one</div><div>News two</div><div>News three</div></div></div>
@@ -291,10 +291,16 @@ test('W1: a WordPress-like site imports by URL as an Astro project', async () =>
     expect(clamp).toContain('pt-[5vw]');
     expect(clamp).toMatch(/md:pt-\[min\(5vw,_?40px\)\]/);
     expect(clamp).toMatch(/:pt-\[40px\]/);
-    // A line height written as a number stays that number, to its last digit: the same height in px lays lines out a
-    // 64th of a pixel apart from it — a long page of text ends 8 px off (generatepress.com).
+    // A line height written as a number stays a number: the same height in px lays lines out a 64th of a pixel apart
+    // from it — a long page of text ends 8 px off (generatepress.com)…
     expect(tag(/<p class="[^"]*">Lines of text<\/p>/).split(/[" ]/)).toContain('leading-[1.65]');
-    expect(tag(/<p class="[^"]*">Thirds<\/p>/)).toMatch(/leading-\[1\.33333\d{6,}\]/); // every digit the browser holds (1.3333333 is 1.33333328… to it)
+    // …in the six digits a site build keeps of a number (its CSS minifier writes `1.3333333` as `1.33333`): the number
+    // told, where that still gives the page's own line height to the 64th of a pixel layout counts in…
+    expect(tag(/<p class="[^"]*">Thirds<\/p>/).split(/[" ]/)).toContain('leading-[1.33333]');
+    // …and the nearest six-digit number that does where it doesn't: a line height worked out (Tailwind 4's
+    // `calc(2 / 1.5)`) is 32 px on 24 px of type, `1.33333` makes it 31.984 — every line below a heading sat a 64th
+    // lower (eidel.io: 0.6–3.2 % of the built site's pixels with every part in place).
+    expect(tag(/<p class="[^"]*">Calced<\/p>/).split(/[" ]/)).toContain('leading-[1.33334]');
     // A pseudo-element whose size is its insets (an overlay over a hero) is not given the px it came to at each sampled
     // width: between them it would cover only part of the hero.
     const veil = home.match(/<div class="[^"]*\brelative\b[^"]*">\s*<span class="([^"]*)"><\/span>\s*Veiled/)?.[1] ?? 'no veil';
