@@ -4,7 +4,7 @@
  * have it — saved in the project as `.starquix/import-report.json`. Items are data; `describe` and `promptFor` word them.
  */
 import { FINDING_KINDS, isStr, type FindingKind, type IrFinding, type WpIr } from './types';
-import { plural } from '@/utils/plural';
+import { plural, pluralOf } from '@/utils/plural';
 
 export const REPORT_FILE = '.starquix/import-report.json';
 /** What the copy doesn't have (docs/plans/2026-11-26-wordpress-import-growth-ledger.md, F): a page that isn't in it, a
@@ -318,7 +318,19 @@ const NOTE: Record<string, [string, (why: string) => string]> = {
   languages: ['Other languages', (codes) => `The site has other languages (${codes}): they weren’t imported`],
   data: ['Structured data', () => 'Posts’ structured data is rebuilt from their fields; the site’s own wasn’t copied post by post'],
   noindex: ['Hidden from search engines', () => 'Hidden from search engines, as on the live site'],
+  // Content from the site's own data (growth ledger, S; collections.ts PourNote). poured: `<collection> <entries> <captured> <comments>` per collection.
+  poured: ['From the site’s data', (why) => why.split(';').map((one) => { const [name, all, captured, comments] = one.split(' ');
+    return `${count(all)} ${name}: ${captured} captured for their look, the others written from the site’s own data${Number(comments) ? ` — with ${many(comments, 'comment')}, as data` : ''}`; }).join('. ')],
+  unfilled: ['Parts only the captured posts have', (names) => `Nothing in the site’s data says how to write these parts for the other posts: ${names}`],
+  pictures: ['Pictures still on the old site', (n) => `${many(n, 'picture')} in the posts written from the site’s data still ${Number(n) === 1 ? 'loads' : 'load'} from the old site: keep it running until they are brought over`],
+  'comments-hidden': ['Comments not shown', () => 'The comments are in the project’s data, but the captured pages showed none: the copy’s pages don’t either'],
+  twins: ['Posts left out', (n) => `${many(n, 'post')} ${Number(n) === 1 ? 'shares' : 'share'} an address with another page: the first one keeps it`],
+  unpoured: ['Not written from the site’s data', (types) => `The captured pages couldn’t be matched with the site’s data, so only the captured ones came in (${types})`],
+  unread: ['Not read', (n) => `${many(n, 'record')} of the site’s data couldn’t be read, or ${Number(n) === 1 ? 'is' : 'are'} past what one import takes`],
 };
+const count = (n: string) => Number(n).toLocaleString('en-US');
+/** "1 comment", "41,793 comments". */
+const many = (n: string, noun: string) => `${count(n)} ${Number(n) === 1 ? noun : pluralOf(noun)}`;
 // Why a file is still on the old site (Loss.why): how its item is named after the count, and the sentence. No reason: its download failed.
 const FILE_WHY: Record<string, [string, string]> = { large: ['over 25 MB', 'too big to copy'], cap: ['past the limit', 'the project’s file limit was reached'],
   linked: ['behind links', 'a link leads to it, and files behind links aren’t copied'] };

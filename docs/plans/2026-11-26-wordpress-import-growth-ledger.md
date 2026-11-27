@@ -490,6 +490,95 @@ The copy carries the slides and where they rest; one script in the layout turns 
 | R35 | The Import tab | A control that turns a track in the copy is no "Reacts to clicks" item; a track that turns by itself in the copy is no "Moves by itself" item |
 | R36 | Cost | A page with nothing a script lays out by width: one look at the script state per sample, and one more look per pair of samples that differ (a theme's script toggling a class at its CSS breakpoint). A page with a start of its own: the search (about ten looks) and two stretches sampled again. Measured, five pages: wordpress.org 51 → 85 s (every page has the navigation's own start), the Astra demo 88 → 102 s, themeisle.com 66 → 80 s and wpbakery.com 62 → 68 s (one-pixel stretches, O4), generatepress.com unchanged (47–50 s) |
 
+## S. Content from the site's own data (2026-11-27)
+
+The owner imported ma.tt: ten pages came in (the cap), the nine oldest posts, their comments as static markup. The site
+says what it holds without a login — `/wp-json/wp/v2/`: 5,735 posts, 27 pages, 46,334 comments, 67 categories, 717 tags.
+A browser can't capture 5,735 pages (11 hours); it doesn't have to. **The look comes from a few captured pages; the
+content comes from the site's data and is poured into that look.** The user still gives a URL and nothing else.
+
+### Reading the site
+
+| # | Case | Decision |
+|---|---|---|
+| S1 | The data API answers (`<home>wp-json/`, else `<home>?rest_route=/`: JSON with a `wp/v2` namespace) | Content comes from it. Read with the capture session (the site's cookies, a browser's headers) |
+| S2 | No answer, an error, a login wall, a challenge page, not WordPress | The import goes on as before M: page by page from the sitemap. Nothing is said — it is the ordinary path |
+| S3 | Which types are content | Every type `/types` lists whose list answers records with a `link` and a `content` — told by the answer, not by a list of names (media has no content; blocks and templates answer 401). Never a type named `wp_…`: the prefix WordPress keeps for its own machinery (ma.tt's one `wp_navigation` record answers like a post). `page` records are pages: each captured, as before. Any other type is a collection |
+| S4 | Reading | 100 a request, 4 at once, only the fields used. Where the site says how many pages a list has (`X-WP-TotalPages`), they are asked for at once; where it doesn't (a proxy strips the header), one after another until a page comes short — as Sanity's migration course reads WordPress. A request that fails is asked twice more (after 1 s, 3 s); records still missing are counted in the Import tab |
+| S5 | A post behind a password (`content.protected`) | Not imported: there is nothing to copy. Drafts and private posts never come from a public API (an export file would bring them — an optional extra, not built) |
+| S6 | A huge site | The newest 10,000 records of a type, 200,000 comments; the rest counted in the Import tab |
+| S7 | Cancel while reading | No further request; nothing is created |
+| S8 | Time | Records are read before capturing (they choose the samples); comments are read while pages are captured. Measured, ma.tt: 100 posts in 1.6 s, 100 comments in 0.9 s |
+
+### Which pages are captured
+
+| # | Case | Decision |
+|---|---|---|
+| S9 | A collection type with more records than samples | Twelve are captured. Two thirds of them of the commonest design — what a WordPress theme lays a post out by: its format, a featured picture or none — and as unlike each other as that design's posts get: each thing the data says of them (comments, replies or none; one or several categories; tags or none) seen twice where it can be, since a part that comes and goes is learned from two samples each way. None of them odd: a post that is what under one in twenty are (no category at all) isn't what the design is made for. The rest are the ones that show the most of what else the type's posts are made of (another format, a kind of element in their content), a fact weighing as many posts as have it. A sample needs 120 letters of text (its body must be findable in the page) and is no heavy page to capture: at most 40 known comments, content no more than ten times the usual. A type with too few such posts (a photo blog) takes the ones that say the most. The newest post is always one. Measured on ma.tt, three tries: twelve samples by coverage alone were seven designs — no three shared a template, nothing was poured; the commonest design's samples alike in their terms too gave one category link, never a list; two posts without any category made the row of date, categories and tags a list of unlike items |
+| S9a | Which samples the template is inferred from | The commonest design's (its format, a featured picture or none), where three of them share one; else all that fit. The other samples still say how content looks (S16) |
+| S10 | A type with 12 records or fewer | All captured, as before; their comments are data all the same |
+| S11 | Pages | Captured each, as before (M's question over 20 pages, H's cap). The API names pages a sitemap leaves out |
+| S12 | A sitemap address that is a record of a collection and no sample | Not captured: it comes from the data |
+
+### The body
+
+| # | Case | Decision |
+|---|---|---|
+| S13 | Where the body is in a captured sample | The run of sibling nodes whose letters and digits are the record's content's (nothing else is compared: spaces, quotes and entities differ between the two). The deepest place that holds them all; when the content is one element, that element — never its inside (ma.tt's one-paragraph posts of 2002 made `<p><Content /></p>`). Text-less blocks at the content's edges (a leading picture) go with the run, as many as the content has |
+| S14 | A sample whose body isn't found (a script rewrote it) | No sample: its capture isn't used, it is poured like the rest |
+| S15 | Fewer than three samples found | That type isn't poured: its captured pages come in as before, and the Import tab says the rest didn't |
+| S16 | A poured body | The record's HTML as elements. Each takes the look most common among captured body elements of its tag and class — learned by walking a sample's content and its captured body side by side — else of its tag, else none. Scripts and styles go; frames stay (embeds); attributes as decode keeps them, plus a picture's `width` and `height` |
+| S17 | Pictures in poured bodies | Stay at their address on the old site, counted in the Import tab — which says not to switch the old site off while they do. shortcut: 34,808 files aren't downloaded up front. Fetching them is a step of its own, after the import, as the tools that do this well have it (EmDash: download, dedupe by the bytes' hash, rewrite the addresses in content, list what failed; Sanity: a cache by WordPress media id, five at a time) |
+| S18 | Links in poured bodies | To a page of the copy (any record, any captured page): its route. Others: as written |
+| S19 | No content (a picture-only post whose picture is its featured image) | An entry with an empty body |
+
+### Fields
+
+| # | Case | Decision |
+|---|---|---|
+| S20 | A field of the template (a text, a link, a picture, a per-entry part, a yes/no) | Learned from the samples: a recipe of fixed text and the record's facts — title, link, path, slug, id, the parts of its date, author, excerpt, format, featured picture, number of comments, the first term of each taxonomy, the posts before and after it by date; each also URL-encoded, without its scheme, as a browser resolves an address (a page's links are read resolved: `http://ex.com` → `http://ex.com/`), HTML-escaped — that writes every sample's value exactly. Or one recipe per value of one fact with few values (the format; has tags; the plural class of its number of comments): "1 Comment" / "{n} Comments", a title asides don't show |
+| S20a | How much a sample teaches | A fact counts only where it differs among the samples: what they all say alike is fixed text (a "© 2026" on posts all of 2026) — but a date's parts are taken whole ("November 26, 2026 at 7:20 am" on comments all of one November is a date). A recipe per value of a fact needs two samples of every value: with one, any fact that sets that sample apart would "explain" whatever it shows (measured: "18 thoughts on…" written on every post from two samples that happened to agree). A part a sample doesn't show must be explained too — never copied from the one sample that has it (measured: one post's "Related" box on all 200) |
+| S20b | Real pages are noisy: a sample or two have something of their own (a comment count that includes pingbacks, an address the commenter changed since) | The recipe is the one most samples teach: one that a handful of them teach and that writes four in five of all. A part most samples have, with no fact saying who doesn't, is everyone's (the recipe of the ones that have it); a part most lack is nobody's. A yes/no nothing explains is as on most samples, a look the commonest. The samples a recipe doesn't write keep what they captured |
+| S21 | A field no recipe writes | Poured entries don't have it: a list empty, a text absent. A part that holds only such fields — or a sentence with one in it ("… thoughts on “Title”") — shows where an entry has them (the captured ones), not as a hollow frame. Named in the Import tab |
+| S22 | A list of terms (categories, tags) | A list whose length on every sample is the record's number of terms of one taxonomy: its items are those terms — in the order that fits all samples (as the API gives them, or by name) — each item field a recipe over the term's facts |
+| S23 | A list of other entries (related posts) | Empty on poured entries (S21) |
+| S24 | The date | The record's own (the site's clock), as C writes dates |
+| S25 | Part of the template that is the same on every sample but is really the post's (all samples share one tag) | Wrong on the others. S9's choice of samples is the guard; shortcut: not detectable from the samples alone |
+| S26 | A Blog list on a page (the home page's latest posts) | A link to any record is a link to an entry, so the list binds to the collection as before. What the card shows is learned from the entries the list shows and poured to all (the same recipes) |
+| S27 | Two records, one file (addresses that differ by case) | The first; the other counted in the Import tab. A record whose address is a captured page that stayed a page: that page |
+| S28 | Formats laid out differently | One template. Records of one type are one thing, so a part is told by its place (its tag, the shape of its id) and its look is a value: an element whose classes differ between samples keeps one place, and its look goes by the post's format where two samples of each say so — written by the route (`({ aside: …, video: … })[post.data.format] ?? <the commonest>`), so no entry carries classes — else it is the commonest look. Likewise an attribute only some samples have (a picture's `loading` hint) is a field that may have no value, not another element. Without the site's data a look stays part of what an element is (C: two recurring looks are two kinds of part). shortcut: a format with fewer than two findable samples takes the commonest design whole |
+
+### Comments
+
+| # | Case | Decision |
+|---|---|---|
+| S29 | Comments | Data: `src/data/<collection>-comments.json`, per entry `{ id, parent, author, url, avatar, date, when, html }`. One component renders them under every post — `when` is the date as the site writes it |
+| S30 | Where they show | In a sample: the elements whose `id` ends in `comment-<number>` (WordPress's own convention) — on a page that shows at least one of the post's comments. The outermost per comment is its item; the element that holds the top-level items — them and at most decorations (an empty element a theme draws its clearfix with) — is the list: `<Comments />` stands there |
+| S31 | The item's look | One template across every found item (its replies set aside; looks are values, as S28: a reply's look, the post author's), its fields learned as S20 over the comment's facts — who, their address, their picture, when, which comment, how deep — and written into the component as expressions, so the data stays what a comment is. A date as the site writes it is written per comment (`when`). Its body is the comment's content under the items' prose rules |
+| S32 | Replies | The element holding an item's replies is the replies list; the component calls itself there. A look that differs by depth is a recipe by depth |
+| S33 | The samples show no comment (the theme doesn't, or writes no ids) | The data is in the project; the pages don't show it. Said in the Import tab |
+| S34 | Found, but fewer than three items or no template | A plain list at that place (author, date, text) in the page's own type |
+| S35 | The order | Oldest first, or newest first where every sample shows them so |
+| S36 | Pingbacks, held comments | Not in the API's answer: not imported. A pingback's item in a captured list goes with the list (it carries a comment id too); the site's own count over the list includes them, so a count written from the data may be lower |
+| S37 | Avatars | Stay at Gravatar's address (it isn't the old site) |
+| S38 | The comment form | As captured: it sends nothing (F: a "Forms" item). New comments need a service — a product choice, not this import |
+| S39 | One file | shortcut: one JSON per collection (ma.tt: ~30 MB); split it when a build proves it too heavy |
+
+### What others do (read 2026-11-27)
+
+- **Sanity's course** (REST API → structured content): the same source as here — public API, 100 a page, no login. It downloads the pictures posts use; it doesn't bring comments or the design (the front end is rebuilt), and calls page-builder content "almost impossible".
+- **EmDash** (WXR file or its WordPress plugin → Astro CMS): a URL alone only *probes* a site (is it WordPress, how much is there). Comments, menus and SEO fields need its plugin; the theme is rebuilt by hand; media is a step of its own after the import.
+- Here a URL is enough, the design comes from the capture, and comments come from the public API. What both do that this doesn't yet: bring the media over (S17), and drafts, private posts and plugin fields from a logged-in source (S5).
+
+### The project
+
+| # | Case | Decision |
+|---|---|---|
+| S40 | 5,735 entries and the 2,000-file limit | The limit guards picked folders; entries from the site's data come on top of it. The size limit (500 MB) stays |
+| S40a | The editor with thousands of posts | Measured on ma.tt (5,733 entries): the preview is up 65 s after the import; `astro build` makes 5,758 pages in 3 min. The Content tab reads every post in one answer (62 MB): the desktop's cap on an answer from the project's server goes from 50 to 256 MB. shortcut: a listing without the posts' bodies is the editor's to grow |
+| S41 | The import window | "Reading the site's posts…" with the count; M's question counts only the pages that are captured |
+| S42 | The Import tab | How much came from the data, what stayed on the old site, what no recipe writes — never silent (F) |
+
 ## Taste pass (A, B)
 
 - One asset list with an order, not a second pipeline for `srcset`.
@@ -497,3 +586,5 @@ The copy carries the slides and where they rest; one script in the layout turns 
 - Fluid lengths are measured, never recognised from stylesheets — the same stance as the rest of the capture.
 - A type is only a better grouping key: everything after grouping (template, fit check, 3-entry minimum) is unchanged.
 - One date rule: candidate days per entry (parsed text, what the page says) × candidate locales (the page's, then English) — the English-only path is a case of it, not a second path.
+- Content is located by what the site's data says (the body's own words, a comment's own id), not guessed from which part has the most text.
+- One learner — recipes that write every sample — for post fields, card fields and comment fields; a yes/no, a plural and a look by depth are the same rule with one fact to split on.

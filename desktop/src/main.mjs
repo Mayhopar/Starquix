@@ -140,6 +140,7 @@ handle('wp-capture', (url, options) => wp.capture(httpUrl(url), captureOptions(o
 handle('wp-compare', (live, copy, widths) => wp.compare(httpUrl(live), httpUrl(copy), widthList(widths)));
 handle('wp-assets', (urls, maxBytes) => wp.assets(urlList(urls, 2000), byteBudget(maxBytes)));
 handle('wp-fonts', sources => wp.fonts(fontSources(sources)));
+handle('wp-json', url => wp.json(httpUrl(url)));
 handle('wp-cancel', () => wp.cancel());
 // Versions + GitHub (docs/plans/2026-10-07-git-versions-design.md) and Cloudflare: each sign-in lives in userData,
 // encrypted by the OS keychain (safeStorage) — never plaintext.
@@ -234,7 +235,8 @@ handle('fetch', async (id, lease, requestId, kind, route, init) => {
     sessions.get(id, lease);
     const response = await owner.instance.request(safeRoute, { method, headers, body: init?.body,
       signal: AbortSignal.any([cancel.signal, owner.controller.signal]) });
-    return { status: response.status, statusText: response.statusText, headers: [...response.headers], body: await responseBytes(response) };
+    // A big blog's content listing is one answer with every post in it (ma.tt: 5,733 posts, 62 MB).
+    return { status: response.status, statusText: response.statusText, headers: [...response.headers], body: await responseBytes(response, 256 * 1024 * 1024) };
   } finally {
     owner.requests.delete(requestId);
     cancel.abort(); // done: drops the finished request's signal listeners now, not at the 120 s deadline

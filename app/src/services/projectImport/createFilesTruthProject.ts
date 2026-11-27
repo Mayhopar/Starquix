@@ -42,11 +42,11 @@ export interface FilesTruthImportResult { projectId: string; fileCount: number; 
 
 /** `metadata`: the importer's own files for the project (`.starquix/…`), written in the same transaction; they skip the
  *  folder rules (dot-folders are never copied from a picked folder). */
-export async function importFilesTruthProject(rawEntries: ImportEntry[], name: string, metadata: ImportEntry[] = []): Promise<FilesTruthImportResult> {
+export async function importFilesTruthProject(rawEntries: ImportEntry[], name: string, metadata: ImportEntry[] = [], maxFiles?: number): Promise<FilesTruthImportResult> {
   const prepared = prepareImportMetadata(rawEntries.map((entry) => ({
     ...entry,
     size: entry.content.byteLength,
-  })));
+  })), maxFiles);
   const picked = prepared.entries.map((entry) => ({ path: entry.path, content: entry.source.content }));
   const v = validateAstroFolder(picked);
   if (!v.ok) throw new ImportValidationError(v.code, v.reason);

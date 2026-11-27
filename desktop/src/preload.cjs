@@ -32,6 +32,7 @@ contextBridge.exposeInMainWorld('sqDesktop', {
     compare: (live, copy, widths) => ipcRenderer.invoke('sq:wp-compare', live, copy, widths),
     assets: (urls, maxBytes) => ipcRenderer.invoke('sq:wp-assets', urls, maxBytes),
     fonts: sources => ipcRenderer.invoke('sq:wp-fonts', sources),
+    json: url => ipcRenderer.invoke('sq:wp-json', url),
     cancel: () => ipcRenderer.invoke('sq:wp-cancel'),
   },
   start: (id, lease, seed) => ipcRenderer.invoke('sq:start', id, lease, seed),

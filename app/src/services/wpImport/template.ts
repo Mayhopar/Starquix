@@ -33,7 +33,9 @@ class Ctx {
   /** The page each row belongs to (an item's page, for item rows); an item row's [index, count] in its list; where an
    *  item row's page is (for outliers). */
   constructor(readonly n: number, readonly routes: string[], readonly pos?: Array<[number, number]>,
-    readonly page: (row: number) => { ctx: Ctx; row: number } = (row) => ({ ctx: this, row })) {}
+    readonly page: (row: number) => { ctx: Ctx; row: number } = (row) => ({ ctx: this, row }),
+    /** A part is told by its place (its tag, the shape of its id): its look is a value, not what it is (inferTemplate `looks`). */
+    readonly byPlace = false) {}
   outlier(row: number) { const p = this.page(row); if (p.ctx === this) this.outliers.add(row); else p.ctx.outlier(p.row); }
   add(kind: Kind, rows: number[], values: unknown[], hint: string): string {
     const all = new Array(this.n).fill(undefined);
@@ -57,9 +59,11 @@ function alignSlot(ctx: Ctx, nodes: Node[], rows: number[], hint: string): TChil
   const els = nodes as OutNode[];
   const [f] = els;
   const keys = Object.keys(f.attrs).sort().join();
-  if (!els.every((e) => e.tag === f.tag && (e.raw ?? '') === (f.raw ?? '')
-    && Object.keys(e.attrs).sort().join() === keys && JSON.stringify(e.expr) === JSON.stringify(f.expr))) return null;
-  const attrs = { ...f.attrs };
+  // On a page, an attribute only some of them have (a picture's `loading` hint) is a field that may have no value — not
+  // another element. Inside a list's items every item has the same ones (an item holds '' where it shows nothing).
+  if (!els.every((e) => e.tag === f.tag && (e.raw ?? '') === (f.raw ?? '') && JSON.stringify(e.expr) === JSON.stringify(f.expr)
+    && (!ctx.pos || Object.keys(e.attrs).sort().join() === keys))) return null;
+  const attrs = Object.assign({}, ...els.map((e) => e.attrs)) as Record<string, string>;
   const attrFields: Record<string, string> = {};
   let classes = f.classes;
   let active: { on: string; normal: string } | undefined;
@@ -82,7 +86,7 @@ function alignSlot(ctx: Ctx, nodes: Node[], rows: number[], hint: string): TChil
     else attrFields.class = ctx.add('text', rows, lists, 'class');
     classes = [];
   }
-  for (const a of Object.keys(f.attrs)) {
+  for (const a of Object.keys(attrs)) {
     if (els.every((e) => e.attrs[a] === f.attrs[a])) continue;
     attrFields[a] = ctx.add(a === 'src' ? 'image' : a === 'href' ? 'url' : 'text', rows, els.map((e) => e.attrs[a]), a);
     delete attrs[a];
@@ -190,7 +194,10 @@ function alignChildren(ctx: Ctx, lists: Node[][], rows: number[], hint: string):
   const tags = lists.map((l) => l.map((c) => (typeof c === 'string' ? keyOf(c) : c.tag)).join('\n'));
   const perPage = !ctx.pos && lists.length > 2 && tags.every((t) => t === tags[0])
     && keys[0].every((_, i) => { const n = new Set(keys.map((k) => k[i])).size; return n === 1 || n === keys.length; });
-  if (keys.every((k) => k.join('\n') === keys[0].join('\n')) || perPage) {
+  // Where looks are values (on a page, never inside a list's items): the same tags and ids in the same order are the
+  // same parts, however each looks — its classes become a field, as any attribute that differs.
+  const places = ctx.byPlace && !ctx.pos ? lists.map((l) => l.map((c) => (typeof c === 'string' ? keyOf(c) : `${c.tag}#${(c.attrs.id ?? '').replace(/\d+/g, '')}`))) : keys;
+  if (places.every((k) => k.join('\n') === places[0].join('\n')) || perPage) {
     const out: Array<TChild | Raw> = [];
     for (let i = 0; i < keys[0].length; i++) {
       const c = alignSlot(ctx, lists.map((l) => l[i]), rows, hint);
@@ -199,7 +206,7 @@ function alignChildren(ctx: Ctx, lists: Node[][], rows: number[], hint: string):
     }
     return out;
   }
-  const merge = mergeSlots(keys);
+  const merge = mergeSlots(places);
   if (!merge) return [region(ctx, lists, rows)];
   if (merge.outliers.length) {
     merge.outliers.forEach((i) => ctx.outlier(rows[i]));
@@ -276,17 +283,27 @@ function itemsName(c: Ctx): string {
   return '';
 }
 
-/** `head`: what each page says of itself — its language and when it was published (for dates in that language). */
-export function inferTemplate(input: Array<{ route: string; content: Node[]; head?: { lang?: string; published?: string[] } }>): Template | null {
+/** Where a page's body was, when it is known (pour.ts findBody found it by the record's own words): this element. */
+export const BODY = 'wp-body';
+
+/** `head`: what each page says of itself — its language and when it was published (for dates in that language).
+ *  `body`: the page's body, set aside — its content has the BODY element there. Without it, the body is the varying
+ *  part with the most text.
+ *  `looks: 'values'`: the pages are known to be one thing (records of one type, comments), so a part is told by its place
+ *  and its look is a value — a field the record's facts may write (growth ledger, S28). Without it a look is part of
+ *  what an element is: two recurring looks at one place are two kinds of part. */
+export function inferTemplate(input: Array<{ route: string; content: Node[]; head?: { lang?: string; published?: string[] }; body?: Node[] }>,
+  { looks }: { looks?: 'values' } = {}): Template | null {
   const pages = input.map((p) => p.content);
   const days = input.map((p) => [...new Set((p.head?.published ?? []).flatMap((at) => at.match(/^\d{4}-\d\d-\d\d/)?.[0] ?? []))]);
   const lang = input[0]?.head?.lang;
-  const ctx = new Ctx(pages.length, input.map((p) => p.route));
+  const ctx = new Ctx(pages.length, input.map((p) => p.route), undefined, undefined, looks === 'values');
   const raw = alignChildren(ctx, pages, pages.map((_, i) => i), 'root');
   if (raw.length === 1 && raw[0].k === 'region') return null;
-  const body = ctx.regions.reduce<(typeof ctx.regions)[number] | null>((b, r) => (r.prose && r.text > (b?.text ?? 0) ? r : b), null);
+  const known = input.length > 0 && input.every((p) => p.body);
+  const body = known ? null : ctx.regions.reduce<(typeof ctx.regions)[number] | null>((b, r) => (r.prose && r.text > (b?.text ?? 0) ? r : b), null);
   const fields: FieldDef[] = [];
-  const entries: Entry[] = pages.map((_, i) => ({ values: {}, body: body?.rows[i] ?? [] }));
+  const entries: Entry[] = pages.map((_, i) => ({ values: {}, body: input[i].body ?? body?.rows[i] ?? [] }));
   const names = new Set<string>();
   const unique = (wanted: string) => {
     const base = /^[a-z]/.test(wanted) ? wanted : 'field';
@@ -329,6 +346,7 @@ export function inferTemplate(input: Array<{ route: string; content: Node[]; hea
         return { k: 'text', field: field(t.field, title && !prefix ? 'title' : 'text', { values: trimmed, ...(title && prefix ? { name: `${prefix}Title` } : {}) }), ...around };
       }
       case 'el': {
+        if (t.node.tag === BODY) return { k: 'body' };
         const attrFields = Object.fromEntries(Object.entries(t.attrFields).map(([a, id]) => [a, field(id, a === 'href' ? 'link' : a === 'src' ? 'image' : a)]));
         const children = t.children.map((ch) => finish(ch, c, top, prefix, owned));
         return { ...t, attrFields, children };
@@ -395,7 +413,7 @@ export function instantiate(t: Template, k: number, route: string): Node[] {
       }
       case 'el': {
         const attrs = { ...c.node.attrs };
-        for (const [a, f] of Object.entries(c.attrFields)) if (a !== 'class') attrs[a] = String(get(f) ?? '');
+        for (const [a, f] of Object.entries(c.attrFields)) if (a !== 'class') { const v = get(f); if (v !== undefined) attrs[a] = String(v); } // no value: the page's element doesn't have the attribute
         const look = c.active ? ((attrs.href ?? '') === route ? c.active.on : c.active.normal)
           : c.edge ? ((c.edge.at === 'first' ? pos[0] === 0 : pos[0] === pos[1] - 1) ? c.edge.on : c.edge.normal)
           : c.attrFields.class ? String(get(c.attrFields.class) ?? '') : null;
@@ -425,3 +443,9 @@ const canonical = (nodes: Node[]): unknown[] => nodes.reduce<Node[]>((a, n) => {
 /** Does page k rebuild exactly from the template? */
 export const fits = (t: Template, k: number, route: string, content: Node[]) =>
   JSON.stringify(canonical(instantiate(t, k, route))) === JSON.stringify(canonical(content));
+
+/** The fields that are an element's look (its classes, where the pages differ in them) — not inside a list's items. */
+export function lookFields(root: TChild[]): Set<string> {
+  const looks = (t: TChild): string[] => (t.k === 'el' ? [...(t.attrFields.class ? [t.attrFields.class] : []), ...t.children.flatMap(looks)] : t.k === 'opt' ? looks(t.child) : []);
+  return new Set(root.flatMap(looks));
+}

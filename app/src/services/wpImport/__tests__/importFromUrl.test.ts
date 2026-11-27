@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, afterEach } from 'vitest';
-import { importFailure, importFromUrl, normalizeSiteUrl, progressLabel } from '../importFromUrl';
+import { capturedOf, importFailure, importFromUrl, normalizeSiteUrl, progressLabel } from '../importFromUrl';
 import { makeIr } from './fixtures';
 
 vi.mock('@/services/projectImport/createFilesTruthProject', async (original) => ({
@@ -250,5 +250,84 @@ describe('importFromUrl', () => {
 
   it('accepts a bare domain', () => {
     expect(normalizeSiteUrl(' ex.com ')).toBe('https://ex.com/');
+  });
+});
+
+describe('a site that says what it holds (growth ledger, S)', () => {
+  const words = (who: string) => `${who} has a body of its own, long enough to be found again in the page that shows it to a visitor, and then some more words to be quite sure of that.`;
+  const posts = Array.from({ length: 20 }, (_, i) => ({ id: 20 - i, link: `https://ex.com/p${20 - i}/`, slug: `p${20 - i}`, date: `2026-01-${String(28 - i).padStart(2, '0')}T10:00:00`,
+    modified: '2026-02-01T10:00:00', title: { rendered: `Post ${20 - i}` }, content: { rendered: `<p>${words(`Post ${20 - i}`)}</p>` }, excerpt: { rendered: '' }, format: 'standard' }));
+  const pagesOf = ['about', 'contact'].map((slug, i) => ({ id: 100 + i, link: `https://ex.com/${slug}/`, slug, date: '2026-01-01T00:00:00', modified: '', title: { rendered: slug }, content: { rendered: '<p>x</p>' }, excerpt: { rendered: '' } }));
+  const comments = [{ id: 501, post: 20, parent: 0, author_name: 'Ann', author_url: '', date: '2026-01-29T10:00:00', content: { rendered: '<p>Nice.</p>' }, author_avatar_urls: {} }];
+  const json = vi.fn(async (url: string) => {
+    const u = new URL(url);
+    const page = Number(u.searchParams.get('page') ?? 1);
+    const list = (all: unknown[]) => ({ status: 200, body: all.slice((page - 1) * 100, page * 100), total: all.length, pages: Math.ceil(all.length / 100) });
+    switch (u.pathname.replace(/^\/wp-json/, '')) {
+      case '/': return { status: 200, body: { namespaces: ['wp/v2'] } };
+      case '/wp/v2/types': return { status: 200, body: { post: { rest_base: 'posts', taxonomies: [] }, page: { rest_base: 'pages', taxonomies: [] } } };
+      case '/wp/v2/taxonomies': return { status: 200, body: {} };
+      case '/wp/v2/posts': return list(posts);
+      case '/wp/v2/pages': return list(pagesOf);
+      case '/wp/v2/comments': return list(comments);
+      default: return { status: 404, body: null };
+    }
+  });
+  const capture = vi.fn(async (url: string, _options?: unknown) => {
+    const post = posts.find((x) => x.link === url);
+    const ir = post ? makeIr([{ tag: 'body', children: [1] }, { tag: 'div', children: [2, 3] }, { tag: 'h1', parent: 1, children: [post.title.rendered] }, { tag: 'p', parent: 1, children: [words(post.title.rendered)] }])
+      : makeIr([{ tag: 'body', children: [1] }, { tag: 'h1', children: [new URL(url).pathname] }]);
+    return { ...ir, url, head: { ...ir.head, title: post ? `${post.title.rendered} | Ex` : 'Ex' } };
+  });
+
+  it('reads its data, captures its pages and a few posts for their look, and brings every post in', async () => {
+    const { importFilesTruthProject } = await import('@/services/projectImport/createFilesTruthProject');
+    vi.mocked(importFilesTruthProject).mockClear();
+    // The sitemap lists the home page, one page and the five oldest posts; the API also knows /contact/.
+    (globalThis as { sqDesktop?: unknown }).sqDesktop = { wpImport: { discover: vi.fn(async () => found(['https://ex.com/', 'https://ex.com/about/', ...[1, 2, 3, 4, 5].map((i) => `https://ex.com/p${i}/`)],
+      (url) => (/\/p\d+\/$/.test(url) ? 'post' : null))), capture, json, assets: vi.fn(async () => []), fonts: vi.fn(async () => ({ css: '', files: [] })) } };
+    const progress = vi.fn();
+    await importFromUrl('https://ex.com/', 'Ex', { onProgress: progress });
+    const captured = capture.mock.calls.map(([url]) => new URL(url).pathname);
+    expect(captured.slice(0, 3)).toEqual(['/', '/about/', '/contact/']);
+    expect(captured).toHaveLength(3 + 12);                 // twelve posts for the look, the newest among them — not the sitemap's five oldest
+    expect(captured).toContain('/p20/');
+    expect(progress.mock.calls.map(([p]) => p.phase)).toContain('reading');
+    expect(progressLabel({ phase: 'reading', done: 1, total: 4 })).toBe('Reading the site’s content… 25%');
+    const [entries, , metadata, maxFiles] = vi.mocked(importFilesTruthProject).mock.calls[0];
+    const paths = entries.map((e) => e.path);
+    expect(paths.filter((f) => f.startsWith('src/content/posts/'))).toHaveLength(20);
+    expect(paths).toContain('src/data/posts-comments.json');
+    expect(paths).toContain('src/pages/contact/index.astro');
+    expect(paths).not.toContain('src/pages/p1/index.astro');
+    expect(maxFiles).toBe(2000 + 20);                      // S40: the entries come on top of the folder limit
+    const report = JSON.parse(new TextDecoder().decode(metadata![0].content));
+    expect(report.items.find((i: { what: string }) => i.what === 'poured')).toMatchObject({ kind: 'note', detail: { why: 'posts 20 12 1' } });
+  });
+
+  it('a site whose API is closed is imported as before: page by page', async () => {
+    const { importFilesTruthProject } = await import('@/services/projectImport/createFilesTruthProject');
+    vi.mocked(importFilesTruthProject).mockClear();
+    capture.mockClear();
+    (globalThis as { sqDesktop?: unknown }).sqDesktop = { wpImport: { discover: vi.fn(async () => found(['https://ex.com/', 'https://ex.com/about/'])), capture,
+      json: vi.fn(async () => ({ status: 403, body: null })), assets: vi.fn(async () => []), fonts: vi.fn(async () => ({ css: '', files: [] })) } };
+    await importFromUrl('https://ex.com/', 'Ex');
+    expect(capture.mock.calls.map(([url]) => new URL(url).pathname)).toEqual(['/', '/about/']);
+    expect(vi.mocked(importFilesTruthProject).mock.calls[0][3]).toBe(2000);
+  });
+
+  it('the question before a big import counts what is captured, and says what comes in', async () => {
+    capture.mockClear();
+    const many = Array.from({ length: 30 }, (_, i) => `https://ex.com/docs/d${i}/`);
+    (globalThis as { sqDesktop?: unknown }).sqDesktop = { wpImport: { discover: vi.fn(async () => found(['https://ex.com/', ...many])), capture, json,
+      assets: vi.fn(async () => []), fonts: vi.fn(async () => ({ css: '', files: [] })) } };
+    const choose = vi.fn(async (groups: Array<{ key: string; pages: number; captured?: number }>) => {
+      expect(groups.find((g) => g.key === 'type:post')).toMatchObject({ name: 'Posts', pages: 20, captured: 12 });
+      expect(capturedOf(groups, new Set(groups.map((g) => g.key)))).toBe(1 + 30 + 2 + 12);
+      return ['type:post']; // the docs are left out
+    });
+    await importFromUrl('https://ex.com/', 'Ex', { choose });
+    expect(choose).toHaveBeenCalledOnce();
+    expect(capture.mock.calls).toHaveLength(1 + 12);
   });
 });

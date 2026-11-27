@@ -19,6 +19,7 @@ import { diffBitmaps } from './diff.mjs';
 
 const WORLD = 1999;
 const MAX_ASSET = 25 * 1024 * 1024;
+const MAX_JSON = 64 * 1024 * 1024; // a page of 100 posts with their content is a few megabytes
 const STILL_MS = 5500; // the last wait with no input: common slider autoplay is 3–5 s
 const TURN_MS = 14_000; // …and as long as this for a slider seen to turn once: its next turn says how often
 const CLICKS = { max: 16, wait: 350 }; // per probed width
@@ -455,6 +456,16 @@ export function createWpCapture({ maxPages } = {}) {
       return out;
     },
     fonts: sources => collectFonts(sources, fetchText, fetchBytes),
+    // One GET of the site's data API (app: siteContent.ts) with the capture session — the site's cookies, a browser's
+    // headers: the answer as JSON (null: it isn't), and WordPress's paging headers. Stops with the import.
+    async json(url) {
+      const response = await captureSession().fetch(url, { headers: { accept: 'application/json' }, signal: AbortSignal.any([stop.signal, AbortSignal.timeout(60_000)]) });
+      const text = new TextDecoder().decode(await responseBytes(response, MAX_JSON));
+      let body = null;
+      try { body = JSON.parse(text); } catch { /* a login wall, a challenge page */ }
+      const header = name => Number(response.headers.get(name)) || undefined;
+      return { status: response.status, body, total: header('x-wp-total'), pages: header('x-wp-totalpages') };
+    },
     // The import was cancelled: its captures end with their windows, its downloads stop. The next import starts clean.
     cancel() { stop.abort(); stop = new AbortController(); capturing.forEach(close); },
   };

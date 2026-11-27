@@ -5,12 +5,16 @@
  * list item (`src/components/<C>/…Item.astro`), and the bodies' prose CSS.
  */
 import type { OutNode } from './decode';
-import { edgeClasses } from './classes';
 import type { Starts } from './screens';
 import { toHtml } from './decode';
 import { renderNode } from './emit';
-import { proseCss, proseRules, toMdx } from './mdx';
-import { OWN_PARTS, fits, inferTemplate, instantiate, withMarkup, type FieldDef, type Kind, type TChild, type Template } from './template';
+import { proseCss, proseRules, ruleOf, toMdx } from './mdx';
+import { buildComments, findComments, type FoundComments } from './comments';
+import { learn, learnMost, write, type Facts, type Recipe } from './learn';
+import { FAMILIES, findBody, forHtml, fromHtml, learnLooks, recordFacts, remoteHtml, splitsOf, termFacts, type Neighbour } from './pour';
+import type { Term, WpComment, WpRecord } from './siteContent';
+import { OWN_PARTS, fits, inferTemplate, instantiate, lookFields, withMarkup, type FieldDef, type Kind, type TChild, type Template } from './template';
+import { itemFields, toOut } from './bind';
 import { POST_KEYS } from '@/store/seo/headSeo';
 import { emitBlogBinding, importStatementRe, insertAfterLastImport, replaceFrontmatter, UNBOUND, type BlogSort } from '@/utils/blogBinding';
 import { cardEmitOptions } from '@/utils/cardAssignment';
@@ -31,6 +35,18 @@ export interface SitePage { route: string; /** Its sitemap type (post, page, pro
 /** A Blog list on a page: its query (blogBinding's canonical shapes) and the card it renders. */
 export interface Slot { collection: string; sort: BlogSort | null; limit: number | null; filter: { field: string; not?: boolean } | null; card: string }
 
+/** The site's own data (growth ledger, S): what a collection's entries beyond the captured ones are poured from. */
+export interface Poured {
+  /** The records of each collection type (the API's name for it: `post`), newest first. */ records: Map<string, WpRecord[]>;
+  /** By post id, oldest first. */ comments: Map<number, WpComment[]>;
+  /** A record's route in the copy. */ routeOf: (link: string) => string;
+  /** Absolute address → the copy's route: every captured page and every record. */ links: Map<string, string>;
+  /** A value the copy holds, back as the site had it (a downloaded picture's address). */ remote: (value: string) => string;
+  lang: string;
+}
+/** What pouring did and didn't, for the Import tab (report.ts NOTE). `poured`: collection, entries, captured, comments. */
+export interface PourNote { what: 'poured' | 'unfilled' | 'pictures' | 'comments-hidden' | 'twins'; why: string }
+
 const MIN_ENTRIES = 3;
 const pascal = (s: string) => s.replace(/(^|[^a-zA-Z0-9])([a-zA-Z0-9])/g, (_m, _s, c: string) => c.toUpperCase());
 const camelId = (s: string) => pascal(s).replace(/^./, (c) => c.toLowerCase()).replace(/^[^a-z]+/, '') || 'items';
@@ -38,48 +54,9 @@ const ZOD: Record<Kind, string> = { text: 'z.string()', url: 'z.string()', image
   boolean: 'z.boolean()', list: 'z.array(z.string())' };
 const zod = (f: FieldDef) => `${f.kind === 'list' ? `z.array(${ZOD[f.of ?? 'text']})` : ZOD[f.kind]}${f.optional ? '.optional()' : ''}`;
 // Dates (also inside lists) are written as ISO dates for z.coerce.date().
-const value = (v: unknown, f: FieldDef): unknown => (f.kind === 'html' ? toHtml(v as Node[])
-  : f.kind === 'list' && f.of === 'html' ? (v as Node[][]).map((x) => (Array.isArray(x) ? toHtml(x) : '')) : v);
+const value = (v: unknown, f: FieldDef): unknown => (f.kind === 'html' ? (typeof v === 'string' ? v : toHtml(v as Node[])) // a poured one is written as HTML already
+  : f.kind === 'list' && f.of === 'html' ? (v as Array<Node[] | string>).map((x) => (Array.isArray(x) ? toHtml(x) : typeof x === 'string' ? x : '')) : v);
 const yaml = (v: unknown, f: FieldDef) => (f.kind === 'date' ? String(v) : f.of === 'date' ? `[${(v as string[]).join(', ')}]` : JSON.stringify(value(v, f)));
-const el = (tag: string, expr?: Record<string, string>, children: Node[] = []): OutNode => ({ tag, attrs: {}, classes: [], children, ...(expr ? { expr } : {}) });
-
-/** The template as an element tree with Astro bindings (`#expr` / `#if` are rendered by emit.ts renderNode). */
-function toOut(t: TChild, bind: (field: string) => string, items: (t: Extract<TChild, { k: 'items' }>) => string, scope?: string,
-  wrapped = false): Node {
-  switch (t.k) {
-    case 'lit': return t.s;
-    case 'text': {
-      // A date in the editor's field shape (utils/cardFields): `{f && new Date(f).toLocaleDateString(…)}`.
-      const f = bind(t.field);
-      const shown = t.date ? `new Date(${f}).toLocaleDateString(${JSON.stringify(t.date.locale)}, ${JSON.stringify(t.date.options)})` : f;
-      if (!t.pre && !t.post) return el('#expr', { value: t.date ? `${f} && ${shown}` : f });
-      return el('#expr', { value: `${f} ? ${[t.pre && JSON.stringify(t.pre), shown, t.post && JSON.stringify(t.post)].filter(Boolean).join(' + ')} : ""` });
-    }
-    case 'el': {
-      const hasBody = t.children.some((c) => c.k === 'body');
-      const expr: Record<string, string> = Object.fromEntries(Object.entries(t.attrFields).map(([a, f]) => [a, bind(f)]));
-      if (t.active) {
-        const href = t.attrFields.href ? bind(t.attrFields.href) : JSON.stringify(t.node.attrs.href ?? '');
-        expr.class = `${href} === Astro.url.pathname ? ${JSON.stringify(t.active.on)} : ${JSON.stringify(t.active.normal)}`;
-      }
-      const own = t.edge ? edgeClasses(t.edge, wrapped) : t.node.classes;
-      const classes = hasBody && scope ? [...own, scope] : own;
-      return { ...t.node, classes, ...(Object.keys(expr).length ? { expr } : {}), children: t.children.map((c) => toOut(c, bind, items, scope, wrapped)) };
-    }
-    case 'opt': return el('#if', { cond: bind(t.field) }, [toOut(t.child, bind, items, scope, wrapped)]);
-    case 'items': return el('#expr', { value: items(t) });
-    case 'body': return el('Content');
-    case 'html': return el('Fragment', { 'set:html': bind(t.field) });
-  }
-}
-
-/** Fields an items node's template uses (its list fields). */
-function itemFields(t: TChild): string[] {
-  if (t.k === 'text' || t.k === 'opt' || t.k === 'html') return [t.field, ...(t.k === 'opt' ? itemFields(t.child) : [])];
-  if (t.k === 'el') return [...Object.values(t.attrFields), ...t.children.flatMap(itemFields)];
-  return [];
-}
-
 /** Same prefix and suffix around the title on every entry → a template string instead of a field. */
 function titleTemplate(t: Template, heads: string[]): string | null {
   const titles = t.entries.map((e) => e.values.title);
@@ -118,6 +95,12 @@ interface Built {
   /** Each entry's page head (its published time). */ heads: Array<WpIr['head']>;
   /** Lists (by name) that show other entries: whose, and the card that renders one. */
   links: Map<string, { target: Built; card: string }>;
+  /** With the site's data (S): each entry's record — the captured ones first, as many as the template has entries —
+   *  each captured entry's comments as its page showed them, and the fields no recipe writes. */
+  records?: WpRecord[]; found?: Array<FoundComments | null>; unfilled: Set<string>; /** The look of each kind of element in a record's content (pour.ts learnLooks). */ looks?: Map<string, string[]>;
+  /** …the fields a recipe was already looked for, and the fields the route writes by an expression of its own (a look)
+   *  instead of the entry's value alone. */
+  tried: Set<string>; bound: Map<string, string>;
 }
 
 /** A route's URL group: the pages under one first segment (/posts/…); date permalinks (/2002/06/…) are one group whatever
@@ -152,12 +135,15 @@ function folderOf(routes: string[]): string {
   return firsts.every((f) => f === firsts[0]) ? firsts[0] ?? '' : '';
 }
 
-export function buildCollections(pages: SitePage[], starts?: Starts): { files: Record<string, string>; entries: Set<number>;
+export function buildCollections(pages: SitePage[], starts?: Starts, poured?: Poured): { files: Record<string, string>; entries: Set<number>;
   /** Route files whose entries had structured data. */ structured: string[];
   /** Pages with Blog lists: their content (a BlogSlot where each list was) and the slots' queries. */
-  pages: Map<number, { content: Node[]; slots: Slot[] }> } {
+  pages: Map<number, { content: Node[]; slots: Slot[] }>;
+  notes: PourNote[]; /** Types the site's data has that couldn't be poured (S15): only their captured pages came in. */ unpoured: string[] } {
   const files: Record<string, string> = {};
   const entries = new Set<number>();
+  const notes: PourNote[] = [];
+  const unpoured: string[] = [];
   // The pages that may share one template — a hint: the fit check decides.
   const groups = new Map<string, { type?: string | null; all: number[] }>();
   pages.forEach((p, i) => {
@@ -168,29 +154,69 @@ export function buildCollections(pages: SitePage[], starts?: Starts): { files: R
   // 1. Each group's template and the pages that rebuild from it exactly; the rest stay pages (the template is inferred
   //    again from the pages that fit).
   const fitted = [...groups.values()].flatMap(({ type, all }) => {
-    let idx = all;
-    let t: Template | null = null;
-    for (let round = 0; round < 3 && idx.length >= MIN_ENTRIES; round++) {
-      t = inferTemplate(idx.map((i) => ({ route: pages[i].route, content: pages[i].content, head: pages[i].head })));
-      if (!t) break;
-      // An entry with more than OWN_PARTS parts of its own (HTML only it has) is a page designed differently.
-      const own = (k: number) => t!.fields.filter((f) => f.kind === 'html' && t!.entries.every((e, j) => (j === k) === (e.values[f.name] !== undefined))).length;
-      const keep = idx.filter((i, k) => !t!.outliers.includes(k) && own(k) <= OWN_PARTS && fits(t!, k, pages[i].route, pages[i].content));
-      if (keep.length === idx.length) break;
-      [idx, t] = [keep, null];
-    }
-    return t && idx.length >= MIN_ENTRIES ? [{ type, idx, t, segment: folderOf(idx.map((i) => pages[i].route)) }] : [];
+    const records = (type && poured?.records.get(type)) || undefined;
+    const byRoute = new Map(records?.map((r) => [poured!.routeOf(r.link), r]));
+    // With the site's data, a sample is a page whose record is known and whose body is found in it by the record's own
+    // words (S13); the comments it shows are the component's (S30), so the page is told without them.
+    const told = all.map((i) => {
+      const record = byRoute.get(pages[i].route);
+      const found = record ? findComments(pages[i].content, new Set((poured!.comments.get(record.id) ?? []).map((c) => c.id))) : null;
+      const shown = found?.content ?? pages[i].content;
+      const body = record ? findBody(shown, record.content) : null;
+      return { i, record, found, shown, marked: body?.content, body: body?.body };
+    });
+    const located = told.filter((s) => s.body);
+    const pour = located.length >= MIN_ENTRIES;
+    type Sample = { i: number; record?: WpRecord; found?: FoundComments | null; shown: Node[]; marked?: Node[]; body?: Node[] };
+    /** The template of the pages among `set` that rebuild from it exactly (inferred again from the ones that fit). */
+    const shared = (set: Sample[]): { t: Template; samples: Sample[] } | null => {
+      let samples = set;
+      for (let round = 0; round < 3 && samples.length >= MIN_ENTRIES; round++) {
+        const t = inferTemplate(samples.map((s) => ({ route: pages[s.i].route, content: s.marked ?? s.shown, head: pages[s.i].head, ...(s.body ? { body: s.body } : {}) })),
+          pour ? { looks: 'values' } : {}); // records of one type are one thing: what differs between them is a value
+        if (!t) return null;
+        // An entry with more than OWN_PARTS parts of its own (HTML only it has) is a page designed differently.
+        const own = (k: number) => t.fields.filter((f) => f.kind === 'html' && t.entries.every((e, j) => (j === k) === (e.values[f.name] !== undefined))).length;
+        const keep = samples.filter((s, k) => !t.outliers.includes(k) && own(k) <= OWN_PARTS && fits(t, k, pages[s.i].route, s.shown));
+        if (keep.length === samples.length) return { t, samples };
+        samples = keep;
+      }
+      return null;
+    };
+    // With the site's data the template is the commonest design's: what a WordPress theme lays a post out by — its
+    // format, a featured picture or none — is known, and the samples of that design alone give a template whose parts
+    // are told apart (a row of date, categories and tags stays three parts, not a list of unlike items). The others
+    // still say how content looks (below); where the commonest design's samples share no template, all of them are tried.
+    const designOf = (s: Sample) => `${s.record!.format} ${s.record!.featured ? 1 : 0}`;
+    const designs = new Map<string, Sample[]>();
+    for (const s of pour ? located : []) designs.set(designOf(s), [...(designs.get(designOf(s)) ?? []), s]);
+    const [commonest] = [...designs.values()].sort((a, b) => b.length - a.length);
+    const made = pour ? (commonest.length >= MIN_ENTRIES && commonest.length < located.length ? shared(commonest) : null) ?? shared(located)
+      : shared(all.map((i): Sample => ({ i, shown: pages[i].content })));
+    if (records && !(pour && made)) unpoured.push(type!);
+    return made ? [{ type, samples: made.samples, t: made.t, segment: folderOf(made.samples.map((s) => pages[s.i].route)), all, byRoute, records: pour ? records : undefined,
+      // every sample whose body was found says how content looks, whichever design its page has
+      looks: pour ? learnLooks(located.map((s) => ({ html: s.record!.content, body: s.body! }))) : undefined }] : [];
   });
+  // A type of the site's data none of whose pages was captured has no look to pour into.
+  for (const type of poured?.records.keys() ?? []) if (![...groups.values()].some((g) => g.type === type)) unpoured.push(type);
+  // The caller builds again without the types that can't be poured (emit.ts): nothing of this build is kept.
+  if (unpoured.length) return { files, entries, structured: [], pages: new Map(), notes, unpoured };
   const taken = new Set<string>(); // collection names
   const built: Built[] = [];
-  for (const { type, idx, t, segment } of fitted) {
+  const size = (f: (typeof fitted)[number]) => f.records?.length ?? f.samples.length;
+  for (const one of fitted) {
+    const { type, samples, t, segment, records, looks } = one;
     // One dynamic route per folder (date permalinks and flat post names sit at the site's root, their ids the paths): of
     // the collections that would share one, the one with the most entries keeps it; the others' pages stay pages.
-    if (fitted.some((o, at) => o.segment === segment && (o.idx.length > idx.length || (o.idx.length === idx.length && at < fitted.findIndex((f) => f.idx === idx))))) continue;
+    if (fitted.some((o, at) => o.segment === segment && (size(o) > size(one) || (size(o) === size(one) && at < fitted.indexOf(one))))) {
+      if (records) unpoured.push(type!);
+      continue;
+    }
     const name = fresh(segment ? camelId(segment) : !type || type === 'post' ? 'posts' : camelId(type), (n) => taken.has(n));
     taken.add(name);
-    const group = idx.map((i) => pages[i]);
-    idx.forEach((i) => entries.add(i));
+    const group = samples.map((s) => pages[s.i]);
+    samples.forEach((s) => entries.add(s.i));
 
     // Head: the title as a template string when the pages wrap it alike; else seoTitle. Description per entry.
     const fields = [...t.fields];
@@ -222,8 +248,44 @@ export function buildCollections(pages: SitePage[], starts?: Starts): { files: R
       + (has('shareDescription') ? ` shareDescription={${field('shareDescription', 'text', other('shareDescription', (p) => p.head.description))} ?? ${description}}` : '')
       + (everywhere.length ? ` meta={${JSON.stringify(everywhere)}}` : '') + (group[0].attrs ?? '');
     const ids = group.map((p) => p.route.split('/').filter(Boolean).slice(segment ? 1 : 0).join('/'));
-    built.push({ segment, name, Name: pascal(name), t, fields, values, layoutProps, links: new Map(), ids, structured: has('jsonLd'), routes: group.map((p) => p.route),
-      index: new Map(ids.map((id, k) => [id, k])), heads: group.map((p) => p.head) });
+    const b: Built = { segment, name, Name: pascal(name), t, fields, values, layoutProps, links: new Map(), ids, structured: has('jsonLd'), routes: group.map((p) => p.route),
+      index: new Map(ids.map((id, k) => [id, k])), heads: group.map((p) => p.head), unfilled: new Set(), tried: new Set(), bound: new Map() };
+    built.push(b);
+    if (!records || !poured) continue;
+    // Every other record of the type is an entry too (S): its values are written below, by the recipes the samples teach.
+    b.records = samples.map((s) => s.record!);
+    b.looks = looks;
+    b.found = samples.map((s) => s.found ?? null);
+    b.heads = b.heads.map((h, k) => ({ ...h, published: [b.records![k].date, ...(h.published ?? [])] })); // one clock for the whole collection: the record's
+    const lower = (route: string) => route.normalize('NFC').toLowerCase();
+    const mine = new Set(one.all.map((i) => pages[i].route));
+    const held = new Set([...b.routes, ...pages.flatMap((p) => (mine.has(p.route) ? [] : [p.route]))].map(lower)); // S27: the first at an address keeps it
+    let twins = 0;
+    const sampled = new Set(b.routes);
+    for (const r of records) {
+      const route = poured.routeOf(r.link);
+      if (sampled.has(route)) continue;
+      const id = route.split('/').filter(Boolean).slice(segment ? 1 : 0).join('/');
+      if (!id || held.has(lower(route)) || (segment && !route.startsWith(`/${segment}/`))) { twins++; continue; }
+      held.add(lower(route));
+      b.index.set(id, ids.length);
+      ids.push(id);
+      values.push({});
+      b.routes.push(route);
+      b.records.push(r);
+      b.heads.push({ title: r.title, description: '', lang: poured.lang, meta: [], published: [r.date] });
+    }
+    if (twins) notes.push({ what: 'twins', why: String(twins) });
+    // A captured page of the type that is no sample (its body wasn't found; it didn't fit) is an entry like the rest.
+    for (const i of one.all) if (one.byRoute.has(pages[i].route)) entries.add(i);
+    fill(b, poured);
+    // Every entry has a title and a date, whatever the template shows: what a collection is sorted and listed by.
+    for (const [field, kind, of] of [['title', 'text', (r: WpRecord) => r.title], ['date', 'date', (r: WpRecord) => r.date.slice(0, 10)], ['format', 'text', (r: WpRecord) => r.format]] as const) {
+      const known = b.fields.find((f) => f.name === field);
+      if ((known && known.kind !== kind) || (field === 'format' && ![...b.bound.values()].some((js) => js.includes('post.data.format')))) continue; // the format: where a look goes by it
+      if (!known) b.fields.unshift({ name: field, kind, optional: false });
+      b.values.forEach((v, k) => { if (v[field] === undefined && of(b.records![k])) v[field] = of(b.records![k]); });
+    }
   }
 
   // 2. A list whose items link to another collection's entries holds their slugs: what it shows of an entry (the same in
@@ -356,6 +418,16 @@ export function buildCollections(pages: SitePage[], starts?: Starts): { files: R
     const content = page.content.map(visit);
     if (slots.length) slotted.set(k, { content, slots });
   });
+  // What the lists added to an entry (a card's fields) is written for the other entries by the same rule; what no recipe
+  // writes, a poured entry doesn't have (S21) — a list empty.
+  for (const b of built) if (b.records && poured) {
+    fill(b, poured);
+    for (const f of b.fields) {
+      if (f.kind === 'list') b.values.forEach((v) => { v[f.name] ??= []; });
+      f.optional = b.values.some((v) => v[f.name] === undefined);
+    }
+    if (b.unfilled.size) notes.push({ what: 'unfilled', why: [...b.unfilled].join(', ') });
+  }
   if (slotted.size) {
     files['src/components/BlogSlot.astro'] = BLOG_SLOT;
     files[CARD_FILE] = DEFAULT_CARD; // BlogSlot's own fallback card
@@ -364,14 +436,34 @@ export function buildCollections(pages: SitePage[], starts?: Starts): { files: R
   // 3. Files: entries, prose CSS, item components, the route, content.config.ts.
   const config: string[] = [];
   const withData: string[] = [];
-  for (const { segment, name, Name, t, fields, values, ids, layoutProps, links, structured } of built) {
+  for (const { segment, name, Name, t, fields, values, ids, layoutProps, links, structured, records, found, routes, unfilled, bound, looks } of built) {
     const rules = proseRules(t.entries.map((e) => e.body));
     const scope = `wp-prose-${name}`;
+    // A poured body (S16): the record's HTML, each element with the look its kind has in the samples, else its tag's.
+    const pouredBody = (r: WpRecord) => fromHtml(r.content, { page: r.link, links: poured!.links, look: (kind, tag, parent) => looks!.get(kind) ?? ruleOf(rules, tag, parent) });
+    let pictures = 0;
     ids.forEach((id, k) => {
       const front = fields.filter((f) => values[k][f.name] !== undefined).map((f) => `${f.name}: ${yaml(values[k][f.name], f)}`);
-      files[`src/content/${name}/${id}.mdx`] = `---\n${front.join('\n')}\n---\n\n${toMdx(t.entries[k].body, rules)}`;
+      if (k >= t.entries.length) pictures += records![k].content.match(/<img\b/gi)?.length ?? 0;
+      files[`src/content/${name}/${id}.mdx`] = `---\n${front.join('\n')}\n---\n\n${toMdx(k < t.entries.length ? t.entries[k].body : pouredBody(records![k]), rules)}`;
     });
     if (rules.size) files[`src/styles/${scope}.css`] = proseCss(scope, rules, starts);
+    // Comments (S29): data under every entry, one component where the samples show them.
+    const said = (k: number) => poured?.comments.get(records![k].id) ?? [];
+    const commented = records !== undefined && ids.some((_, k) => said(k).length > 0);
+    const shown = commented && found!.some(Boolean);
+    if (commented) {
+      const made = buildComments({ name, Name, lang: poured!.lang, links: poured!.links, starts, remote: poured!.remote,
+        samples: found!.flatMap((f, k) => (f ? [{ found: f, comments: said(k), path: routes[k], link: records![k].link }] : [])),
+        entries: ids.map((id, k) => ({ id, link: records![k].link, comments: said(k) })) });
+      Object.assign(files, made.files);
+      if (!shown) notes.push({ what: 'comments-hidden', why: name });
+      if (made.unlearned.length) notes.push({ what: 'unfilled', why: `a comment’s ${made.unlearned.join(', ')}` });
+    }
+    if (records) {
+      notes.push({ what: 'poured', why: `${name} ${ids.length} ${t.entries.length} ${ids.reduce((n, _, k) => n + said(k).length, 0)}` });
+      if (pictures) notes.push({ what: 'pictures', why: String(pictures) });
+    }
 
     // One component per list item; the route maps the entry's list fields onto it. A list of other entries: their cards.
     const components: string[] = [];
@@ -396,7 +488,21 @@ export function buildCollections(pages: SitePage[], starts?: Starts): { files: R
         ? `post.data.${own[0]}.map((_, i) => ${each(`<${Comp} ${own.map((f) => `${prop(f)}={post.data.${f}[i]}`).join(' ')} />`)})`
         : `<${Comp} />`;
     };
-    const body = t.root.map((c) => toOut(c, (f) => `post.data.${f}`, items, scope));
+    // A part none of whose fields a recipe writes shows where an entry has it (the captured ones), not as a hollow frame (S21).
+    const fieldsIn = (c: TChild): string[] => (c.k === 'text' || c.k === 'html' ? [c.field] : c.k === 'opt' ? [c.field, ...fieldsIn(c.child)] : c.k === 'body' ? ['#body']
+      : c.k === 'items' ? (links.has(c.field) ? [c.field] : itemFields(c.item)) : c.k === 'el' ? [...(c.node.tag === 'Comments' ? ['#comments'] : []), ...Object.values(c.attrFields), ...c.children.flatMap(fieldsIn)] : []);
+    // What an element holds: its fields but for its looks and for what only says whether a part shows.
+    const holds = (c: TChild) => fieldsIn(c).filter((f) => !bound.has(f) && fields.find((x) => x.name === f)?.kind !== 'boolean');
+    const whole = (c: TChild): TChild => {
+      if (c.k !== 'el') return c.k === 'opt' ? { ...c, child: whole(c.child) } : c;
+      const inside = holds(c);
+      // …nor a sentence with a hole in it: an element whose own text is partly a field no recipe writes.
+      const hole = c.children.flatMap((x) => (x.k === 'text' && unfilled.has(x.field) ? [x.field] : []))[0];
+      const gone = inside.length && inside.every((f) => unfilled.has(f)) ? inside[0] : hole;
+      return gone ? { k: 'opt', field: `?${gone}`, child: c } : { ...c, children: c.children.map(whole) };
+    };
+    const has = (f: string) => { const kind = fields.find((x) => x.name === f)?.kind; return kind === 'boolean' ? `post.data.${f}` : kind === 'list' ? `post.data.${f}?.length > 0` : `post.data.${f} !== undefined`; };
+    const body = (records ? t.root.map(whole) : t.root).map((c) => toOut(c, (f) => (f.startsWith('?') ? has(f.slice(1)) : bound.get(f) ?? `post.data.${f}`), items, scope));
     const up = segment ? '../../' : '../';
     const cards = [...new Set([...links.values()].map((l) => l.card))];
     const lookups = [...new Set([...links.values()].map((l) => l.target.name))];
@@ -405,7 +511,7 @@ export function buildCollections(pages: SitePage[], starts?: Starts): { files: R
     files[route] = `---
 import { getCollection, render } from 'astro:content';
 import SiteLayout from '${up}layouts/SiteLayout.astro';
-${components.map((c) => `import ${c} from '${up}components/${Name}/${c}.astro';\n`).join('')}${cards.map((c) => `import ${c} from '${up}components/${c}.astro';\n`).join('')}${rules.size ? `import '${up}styles/${scope}.css';\n` : ''}export async function getStaticPaths() {
+${components.map((c) => `import ${c} from '${up}components/${Name}/${c}.astro';\n`).join('')}${shown ? `import Comments from '${up}components/${Name}/Comments.astro';\n` : ''}${cards.map((c) => `import ${c} from '${up}components/${c}.astro';\n`).join('')}${rules.size ? `import '${up}styles/${scope}.css';\n` : ''}export async function getStaticPaths() {
   const ${name} = await getCollection('${name}');
   return ${name}.map((post) => ({ params: { slug: post.id }, props: { post } }));
 }
@@ -432,7 +538,101 @@ ${config.join('\n\n')}
 export const collections = { ${config.map((c) => c.match(/^const (\w+)/)![1]).join(', ')} };
 `;
   }
-  return { files, entries, structured: withData, pages: slotted };
+  return { files, entries, structured: withData, pages: slotted, notes, unpoured };
+}
+
+/** A field's value as the text a recipe writes (learn.ts), and back. */
+const asText = (v: unknown, kind: Kind, remote: (value: string) => string): string => (kind === 'boolean' ? (v ? '1' : '')
+  : kind === 'html' ? remoteHtml(typeof v === 'string' ? v : toHtml(v as Node[]), remote) : kind === 'image' ? remote(String(v)) : String(v));
+const ofText = (s: string, kind: Kind): unknown => (kind === 'boolean' ? s === '1' : s);
+// As many samples teach a recipe: all the captured entries, and the first of the ones a list shows.
+const MOST_SAMPLES = 24;
+const mostOf = (values: string[]) => { const n = new Map<string, number>(); for (const v of values) n.set(v, (n.get(v) ?? 0) + 1); return [...n].sort((a, b) => b[1] - a[1])[0]?.[0] ?? ''; };
+
+/** The values the entries lack, written by the recipes the samples teach (S20–S22) — each field once: fixed text and
+ *  the record's facts; a list of terms: the record's own terms; a look: by the post's format, else the commonest (the
+ *  route writes it, so no entry carries classes). A field no recipe writes is `unfilled`.
+ *  The first time, every field was looked at on every captured page: one that has no value there doesn't show it — which
+ *  a recipe must explain. Later (what the lists added) only the entries a list showed are samples. */
+function fill(b: Built, poured: Poured) {
+  const records = b.records!;
+  const first = b.tried.size === 0;
+  const todo = b.fields.filter((f) => !b.tried.has(f.name));
+  todo.forEach((f) => b.tried.add(f.name));
+  if (!todo.length) return;
+  const captured = b.t.entries.map((_, k) => k);
+  // Each record's neighbours by date: where "previous" and "next" lead.
+  const order = records.map((_, k) => k).sort((x, y) => (records[x].date < records[y].date ? 1 : records[x].date > records[y].date ? -1 : 0));
+  const at = new Map(order.map((k, p) => [k, p]));
+  const beside = (k: number | undefined): Neighbour | undefined => (k === undefined ? undefined : { title: records[k].title, link: records[k].link, path: b.routes[k] });
+  const facts = (k: number) => recordFacts(records[k], { path: b.routes[k], lang: poured.lang, comments: poured.comments.get(records[k].id)?.length ?? 0,
+    prev: beside(order[at.get(k)! + 1]), next: beside(order[at.get(k)! - 1]) });
+  const known = new Map<number, Facts>();
+  const sample = (k: number) => known.get(k) ?? known.set(k, facts(k)).get(k)!;
+  const having = (name: string) => { const out: number[] = []; for (let k = 0; k < b.values.length && out.length < MOST_SAMPLES; k++) if (b.values[k][name] !== undefined) out.push(k); return out; };
+  const samplesOf = (name: string) => (first ? captured : having(name));
+  const looks = first ? lookFields(b.t.root) : new Set<string>();
+  const plain: Array<{ f: FieldDef; recipe: Recipe }> = [];
+  for (const f of todo) {
+    if (f.kind === 'list') continue;
+    const of = samplesOf(f.name);
+    const values = of.map((k) => { const v = b.values[k][f.name]; return v === undefined ? (first ? null : undefined) : asText(v, f.kind, poured.remote); });
+    if (looks.has(f.name)) {
+      // A look: one per format where the samples say so (two of each), else the commonest — written by the route.
+      const given = values.map((v) => v ?? '');
+      const recipe = learn(given, of.map(sample), ['format']);
+      const text = (parts: Recipe['parts']) => JSON.stringify((parts ?? []).map((p) => (typeof p === 'string' ? p : '')).join(''));
+      const js = recipe?.cases ? `({ ${Object.entries(recipe.cases).map(([format, parts]) => `${JSON.stringify(format)}: ${text(parts)}`).join(', ')} }[post.data.format] ?? ${text(recipe.parts)})` : JSON.stringify(mostOf(given));
+      b.bound.set(f.name, `post.data.${f.name} ?? ${js}`);
+      const look = (k: number) => (recipe ? write(recipe, sample(k)) ?? '' : mostOf(given));
+      of.forEach((k, n) => { if (given[n] === look(k)) delete b.values[k][f.name]; }); // an entry carries a look only where it has one of its own
+      continue;
+    }
+    const recipe = learnMost(values, of.map((k) => (f.kind === 'html' ? forHtml(sample(k)) : sample(k))), of.length ? splitsOf(sample(of[0])) : [], FAMILIES)
+      // A part that comes and goes with nothing to say when is there or not as on most samples (as a look is the commonest);
+      // where it is, what it holds is its own fields' matter.
+      ?? (f.kind === 'boolean' && first ? { parts: [mostOf(values.map((v) => v ?? ''))] } : null);
+    if (recipe) plain.push({ f, recipe }); else b.unfilled.add(f.name);
+  }
+  const ordered = (terms: Term[] = [], byName: boolean) => (byName ? [...terms].sort((x, y) => x.name.localeCompare(y.name)) : terms);
+  type Listed = { taxonomy: string; byName: boolean; own: Array<{ f: FieldDef; recipe: Recipe }> };
+  const lists: Listed[] = [];
+  for (const node of itemsOf(b.t.root)) {
+    const own = itemFields(node.item).flatMap((name) => todo.find((f) => f.name === name && f.kind === 'list') ?? []);
+    if (b.links.has(node.field) || !own.length) continue;
+    const of = having(own[0].name);
+    const count = (k: number) => (b.values[k][own[0].name] as unknown[]).length;
+    // The list whose length on every sample is the record's number of terms of one taxonomy is that taxonomy's (S22).
+    const learned = ((): Listed | null => {
+      for (const taxonomy of of.length ? Object.keys(records[of[0]].terms) : []) {
+        if (!of.every((k) => count(k) === (records[k].terms[taxonomy]?.length ?? 0)) || !of.some(count)) continue;
+        for (const byName of [false, true]) {
+          const terms = of.flatMap((k) => ordered(records[k].terms[taxonomy], byName).map(termFacts));
+          const each = own.map((f) => ({ f, recipe: learnMost(of.flatMap((k) => (b.values[k][f.name] as unknown[]).map((v) => asText(v, f.of ?? 'text', poured.remote))), f.of === 'html' ? terms.map(forHtml) : terms, ['is:first', 'is:last']) }));
+          if (each.every((e) => e.recipe)) return { taxonomy, byName, own: each as Listed['own'] };
+        }
+      }
+      return null;
+    })();
+    if (learned) lists.push(learned); else own.forEach((f) => b.unfilled.add(f.name));
+  }
+  if (!plain.length && !lists.length) return;
+  b.values.forEach((v, k) => {
+    const texts = plain.filter(({ f }) => v[f.name] === undefined);
+    const terms = lists.filter((l) => v[l.own[0].f.name] === undefined);
+    if (!texts.length && !terms.length) return;
+    const own = sample(k);
+    const html = texts.some(({ f }) => f.kind === 'html') ? forHtml(own) : own;
+    for (const { f, recipe } of texts) {
+      const text = write(recipe, f.kind === 'html' ? html : own);
+      if (text !== null && (text !== '' || f.kind === 'boolean')) v[f.name] = ofText(text, f.kind);
+    }
+    for (const l of terms) {
+      const each = ordered(records[k].terms[l.taxonomy], l.byName).map(termFacts);
+      for (const { f, recipe } of l.own) v[f.name] = each.map((t) => ofText(write(recipe, f.of === 'html' ? forHtml(t) : t) ?? '', f.of ?? 'text'));
+    }
+    if (k >= captured.length) known.delete(k); // only the samples' facts are kept
+  });
 }
 
 /** A post's `date` (a day) at the time its page says it was published — the first of the page's ways (Open Graph,

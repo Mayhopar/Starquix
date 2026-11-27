@@ -31,17 +31,17 @@ export interface DecodeContext { assetMap: Map<string, string>; linkMap: Map<str
   screens?: Map<number, string> }
 interface Decl { cls: string; isDefault: boolean }
 
-const KEEP = new Set(('a abbr address article aside b blockquote br button caption cite code dd del details dfn div dl dt em figcaption '
+export const KEEP = new Set(('a abbr address article aside b blockquote br button caption cite code dd del details dfn div dl dt em figcaption '
   + 'figure footer form h1 h2 h3 h4 h5 h6 header hr i iframe img input ins kbd label legend li main mark nav ol p picture pre q s '
   + 'section select small span strong sub summary sup table tbody td textarea tfoot th thead time tr u ul video svg body '
   + 'audio source option optgroup fieldset colgroup col').split(' '));
 // shortcut: <track> (subtitles) is dropped; keep it with its file when a site's videos need captions.
 // The dropped ones a visitor would miss (a track is captions; an area belongs to its map).
 const LEFT = new Set(['map', 'object', 'embed', 'canvas']);
-const DROP = new Set([...LEFT, 'track', 'area']);
+export const DROP = new Set([...LEFT, 'track', 'area']);
 const FILE = /\.(pdf|zip|docx?|xlsx?|pptx?|jpe?g|png|gif|webp|avif|svg|mp4|webm|mp3)$/i;
 const COLLAPSIBLE = new Set(['div', 'span', 'picture']);
-const ATTRS = new Set(['href', 'src', 'alt', 'id', 'title', 'target', 'rel', 'type', 'name', 'placeholder', 'value', 'for',
+export const ATTRS = new Set(['href', 'src', 'alt', 'id', 'title', 'target', 'rel', 'type', 'name', 'placeholder', 'value', 'for',
   'aria-label', 'role', 'allow', 'allowfullscreen', 'loading', 'colspan', 'rowspan', 'rows', 'cols',
   'srcset', 'sizes', 'media', 'poster', 'autoplay', 'muted', 'loop', 'playsinline', 'controls',
   'checked', 'selected', 'disabled', 'required', 'multiple', 'readonly', 'min', 'max', 'step', 'viewBox', 'preserveAspectRatio']);
@@ -145,7 +145,7 @@ function openingOf(ir: WpIr): Opening {
 }
 
 /** `page`: the page the link is on — a link to its own site that isn't an imported page still points at the old site. */
-function localHref(href: string, ctx: DecodeContext, page: string): string | null {
+export function localHref(href: string, ctx: Pick<DecodeContext, 'linkMap' | 'miss'>, page: string): string | null {
   if (sanitizeUrl(href) === null) return null; // javascript:, vbscript:, file:, data:text/html
   try {
     const url = new URL(href);
@@ -188,7 +188,7 @@ function cleanAttrs(n: IrNode, ctx: DecodeContext, page: string): Record<string,
 }
 
 // shortcut: regex scrub of inline SVG (scripts, on* handlers); use a real sanitizer before this ships.
-const scrubSvg = (svg: string) =>
+export const scrubSvg = (svg: string) =>
   svg.replace(/<script[\s\S]*?<\/script>/gi, '').replace(/\son\w+\s*=\s*"[^"]*"/gi, '').replace(/\son\w+\s*=\s*'[^']*'/gi, '');
 
 function decodeNode(ir: WpIr, i: number, ctx: DecodeContext): OutNode | null {

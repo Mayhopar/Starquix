@@ -11,6 +11,7 @@ import { SQ_BLOCK_CONTAINERS } from '@/core/variables/cssGenerator';
 import { decodePage, type DecodeContext, type OutNode } from './decode';
 import { splitSite, type Site } from './site';
 import { bindSlots, buildCollections } from './collections';
+import type { WpComment, WpRecord } from './siteContent';
 import { extractComponents } from './components';
 import { RAW_CLASS, rawCss } from './classes';
 import { siteScreens, type Starts } from './screens';
@@ -294,8 +295,10 @@ export function renderNode(n: OutNode, depth: number, inline = false): string {
   // Template bindings (collections.ts): `#expr` is an Astro expression, `#if` shows its child when the condition holds.
   if (n.tag === '#expr') return `${pad}{${n.expr!.value}}`;
   if (n.tag === '#if') {
-    const inner = n.children.map((c) => (typeof c === 'string' ? textOut(c) : renderNode(c, depth + 1, inline))).join(inline ? '' : '\n');
-    return inline ? `${pad}{${n.expr!.cond} && (<>${inner}</>)}` : `${pad}{${n.expr!.cond} && (\n${inner}\n${pad})}`;
+    // Text or an expression can't stand alone in parentheses: such a part is written on one line, in a fragment.
+    const flow = inline || n.children.some((c) => typeof c === 'string' || c.tag === '#expr' || c.tag === '#if');
+    const inner = n.children.map((c) => (typeof c === 'string' ? textOut(c) : renderNode(c, depth + 1, flow))).join(flow ? '' : '\n');
+    return flow ? `${pad}{${n.expr!.cond} && (<>${inner}</>)}` : `${pad}{${n.expr!.cond} && (\n${inner}\n${pad})}`;
   }
   const attrs = Object.entries(n.attrs).map(([k, v]) => ` ${k}="${escape(v)}"`).join('')
     // Classes stay as Tailwind reads them from the source (`[&:not(:last-child)]:…`): only a quote would end the value.
@@ -345,9 +348,25 @@ function borderBoxSite(pages: CapturedPage[]): boolean {
 // element selector outranks its `:where()`; any utility (`flex`, `hidden`) still wins.
 const PLAIN_BLOCKS = `${SQ_BLOCK_CONTAINERS} { display: block; }\n`;
 
+/** The site's own data (siteContent.ts): the records of each collection type, and the comments by post. */
+export interface SiteData { records: Map<string, WpRecord[]>; comments: Map<number, WpComment[]> }
+
 /** `live`: where the pages came from — the copy's site address (and the editor's sitemap switch, when the live site had a sitemap).
- *  `losses`: what the copy won't have is added here (report.ts), never dropped silently. */
-export function buildProject(pages: CapturedPage[], assets: CapturedAsset[], fonts: CapturedFonts, live?: { url: string; sitemap: boolean }, losses: Loss[] = []): ImportEntry[] {
+ *  `losses`: what the copy won't have is added here (report.ts), never dropped silently.
+ *  `data`: what the site says it holds (growth ledger, S) — every record of a collection is an entry, captured or not. */
+export function buildProject(pages: CapturedPage[], assets: CapturedAsset[], fonts: CapturedFonts, live?: { url: string; sitemap: boolean }, losses: Loss[] = [], data?: SiteData): ImportEntry[] {
+  let noticed: Loss[] = [];
+  let built = assemble(pages, assets, fonts, live, noticed, data);
+  // A type that couldn't be poured after all (S15): built again without its records, so no link leads to an entry that isn't there.
+  if (data && built.unpoured.length) {
+    noticed = [{ kind: 'note', what: 'unpoured', why: built.unpoured.join(', ') }];
+    built = assemble(pages, assets, fonts, live, noticed, { ...data, records: new Map([...data.records].filter(([type]) => !built.unpoured.includes(type))) });
+  }
+  losses.push(...noticed);
+  return built.entries;
+}
+
+function assemble(pages: CapturedPage[], assets: CapturedAsset[], fonts: CapturedFonts, live: { url: string; sitemap: boolean } | undefined, losses: Loss[], data?: SiteData): { entries: ImportEntry[]; unpoured: string[] } {
   const enc = new TextEncoder();
   const files = new Map<string, Uint8Array>();
   const text = (path: string, body: string) => files.set(path, enc.encode(body));
@@ -388,6 +407,10 @@ export function buildProject(pages: CapturedPage[], assets: CapturedAsset[], fon
     linkMap.set(p.url, routeOf(page.url, folder));
     linkMap.set(p.ir.url, routeOf(page.url, folder));
   }
+  // Every record of the site's data is a page of the copy: a link to one leads into it.
+  for (const records of data?.records.values() ?? []) for (const r of records) {
+    try { const url = new URL(r.link); url.hash = ''; if (!linkMap.has(url.href)) linkMap.set(url.href, routeOf(r.link, folder)); } catch { /* no address: no entry either */ }
+  }
   const missing = new Map(assets.flatMap((a) => (a.bytes ? [] : [[a.url, a.why] as const])));
   const noticed = new Set<string>(); // once per page: a style is decoded at every breakpoint
   const decoded = [...kept.values()].flatMap((page) => {
@@ -427,8 +450,15 @@ export function buildProject(pages: CapturedPage[], assets: CapturedAsset[], fon
   text(LAYOUT, layout);
   if (site.header.length) text('src/components/SiteHeader.astro', componentSource(site.header));
   if (site.footer.length) text('src/components/SiteFooter.astro', componentSource(site.footer));
+  const remote = new Map([...assetMap].map(([url, local]) => [local, url]));
   const collections = buildCollections(decoded.map((d, k) => ({ route: d.route, type: d.page.type, head: d.page.ir.head, seo: seo[k], attrs: layoutAttrs(k),
-    content: site.pages[k].content, beside: Object.keys(site.pages[k].slots).length > 0 })), starts);
+    content: site.pages[k].content, beside: Object.keys(site.pages[k].slots).length > 0 })), starts,
+  data && { ...data, routeOf: (link) => routeOf(link, folder), links: linkMap, remote: (value) => remote.get(value) ?? value, lang: head.lang ?? heads[0].lang });
+  // What pouring did, one item a kind: counts add up, names are listed.
+  for (const what of new Set(collections.notes.map((n) => n.what))) {
+    const whys = collections.notes.filter((n) => n.what === what).map((n) => n.why);
+    losses.push({ kind: 'note', what, why: whys.every((w) => /^\d+$/.test(w)) ? String(whys.reduce((sum, w) => sum + Number(w), 0)) : whys.join(what === 'poured' ? ';' : ', ') });
+  }
   for (const [path, body] of Object.entries(collections.files)) text(path, collections.structured.includes(path) ? withPostData(body, path, layout) : body);
   // Pages that stay pages: their entry lists became Blog lists (collections), their repeated blocks components.
   const standalone = decoded.flatMap((d, k) => (collections.entries.has(k) ? [] : [k]));
@@ -456,7 +486,7 @@ export function buildProject(pages: CapturedPage[], assets: CapturedAsset[], fon
   if (collections.structured.length) losses.push({ kind: 'note', what: 'data' });
   decoded.forEach((d, k) => { if (seo[k].noindex) losses.push({ kind: 'note', what: 'noindex', route: d.route }); });
   // Raw classes in use anywhere (pages, layout, components, entries) → their CSS.
-  const used = [...files].flatMap(([path, b]) => (path.startsWith('src/') ? new TextDecoder().decode(b).match(RAW_CLASS) ?? [] : [])); // never the images and videos
+  const used = [...files].flatMap(([path, b]) => (path.startsWith('src/') && !path.startsWith('src/data/') ? new TextDecoder().decode(b).match(RAW_CLASS) ?? [] : [])); // never the images and videos, nor data (it holds no class)
   text('src/styles/wp-raw.css', rawCss(used, starts));
-  return [...files].map(([path, content]) => ({ path, content }));
+  return { entries: [...files].map(([path, content]) => ({ path, content })), unpoured: collections.unpoured };
 }

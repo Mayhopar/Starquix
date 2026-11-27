@@ -10,7 +10,7 @@ import { entriesFromFileList } from '@/services/projectImport/processFolder';
 import { isSkippedDir, stripPickedFolderPaths } from '@/services/projectImport/importValidation';
 import { importFilesTruthProject } from '@/services/projectImport/createFilesTruthProject';
 import { importFeedback } from '@/services/projectImport/importFeedback';
-import { desktopWpImport, importFailure, importFromUrl, importMinutes, normalizeSiteUrl, pagesTaken, progressLabel, type ImportProgress, type PageGroup } from '@/services/wpImport/importFromUrl';
+import { capturedOf, desktopWpImport, importFailure, importFromUrl, importMinutes, normalizeSiteUrl, pagesTaken, progressLabel, type ImportProgress, type PageGroup } from '@/services/wpImport/importFromUrl';
 import { plural } from '@/utils/plural';
 import type { IssueCopy } from '@/utils/operationIssue';
 
@@ -188,7 +188,7 @@ export const ImportProjectModal: React.FC<ImportProjectModalProps> = ({ isOpen, 
       )}
 
       <div className="flex items-center gap-2 border-t border-stroke px-4 py-2">
-        <div className="flex-1 text-2xs text-text-secondary">{state === 'choosing' && `About ${importMinutes(taking)} min`}</div>
+        <div className="flex-1 text-2xs text-text-secondary">{state === 'choosing' && `About ${importMinutes(capturedOf(groups, ticked))} min`}</div>
         <Button variant="ghost" size="md" onClick={handleClose} disabled={folderBusy} label="Cancel" />
         <Button
           variant="primary"

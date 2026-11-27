@@ -15,9 +15,9 @@ import type { Starts } from './screens';
 type Node = OutNode | string;
 const INLINE = new Set(['a', 'strong', 'em', 'code', 'img', 'br']);
 const VOID = new Set(['img', 'br', 'hr', 'input']);
-const key = (tag: string, parent?: string) =>
+export const key = (tag: string, parent?: string) =>
   (tag === 'code' && parent === 'pre') || (tag === 'p' && (parent === 'blockquote' || parent === 'li')) ? `${parent} > ${tag}` : tag;
-const ruleOf = (rules: Map<string, string[]>, tag: string, parent?: string) => rules.get(key(tag, parent)) ?? [];
+export const ruleOf = (rules: Map<string, string[]>, tag: string, parent?: string) => rules.get(key(tag, parent)) ?? [];
 
 export function proseRules(bodies: Node[][]): Map<string, string[]> {
   const counts = new Map<string, Map<string, number>>();
@@ -73,6 +73,7 @@ const safe = (value: string, sep = ''): boolean => {
       ok = back.length === 1 && back[0].type === 'paragraph' && back[0].children.length === 1
         && back[0].children[0].type === 'text' && back[0].children[0].value === probe;
     } catch { ok = false; }
+    if (textSafe.size > 20_000) textSafe.clear(); // a site's every paragraph passes here: the answers are kept for the common ones only
     textSafe.set(probe, ok);
   }
   return ok;
@@ -93,7 +94,7 @@ function text(value: string): PhrasingContent[] {
   if (plain) out.push({ type: 'text', value: plain });
   return out;
 }
-const attributes = (n: OutNode): MdxJsxAttribute[] => [{ type: 'mdxJsxAttribute', name: 'class', value: n.classes.join(' ') },
+const attributes = (n: OutNode): MdxJsxAttribute[] => [...(n.classes.length ? [{ type: 'mdxJsxAttribute' as const, name: 'class', value: n.classes.join(' ') }] : []),
   ...Object.entries(n.attrs).map(([name, value]): MdxJsxAttribute => ({ type: 'mdxJsxAttribute', name, value }))];
 function jsxPhrasing(n: Node): PhrasingContent[] {
   if (typeof n === 'string') return text(n);

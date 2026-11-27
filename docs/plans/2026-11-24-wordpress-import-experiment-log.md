@@ -733,3 +733,58 @@ judged for the page as a whole and set again as what changed, not as whole attri
 judged where its transition ends. In the built copies: the Astra demo's "Main menu toggle" opens five links at 375
 and closes again; wordpress.org's "Open menu", "Open Search" and the desktop "About" and "Resources" submenus toggle.
 Pixels as before on both sites.
+
+## Content from the site's own data (2026-11-27, evening)
+
+The owner imported ma.tt with the test build: ten pages came in (the test cap), the nine oldest posts, their comments
+as static markup — "the system did not understand that there were comments". Two days had gone into pixels on demo
+sites while the first thing a real user does — bring a blog with thousands of posts over — had never been run.
+ma.tt says what it holds without a login (`/wp-json/wp/v2/`): 5,735 posts, 27 pages, 46,334 comments.
+
+### What was built (growth ledger, S)
+
+The look comes from a few captured pages; the content comes from the site's data and is poured into that look. A URL
+is still all the user gives.
+
+- **Reading** (`siteContent.ts`): the public REST API with the capture session, 100 a request, four at once, until a
+  page comes short where a proxy strips the count headers. Which types are content is told by their answers.
+- **Samples** (`chooseSamples`): twelve posts are captured — two thirds of the commonest design, with and without
+  comments, the rest showing what else the posts are made of. A monster (a gallery of a hundred photos) is no sample.
+- **The body and the comments are found, not guessed** (`pour.ts findBody`, `comments.ts findComments`): the run of
+  nodes whose letters are the record's content's; the elements that carry a comment's id.
+- **One learner** (`learn.ts`): a field is a recipe of fixed text and the record's facts that writes the samples — the
+  same for a post's fields, a card's and a comment's. It is strict about what a sample teaches (two samples per case; a
+  part a sample lacks must be explained) and then tolerant of real pages (the recipe most samples teach).
+- **Looks are values** (`template.ts` `looks: 'values'`): records of one type are one thing, so an element keeps its
+  place whatever its look; the route writes the look by the post's format, else the commonest.
+- **Comments are data** (`src/data/<collection>-comments.json`) rendered by one component that calls itself for
+  replies; its item is the samples' own, its fields expressions over the comment.
+
+### Measured on ma.tt (the real app, then `astro build`)
+
+| | |
+|---|---|
+| Import, URL to editor | 9 min (542 s): reading the API, capturing 40 pages (28 pages, 12 posts), 490 MB of files |
+| Entries | 5,730 posts (11 captured, 5,719 written from the data); 6 left out (an address another page has) |
+| Comments | 41,793 as data (23 MB), under their posts |
+| `astro build` | 5,758 pages in 3 min 1 s |
+| A post never captured (`/2025/11/creed-update/`) | title, date, body, quotes, and its seven comments with avatars, dates as the site writes them and threaded replies — beside the live page, the same but for what is listed below |
+
+The first run poured nothing: twelve samples chosen by coverage alone were seven designs (ma.tt lays out each post
+format differently), and no three shared a template. The replay of that build from the captured pages (seconds, not
+nine minutes a try) is what showed it — and every bug after it.
+
+### Not the same yet (most valuable first)
+
+1. **Pictures of the posts written from the data stay on the old site** (34,480 on ma.tt), said in the Import tab with
+   "keep it running". Sanity's and EmDash's migrations bring media over as a step of its own; a project's files live in
+   the editor's store today (500 MB, 2,000 files), which a site this size outgrows — a storage decision first.
+2. **A post format takes the commonest design** unless two findable samples of it were captured (ma.tt: asides, quotes,
+   links show a title and the standard frame).
+3. **What only the captured posts have**: related posts (Jetpack computes them), the meta description and share picture
+   (cut from the excerpt by a rule the data doesn't give), the comment count's sentence where the site counts pingbacks.
+4. **Category, tag and date archives, and page 2 of the blog** aren't pages of the copy; links to them point at the old site.
+5. **New comments**: the form is the site's, and sends nothing. A service is a product choice.
+6. **The post author's own look in comments** (ma.tt: green) is the commonest look; pingbacks aren't in the data.
+7. **Drafts, private posts, plugin fields**: only a logged-in source has them (an export file, an application password).
+
