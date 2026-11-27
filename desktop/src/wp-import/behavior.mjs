@@ -40,6 +40,22 @@ export function watch(phase, attrs) {
   // What moves by itself, or with scrolling: changed in the last wait, more than once (≥ 1 s apart) while waiting to
   // settle, or at two scroll positions.
   w.restless ??= () => new Set([...w.seen].filter(([, r]) => r.still || (r.quiet && r.quiet.last - r.quiet.first >= 1000) || r.scroll?.at.length >= 2).map(([el]) => el));
+  // One change of an attribute, made on top of what the element says now: for `class` the names that came and went,
+  // for `style` the declarations set and dropped — never the whole value, which also holds what belongs to the width
+  // it was read at (a theme's class on <body> by window size: set again whole at a phone's width, it brought the
+  // desktop's along and every part that waits for it changed with the menu). Any other attribute says one thing.
+  w.change ??= (el, attr, from, to) => {
+    if (attr === 'class') {
+      const names = v => new Set((v ?? '').split(/\s+/).filter(Boolean)), was = names(from), is = names(to);
+      for (const c of was) if (!is.has(c)) el.classList.remove(c);
+      for (const c of is) if (!was.has(c)) el.classList.add(c);
+    } else if (attr === 'style') {
+      const read = v => { const probe = document.createElement('i'); if (v !== null) probe.setAttribute('style', v); return probe.style; };
+      const was = read(from), is = read(to);
+      for (const p of was) if (!is.getPropertyValue(p)) el.style.removeProperty(p);
+      for (const p of is) if (is.getPropertyValue(p) !== was.getPropertyValue(p) || is.getPropertyPriority(p) !== was.getPropertyPriority(p)) el.style.setProperty(p, is.getPropertyValue(p), is.getPropertyPriority(p));
+    } else if (to === null) el.removeAttribute(attr); else el.setAttribute(attr, to);
+  };
   w.observer ??= new MutationObserver(w.record);
   w.observer.observe(document, { subtree: true, childList: true, characterData: true, attributes: true, attributeFilter: attrs });
 }
@@ -121,19 +137,27 @@ export async function probeClicks(skip, max, wait, attrs, kept = [], budget = 25
     return { changed, was, grown };
   };
   const restless = globalThis.__sqWatch?.restless() ?? new Set(); // moving by itself, or with scrolling (a click may scroll)
-  // Is the attribute back as it was? By what it does, not how it is written: a script that closes a panel leaves
-  // `style="display: none;"` where the stylesheet alone hid it before, or a class it marks things with once. So where
-  // the text differs, the element is looked at with the old value put in for a moment: the same look is the same state.
+  // Is the page back as it was before these attributes changed? By what shows, not how it is written: a script that
+  // closes a panel leaves `style="display: none;"` where the stylesheet alone hid it before, or a class it marks
+  // things with once. And by the page as a whole, not attribute by attribute on its element's own look: a class on
+  // <body> changes only what is under it, and a state a script writes twice (Astra's phone menu: a class on <body>
+  // that shows the menu, and the same inline on the menu) makes each of the two redundant alone — every change was
+  // "nothing", and the menu opened in no copy. So everything the attributes can reach (their elements, the siblings,
+  // all under those) is looked at as it stands and with all of them put back at once: the same look is the same state.
   const put = (t, attr, v) => (v === null ? t.removeAttribute(attr) : t.setAttribute(attr, v));
+  const { change } = globalThis.__sqWatch;
   const look = t => { const cs = getComputedStyle(t); return [...cs].map(p => cs.getPropertyValue(p)).join('|'); };
-  const rested = x => {
-    const now = x.t.getAttribute(x.attr);
-    if (now === x.before) return true;
-    const mine = look(x.t);
-    put(x.t, x.attr, x.before);
-    const then = look(x.t);
-    put(x.t, x.attr, now);
-    return mine === then;
+  const SHOWS = ['display', 'visibility', 'opacity', 'transform', 'height', 'max-height', 'width', 'top', 'right', 'bottom', 'left', 'position', 'overflow-y', 'clip-path', 'color', 'background-color'];
+  const atRest = sets => {
+    if (sets.every(x => x.t.getAttribute(x.attr) === x.before)) return true;
+    const own = new Set(sets.map(x => x.t)); // their own look whole; of the rest (the whole page, for <body>) what shows or hides a part
+    const parts = [...new Set(sets.flatMap(x => [x.t, ...(x.t.parentElement ?? x.t).querySelectorAll('*')]))].slice(0, 3000);
+    const see = () => parts.map(t => { if (own.has(t)) return look(t); const cs = getComputedStyle(t); return SHOWS.map(p => cs.getPropertyValue(p)).join('|'); });
+    const now = sets.map(x => x.t.getAttribute(x.attr)), mine = see();
+    sets.forEach(x => change(x.t, x.attr, x.now, x.before));
+    const then = see();
+    sets.forEach((x, k) => put(x.t, x.attr, now[k]));
+    return mine.every((l, k) => l === then[k]);
   };
   /** Every watched attribute a click touched: on which element, what it was, what it is now. */
   const setsOf = did => [...did.was].flatMap(([t, old]) => [...old].map(([attr, before]) => ({ t, attr, before, now: t.getAttribute(attr) })));
@@ -206,9 +230,10 @@ export async function probeClicks(skip, max, wait, attrs, kept = [], budget = 25
       continue;
     }
     const changed = [...did.changed];
-    // What the click set: each watched attribute that ended other than it was. Set again, it is the click's look
-    // (openLooks).
-    let sets = setsOf(did).filter(x => !rested(x));
+    // What the click set: each watched attribute it left written differently — when that shows anywhere. Set again,
+    // it is the click's look (openLooks).
+    let sets = setsOf(did).filter(x => x.now !== x.before);
+    if (atRest(sets)) sets = [];
     // What is on screen now, read before the click is put back (a click that re-renders much: the first 200).
     const seen = changed.filter(t => t !== el && t.isConnected && shown(t)).slice(0, 200).map(t => ({ t, words: text(t),
       links: [...t.querySelectorAll('a[href]')].slice(0, 20).map(a => `${text(a).slice(0, 60)} → ${a.getAttribute('href').slice(0, 200)}`) }));
@@ -236,39 +261,37 @@ export async function probeClicks(skip, max, wait, attrs, kept = [], budget = 25
       for (const c of outermost([...around().querySelectorAll('*')].filter(c => !known.has(c) && !el.contains(c) && isControl(c))).slice(0, 4)) {
         if (performance.now() - began > budget) break;
         known.add(c);
-        if (sets.every(rested)) { await changes(() => click(el), true); if (sets.every(rested)) break; } // closed meanwhile: open it for this one
+        if (atRest(sets)) { await changes(() => click(el), true); if (atRest(sets)) break; } // closed meanwhile: open it for this one
         const then = await changes(() => click(c), true);
-        if (sets.every(rested)) { closer ??= c; continue; }
-        let its = setsOf(then).filter(x => !mine.has(x.t) && !rested(x));
-        if (!its.length) continue;
+        if (atRest(sets)) { closer ??= c; continue; }
+        const its = setsOf(then).filter(x => !mine.has(x.t) && x.now !== x.before);
+        if (atRest(its)) continue;
         await changes(() => click(c), true);
-        const undone = its.filter(rested);
-        if (undone.length) its = undone; else for (const x of its) put(x.t, x.attr, x.before);
+        const undone = atRest(its);
+        if (!undone) for (const x of its) change(x.t, x.attr, x.now, x.before);
         let scope = c;
         while (scope.parentElement && !its.every(x => scope.contains(x.t))) scope = scope.parentElement;
         if ([...then.grown].some(t => scope.contains(t))) continue;
-        inner.push({ el: c, node: numbered(c), s: sig(c), changed: [], seen: [], sets: its, pick: !undone.length, back: undefined, under: node });
+        inner.push({ el: c, node: numbered(c), s: sig(c), changed: [], seen: [], sets: its, pick: !undone, back: undefined, under: node });
       }
     }
-    // Put it back: most toggles close on a second click or Escape — and what the second click undid is what the first
-    // one did: anything else that changed meanwhile (a widget loading elsewhere on the page) was not the click's. One
-    // that undoes nothing is a pick (a tab): the way back is another control — tried: the ones around it that did
-    // nothing at rest (the tab already picked), three at most. No way back found: the attributes are set back as they
-    // were, so the next click starts from rest.
-    const atRest = () => sets.every(rested);
+    // Put it back: most toggles close on a second click or Escape. One the second click doesn't bring back to rest is
+    // a pick (a tab): the way back is another control — tried: the ones around it that did nothing at rest (the tab
+    // already picked), three at most. No way back found: the attributes are set back as they were, so the next click
+    // starts from rest.
+    // shortcut: something else that changed while the click settled and stayed changed (a widget loading elsewhere)
+    // makes a toggle look like a pick; told apart again when a site shows it.
     let pick = false, back = closer;
     if (changed.length || sets.length) {
-      if (!sets.length || !atRest()) await changes(() => { click(el); document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); }, true); // (its own close button may have closed it already)
-      const undone = sets.filter(rested);
-      if (undone.length) sets = undone;
-      else if (sets.length) {
+      if (!sets.length || !atRest(sets)) await changes(() => { click(el); document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); }, true); // (its own close button may have closed it already)
+      if (!atRest(sets)) {
         pick = true;
         const scope = around();
         for (const c of idle.filter(c => scope.contains(c) && c.isConnected && shown(c)).slice(0, 3)) {
           await changes(() => click(c), true);
-          if (atRest()) { back = c; break; }
+          if (atRest(sets)) { back = c; break; }
         }
-        if (!atRest()) for (const x of sets) put(x.t, x.attr, x.before);
+        if (!atRest(sets)) for (const x of sets) change(x.t, x.attr, x.now, x.before);
       }
     } else idle.push(el);
     // A click that also built or removed elements where it acts can't be set again: nothing to replay.
@@ -298,8 +321,8 @@ export async function probeClicks(skip, max, wait, attrs, kept = [], budget = 25
     const words = parts.map(x => x.words).filter(Boolean).join(' / ');
     const rest = links.reduce((w, l) => w.replace(l.split(' → ')[0], ''), words).replace(/[\s/]+/g, '');
     const content = [rest ? words.slice(0, 1000) : '', ...links].filter(Boolean).join('\n').slice(0, 1500);
-    // `sets`: [node (-1: <html>), attribute, its value after the click (null: gone)] — for openLooks; `pick`, `back`: how it closes.
-    const record = sets.map(x => [number(x.t), x.attr, x.now]).filter(([n]) => n !== null);
+    // `sets`: [node (-1: <html>), attribute, its value after the click (null: gone), and before it] — for openLooks; `pick`, `back`: how it closes.
+    const record = sets.map(x => [number(x.t), x.attr, x.now, x.before]).filter(([n]) => n !== null);
     const way = back?.closest('[data-sq-n]')?.getAttribute('data-sq-n');
     out.push({ kind: 'click', node, sig: s, probed: true, changed: changed.filter(own).length, ...(content ? { content } : {}),
       ...(record.length ? { sets: record, pick, ...(way ? { back: +way } : {}), ...(under === undefined ? {} : { under }) } : {}) });
@@ -307,8 +330,8 @@ export async function probeClicks(skip, max, wait, attrs, kept = [], budget = 25
   return out;
 }
 
-/** What each control's click looks like at this width (growth ledger, L): the attributes it set (probeClicks `sets`) are
- *  set again — no click, none of the page's scripts — and what then differs from the page at rest is read on the parts
+/** What each control's click looks like at this width (growth ledger, L): what it changed in each attribute (probeClicks
+ *  `sets`) is changed again — no click, none of the page's scripts — and what then differs from the page at rest is read on the parts
  *  the change can reach (the changed elements, their siblings and everything under those: `.open + .panel`), as
  *  [node, prop, value, the control], with each such part's transition. Then the attributes are put back. */
 export function openLooks(recs) {
@@ -321,11 +344,11 @@ export function openLooks(recs) {
   const rest = new Map();
   const looks = [], transitions = [];
   for (const { by, sets } of recs) {
-    const targets = sets.map(([n, attr, v]) => ({ el: find(n), attr, v })).filter(x => x.el);
+    const targets = sets.map(([n, attr, v, was]) => ({ el: find(n), attr, v, was })).filter(x => x.el);
     const parts = new Set(targets.flatMap(x => [...(x.el.parentElement ?? x.el).querySelectorAll('[data-sq-n]')]));
     for (const el of parts) if (!rest.has(el)) rest.set(el, read(el));
     const before = targets.map(x => x.el.getAttribute(x.attr));
-    targets.forEach(x => put(x.el, x.attr, x.v));
+    targets.forEach(x => globalThis.__sqWatch.change(x.el, x.attr, x.was, x.v));
     finish();
     for (const el of parts) {
       const was = rest.get(el), cs = getComputedStyle(el), map = el.computedStyleMap(), n = +el.getAttribute('data-sq-n');

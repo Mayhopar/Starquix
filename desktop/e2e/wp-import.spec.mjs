@@ -41,6 +41,7 @@ ${title === 'About hero' ? '<meta name="robots" content="noindex, follow"><link 
   @media (max-width: 1300px) { .wide-only { display: none; } }
   .hov { color: rgb(0, 0, 0); transition: color 0.2s ease; } .hov:hover { color: rgb(0, 0, 255); }
   .dd .sub { display: none; } @media (min-width: 768px) { .dd:hover > .sub { display: block; } }
+  .phone-nav { display: none; } .nav-open .phone-nav { display: block; }
   .gal { margin: 0 20px; } .gal-win { overflow: hidden; } .gal-row { display: flex; } .gal-row > div { flex: none; height: 40px; background: rgb(200, 200, 255); }
   .tick-win, .step-win { overflow: hidden; width: 200px; } .tick-row, .step-row { display: flex; } .tick-row > div, .step-row > div { flex: none; width: 200px; }
   .gal-dots span { display: inline-block; width: 10px; height: 10px; margin: 4px; border-radius: 50%; background: rgb(200, 200, 200); cursor: pointer; } .gal-dots .on { background: rgb(0, 0, 0); }
@@ -73,7 +74,8 @@ ${title === 'About hero' ? '<meta name="robots" content="noindex, follow"><link 
 <header><button class="menu-toggle" aria-expanded="false" aria-controls="menu">Menu</button>
 <ul id="menu" hidden><li><a href="/about/">About us</a></li><li><button class="close">Close</button></li>
 <li><button class="more" aria-expanded="false">More</button><ul class="deep" hidden><li><a href="/about/">Deep link</a></li></ul></li></ul><span class="spin">*</span>
-<div class="burger" style="cursor: pointer">Burger</div><nav class="drawer" style="display: none"><a href="/about/">Drawer link</a></nav></header>
+<div class="burger" style="cursor: pointer">Burger</div><nav class="drawer" style="display: none"><a href="/about/">Drawer link</a></nav>
+<button class="phone-toggle" aria-expanded="false">Phone nav</button><nav class="phone-nav"><a href="/about/">Phone link</a></nav></header>
 <div class="slider"><div class="track"><div>Slide one</div><div>Slide two</div></div></div>
 <button class="like">Like</button><div><button class="details">Details</button><div class="slot"></div></div>
 <div class="bar">Sticky bar</div><div class="reveal">Revealed once</div><div class="feed"><p>Feed start</p></div>
@@ -100,6 +102,10 @@ document.querySelector('.close').addEventListener('click', () => { document.getE
 document.querySelector('.more').addEventListener('click', e => { const deep = document.querySelector('.deep'); deep.hidden = !deep.hidden; e.currentTarget.setAttribute('aria-expanded', String(!deep.hidden)); });
 document.querySelector('.burger').addEventListener('click', () => { // a menu button that is a plain <div>, its state a class on <body>
   document.body.classList.toggle('drawer-open'); document.querySelector('.drawer').style.display = document.body.classList.contains('drawer-open') ? 'block' : 'none'; });
+// A phone menu the way Astra's theme does it: the state is a class on <body>, which shows the menu by itself — and the
+// script writes the same thing inline as well. Either one alone changes nothing the other doesn't already do.
+document.querySelector('.phone-toggle').addEventListener('click', e => { const on = document.body.classList.toggle('nav-open');
+  document.querySelector('.phone-nav').style.display = on ? 'block' : ''; e.currentTarget.setAttribute('aria-expanded', String(on)); });
 document.querySelector('.details').addEventListener('click', e => { // builds what it shows: a copy can't replay that
   const slot = document.querySelector('.slot'); slot.innerHTML = slot.firstChild ? '' : '<p>Built on click</p>'; });
 document.querySelector('.like').addEventListener('click', () => fetch('/like', { method: 'POST' }).then(() => { document.querySelector('.like').textContent = 'Liked'; }));
@@ -386,6 +392,13 @@ test('W1: a WordPress-like site imports by URL as an Astro project', async () =>
     const burger = tag(/<div [^>]*>Burger<\/div>/).match(/data-sq-toggle="(d\d+) (c\d+)"/);
     expect(burger).not.toBeNull();
     expect(tag(/<nav [^>]*>\s*<a [^>]*>Drawer link<\/a>/)).toContain(`group-data-[sq-open=${burger[2]}]/${burger[1]}:block`);
+    // A menu whose script says its state twice — a class on <body> and the same thing inline on the panel (Astra's
+    // phone menu, which no copy opened): what a click set is told by the page as a whole, not by each attribute alone.
+    // And it is set again as what changed — the class that came — not as the whole attribute: <body>'s class also says
+    // what belongs to the width it was read at (`wide`, above), and no other part may pick that up as the menu's doing.
+    const phone = tag(/<button [^>]*>Phone nav<\/button>/).match(/data-sq-toggle="(d\d+) (c\d+)"/);
+    expect(phone).not.toBeNull();
+    expect(tag(/<nav [^>]*>\s*<a [^>]*>Phone link<\/a>/)).toContain(`group-data-[sq-open=${phone[2]}]/${phone[1]}:block`);
     // Hover looks (growth ledger, J): a link's own, with its transition; a submenu its parent's hover shows — kept in the
     // copy though hidden at every width — from the breakpoint where the site shows it.
     const link = tag(/<a [^>]*>Hover link<\/a>/);
