@@ -25,7 +25,10 @@ export interface DecodeContext { assetMap: Map<string, string>; linkMap: Map<str
   /** Something the copy won't have, noticed on this page (report.ts Loss): a file it shows or links to that stays on the
    *  old site (`why`: 'linked' for one only linked), a link to a page of the site that wasn't imported, a part with
    *  nothing to copy. */
-  miss?: (kind: 'file' | 'link' | 'left', what: string, why?: string) => void }
+  miss?: (kind: 'file' | 'link' | 'left', what: string, why?: string) => void;
+  /** The project's name for the breakpoint that starts at a sampled width (screens.ts). Without it: the name the
+   *  capture gave the sample, else the width's own (`w600`). */
+  screens?: Map<number, string> }
 interface Decl { cls: string; isDefault: boolean }
 
 const KEEP = new Set(('a abbr address article aside b blockquote br button caption cite code dd del details dfn div dl dt em figcaption '
@@ -185,13 +188,15 @@ function decodeNode(ir: WpIr, i: number, ctx: DecodeContext): OutNode | null {
   const classes: string[] = [];
   let prev = new Map<string, Decl>();
   const rest: Array<Map<string, Decl>> = [];
-  ir.ranges.forEach((range, r) => {
+  // The breakpoint a sample starts: none for the first (the phone's look is the base), else its name in the project.
+  const screen = (r: number) => (r === 0 ? '' : ctx.screens?.get(ir.ranges[r].width) ?? ir.ranges[r].bp ?? `w${ir.ranges[r].width}`);
+  ir.ranges.forEach((_, r) => {
     const cur = rest[r] = decls(ir, i, r, ctx);
-    const prefix = range.bp === 'base' ? '' : `${range.bp}:`;
+    const prefix = screen(r) && `${screen(r)}:`;
     for (const [slot, d] of cur) {
       const before = prev.get(slot);
       // A raw class (wpx-…) is not Tailwind: its breakpoint is a suffix that rawCss turns into a media query.
-      if (!before ? !d.isDefault : before.cls !== d.cls) classes.push(d.cls.startsWith('wpx-') ? (prefix ? `${d.cls}-${range.bp}` : d.cls) : prefix + d.cls);
+      if (!before ? !d.isDefault : before.cls !== d.cls) classes.push(d.cls.startsWith('wpx-') ? (prefix ? `${d.cls}-${screen(r)}` : d.cls) : prefix + d.cls);
     }
     prev = cur;
   });
@@ -203,7 +208,7 @@ function decodeNode(ir: WpIr, i: number, ctx: DecodeContext): OutNode | null {
   const layer = (style: Record<string, Array<string | null>>, variant: string) => {
     const says = (d?: Decl) => (d && !d.isDefault ? d.cls : null);
     const on = new Map<string, string>(); // prop → the class in force under the variant
-    ir.ranges.forEach((range, r) => {
+    ir.ranges.forEach((_, r) => {
       // Every prop of the look, also where it leaves it as at rest: its rest value there (a class to take a narrower look back with).
       const under = decls(ir, i, r, ctx, Object.fromEntries(Object.entries(style).map(([prop, values]) => [prop, values[r] ?? valueAt(ir, i, prop, r)])));
       for (const prop of Object.keys(style)) {
@@ -212,7 +217,7 @@ function decodeNode(ir: WpIr, i: number, ctx: DecodeContext): OutNode | null {
         if (on.get(prop) === d.cls) continue;
         on.set(prop, d.cls);
         if (d.cls.startsWith('wpx-')) continue; // a raw class can't take a variant: left out
-        classes.push(`${range.bp === 'base' ? '' : `${range.bp}:`}${variant}${d.cls}`);
+        classes.push(`${screen(r) && `${screen(r)}:`}${variant}${d.cls}`);
         looks = true;
       }
     });

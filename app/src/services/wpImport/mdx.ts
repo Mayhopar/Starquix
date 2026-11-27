@@ -9,7 +9,8 @@ import type { PhrasingContent, Root, RootContent } from 'mdast';
 import type { MdxJsxAttribute } from 'mdast-util-mdx-jsx';
 import { mdxParser, stringifyBlockMdast } from '@/postmodel/postModel';
 import { toHtml, type OutNode } from './decode';
-import { rawDecl, rawRule, type Starts } from './classes';
+import { rawDecl, rawRule } from './classes';
+import type { Starts } from './screens';
 
 type Node = OutNode | string;
 const INLINE = new Set(['a', 'strong', 'em', 'code', 'img', 'br']);

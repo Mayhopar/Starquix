@@ -1,24 +1,18 @@
-// One capture width per editor breakpoint (app/src/store/types.ts BREAKPOINTS): classes land on the breakpoint where
-// the site changes. A site changes wherever its media queries say, not where the editor's breakpoints are: inside a
-// breakpoint's range (`xl`: 1280–1535) the widths they name cut stretches of one layout each, and the sample is taken at
-// the start of the longest — the layout the site has over most of the range. (elementor.com keeps a laptop layout up to
-// 1280: sampled at 1280, `xl` showed it, without the desktop menu, all the way to 1535.) The phone sample stays 375.
-const EDITOR = [['base', 375], ['sm', 640], ['md', 768], ['lg', 1024], ['xl', 1280], ['2xl', 1536]];
-const END = 1920; // where the last range is taken to end
-/** The editor's breakpoints, narrowest first. */
-export const BREAKPOINT_NAMES = EDITOR.map(([bp]) => bp);
+// Where a page is sampled (growth ledger, I and O): at a phone's width, and at every width where its layout can change —
+// the starts its media queries name (extract.mjs layoutStarts). The copy changes exactly there: each sampled width is a
+// breakpoint of the project (app/src/services/wpImport/screens.ts). A site changes wherever its stylesheets say, not
+// where an editor's breakpoints are: WordPress at 782, Elementor at 1025 — and between two of the editor's five a site
+// may change twice.
+const PHONE = 375;
+const END = 1920; // where the last stretch is taken to end
+const SHORT = 8; // px: a stretch shorter than this gets no sample of its own (`max-width: 782px` beside `min-width: 782px`)
+const MOST = 12; // samples a page (about a second each). shortcut: a page with more starts keeps the widest stretches
 
 /** `starts`: the widths at which the page's media queries start another layout (`max-width: 1280px` → 1281). */
-export function captureRanges(starts = []) {
-  const cuts = [...new Set(starts.filter(Number.isFinite))].sort((a, b) => a - b);
-  return EDITOR.map(([bp, start], k) => {
-    if (k === 0) return { bp, width: start };
-    const end = EDITOR[k + 1]?.[1] ?? END;
-    const stretches = [start, ...cuts.filter(c => c > start && c < end), end];
-    let width = start;
-    for (let i = 0, longest = 0; i + 1 < stretches.length; i++) {
-      if (stretches[i + 1] - stretches[i] > longest) { longest = stretches[i + 1] - stretches[i]; width = stretches[i]; }
-    }
-    return { bp, width };
-  });
+export function sampleWidths(starts = []) {
+  const cuts = [...new Set(starts.filter(w => Number.isFinite(w) && w > PHONE && w < END).map(Math.round))].sort((a, b) => a - b);
+  const stretch = (list, k) => (list[k + 1] ?? END) - list[k];
+  const kept = cuts.filter((_, k) => stretch(cuts, k) >= SHORT);
+  const widest = kept.map((c, k) => [c, stretch(kept, k)]).sort((a, b) => b[1] - a[1]).slice(0, MOST - 1).map(([c]) => c).sort((a, b) => a - b);
+  return [PHONE, ...widest].map(width => ({ width }));
 }

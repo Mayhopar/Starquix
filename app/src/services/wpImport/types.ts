@@ -4,7 +4,9 @@
  */
 import { BREAKPOINT_ORDER, type Breakpoint } from '@/store/types';
 
-export interface IrRange { bp: Breakpoint; width: number }
+/** One sample: the width the page was looked at (growth ledger, O) — the first a phone's, each further one a width
+ *  where the page's layout starts anew. `bp`: captures from before named the editor's breakpoint it stood for. */
+export interface IrRange { bp?: string; width: number }
 export interface IrNode {
   tag: string;
   /** Defaults key when the UA styles this element apart from its bare tag: `a[href]`, `input[type=checkbox]`. */
@@ -116,7 +118,8 @@ export function parseIr(value: unknown): WpIr {
     || !h.meta.every((m) => isStr(m?.content) && (isStr(m.property) || isStr(m.name)) && short(m.property, 200) && short(m.name, 200))
     || !short(h.robots, 500) || !short(h.canonical, 2048) || !strs(h.published) || !strs(h.jsonLd) || !strs(h.scripts) || !strs(h.alternates)
     || (h.icons !== undefined && !(Array.isArray(h.icons) && h.icons.every((i) => isStr(i?.rel) && isStr(i.href) && short(i.sizes, 100) && short(i.type, 100))))) fail('head');
-  if (!Array.isArray(ir.ranges) || ir.ranges.length === 0 || !ir.ranges.every((r) => BPS.has(r?.bp) && Number.isFinite(r.width))) fail('ranges');
+  if (!Array.isArray(ir.ranges) || ir.ranges.length === 0 || ir.ranges.length > 24 || !ir.ranges.every((r, k) => Number.isFinite(r?.width) && r.width > 0
+    && (r.bp === undefined || BPS.has(r.bp)) && (k === 0 || r.width > ir.ranges[k - 1].width))) fail('ranges');
   const samples = ir.ranges.length;
   if (!ir.defaults || typeof ir.defaults !== 'object' || !Object.values(ir.defaults).every(isStrings)) fail('defaults');
   if (ir.inherited !== undefined && (!Array.isArray(ir.inherited) || !ir.inherited.every(isStr))) fail('inherited');

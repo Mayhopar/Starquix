@@ -5,7 +5,8 @@
  * list item (`src/components/<C>/…Item.astro`), and the bodies' prose CSS.
  */
 import type { OutNode } from './decode';
-import { edgeClasses, type Starts } from './classes';
+import { edgeClasses } from './classes';
+import type { Starts } from './screens';
 import { toHtml } from './decode';
 import { renderNode } from './emit';
 import { proseCss, proseRules, toMdx } from './mdx';

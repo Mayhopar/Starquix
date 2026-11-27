@@ -3,6 +3,7 @@
  * observed, per page, what the copy won't do (IR `findings`); here they become items — one per thing, however many pages
  * have it — saved in the project as `.starquix/import-report.json`. Items are data; `describe` and `promptFor` word them.
  */
+import { siteScreens } from './screens';
 import { FINDING_KINDS, isStr, type FindingKind, type IrFinding, type WpIr } from './types';
 import { plural } from '@/utils/plural';
 
@@ -72,7 +73,7 @@ export interface ImportReport {
   groups?: Array<string | null>;
   items: ReportItem[];
   compare?: CompareResult;
-  /** Where the copy's breakpoints start, in px: the site's own (growth ledger, N). Absent in reports from before. */
+  /** Where the copy's breakpoints start, px by name: the site's own (screens.ts). Absent in reports from before. */
   breakpoints?: Record<string, number>;
 }
 
@@ -270,7 +271,7 @@ export function buildReport(site: string, pages: Array<{ route: string; ir: WpIr
   }
   const sorted = [...lossItems(losses), ...items.values()] // a stable sort: first seen first among equals; losses keep their own order
     .sort((a, b) => KIND_ORDER.indexOf(a.kind) - KIND_ORDER.indexOf(b.kind) || (isLoss(a.kind) ? 0 : b.pages.length - a.pages.length));
-  const breakpoints = pages[0] ? Object.fromEntries(pages[0].ir.ranges.map((r) => [r.bp, r.width])) : undefined;
+  const breakpoints = pages.length ? siteScreens(pages).starts : undefined;
   return { version: 1, site, pages: pages.map((p) => p.route), groups: pages.map((p) => p.group ?? null), items: sorted.slice(0, MAX_ITEMS), ...(breakpoints ? { breakpoints } : {}) };
 }
 

@@ -3,6 +3,7 @@
  * scale when the user edits. Anything without a utility (or a bare keyword like `normal`, which Tailwind's scale
  * would misread) becomes an arbitrary property `[prop:value]`.
  */
+import type { Starts } from './screens';
 const KEYWORD: Record<string, Record<string, string>> = {
   display: { block: 'block', flex: 'flex', grid: 'grid', inline: 'inline', 'inline-block': 'inline-block', 'inline-flex': 'inline-flex',
     'inline-grid': 'inline-grid', none: 'hidden', contents: 'contents', 'list-item': 'list-item', table: 'table',
@@ -75,12 +76,12 @@ function fnv(text: string): string {
   for (let i = 0; i < text.length; i++) { h ^= text.charCodeAt(i); h = Math.imul(h, 0x01000193); }
   return (h >>> 0).toString(16).padStart(8, '0');
 }
-/** A raw class: `wpx-<hash>`, then a breakpoint (`-md`), then a list-position variant (`-notlast`; `-w…` through the
- *  editor's card wrapper) — the suffixes Tailwind's `md:` and `[&:not(:last-child)]:` would be. */
-/** Where each breakpoint starts, in px. The editor's, unless the site's own are given (growth ledger, N). */
-export type Starts = Record<string, number>;
-const MIN: Starts = { sm: 640, md: 768, lg: 1024, xl: 1280, '2xl': 1536 };
-const BP = Object.keys(MIN).join('|');
+/** A raw class: `wpx-<hash>`, then a breakpoint (`-md`, `-w600`: screens.ts), then a list-position variant (`-notlast`;
+ *  `-w…` through the editor's card wrapper) — the suffixes Tailwind's `md:` and `[&:not(:last-child)]:` would be. */
+const MIN: Starts = { sm: 640, md: 768, lg: 1024, xl: 1280, '2xl': 1536 }; // the editor's, where the site's own aren't given
+const BP = `${Object.keys(MIN).join('|')}|w\\d+`;
+/** Where breakpoint `bp` starts: the project's width for the name, a width-named one's own (`w600`), else the editor's. */
+const startOf = (bp: string, starts: Starts) => starts[bp] ?? (/^w\d+$/.test(bp) ? Number(bp.slice(1)) : MIN[bp]);
 export const RAW_CLASS = new RegExp(`\\bwpx-[0-9a-f]{8}(?:-(?:${BP}))?(?:-w?(?:not)?(?:first|last))?\\b`, 'g');
 const RAW_PARTS = new RegExp(`^(wpx-[0-9a-f]{8})(?:-(${BP}))?(?:-(w?)(not)?(first|last))?$`);
 export const rawDecl = (cls: string) => RAW.get(cls.match(RAW_PARTS)?.[1] ?? '');
@@ -92,11 +93,11 @@ export function rawRule(cls: string, selector = `.${cls}`, starts: Starts = MIN)
   const [, , bp, wrapped, not, at] = cls.match(RAW_PARTS)!;
   const child = at ? (not ? `:not(:${at}-child)` : `:${at}-child`) : '';
   const rule = `${!at ? selector : wrapped ? `[data-sq-post-slug]${child} > ${selector}` : `${selector}${child}`} { ${d.prop}: ${d.value}; }`;
-  return bp ? `@media (min-width: ${starts[bp] ?? MIN[bp]}px) { ${rule} }` : rule;
+  return bp ? `@media (min-width: ${startOf(bp, starts)}px) { ${rule} }` : rule;
 }
 /** CSS for the raw classes in use (`wpx-…` at base, `wpx-…-md` from md up), smallest breakpoint first. */
 export function rawCss(used: Iterable<string>, starts: Starts = MIN): string {
-  const order = (c: string) => MIN[c.match(RAW_PARTS)?.[2] ?? ''] ?? 0;
+  const order = (c: string) => { const bp = c.match(RAW_PARTS)?.[2]; return bp ? startOf(bp, starts) : 0; };
   return [...new Set(used)].sort((a, b) => order(a) - order(b)).flatMap((c) => rawRule(c, undefined, starts) ?? []).join('\n') + '\n';
 }
 

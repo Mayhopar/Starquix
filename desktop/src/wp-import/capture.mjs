@@ -5,10 +5,10 @@
 import { BrowserWindow, nativeImage, session } from 'electron';
 import { setTimeout as delay } from 'node:timers/promises';
 import { responseBytes } from '../ipc.mjs';
-import { RESOLVED, INHERITED, NOT_VISUAL, SHORTHANDS, extractStructure, extractStyles, hoverLooks, hoverRules, hoverTargets, movedLengths, settle, steady, unpin } from './extract.mjs';
+import { RESOLVED, INHERITED, NOT_VISUAL, SHORTHANDS, extractStructure, extractStyles, hoverLooks, hoverRules, hoverTargets, layoutStarts, movedLengths, settle, steady, unpin } from './extract.mjs';
 import { twinRules } from './hover.mjs';
 import { compact } from './compact.mjs';
-import { captureRanges } from './widths.mjs';
+import { sampleWidths } from './widths.mjs';
 import { discoverPages } from './discover.mjs';
 import { collectFonts } from './fonts.mjs';
 import { answerConsent } from './consent.mjs';
@@ -106,16 +106,20 @@ export function createWpCapture({ maxPages } = {}) {
     }
   }
 
+  // What a page-side reader of the stylesheets found (hoverRules, layoutStarts) — the sheets the page can't read itself
+  // (another origin's) fetched for it, once a capture: `texts`, address → the fetch.
+  async function sheetsRead(win, reader, texts) {
+    const found = await run(win, reader);
+    const urls = [...new Set(found.blocked)].filter(u => /^https?:/.test(u ?? '')).slice(0, 20);
+    if (!urls.length) return found;
+    for (const u of urls) if (!texts.has(u)) texts.set(u, fetchText(u).catch(() => null));
+    const read = await Promise.all(urls.map(u => texts.get(u)));
+    return run(win, reader, Object.fromEntries(urls.map((u, i) => [u, read[i] ?? ''])));
+  }
   // Hover looks (hover.mjs; growth ledger, J): the page's hover rules — fetched for the stylesheets it can't read
   // itself — as twins that are always on; null when nothing in the page hovers.
-  async function hoverTwins(win) {
-    let found = await run(win, hoverRules);
-    const urls = [...new Set(found.blocked)].filter(u => /^https?:/.test(u ?? '')).slice(0, 20);
-    if (urls.length) {
-      const texts = await Promise.all(urls.map(u => fetchText(u).catch(() => null)));
-      found = await run(win, hoverRules, Object.fromEntries(urls.map((u, i) => [u, texts[i] ?? ''])));
-    }
-    const twins = twinRules(found.rules);
+  async function hoverTwins(win, texts) {
+    const twins = twinRules((await sheetsRead(win, hoverRules, texts)).rules);
     return twins.table.length && await run(win, hoverTargets, twins.table) ? twins.css : null;
   }
   /** The page with every hover rule on: what differs from the sample just taken. */
@@ -238,9 +242,9 @@ export function createWpCapture({ maxPages } = {}) {
       await run(win, loops); // before steady() stops them
       const popups = new Set(await rest(win));
       const structure = await run(win, extractStructure, NOT_VISUAL.source, SHORTHANDS, INHERITED, RESOLVED);
-      // One set of breakpoints a site (growth ledger, N): its first page's, handed back for every other page.
-      const ranges = options.ranges ?? captureRanges(structure.starts);
-      const twins = await hoverTwins(win);
+      const texts = new Map();
+      const ranges = sampleWidths((await sheetsRead(win, layoutStarts, texts)).starts); // growth ledger, O
+      const twins = await hoverTwins(win, texts);
       const perWidth = [], hover = [], transitions = new Map();
       for (const { width } of ranges) {
         (await sized(win, width)).forEach(p => popups.add(p));

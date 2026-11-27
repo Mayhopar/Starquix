@@ -339,7 +339,7 @@ differ at 768, under 2 % at 375 and 1440).
 | N2 | One project, many pages | One set of widths a site: the first page captured sets them and every other page is sampled there (was: each page by its own stylesheet — two pages could mean two different things by `md`). A page with a cut of its own inside a range is sampled at the site's width all the same |
 | N3 | The first page fails | The next page captured sets the widths |
 | N4 | A site whose layouts start at the editor's widths | The same widths, written all the same: one path |
-| N5 | The editor's canvas | Its live class engine keeps the editor's widths (768 for `md`): at a canvas width between the editor's start and the site's, the canvas shows the wider look, the built site does not. The canvas presets following the project's own breakpoints is the editor's to do — open |
+| N5 | The editor's canvas | Its live class engine (bridge.js + tailwind.js) wrote CSS at its built-in widths (`md:` from 768) on top of the project's built CSS: with the site's own breakpoints in the project, the copy came out 80 % off on the canvas while its build was exact. The preview server now reads the project's `theme.screens` and hands them to the engine (`window.__SQ_SCREENS__`): any project with breakpoints of its own looks on the canvas as it builds. A project without: nothing changes. Still open: the editor's breakpoint presets (the canvas at "md" is 768 wide) don't follow the project's |
 | N6 | "Compare with live site" | Measures at the copy's own tablet breakpoint (the report carries the site's widths), not at 768: the preview it shoots carries the canvas engine (N5). A report from before has none: 768 |
 | N7 | What crosses to the capture | The six ranges, checked on the desktop side: the editor's breakpoint names in order, whole widths, rising |
 | N8 | Cost | The first page is captured before the others start (about one page's time once a site) |
@@ -364,7 +364,8 @@ can't be "exactly the Astro equivalent" of a site with eight layouts.
 | O9 | N2, N3, N7 (the first page sets the widths; widths handed to every later capture) | Gone: each page is sampled by its own stylesheet again, and the names are given when the project is built. Pages are captured three at once from the first one |
 | O10 | Raw CSS (`wp-raw.css`, post styles) | The same names and widths |
 | O11 | A script that changes the layout at a width (`matchMedia`, a slider's own breakpoints) | Not seen: only stylesheets are read. open |
-| O12 | Cost | One more sample per change (about a second each). Measured below |
+| O12 | Cost | One more sample per change (about a second each). wordpress.org, 5 pages: 12 samples a page, import 51 s (69 s with six samples and the first page alone; 47–49 s before N) |
+| O13 | Proof | The built site against live, plain browser, wordpress.org `/` at 375 / 600 / 700 / 768 / 783 / 900 / 1024 / 1199 / 1200 / 1440: 0.5 / 0.4 / 0.2 / 0.3 / 0.0 / 0.0 / 1.3 / 0.4 / 0.3 / 0.3 % of the pixels differ (six samples: 20.1 at 700, 33.4 at 1024; before N: 65.6 at 768) |
 
 ## Taste pass (A, B)
 

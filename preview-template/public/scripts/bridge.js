@@ -57,7 +57,9 @@
         checkCount++;
         if (typeof tailwind !== 'undefined') {
           clearInterval(checkInterval);
-          tailwind.config = { corePlugins: { preflight: false } };
+          // The project's own breakpoints (its Tailwind theme.screens, handed over by the dev server's plugin): a class
+          // this engine writes must switch where the project's built CSS does.
+          tailwind.config = { corePlugins: { preflight: false }, theme: window.__SQ_SCREENS__ ? { screens: window.__SQ_SCREENS__ } : {} };
         } else if (checkCount > 30) {
           clearInterval(checkInterval);
           console.error('[IFrameBridge] ❌ Tailwind object never became available');

@@ -124,18 +124,26 @@ describe('buildProject', () => {
     expect([tabs.dataset.sqOpen, el('one').getAttribute('aria-selected')]).toEqual([undefined, 'true']);
   });
 
-  // Growth ledger, N: the copy switches layout where the site does.
-  it('the widths the first page was sampled at are the project’s breakpoints: Tailwind’s screens and the raw CSS’s media queries', () => {
-    const ir = { ...makeIr([{ tag: 'body', children: [1] },
-      { tag: 'p', style: { 'font-family': ['Arial', 'Arial', `"A", 'B'`, `"A", 'B'`, `"A", 'B'`, `"A", 'B'`] }, children: ['x'] }]),
-      ranges: [{ bp: 'base', width: 375 }, { bp: 'sm', width: 641 }, { bp: 'md', width: 782 }, { bp: 'lg', width: 1025 }, { bp: 'xl', width: 1280 }, { bp: '2xl', width: 1536 }] as WpIr['ranges'] };
-    const entries = buildProject([{ url: 'https://ex.com/', ir }], [], { css: '', files: [] });
+  // Growth ledger, N and O: the copy switches layout where the site does — at every width a page was sampled at.
+  it('the project’s breakpoints are the widths its pages were sampled at: in each of the editor’s ranges the one that holds widest takes the editor’s name, the others their width’s; an editor name the site doesn’t use keeps its own width', () => {
+    const fonts = (...values: string[]) => ({ 'font-family': values });
+    const page = (url: string, widths: number[], style: Record<string, string[]>) => ({ url, ir: { ...makeIr([{ tag: 'body', children: [1] }, { tag: 'p', style, children: ['x'] }]),
+      url, ranges: widths.map((width) => ({ width })), nodes: makeIr([{ tag: 'body', children: [1] }, { tag: 'p', style, children: ['x'] }]).nodes
+        .map((n) => n && { ...n, box: widths.map(() => [1000, 100] as [number, number]) }) } });
+    const entries = buildProject([
+      page('https://ex.com/', [375, 600, 783, 1200], { 'padding-top': ['0px', '4px', '8px', '8px'], ...fonts('Arial', 'Arial', `"A", 'B'`, `"A", 'B'`) }),
+      page('https://ex.com/a/', [375, 783, 900], { 'padding-top': ['0px', '8px', '16px'] }),
+    ], [], { css: '', files: [] });
     // The config is read as Tailwind reads it: a module whose default export is the object (a comment in the wrong
     // place once cut the rest of its line off — every class of the copy went with it).
     const config = new Function(`return ${text(entries, 'tailwind.config.mjs').replace(/^[\s\S]*?export default/, '').replace(/;\s*$/, '')}`)();
-    expect(config.theme).toEqual({ screens: { sm: '641px', md: '782px', lg: '1025px', xl: '1280px', '2xl': '1536px' }, extend: {} });
+    // 600 is below the editor's ranges; 783 holds 783–899 and 900 holds 900–1199 in `md`'s range: 900 is `md`; 1200 is `lg`.
+    expect(Object.entries(config.theme.screens)).toEqual([['w600', '600px'], ['sm', '640px'], ['w783', '783px'], ['md', '900px'], ['lg', '1200px'], ['xl', '1280px'], ['2xl', '1536px']]);
+    expect(config.theme.extend).toEqual({});
     expect(config.corePlugins).toEqual({ preflight: false });
-    expect(text(entries, 'src/styles/wp-raw.css')).toMatch(/@media \(min-width: 782px\) \{ \.wpx-[0-9a-f]{8}-md \{ font-family:/);
+    expect(text(entries, 'src/pages/index.astro')).toMatch(/<p class="[^"]*\bw600:pt-\[4px\] w783:pt-\[8px\][^"]*">x<\/p>/);
+    expect(text(entries, 'src/pages/a/index.astro')).toContain('<p class="w783:pt-[8px] md:pt-[16px]">x</p>');
+    expect(text(entries, 'src/styles/wp-raw.css')).toMatch(/@media \(min-width: 783px\) \{ \.wpx-[0-9a-f]{8}-w783 \{ font-family:/);
     expect(validateAstroFolder(entries)).toEqual({ ok: true });
   });
 

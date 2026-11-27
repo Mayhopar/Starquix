@@ -8,6 +8,8 @@ describe('parseIr', () => {
     expect(parseIr(ir)).toBe(ir);
     const hovered = makeIr([{ tag: 'body', children: [1] }, { tag: 'a', children: ['Hi'], transition: 'color 0.2s', hover: [{ by: 0, style: { color: [null, ...six('red').slice(1)] } }] }]);
     expect(parseIr(hovered)).toBe(hovered);
+    const sampled = { ...ir, ranges: [{ width: 375 }, { width: 783 }], nodes: ir.nodes.map((n) => n && { ...n, box: [[1, 1], [1, 1]] as Array<[number, number]> }) };
+    expect(parseIr(sampled)).toBe(sampled); // a capture names no breakpoints: it says where it sampled (growth ledger, O)
     const opened = makeIr([{ tag: 'body', children: [1, 2], open: [{ by: 2, style: { color: six('red') } }] }, { tag: 'a', children: ['One'] },
       { tag: 'a', children: ['Two'], control: { pick: true, back: 1 } }]);
     expect(parseIr(opened)).toBe(opened);
@@ -31,6 +33,8 @@ describe('parseIr', () => {
     ['an open look with the wrong sample count', { nodes: makeIr([{ tag: 'body', open: [{ by: 0, style: { color: ['a'] } }] }]).nodes }],
     ['a control without its kind', { nodes: makeIr([{ tag: 'body', control: {} as { pick: boolean } }]).nodes }],
     ['a control whose way back is no node', { nodes: makeIr([{ tag: 'body', control: { pick: true, back: 3 } }]).nodes }],
+    ['sample widths that don’t rise', { ranges: [{ width: 783 }, { width: 375 }] }],
+    ['a sample width that is no number', { ranges: [{ width: 'wide' }] }],
     ['a transition that is not text', { nodes: makeIr([{ tag: 'body', transition: 5 as unknown as string }]).nodes }],
   ])('rejects %s', (_name, patch) => {
     expect(() => parseIr({ ...makeIr([{ tag: 'body' }]), ...patch })).toThrow(/Bad capture/);

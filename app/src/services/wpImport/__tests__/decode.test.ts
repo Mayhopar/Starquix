@@ -127,6 +127,16 @@ describe('decodePage', () => {
 });
 
 // Hover looks (docs/plans/2026-11-26-wordpress-import-growth-ledger.md, J).
+describe('breakpoints', () => {
+  it('a class says the project’s name for the width it starts at; a width with no name says itself', () => {
+    const ir = { ...makeIr([{ tag: 'body', children: [1] }, { tag: 'p', style: { 'padding-top': ['0px', '4px', '8px'] }, children: ['x'] }]),
+      ranges: [{ width: 375 }, { width: 600 }, { width: 783 }] };
+    ir.nodes.forEach((n) => { if (n) n.box = n.box.slice(0, 3); });
+    expect(first(decodePage(ir, ctx(ir))).classes).toEqual(['w600:pt-[4px]', 'w783:pt-[8px]']);
+    expect(first(decodePage(ir, ctx(ir, { screens: new Map([[783, 'md']]) }))).classes).toEqual(['w600:pt-[4px]', 'md:pt-[8px]']);
+  });
+});
+
 describe('hover looks', () => {
   it('its own hover: `hover:` classes, stacked by breakpoint; where hover changes nothing further up, the rest look is said again; its transition', () => {
     const ir = makeIr([{ tag: 'body', children: [1] },

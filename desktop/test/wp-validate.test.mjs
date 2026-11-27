@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { httpUrl, urlList, fontSources, stringList, captureOptions, widthList, byteBudget } from '../src/wp-import/validate.mjs';
-import { captureRanges } from '../src/wp-import/widths.mjs';
+import { sampleWidths } from '../src/wp-import/widths.mjs';
 
 describe('wp-import IPC validation', () => {
   it('accepts http(s) only', () => {
@@ -28,30 +28,19 @@ describe('wp-import IPC validation', () => {
     expect(captureOptions({ skip: ['S'], still: false })).toEqual({ skip: ['S'], still: false });
     for (const bad of [null, 'x', { skip: 'S' }]) expect(() => captureOptions(bad)).toThrow();
   });
-  // Growth ledger, N: the site's breakpoints, set by its first page, come back for every other page.
-  it('capture options: the widths to sample at — the six breakpoints in order, whole widths, rising; anything else is refused', () => {
-    const ranges = [{ bp: 'base', width: 375 }, { bp: 'sm', width: 641 }, { bp: 'md', width: 782 }, { bp: 'lg', width: 1025 }, { bp: 'xl', width: 1280 }, { bp: '2xl', width: 1536 }];
-    expect(captureOptions({ ranges })).toEqual({ skip: [], still: true, ranges });
-    const at = (k, patch) => ranges.map((r, i) => (i === k ? { ...r, ...patch } : r));
-    for (const bad of [ranges.slice(1), at(2, { bp: 'lg' }), at(2, { width: 782.5 }), at(2, { width: 600 }), at(5, { width: 9000 }), 'md', [null]])
-      expect(() => captureOptions({ ranges: bad })).toThrow();
-  });
 });
 
-describe('captureRanges', () => {
-  it('samples once at each editor breakpoint', () => {
-    expect(captureRanges()).toEqual([{ bp: 'base', width: 375 }, { bp: 'sm', width: 640 }, { bp: 'md', width: 768 },
-      { bp: 'lg', width: 1024 }, { bp: 'xl', width: 1280 }, { bp: '2xl', width: 1536 }]);
+// Growth ledger, O: a sample wherever the page's layout can change.
+describe('sampleWidths', () => {
+  it('a phone, then every width where the layout starts anew — each once, in order; widths that are no screen’s are ignored', () => {
+    expect(sampleWidths()).toEqual([{ width: 375 }]);
+    expect(sampleWidths([1200, 600, 783, 1200, 320, 375, 2400, 0, NaN]).map(r => r.width)).toEqual([375, 600, 783, 1200]);
   });
-  it('a breakpoint is sampled where the site’s own layout holds over most of its range (the widths its layouts start at cut it)', () => {
-    // Elementor's defaults (mobile ≤ 767, tablet ≤ 1024): the desktop layout starts at 1025, one pixel into `lg`.
-    expect(captureRanges([768, 1025]).map(r => r.width)).toEqual([375, 640, 768, 1025, 1280, 1536]);
-    // elementor.com: a laptop layout up to 1280. Sampled at 1280, `xl` showed it (no desktop menu) all the way to 1535.
-    expect(captureRanges([768, 1025, 1281, 1381]).map(r => r.width)).toEqual([375, 640, 768, 1025, 1381, 1536]);
-    // A cut late in a range leaves the range's start as its longest stretch.
-    expect(captureRanges([1201]).map(r => r.width)).toEqual([375, 640, 768, 1024, 1280, 1536]);
+  it('a stretch of a few px gets no sample of its own: the copy changes at the next start', () => {
+    expect(sampleWidths([782, 783, 1024]).map(r => r.width)).toEqual([375, 783, 1024]); // `max-width: 782px` beside `min-width: 782px`
   });
-  it('the phone sample stays a phone’s width; widths that are no screen’s are ignored', () => {
-    expect(captureRanges([481, 600, 0, 99999, NaN]).map(r => r.width)).toEqual([375, 640, 768, 1024, 1280, 1536]);
+  it('more starts than a capture can afford: the 11 that hold over the widest ranges', () => {
+    const many = [...Array.from({ length: 20 }, (_, i) => 400 + i * 10), 1000]; // twenty 10 px stretches, then 590–999 and 1000–1919
+    expect(sampleWidths(many).map(r => r.width)).toEqual([375, 400, 410, 420, 430, 440, 450, 460, 470, 480, 590, 1000]);
   });
 });

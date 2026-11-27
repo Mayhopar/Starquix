@@ -185,6 +185,43 @@ export function hoverRules(fetched = {}) {
   return { rules, blocked };
 }
 
+/** Where this page's layout can change (growth ledger, O): the widths its media queries name (`max-width: 1280px` →
+ *  1281) — for the queries that hold a rule matching something on the page, its state left out of the match (`a:hover`,
+ *  `li::before`): a query for a widget the page doesn't have changes nothing here. `blocked` and `fetched`: as hoverRules. */
+export function layoutStarts(fetched = {}) {
+  const starts = new Set(), blocked = [];
+  const named = text => {
+    const out = [];
+    for (const [, edge, n, unit] of text.matchAll(/(min|max)-width:\s*([\d.]+)(px|r?em)/g)) {
+      const px = n * (unit === 'px' ? 1 : 16);
+      out.push(edge === 'max' ? Math.floor(px) + 1 : Math.ceil(px));
+    }
+    // `(width <= 767px)`: either side may be the last of one layout or the first of the next.
+    if (/width\s*[<>]|[<>]=?\s*width/.test(text)) for (const [, n, unit] of text.matchAll(/([\d.]+)(px|r?em)/g)) { const px = Math.floor(n * (unit === 'px' ? 1 : 16)); out.push(px, px + 1); }
+    return out;
+  };
+  const STATE = /::?(?:hover|focus(?:-within|-visible)?|active|visited|checked|before|after|placeholder|selection|first-line|first-letter|marker|-webkit-[\w-]+|-moz-[\w-]+)\b/g;
+  const here = selector => { try { return !!document.querySelector(selector.replace(STATE, '')); } catch { return true; } }; // can't tell: counted
+  const walk = (list, widths) => {
+    for (const rule of list) {
+      if (rule.styleSheet) { try { walk(rule.styleSheet.cssRules, [...widths, ...named(rule.media?.mediaText ?? '')]); } catch { blocked.push(rule.styleSheet.href); } continue; } // @import
+      if (rule.selectorText === undefined) { if (rule.cssRules) walk(rule.cssRules, rule.media ? [...widths, ...named(rule.media.mediaText)] : widths); continue; }
+      if (widths.some(w => !starts.has(w)) && here(rule.selectorText)) widths.forEach(w => starts.add(w));
+      if (rule.cssRules?.length) walk(rule.cssRules, widths);
+    }
+  };
+  for (const sheet of document.styleSheets) {
+    if (sheet.disabled) continue;
+    const widths = named(sheet.media.mediaText);
+    try { walk(sheet.cssRules, widths); } catch {
+      if (fetched[sheet.href] === undefined) { blocked.push(sheet.href); continue; }
+      const parsed = new CSSStyleSheet();
+      try { parsed.replaceSync(fetched[sheet.href]); walk(parsed.cssRules, widths); } catch { /* not CSS */ }
+    }
+  }
+  return { starts: [...starts], blocked };
+}
+
 /** `table` (hover.mjs twinRules): which numbered parts each twin matches, what it sets, and whose hover it waits for —
  *  worked out once: per part, prop → [the last twin that sets it, the node waited for]. A twin that sets a custom
  *  property, or a property the capture doesn't read (a logical side), may reach any prop: `wide`. */
@@ -380,20 +417,6 @@ export function extractStructure(notVisual, shorthands, inherited, resolved) {
   }
   frame.remove();
 
-  // Where the site's layouts start: every width its media queries name (`max-width: 1280px` → 1281), from the
-  // stylesheets the page can read (another origin's throw: its widths stay unknown). capture.mjs samples each editor
-  // breakpoint by them (widths.mjs).
-  const starts = new Set();
-  const named = text => {
-    for (const [, edge, n, unit] of text.matchAll(/(min|max)-width:\s*([\d.]+)(px|r?em)/g)) {
-      const px = n * (unit === 'px' ? 1 : 16);
-      starts.add(edge === 'max' ? Math.floor(px) + 1 : Math.ceil(px));
-    }
-    // `(width <= 767px)`: either side may be the last of one layout or the first of the next.
-    if (/width\s*[<>]|[<>]=?\s*width/.test(text)) for (const [, n, unit] of text.matchAll(/([\d.]+)(px|r?em)/g)) { const px = Math.floor(n * (unit === 'px' ? 1 : 16)); starts.add(px).add(px + 1); }
-  };
-  const rules = list => { for (const rule of list) { if (rule.media) named(rule.media.mediaText); if (rule.cssRules?.length) rules(rule.cssRules); } };
-  for (const sheet of document.styleSheets) { try { named(sheet.media.mediaText); rules(sheet.cssRules); } catch { /* another origin's */ } }
   // For the samples that follow, in this same world. `value`: a prop as computed (see RESOLVED for the ones read resolved).
   const own = new Set(resolved);
   const value = (p, cs, map) => (own.has(p) ? cs.getPropertyValue(p) : map.get(p)?.toString() ?? cs.getPropertyValue(p));
@@ -408,7 +431,7 @@ export function extractStructure(notVisual, shorthands, inherited, resolved) {
     return { [key]: id, content: /^(og|twitter):image$/.test(id) ? abs(m.content) : m.content };
   });
   return {
-    nodes, props, defaults, uaSets, followsColor: [...followsColor], assets: [...assets], assetSizes: [...sizes], starts: [...starts],
+    nodes, props, defaults, uaSets, followsColor: [...followsColor], assets: [...assets], assetSizes: [...sizes],
     head: {
       title: document.title,
       description: document.querySelector('meta[name="description"]')?.content ?? '',

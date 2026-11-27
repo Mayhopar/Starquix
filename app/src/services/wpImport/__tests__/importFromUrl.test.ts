@@ -1,6 +1,5 @@
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import { importFailure, importFromUrl, normalizeSiteUrl, progressLabel } from '../importFromUrl';
-import type { WpIr } from '../types';
 import { makeIr } from './fixtures';
 
 vi.mock('@/services/projectImport/createFilesTruthProject', async (original) => ({
@@ -58,7 +57,7 @@ describe('importFromUrl', () => {
     (globalThis as { sqDesktop?: unknown }).sqDesktop = { wpImport: { discover: vi.fn(async () => found(urls)), capture,
       assets: vi.fn(async () => []), fonts: vi.fn(async () => ({ css: '', files: [] })) } };
     await importFromUrl('https://ex.com/', 'Ex');
-    expect(capture.mock.calls.map(([, o]) => o?.skip)).toEqual([[], ['S'], ['S'], ['S']]); // the first page goes alone (it sets the site's breakpoints)
+    expect(capture.mock.calls.map(([, o]) => o?.skip)).toEqual([[], [], [], ['S']]);
     const [, , metadata] = vi.mocked(importFilesTruthProject).mock.calls[0];
     expect(metadata?.map((e) => e.path)).toEqual(['.starquix/import-report.json']);
     const report = JSON.parse(new TextDecoder().decode(metadata![0].content));
@@ -141,33 +140,6 @@ describe('importFromUrl', () => {
     const waiting = importFromUrl('https://ex.com/', 'Ex', { signal: stop.signal, choose: () => new Promise(() => { setTimeout(() => stop.abort(), 0); }) });
     await expect(waiting).rejects.toMatchObject({ name: 'AbortError' });
     expect(big.capture).not.toHaveBeenCalled();
-  });
-
-  // Growth ledger, N: one set of breakpoints a site.
-  it('the first page captured sets the site’s breakpoints: it goes alone, and every other page is sampled at its widths; if it fails, the next one sets them', async () => {
-    const ranges = [{ bp: 'base', width: 375 }, { bp: 'sm', width: 641 }, { bp: 'md', width: 782 }, { bp: 'lg', width: 1025 }, { bp: 'xl', width: 1280 }, { bp: '2xl', width: 1536 }] as WpIr['ranges'];
-    const urls = ['https://ex.com/', ...[1, 2, 3, 4].map((i) => `https://ex.com/p${i}/`)];
-    const run = async (broken: string[]) => {
-      let inFlight = 0, alone = true;
-      const capture = vi.fn(async (url: string, options?: { ranges?: WpIr['ranges'] }) => {
-        if (inFlight++ > 0 && !options?.ranges) alone = false; // a page with no widths given started beside another
-        await new Promise((r) => setTimeout(r, 5));
-        inFlight--;
-        if (broken.includes(url)) throw new Error('boom');
-        return { ...makeIr([{ tag: 'body', children: [1] }, { tag: 'h1', children: ['Hi'] }]), url, ranges: options?.ranges ?? (url === urls[0] ? ranges : ranges.map((r) => ({ ...r, width: r.width + 1 }))) };
-      });
-      (globalThis as { sqDesktop?: unknown }).sqDesktop = { wpImport: { discover: vi.fn(async () => found(urls)), capture, assets: vi.fn(async () => []), fonts: vi.fn(async () => ({ css: '', files: [] })) } };
-      await importFromUrl('https://ex.com/', 'Ex');
-      return { given: new Map(capture.mock.calls.map(([url, o]) => [url, o?.ranges])), alone };
-    };
-    const first = await run([]);
-    expect(first.alone).toBe(true);
-    expect(first.given.get(urls[0])).toBeUndefined();
-    expect(urls.slice(1).map((u) => first.given.get(u))).toEqual([ranges, ranges, ranges, ranges]);
-    const second = await run([urls[0]]); // the home page fails: /p1/ sets the widths (its own: one wider)
-    expect([second.given.get(urls[0]), second.given.get(urls[1])]).toEqual([undefined, undefined]);
-    expect(second.given.get(urls[2])?.[2]).toEqual({ bp: 'md', width: 783 });
-    expect(second.alone).toBe(true);
   });
 
   it('a project over the importer’s limits drops files from the end of the wanted list instead of failing after the whole capture', async () => {

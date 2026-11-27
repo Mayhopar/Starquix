@@ -53,7 +53,7 @@ describe('buildReport', () => {
     const home = at('/', []);
     home.ir.ranges[2].width = 782;
     const r = buildReport('https://ex.com/', [home, at('/about/', [])]);
-    expect(r.breakpoints).toEqual({ base: 375, sm: 640, md: 782, lg: 1024, xl: 1280, '2xl': 1536 });
+    expect(r.breakpoints).toEqual({ sm: 640, w768: 768, md: 782, lg: 1024, xl: 1280, '2xl': 1536 }); // both pages' widths: in `md`'s range 782 holds wider (782–1023) than 768 (768–781)
     expect(parseReport(JSON.stringify(r))?.breakpoints).toEqual(r.breakpoints);
     expect(parseReport(JSON.stringify({ ...r, breakpoints: { md: 'wide' } }))).toMatchObject({ pages: ['/', '/about/'] });
     expect(parseReport(JSON.stringify({ ...r, breakpoints: { md: 'wide' } }))?.breakpoints).toBeUndefined();

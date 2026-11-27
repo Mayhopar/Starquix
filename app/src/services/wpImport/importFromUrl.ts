@@ -14,8 +14,8 @@ interface DesktopWpImport {
    *  when the sitemap says; `capped`: the sitemap lists more than the import takes. */
   discover(url: string): Promise<{ pages: Array<{ url: string; type: string | null }>; capped: boolean; sitemap: boolean }>;
   /** skip: click signatures already probed on earlier pages (reported, not clicked again); still: wait still to see
-   *  what moves by itself (on unless false); ranges: the widths to sample at (the site's breakpoints), else the page's own. */
-  capture(url: string, options?: { skip?: string[]; still?: boolean; ranges?: WpIr['ranges'] }): Promise<unknown>;
+   *  what moves by itself (on unless false). */
+  capture(url: string, options?: { skip?: string[]; still?: boolean }): Promise<unknown>;
   /** maxBytes: once the files fetched add up to it, the rest of the list isn't fetched (`why: 'cap'`). */
   assets(urls: string[], maxBytes: number): Promise<CapturedAsset[]>;
   /** The live page and the project's copy shot alike at each width and diffed (compare.ts). */
@@ -114,25 +114,22 @@ export async function importFromUrl(siteUrl: string, name: string,
   const still = firstOfGroups(found.map(group), STILL_PER_GROUP);
   const capturing = () => onProgress({ phase: 'capturing', done, total: urls.length });
   capturing();
-  // The site's breakpoints (growth ledger, N): where the first page captured has its layouts start. Every other page is
-  // sampled at the same widths — a project has one `md`.
-  let ranges: WpIr['ranges'] | undefined;
-  const capture = async (k: number) => {
-    try {
-      const ir = parseIr(await wp.capture(urls[k], { skip: [...probed], still: still[k], ...(ranges ? { ranges } : {}) }));
-      ranges ??= ir.ranges;
-      captured[k] = { ...found[k], ir };
-      for (const f of ir.findings ?? []) if (f.kind === 'click' && f.sig && f.probed) probed.add(f.sig);
-    } catch (error) {
-      if (signal?.aborted) return; // its window was closed under it
-      console.warn('[wp-import] page skipped', urls[k], error);
-      losses.push({ kind: 'page', what: new URL(urls[k]).pathname, why: reason(error) });
+  const worker = async () => {
+    while (next < urls.length && !signal?.aborted) {
+      const k = next++;
+      try {
+        const ir = parseIr(await wp.capture(urls[k], { skip: [...probed], still: still[k] }));
+        captured[k] = { ...found[k], ir };
+        for (const f of ir.findings ?? []) if (f.kind === 'click' && f.sig && f.probed) probed.add(f.sig);
+      } catch (error) {
+        if (signal?.aborted) return; // its window was closed under it
+        console.warn('[wp-import] page skipped', urls[k], error);
+        losses.push({ kind: 'page', what: new URL(urls[k]).pathname, why: reason(error) });
+      }
+      done++;
+      capturing();
     }
-    done++;
-    capturing();
   };
-  while (!ranges && next < urls.length && !signal?.aborted) await capture(next++); // alone, until one page has set the widths
-  const worker = async () => { while (next < urls.length && !signal?.aborted) await capture(next++); };
   await Promise.all(Array.from({ length: CONCURRENT }, worker));
   signal?.throwIfAborted();
   const pages = captured.filter((p): p is CapturedPage => p !== null); // sitemap order

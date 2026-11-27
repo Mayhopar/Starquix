@@ -1,5 +1,3 @@
-import { BREAKPOINT_NAMES } from './widths.mjs';
-
 // The editor is trusted (validateSender), but what it forwards came from a remote page: shapes and sizes are checked here.
 export function httpUrl(value) {
   if (typeof value !== 'string' || value.length > 2048) throw new Error('Invalid URL');
@@ -19,18 +17,10 @@ export function stringList(value, max, length) {
 }
 /** The bytes the downloads of one import may add up to: a whole positive number, else no budget. */
 export const byteBudget = value => (Number.isInteger(value) && value > 0 ? value : Infinity);
-/** The widths to sample at (the site's breakpoints, as its first page set them): the editor's six breakpoints in order,
- *  whole widths a screen can have, rising. */
-function sampleRanges(value) {
-  if (!Array.isArray(value) || value.length !== BREAKPOINT_NAMES.length || !value.every((r, k) => r?.bp === BREAKPOINT_NAMES[k]
-    && Number.isInteger(r.width) && r.width >= 200 && r.width <= 4000 && (k === 0 || r.width > value[k - 1].width))) throw new Error('Invalid ranges');
-  return value.map(({ bp, width }) => ({ bp, width }));
-}
-/** capture()'s options: click signatures probed on earlier pages, whether to wait still (motion), and the widths to
- *  sample at when the site's are known (else the page's own). */
+/** capture()'s options: click signatures probed on earlier pages, and whether to wait still (motion). */
 export function captureOptions(value = {}) {
   if (!value || typeof value !== 'object') throw new Error('Invalid capture options');
-  return { skip: stringList(value.skip, 2000, 300), still: value.still !== false, ...(value.ranges === undefined ? {} : { ranges: sampleRanges(value.ranges) }) };
+  return { skip: stringList(value.skip, 2000, 300), still: value.still !== false };
 }
 /** Compare widths: 1–4 whole CSS widths a screen can have. */
 export function widthList(value) {
