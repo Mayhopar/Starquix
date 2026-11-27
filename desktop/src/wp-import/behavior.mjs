@@ -162,10 +162,12 @@ export async function probeClicks(skip, max, wait, attrs, kept = [], budget = 25
     const settle = () => { void document.body.offsetWidth; for (const a of document.getAnimations()) if (!running.has(a)) { try { a.finish(); } catch { a.cancel(); } } };
     // A part that doesn't show (no box, hidden, see-through, or off the side of the window — a shut drawer and all in it)
     // looks the same whatever is written on it: Astra picks its drawer's content inline on the first opening and leaves it.
+    // Nor do its custom properties count: a variable shows nothing by itself, only on the parts that use it — GeneratePress
+    // leaves `--gb-menu-offset` on its menu bar for good, and its shut menu counted as never shut.
     const look = (t, which) => {
       const r = t.getBoundingClientRect();
       if (!shown(t) || r.right <= 0 || r.left >= innerWidth) return '';
-      const cs = getComputedStyle(t); return (which ?? [...cs]).map(p => cs.getPropertyValue(p)).join('|');
+      const cs = getComputedStyle(t); return (which ?? [...cs].filter(p => !p.startsWith('--'))).map(p => cs.getPropertyValue(p)).join('|');
     };
     const whole = [...holders].map(t => look(t));
     undo(sets);

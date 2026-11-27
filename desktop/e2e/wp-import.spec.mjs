@@ -110,8 +110,9 @@ document.querySelector('.burger').addEventListener('click', () => { // a menu bu
 document.querySelector('.side-toggle').addEventListener('click', () => document.body.classList.toggle('side-open'));
 // A phone menu the way Astra's theme does it: the state is a class on <body>, which shows the menu by itself — and the
 // script writes the same thing inline as well. Either one alone changes nothing the other doesn't already do.
+// (And it leaves a variable of its own on the bar around the button for good, as GeneratePress's does: written, but showing nothing.)
 document.querySelector('.phone-toggle').addEventListener('click', e => { const on = document.body.classList.toggle('nav-open');
-  document.querySelector('.phone-nav').style.display = on ? 'block' : ''; e.currentTarget.setAttribute('aria-expanded', String(on)); });
+  document.querySelector('.phone-nav').style.display = on ? 'block' : ''; e.currentTarget.parentElement.style.setProperty('--nav-offset', '12px'); e.currentTarget.setAttribute('aria-expanded', String(on)); });
 // An off-canvas menu the way Astra's does it: the drawer is hidden (visibility), its button only opens it, its own
 // button shuts it — and on the first opening the script also picks which content the drawer shows, inline, for good.
 document.querySelector('.offc-toggle').addEventListener('click', () => { document.querySelector('.offc').classList.add('active'); document.querySelector('.offc-content').style.display = 'block'; });
