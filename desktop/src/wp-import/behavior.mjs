@@ -160,7 +160,13 @@ export async function probeClicks(skip, max, wait, attrs, kept = [], budget = 25
     if (held.every((v, k) => v === sets[k].before)) return [];
     const holders = new Set(sets.map(x => x.t)), running = new Set(document.getAnimations());
     const settle = () => { void document.body.offsetWidth; for (const a of document.getAnimations()) if (!running.has(a)) { try { a.finish(); } catch { a.cancel(); } } };
-    const look = (t, which) => { const cs = getComputedStyle(t); return (which ?? [...cs]).map(p => cs.getPropertyValue(p)).join('|'); };
+    // A part that doesn't show (no box, hidden, see-through, or off the side of the window — a shut drawer and all in it)
+    // looks the same whatever is written on it: Astra picks its drawer's content inline on the first opening and leaves it.
+    const look = (t, which) => {
+      const r = t.getBoundingClientRect();
+      if (!shown(t) || r.right <= 0 || r.left >= innerWidth) return '';
+      const cs = getComputedStyle(t); return (which ?? [...cs]).map(p => cs.getPropertyValue(p)).join('|');
+    };
     const whole = [...holders].map(t => look(t));
     undo(sets);
     settle();

@@ -43,6 +43,7 @@ ${title === 'About hero' ? '<meta name="robots" content="noindex, follow"><link 
   .dd .sub { display: none; } @media (min-width: 768px) { .dd:hover > .sub { display: block; } }
   .phone-nav { display: none; } .nav-open .phone-nav { display: block; }
   .side { height: 0; overflow: hidden; transition: height 0.3s; } .side-open .side { height: 40px; }
+  .offc { visibility: hidden; } .offc.active { visibility: visible; } .offc-content { display: none; }
   .gal { margin: 0 20px; } .gal-win { overflow: hidden; } .gal-row { display: flex; } .gal-row > div { flex: none; height: 40px; background: rgb(200, 200, 255); }
   .tick-win, .step-win { overflow: hidden; width: 200px; } .tick-row, .step-row { display: flex; } .tick-row > div, .step-row > div { flex: none; width: 200px; }
   .gal-dots span { display: inline-block; width: 10px; height: 10px; margin: 4px; border-radius: 50%; background: rgb(200, 200, 200); cursor: pointer; } .gal-dots .on { background: rgb(0, 0, 0); }
@@ -78,6 +79,7 @@ ${title === 'About hero' ? '<meta name="robots" content="noindex, follow"><link 
 <div class="burger" style="cursor: pointer">Burger</div><nav class="drawer" style="display: none"><a href="/about/">Drawer link</a></nav>
 <button class="phone-toggle" aria-expanded="false">Phone nav</button><nav class="phone-nav"><a href="/about/">Phone link</a></nav></header>
 <div class="sider"><button class="side-toggle">Side nav</button><div class="side"><a href="/about/">Side link</a></div></div>
+<button class="offc-toggle">Canvas nav</button><div class="offc"><div class="offc-content"><a href="/about/">Canvas link</a></div><button class="offc-shut">Shut canvas</button></div>
 <div class="slider"><div class="track"><div>Slide one</div><div>Slide two</div></div></div>
 <button class="like">Like</button><div><button class="details">Details</button><div class="slot"></div></div>
 <div class="bar">Sticky bar</div><div class="reveal">Revealed once</div><div class="feed"><p>Feed start</p></div>
@@ -110,6 +112,10 @@ document.querySelector('.side-toggle').addEventListener('click', () => document.
 // script writes the same thing inline as well. Either one alone changes nothing the other doesn't already do.
 document.querySelector('.phone-toggle').addEventListener('click', e => { const on = document.body.classList.toggle('nav-open');
   document.querySelector('.phone-nav').style.display = on ? 'block' : ''; e.currentTarget.setAttribute('aria-expanded', String(on)); });
+// An off-canvas menu the way Astra's does it: the drawer is hidden (visibility), its button only opens it, its own
+// button shuts it — and on the first opening the script also picks which content the drawer shows, inline, for good.
+document.querySelector('.offc-toggle').addEventListener('click', () => { document.querySelector('.offc').classList.add('active'); document.querySelector('.offc-content').style.display = 'block'; });
+document.querySelector('.offc-shut').addEventListener('click', () => document.querySelector('.offc').classList.remove('active'));
 document.querySelector('.details').addEventListener('click', e => { // builds what it shows: a copy can't replay that
   const slot = document.querySelector('.slot'); slot.innerHTML = slot.firstChild ? '' : '<p>Built on click</p>'; });
 document.querySelector('.like').addEventListener('click', () => fetch('/like', { method: 'POST' }).then(() => { document.querySelector('.like').textContent = 'Liked'; }));
@@ -408,6 +414,12 @@ test('W1: a WordPress-like site imports by URL as an Astro project', async () =>
     const phone = tag(/<button [^>]*>Phone nav<\/button>/).match(/data-sq-toggle="(d\d+) (c\d+)"/);
     expect(phone).not.toBeNull();
     expect(tag(/<nav [^>]*>\s*<a [^>]*>Phone link<\/a>/)).toContain(`group-data-[sq-open=${phone[2]}]/${phone[1]}:block`);
+    // …and "back at rest" is what shows: a drawer that is shut again is shut, whatever its script left written inside
+    // it (Astra picks the drawer's content inline on the first opening and leaves it) — so its own button is its way
+    // back, and the copy's drawer can be shut. Without that the menu opened and stayed.
+    const offc = tag(/<button [^>]*>Canvas nav<\/button>/).match(/data-sq-(?:toggle|pick)="(d\d+) (c\d+)"/);
+    expect(offc).not.toBeNull();
+    expect(tag(/<button [^>]*>Shut canvas<\/button>/)).toContain(`data-sq-pick="${offc[1]}"`);
     // Hover looks (growth ledger, J): a link's own, with its transition; a submenu its parent's hover shows — kept in the
     // copy though hidden at every width — from the breakpoint where the site shows it.
     const link = tag(/<a [^>]*>Hover link<\/a>/);
