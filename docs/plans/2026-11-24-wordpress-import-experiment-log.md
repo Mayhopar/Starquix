@@ -717,6 +717,20 @@ wpbakery.com 68 s (62); generatepress.com 47–50 s (as before); interior-design
 6. **A script's own start past the page's last stylesheet start** isn't looked for (R19d).
 7. **A third party's widget a script puts in** (eidel.io `/contact/`: Cloudflare's "verify you are human" box in the
    form) is not in the copy; the form itself is an item of the report.
-8. **Not measured:** Slick, Owl or Splide sliders (the five sliders seen are all Swiper, in three shapes); how a track
+8. **A control that changes the whole page's look is replayed part by part.** The Astra demo's "Customize" swatches
+   (a palette switcher) are picks whose look is every part's colours: about 24,000 classes in the five-page copy
+   (814 KB of markup). The same before the phone-menu change (24,943). Such a control wants one switch on the page —
+   or to stay an item of the report — not a class on every part.
+9. **wordpress.org's phone menu covers its own button**, and its "Close menu" button isn't wired: it closes by
+   opening Search.
+10. **Not measured:** Slick, Owl or Splide sliders (the five sliders seen are all Swiper, in three shapes); how a track
    behaves on the editor's canvas; widths under 375; a Divi site.
 
+
+### Phone menus (the same day, from a second session)
+
+`ab0d8e7` and `ae7339d`: a menu whose state is a class on `<body>` (Astra) opens in the copy — what a click changed is
+judged for the page as a whole and set again as what changed, not as whole attribute values (L9, L22, L23); a click is
+judged where its transition ends. In the built copies: the Astra demo's "Main menu toggle" opens five links at 375
+and closes again; wordpress.org's "Open menu", "Open Search" and the desktop "About" and "Resources" submenus toggle.
+Pixels as before on both sites.
