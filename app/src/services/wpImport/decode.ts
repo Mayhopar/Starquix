@@ -80,7 +80,12 @@ function decls(ir: WpIr, i: number, r: number, ctx: DecodeContext, over: Record<
     if (prop === 'z-index' && position === 'static' && !inFlexOrGrid) isDefault = true;
     if (CHILD_OF_FLEX.includes(prop) && !inFlexOrGrid) isDefault = true;
     if (prop === 'background-image') value = localUrls(value, ctx);
-    out.set(prop, { cls: classFor(prop, value), isDefault });
+    // `content` is a pseudo-element's: it arrives on the span that stands for one. A string says nothing there (it is
+    // the span's text); a picture (`content: url(…)`: an image of its own size inside the pseudo-element's box) is the
+    // span's own ::before. One the class can't carry (an address Tailwind can't read back) is left out.
+    const picture = prop === 'content' ? `before:${classFor(prop, localUrls(value, ctx))}` : undefined;
+    if (picture !== undefined && !picture.startsWith('before:[content:url(')) isDefault = true;
+    out.set(prop, { cls: picture ?? classFor(prop, value), isDefault });
   }
   return out;
 }

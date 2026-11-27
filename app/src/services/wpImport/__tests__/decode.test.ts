@@ -80,6 +80,16 @@ describe('decodePage', () => {
     expect(first(wrapper).classes).toEqual(['z-[1]', 'grow-[1]']);
   });
 
+  it('`content` on the span that stands for a pseudo-element: a string says nothing (it is the span’s text), a picture is the span’s own ::before', () => {
+    // themeisle.com: list check marks are `li::before { content: url(check.svg) }` — an image of its own size inside the pseudo-element's box.
+    const ir = makeIr([{ tag: 'body', children: [1, 2] },
+      { tag: 'span', style: { content: six('url("https://old.example/check.svg")'), display: six('block') }, children: [] },
+      { tag: 'span', style: { content: six('"*"') }, children: ['*'] }]);
+    const body = decodePage(ir, ctx(ir, { assetMap: new Map([['https://old.example/check.svg', '/wp-assets/check.svg']]) }));
+    expect(first(body).classes).toEqual(["before:[content:url('/wp-assets/check.svg')]", 'block']);
+    expect((body.children[1] as OutNode).classes).toEqual([]);
+  });
+
   it('auto margins centre a capped block', () => {
     const ir = makeIr([{ tag: 'body', children: [1] }, { tag: 'div', children: ['x'],
       style: { 'margin-left': six('auto'), 'margin-right': six('auto'), 'max-width': six('800px') } }]);

@@ -126,7 +126,8 @@ export function extractStyles() {
   }
   // Pseudo-element spans: their host's ::before/::after, read like any node (extractStructure pseudoStyles). An origin
   // at the centre of its own box is the default one, not a px pair.
-  for (const { k, cs, read } of pseudoStyles()) {
+  for (const { k, cs, gone, read } of pseudoStyles()) {
+    if (gone) { out[k] = { s: { [props.indexOf('display')]: 'none' }, w: 0, h: 0 }; continue; } // the stylesheet makes none at this width
     const d = defaults[keys[k]];
     const s = {};
     const [w, h] = [parseFloat(cs.width) || 0, parseFloat(cs.height) || 0];
@@ -139,6 +140,11 @@ export function extractStyles() {
   }
   globalThis.__sq.sample = out; // for movedLengths
   return out;
+}
+
+/** The pseudo-elements at the window's width now that the tree doesn't have yet (extractStructure latePseudos). */
+export function latePseudos() {
+  return globalThis.__sq.latePseudos();
 }
 
 /** For each image, the widest file it shows now or names, as [node, address, the file's width]. Names: an attribute of
@@ -350,10 +356,21 @@ export function extractStructure(notVisual, shorthands, inherited, resolved) {
     const m = /^"((?:[^"\\]|\\.)*)"$/.exec(v);
     return m ? m[1].replace(/\\([0-9a-f]{1,6}) ?|\\(.)/gi, (_s, hex, ch) => (hex ? String.fromCodePoint(parseInt(hex, 16)) : ch)) : null;
   };
-  const pseudo = (el, host, which) => {
+  /** What a pseudo-element says, when it is there (it has a box): a plain string (`text`), or one picture (`image`:
+   *  `content: url(…)` — the span stays empty and the address travels as its `content`, the app makes it the span's
+   *  own ::before); else null. */
+  const pseudoSays = (el, which) => {
     const pcs = getComputedStyle(el, which);
-    const text = cssString(pcs.content);
-    if (text === null || pcs.display === 'none') return null;
+    if (pcs.display === 'none') return null;
+    const image = /^url\("([^"]+)"\)$/.exec(pcs.content)?.[1];
+    const text = image ? '' : cssString(pcs.content);
+    return text === null ? null : { text, image };
+  };
+  const pseudo = (el, host, which) => {
+    const says = pseudoSays(el, which);
+    if (!says) return null;
+    const { text } = says;
+    if (says.image) assets.add(says.image);
     const k = nodes.length;
     nodes.push({ tag: 'span', parent: host, attrs: {}, children: text ? [text] : [] });
     pseudos.push([k, host, which]);
@@ -424,7 +441,7 @@ export function extractStructure(notVisual, shorthands, inherited, resolved) {
   document.documentElement.appendChild(frame);
   const doc = frame.contentDocument;
   const probes = new Map();
-  for (const n of nodes) {
+  for (const n of [...nodes, { tag: 'span' }]) { // a span always: a pseudo-element may turn up at another width (latePseudos)
     const key = n.ua ?? n.tag;
     if (probes.has(key)) continue;
     // A real <svg> (its namespace): the UA clips it (overflow: hidden) — a default, not a class on every icon.
@@ -494,9 +511,29 @@ export function extractStructure(notVisual, shorthands, inherited, resolved) {
     const bare = live.map(x => { const cs = getComputedStyle(x.el, x.which); return Object.fromEntries(BOX.map(p => [p, cs.getPropertyValue(p)])); });
     sheet.remove();
     for (const a of document.getAnimations()) { try { a.finish(); } catch { a.cancel(); } } // a box that comes back starts its animation again: read where it ends
-    return live.map(({ k, which, el }, at) => { const cs = getComputedStyle(el, which); return { k, cs, read: p => bare[at][p] ?? cs.getPropertyValue(p) }; });
+    return live.map(({ k, which, el }, at) => { const cs = getComputedStyle(el, which); return { k, cs, gone: !pseudoSays(el, which), read: p => bare[at][p] ?? cs.getPropertyValue(p) }; });
   };
-  globalThis.__sq = { props, keys: nodes.map(n => n.ua ?? n.tag), defaults, value, pseudoStyles };
+  // A pseudo-element a stylesheet makes only from or up to some width isn't there when the tree is read (themeisle.com:
+  // a card's dark overlay below 960 px). `latePseudos()`: the ones at the window's width now that the tree lacks — each
+  // numbered on, as [node, host, which, text, its picture's address or ''].
+  const keys = nodes.map(n => n.ua ?? n.tag);
+  const latePseudos = () => {
+    const have = new Set(pseudos.map(([, host, which]) => host + which));
+    const found = [];
+    for (const el of document.querySelectorAll('[data-sq-n]')) {
+      if (NO_PSEUDO.has(el.tagName)) continue;
+      const host = +el.getAttribute('data-sq-n');
+      for (const which of ['::before', '::after']) {
+        const says = have.has(host + which) ? null : pseudoSays(el, which);
+        if (!says) continue;
+        found.push([keys.length, host, which, says.text, says.image ?? '']);
+        pseudos.push([keys.length, host, which]);
+        keys.push('span');
+      }
+    }
+    return found;
+  };
+  globalThis.__sq = { props, keys, defaults, value, pseudoStyles, latePseudos };
   const jsonLd = [...document.querySelectorAll('script[type="application/ld+json"]')].map(s => s.textContent);
   const icons = [...document.querySelectorAll('link[rel~="icon" i], link[rel="apple-touch-icon" i]')].filter(l => /^https?:/.test(l.href)).slice(0, 8)
     .map(l => ({ rel: l.rel.toLowerCase(), href: l.href, sizes: l.getAttribute('sizes') ?? '', type: l.type }));

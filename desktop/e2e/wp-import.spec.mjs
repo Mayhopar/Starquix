@@ -34,6 +34,9 @@ ${title === 'About hero' ? '<meta name="robots" content="noindex, follow"><link 
   .lines { font-size: 17px; line-height: 1.65; } .thirds { font-size: 15px; line-height: 1.3333333; }
   .back { position: relative; } .back::after { content: ""; position: absolute; top: 0; left: 0; width: 100%; height: 50%; background: rgb(0, 0, 255); }
   .stripe { position: relative; --half: 50%; } .stripe::before { content: ""; position: absolute; top: 0; left: 0; width: var(--half); height: calc(100% - 1rem); margin-left: 2vw; background: rgb(0, 128, 0); }
+  .card { position: relative; } .mark { position: relative; } .tick::before { content: url("/img/pic.png"); }
+  @media (max-width: 767px) { .card::before { content: ""; position: absolute; top: 0; left: 0; width: 100%; height: 100%; background: rgba(0, 0, 0, 0.3); } }
+  @media (min-width: 768px) { .mark::after { content: "*"; color: rgb(0, 128, 0); } }
   .veil { position: relative; } .veil::before { content: ""; position: absolute; top: 0; right: 0; bottom: 0; left: 0; background: rgba(0, 0, 0, 0.5); animation: rise 30s linear both; }
   @media (max-width: 1300px) { .wide-only { display: none; } }
   .hov { color: rgb(0, 0, 0); transition: color 0.2s ease; } .hov:hover { color: rgb(0, 0, 255); }
@@ -54,7 +57,7 @@ ${title === 'About hero' ? '<meta name="robots" content="noindex, follow"><link 
 <p><a href="/category/news/">News archive</a></p><canvas width="10" height="10"></canvas></div>
 <div class="floats"><div class="cell" style="height:60px">Cell A</div><div class="cell" style="height:30px">Cell B</div><div class="cf"></div><div class="cell">Cell C</div><div class="cf"></div></div>
 <div class="through"><p class="lead">Margin through</p></div>
-<div class="fluid">Fluid text</div><div class="bleed">Bleed</div><div class="clamp">Clamp</div><div class="late">Late</div><div class="veil">Veiled</div><div class="back">Backed</div><div class="stripe">Striped</div><p class="lines">Lines of text</p><p class="thirds">Thirds</p><div class="wide-only">Wide menu</div>
+<div class="fluid">Fluid text</div><div class="bleed">Bleed</div><div class="clamp">Clamp</div><div class="late">Late</div><div class="veil">Veiled</div><div class="back">Backed</div><div class="card">Carded</div><div class="tick">Ticked</div><div class="mark">Marked</div><div class="stripe">Striped</div><p class="lines">Lines of text</p><p class="thirds">Thirds</p><div class="wide-only">Wide menu</div>
 <div class="hovers"><a class="hov" href="/category/news/">Hover link</a><div class="dd">Products<div class="sub">Submenu item</div></div></div>
 <div id="cmplz-cookiebanner-container"><div class="cmplz-cookiebanner" style="position: fixed; left: 0; right: 0; bottom: 0; padding: 16px; background: rgb(255, 255, 255);">
 <p>We use cookies</p><button class="cmplz-accept">Accept</button>
@@ -270,6 +273,16 @@ test('W1: a WordPress-like site imports by URL as an Astro project', async () =>
     // own computed value, read while the pseudo-element has no box. A length that follows the window is fitted like any node's.
     const stripe = home.match(/<div class="[^"]*\brelative\b[^"]*">\s*<span class="([^"]*)"><\/span>\s*Striped/)?.[1] ?? 'no stripe';
     for (const cls of ['absolute', 'w-[50%]', 'h-[calc(100%_-_16px)]', 'ml-[2vw]']) expect(stripe.split(' ')).toContain(cls);
+    // A pseudo-element a stylesheet makes only up to some width isn't there when the tree is read (at 1440): it is in
+    // the copy all the same, and gone where the site has none (themeisle.com: a card's dark overlay below 960 px). One
+    // that is only there from some width up is gone below it.
+    const card = home.match(/<div class="[^"]*\brelative\b[^"]*">\s*<span class="([^"]*)"><\/span>\s*Carded/)?.[1] ?? 'no overlay';
+    for (const cls of ['absolute', 'bg-[rgba(0,0,0,0.3)]', 'w-full', 'h-full', 'md:hidden']) expect(card.split(' ')).toContain(cls);
+    // A pseudo-element that is a picture (`content: url(…)`: a list's check marks): the span's own ::before shows the copied file.
+    expect(home).toMatch(new RegExp(`<span class="[^"]*before:\\[content:url\\('${file('png')}'\\)\\][^"]*"></span>\\s*Ticked`));
+    const mark = home.match(/Marked\s*<span class="([^"]*)">\*<\/span>/)?.[1] ?? 'no mark';
+    expect(mark.split(' ')).toContain('hidden');
+    expect(mark).toMatch(/\bmd:(inline|block)\b/);
     // A layout a script switches a moment after a resize is sampled once the page has answered — at its own breakpoint,
     // not one sample late; a stretch is sampled a pixel past its start, where the script and the stylesheet agree.
     expect(tag(/<div class="[^"]*">Late<\/div>/)).toMatch(/class="text-\[rgb\(0,0,0\)\] md:text-\[rgb\(255,0,0\)\]"/);

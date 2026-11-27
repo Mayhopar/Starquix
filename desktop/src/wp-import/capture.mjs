@@ -5,7 +5,7 @@
 import { BrowserWindow, nativeImage, session } from 'electron';
 import { setTimeout as delay } from 'node:timers/promises';
 import { responseBytes } from '../ipc.mjs';
-import { RESOLVED, INHERITED, NOT_VISUAL, SHORTHANDS, extractStructure, extractStyles, hoverLooks, hoverRules, hoverTargets, imageFiles, layoutStarts, movedLengths, settle, steady, unpin } from './extract.mjs';
+import { RESOLVED, INHERITED, NOT_VISUAL, SHORTHANDS, extractStructure, extractStyles, hoverLooks, hoverRules, hoverTargets, imageFiles, latePseudos, layoutStarts, movedLengths, settle, steady, unpin } from './extract.mjs';
 import { twinRules } from './hover.mjs';
 import { compact } from './compact.mjs';
 import { END, sampleWidths, sampledAt } from './widths.mjs';
@@ -275,6 +275,14 @@ export function createWpCapture({ maxPages } = {}) {
       await filed();
       for (const [k, { width }] of sampled.entries()) {
         (await sized(win, width)).forEach(p => popups.add(p));
+        // A pseudo-element the tree lacks (the stylesheet makes it only at some widths): a node from here on — first or
+        // last in its host, gone at the samples before.
+        for (const [n, host, which, text, image] of await run(win, latePseudos)) {
+          if (image) structure.assets.push(image);
+          structure.nodes[n] = { tag: 'span', parent: host, attrs: {}, children: text ? [text] : [] };
+          structure.nodes[host].children[which === '::before' ? 'unshift' : 'push'](n);
+          for (const sample of perWidth) sample[n] = { s: { [structure.props.indexOf('display')]: 'none' }, w: 0, h: 0 };
+        }
         perWidth.push(await run(win, extractStyles));
         await filed();
         if (twins) {

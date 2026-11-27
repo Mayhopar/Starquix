@@ -580,7 +580,7 @@ Built copy against live, % of pixels that differ at 375 / 768 / 1024 / 1280 / 14
 | generatepress.com | `/` | 0.0 / 4.4 / 2.6 / 3.8 / 4.3 / 3.0 — the hero's scripted demo, see below |
 | | `/terms-usage/` | 0.0 / 0.1 / 0.1 / 0.9 / 0.0 / 0.0 |
 | | `/lightweight-social-icons/` | 0.0 / 0.0 / 0.0 / 0.0 / 0.1 / 0.0 |
-| themeisle.com | `/` | 5.9 / 3.5 / 2.0 / 1.8 / 0.9 / 0.7 |
+| themeisle.com | `/` | 4.0 / 1.3 / 2.0 / 1.8 / 0.9 / 0.7 (round 12, after Q5 and Q6; 5.9 / 3.5 before) |
 | | `/why-join/` | 0.3 / 0.3 / 0.2 / 0.2 / 0.3 / 0.4 |
 | | `/cookie-policy/` | 1.4 / 0.8 / 0.5 / 0.5 / 0.6 / 0.9 |
 
@@ -599,13 +599,15 @@ Import: 47–88 s for five pages (as before). Compare: 70–125 s (was 25–55 s
    a start found where a script — not a stylesheet — changes the layout (O11), and a script in the copy that slides.
 2. **Scripted motion** (generatepress.com's hero: a demo that types and rearranges itself, 2.6–4.4 %): the copy is one
    frame of it.
-3. **A pseudo-element that exists only at some widths** (themeisle.com `/`: a card's dark overlay below 960 px —
-   `::before` with no `content` at 1440, where the tree is read): not in the copy. The other way round (one that is gone
-   at some widths) stays an empty span there.
-4. **`content: url(…)`** on a pseudo-element (themeisle.com's green check marks in lists): left out, as before.
+3. *(done, Q6)* A pseudo-element that exists only at some widths (themeisle.com `/`: a card's dark overlay below
+   960 px) is in the copy, and gone where the site has none.
+4. *(done, Q5)* `content: url(…)` on a pseudo-element (themeisle.com's green check marks in lists) is the span's own
+   `::before`.
 5. **A script that switches a layout further than a pixel from every stylesheet's start** (O11): not seen.
-6. **A picture scaled by the browser instead of the site's image CDN** (themeisle.com: 0.3 → 0.9 at 1440 after A1): the
-   same picture in the same box, resampled differently.
+6. **A picture scaled by the browser instead of the site's image CDN** (themeisle.com after A1): the CDN's file is
+   whole pixels (285 × 321), the copy scales the full file (800 × 900 → 285 × 320.625) — 0.375 px a picture, a pixel
+   by the end of the page, and every line of text below a picture sits a fraction of a pixel off: 4.0 % of the home
+   page's pixels at 375 with every landmark in place. The price of one file for all widths.
 7. **A `%` transform on a pseudo-element** arrives as a px matrix (no box-less read for transforms).
 8. **Smooth scrolling** (`scroll-behavior`) isn't copied: the copy jumps where the site glides.
 9. **Not measured:** an Elementor or Divi site of its makers (elementor.com, elegantthemes.com answer with a challenge);
