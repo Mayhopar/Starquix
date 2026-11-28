@@ -10,8 +10,8 @@ import React, { useState, useCallback, useRef, useMemo, useEffect } from 'react'
 import { findClass, setClass, parseClasses, cssColorToHex } from '../utils';
 import { getClassesByGroup, removeClassesByGroup } from '@/core/classes/properties';
 import { ColorPicker } from '../ColorPicker';
-import { Field, FieldChevron, IconButton, Popover, Menu, MenuItem, OperationNotice, cx } from '@/components/ui';
-import { resolveToClass } from '@/core/classes/vocabulary';
+import { Field, FieldChevron, IconButton, Popover, Menu, MenuItem, OperationNotice, cx, type SelectOption } from '@/components/ui';
+import { resolveToClass, FONT_SIZE_SCALE } from '@/core/classes/vocabulary';
 import { familyToClass, classesToFamily, stripFontFamilyClasses, isSystemFontValue } from './fontFamilyClass';
 import { FontFamilySelect } from './FontFamilySelect';
 import { pickGoogleFont } from '@/services/googleFonts';
@@ -43,18 +43,8 @@ import { OPACITY_SUFFIX } from '../classPatterns';
 // Constants
 // ============================================================================
 
-// Labelled by their px size
-const FONT_SIZES = [
-  { label: '12', value: 'xs' },
-  { label: '14', value: 'sm' },
-  { label: '16', value: 'base' },
-  { label: '18', value: 'lg' },
-  { label: '20', value: 'xl' },
-  { label: '24', value: '2xl' },
-  { label: '30', value: '3xl' },
-  { label: '36', value: '4xl' },
-  { label: '48', value: '5xl' }
-];
+// The vocabulary's text-* scale, labelled by px size
+const FONT_SIZES = [...FONT_SIZE_SCALE].map(([px, value]) => ({ label: String(px), value }));
 
 const FONT_WEIGHTS = [
   { label: 'Thin', value: 'thin' },
@@ -248,51 +238,39 @@ const parseWhitespace = (classes: string): string => {
 // Preset or typed value (weight, size, line height, letter spacing)
 // ============================================================================
 
-interface Preset { label: string; value: string }
-
 /** What a field reads for a token suffix: its preset's label, else the arbitrary value as written
  *  (`[1.35]` → 1.35; a variable `[var(--x)]` → --x, `[number:650]` → 650). */
-const presetText = (presets: Preset[], value: string) =>
+const presetText = (presets: SelectOption[], value: string) =>
   presets.find(p => p.value === value)?.label
     ?? value.replace(/^\[(.+)\]$/, '$1').replace(/^\w+:/, '').replace(/^var\((.+)\)$/, '$1');
 
-/** Typed text → a Tailwind arbitrary value (`1.35` → `[1.35]`, `28px` → `[28px]`); null = not a value here. */
-const typed = (re: RegExp, bareUnit: string, valid: (n: number) => boolean = () => true) => (text: string) => {
+/** Typed text → the `prop` token's suffix via the vocabulary (a scale token when there is one: 16px → base, else
+ *  `[1.35]`, `[28px]`); null = not a value for this field. */
+const typed = (prop: string, re: RegExp, bareUnit: string, valid: (n: number) => boolean = () => true) => (text: string) => {
   const m = text.match(re);
-  return m && valid(parseFloat(m[1])) ? `[${m[1]}${m[2] ?? bareUnit}]` : null;
+  return m && valid(parseFloat(m[1])) ? resolveToClass(prop, parseFloat(m[1]), m[2] ?? bareUnit).slice(prop.length + 1) : null;
 };
 
-/** Per field: what it reads for a suffix, and what a typed value writes. A bare line height is CSS's multiplier. */
-const FIELDS = {
-  weight: {
-    presets: FONT_WEIGHTS,
-    read: (v: string) => presetText(FONT_WEIGHTS, v),
-    write: typed(/^(\d+)$/, '', n => n >= 1 && n <= 1000),
-  },
+/** Per field: its presets, what a typed value writes, and how it reads a suffix when not as `presetText`.
+ *  A bare line height is CSS's multiplier. */
+const FIELDS: Record<string, { presets: SelectOption[]; write: (text: string) => string | null; read?: (value: string) => string }> = {
+  weight: { presets: FONT_WEIGHTS, write: typed('font', /^(\d+)$/, '', n => n >= 1 && n <= 1000) },
   size: {
     presets: FONT_SIZES,
+    write: typed('text', /^(\d*\.?\d+)(px|rem|em)?$/, 'px', n => n > 0),
     read: (v: string) => presetText(FONT_SIZES, v).replace(/px$/, ''),
-    // The vocabulary picks the scale token when there is one (16px / 1rem → base), else text-[Npx]
-    write: (t: string) => {
-      const m = t.match(/^(\d*\.?\d+)(px|rem|em)?$/);
-      return m && parseFloat(m[1]) > 0 ? resolveToClass('text', parseFloat(m[1]), m[2] ?? 'px').slice('text-'.length) : null;
-    },
   },
   lineHeight: {
     presets: LINE_HEIGHTS,
+    write: typed('leading', /^(\d*\.?\d+)(px|rem|em|%)?$/, ''),
     read: (v: string) => (/^\d+$/.test(v) ? `${Number(v) * 4}px` : presetText(LINE_HEIGHTS, v)), // leading-6 = 1.5rem
-    write: typed(/^(\d*\.?\d+)(px|rem|em|%)?$/, ''),
   },
-  letterSpacing: {
-    presets: LETTER_SPACINGS,
-    read: (v: string) => presetText(LETTER_SPACINGS, v),
-    write: typed(/^(-?\d*\.?\d+)(px|rem|em)?$/, 'px'),
-  },
+  letterSpacing: { presets: LETTER_SPACINGS, write: typed('tracking', /^(-?\d*\.?\d+)(px|rem|em)?$/, 'px') },
 };
 
 /** Pick a preset from the menu, or type any value: Enter / blur commits, Esc reverts, empty clears. */
 const PresetField: React.FC<{
-  field: (typeof FIELDS)[keyof typeof FIELDS];
+  field: (typeof FIELDS)[string];
   /** The token's suffix ('snug', '[1.35]'), '' for none. */
   value: string;
   onChange: (value: string) => void;
@@ -304,8 +282,8 @@ const PresetField: React.FC<{
   const [draft, setDraft] = useState<string | null>(null); // non-null while focused
   const [open, setOpen] = useState(false);
   const menuRef = useRef<HTMLButtonElement>(null);
-  const skipBlur = useRef(false); // Enter / Esc blur the input themselves
-  const shown = field.read(value);
+  const revert = useRef(false); // Esc: the blur it causes must not commit
+  const shown = field.read?.(value) ?? presetText(field.presets, value);
   const commit = (text: string) => {
     const t = text.trim();
     if (t === shown) return;
@@ -325,14 +303,12 @@ const PresetField: React.FC<{
         onFocus={() => setDraft(mixed ? '' : shown)}
         onKeyDown={(e) => {
           if (e.key !== 'Enter' && e.key !== 'Escape') return;
-          skipBlur.current = true;
-          if (e.key === 'Enter') commit(draft ?? '');
-          setDraft(null);
-          e.currentTarget.blur();
+          revert.current = e.key === 'Escape';
+          e.currentTarget.blur(); // the blur commits
         }}
         onBlur={() => {
-          if (!skipBlur.current && draft !== null) commit(draft);
-          skipBlur.current = false;
+          if (!revert.current && draft !== null) commit(draft);
+          revert.current = false;
           setDraft(null);
         }}
         trailing={

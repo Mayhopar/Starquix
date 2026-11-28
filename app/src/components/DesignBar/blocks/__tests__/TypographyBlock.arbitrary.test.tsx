@@ -44,6 +44,7 @@ describe('TypographyBlock: typed values', () => {
     ['Font size', '18', 'text-lg'],
     ['Font size', '1.5rem', 'text-2xl'],        // the scale token when there is one
     ['Font size', '1.1rem', 'text-[1.1rem]'],
+    ['Font size', '60', 'text-6xl'],
     ['Font weight', '650', 'font-[650]'],
   ])('%s: typing %s writes %s and keeps the other classes', (label, text, token) => {
     const written = typeInto('text-red-500 p-4', label, text);
@@ -81,6 +82,11 @@ describe('TypographyBlock: typed values', () => {
     expect(field('Letter spacing').value).toBe('Wide');
     expect(field('Font size').value).toBe('18');
     expect(field('Font weight').value).toBe('Bold');
+  });
+
+  it('reads the whole text-* scale in px (text-6xl = 60)', () => {
+    render(<TypographyBlock classes="text-6xl" onClassesChange={vi.fn()} />);
+    expect(field('Font size').value).toBe('60');
   });
 
   it('the menu still picks presets', () => {

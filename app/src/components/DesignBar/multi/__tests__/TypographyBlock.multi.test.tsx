@@ -45,8 +45,8 @@ describe('TypographyBlock while several are selected', () => {
     expect(screen.getByTestId('family').textContent).toBe('Mixed');
     expect(screen.getByTestId('color').textContent).toBe('Mixed');
     for (const label of ['Font weight', 'Font size', 'Line height', 'Letter spacing']) {
-      expect(sel(label).value).toBe('');
-      expect((screen.getByLabelText(label) as HTMLInputElement).placeholder).toBe('Mixed');
+      const input = screen.getByLabelText(label) as HTMLInputElement;
+      expect([input.value, input.placeholder]).toEqual(['', 'Mixed']);
     }
     for (const a of ['left', 'center', 'right']) expect(screen.getByTitle(`Align ${a}`).className).not.toMatch(ACTIVE);
     openMenu();
