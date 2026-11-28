@@ -1,5 +1,8 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { track } from '@plausible-analytics/tracker';
 import { createWebDesktop, decode, encode, STALE_MS, TOUCH_MS, WebDemoUnavailableError } from '../webDesktop';
+
+vi.mock('@plausible-analytics/tracker', () => ({ track: vi.fn() }));
 
 type Call = { name: string; args: unknown[] };
 /** GET /api/session of a visitor whose session is running (and of web-host under dev-local.sh). */
@@ -270,6 +273,18 @@ describe('sessions (DESIGN.md security #9)', () => {
     await api.exists('p');
     expect(g.prompts.map(p => p.message)).toEqual([undefined, 'The demo is full. Try again in a minute.']);
     expect(w.state.begins).toHaveLength(2);
+  });
+
+  it('counts each refusal by its code and the session that begins (Plausible, demo build only)', async () => {
+    vi.stubEnv('VITE_SQ_WEB', '1'); vi.mocked(track).mockClear();
+    try {
+      const w = worker({ refuse: [{ status: 503, error: 'full', message: 'The demo is full.' }] }); const g = fakeGate();
+      await createWebDesktop('/api', { fetch: w.fetch, gate: g.gate, page: new EventTarget() }).exists('p');
+      expect(vi.mocked(track).mock.calls).toEqual([
+        ['Session refused', { props: { code: 'full' } }],
+        ['Session started', { props: { reason: 'first' } }],
+      ]);
+    } finally { vi.unstubAllEnvs(); }
   });
 
   it('at the time cap: asks for a new session, reports the open leases lost (the container went too), and retries the call', async () => {

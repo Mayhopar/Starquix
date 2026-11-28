@@ -4,11 +4,13 @@ import React from 'react';
 import ReactDOM from 'react-dom/client';
 import { init } from '@plausible-analytics/tracker';
 import App from './App';
+import { analyticsUrl } from './utils/analyticsUrl';
 import { adoptCodeFromUrl } from './mcp/codeStore';
 import './styles/theme.css';
 import './styles/globals.css';
 
-init({ domain: 'starquix.netlify.app' });
+// The URL is scrubbed before it leaves (utils/analyticsUrl.ts): one editor page, no project ids, paths or pairing codes.
+init({ domain: 'starquix.netlify.app', transformRequest: payload => ({ ...payload, u: analyticsUrl(payload.u) }) });
 
 // `starquix-mcp pair` opens the app with ?mcp=<code>; park it before React mounts.
 adoptCodeFromUrl();

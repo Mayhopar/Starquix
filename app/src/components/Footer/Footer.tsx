@@ -42,6 +42,7 @@ import type { ShapeKind } from '@/components/Canvas/shapeMarkup';
 import { TerminalView } from '@/components/Terminal/TerminalView';
 import { isDesktop } from '@/services/desktopDriver';
 import { isWebDemo } from '@/services/webDesktop';
+import { DesktopOnly } from '@/components/DesktopOnly';
 import { Button, FloatingPanel, IconButton, Spinner, cx, type ButtonProps } from '@/components/ui';
 import { shortcutLabel } from '@/utils/platform';
 
@@ -562,11 +563,11 @@ export function Footer({ projectId, onOpenModal, addOpen = false, onCloseAdd, on
   }, []);
 
   // The strip's tabs; on a canvas Add sits after Terminal. tabCount below counts exactly these.
-  // The web demo has no shell (cloud web-demo/DESIGN.md security #4): no Terminal tab.
-  const stripTabs = SEGMENT_TABS.filter(({ tab }) => (tab !== 'manual' || controls === 'canvas') && (tab !== 'terminal' || !isWebDemo()));
+  // The web demo has no shell (cloud web-demo/DESIGN.md security #4): Terminal stays in its place, locked — it opens the
+  // desktop-app card (DesktopOnly), never the panel.
+  const stripTabs = SEGMENT_TABS.filter(({ tab }) => tab !== 'manual' || controls === 'canvas');
   const showAdd = controls === 'canvas';
-  // Add follows Terminal, or AI where there is no Terminal (the web demo): AI · [Terminal] · Add · Design · Settings.
-  const addAfter: FooterTab = stripTabs.some(({ tab }) => tab === 'terminal') ? 'terminal' : 'ai';
+  const addAfter: FooterTab = 'terminal'; // AI · Terminal · Add · Design · Settings
   const segmentedControl = (
     <div className="flex gap-0.5">
       {stripTabs.map(({ tab, title, icon }) => {
@@ -575,7 +576,13 @@ export function Footer({ projectId, onOpenModal, addOpen = false, onCloseAdd, on
         return (
           <React.Fragment key={tab}>
             <span className="relative flex shrink-0">
-              <StripButton on={on} onClick={() => handleTabChange(tab)} title={title} aria-label={title} icon={icon} />
+              {tab === 'terminal' && isWebDemo() ? (
+                <DesktopOnly feature="terminal">
+                  <StripButton title="Terminal (desktop app)" aria-label={title} icon={icon} />
+                </DesktopOnly>
+              ) : (
+                <StripButton on={on} onClick={() => handleTabChange(tab)} title={title} aria-label={title} icon={icon} />
+              )}
               {/* task-127: the run must stay visible when the AI panel is hidden */}
               {tab === 'ai' && isGenerating && !(displayedTab === 'ai' && !collapsed) && (
                 <span
@@ -1019,12 +1026,16 @@ export function Footer({ projectId, onOpenModal, addOpen = false, onCloseAdd, on
                   icon={<HistoryIcon className="w-6 h-6" />}
                 />
               )}
-              {onDeploy && (
+              {onDeploy ? (
                 <FooterButton
                   onClick={onDeploy}
                   title="Publish"
                   icon={<RocketIcon className="w-6 h-6" />}
                 />
+              ) : isWebDemo() && (
+                <DesktopOnly feature="publish">
+                  <FooterButton onClick={() => {}} title="Publish (desktop app)" icon={<RocketIcon className="w-6 h-6" />} />
+                </DesktopOnly>
               )}
               <Divider />
               <FooterButton

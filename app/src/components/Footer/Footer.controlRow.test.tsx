@@ -73,14 +73,44 @@ const controlRow = () => screen.getByTestId('footer-control-tab');
 describe('footer control row', () => {
   beforeEach(() => { toolState = { activeTool: 'select', isPreview: false }; webDemo = false; });
 
-  it('keeps Add in the web demo, where there is no Terminal: AI · Add · Design · Settings, no Publish', () => {
+  it('web demo: Terminal keeps its place, locked; a click opens the desktop-app card, never the panel', () => {
     webDemo = true;
     render(<Footer projectId="browser_test" onOpenModal={vi.fn()} onExport={vi.fn()} hideTools={false} onHome={onHome} />);
     const items = [...controlRow().querySelectorAll('[title], [data-testid="footer-divider"]')]
       .map(el => el.getAttribute('title') ?? '|')
       .map(t => (t.startsWith('Add component') ? 'Add' : t));
-    expect(items).toEqual(['Back to projects', '|', 'AI', 'Add', 'Design', 'Settings', '|', 'Preview']);
-    expect(screen.queryByTitle('Publish')).toBeNull();
+    expect(items).toEqual(['Back to projects', '|', 'AI', 'Terminal (desktop app)', 'Add', 'Design', 'Settings', '|', 'Preview']);
+    const terminal = screen.getByTitle('Terminal (desktop app)');
+    expect(terminal).toHaveAttribute('aria-disabled', 'true');
+    fireEvent.click(terminal);
+    expect(screen.getByTestId('desktop-only-terminal')).toHaveTextContent('Terminal is in the desktop app');
+    expect(terminal).not.toHaveAttribute('aria-pressed', 'true');
+    fireEvent.click(screen.getByText('Later'));
+    expect(screen.queryByTestId('desktop-only-terminal')).toBeNull();
+  });
+
+  it('web demo: Settings shows Publish locked (no onDeploy), and its card says how to take the project along', () => {
+    webDemo = true;
+    vi.useFakeTimers();
+    try {
+      render(<Footer projectId="browser_test" onOpenModal={vi.fn()} onExport={vi.fn()} hideTools={false} onHome={onHome} />);
+      fireEvent.click(screen.getByTitle('Settings'));
+      frames(1000);
+      expect(screen.getByTitle('Export project')).toBeInTheDocument();
+      fireEvent.click(screen.getByTitle('Publish (desktop app)'));
+      expect(screen.getByTestId('desktop-only-publish')).toHaveTextContent('Import project in the app');
+    } finally { vi.useRealTimers(); }
+  });
+
+  it('desktop without a git client: no Publish at all', () => {
+    vi.useFakeTimers();
+    try {
+      render(<Footer projectId="browser_test" onOpenModal={vi.fn()} onExport={vi.fn()} hideTools={false} onHome={onHome} />);
+      fireEvent.click(screen.getByTitle('Settings'));
+      frames(1000);
+      expect(screen.getByTitle('Export project')).toBeInTheDocument();
+      expect(screen.queryByTitle(/^Publish/)).toBeNull();
+    } finally { vi.useRealTimers(); }
   });
 
   it('reads 🏠 | [AI · Terminal · Add · Design · Settings] | ▶, below the Design tools (owner 2026-11-11)', () => {

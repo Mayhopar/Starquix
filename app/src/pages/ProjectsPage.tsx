@@ -10,6 +10,7 @@ import { ThemeToggle } from '@/components/common/ThemeToggle';
 import { ProjectCard } from '@/components/ProjectCard';
 import { CreateProjectCard } from '@/components/CreateProjectCard';
 import { ImportProjectModal } from '@/components/ImportProjectModal';
+import { trackDemo } from '@/services/desktopApp';
 import { ArrowUpRightIcon, PlusLargeIcon as PlusIcon } from '@/assets/icons';
 import { db, getAssetBlob, renameProject } from '@/db';
 import { createScaffoldProject } from '@/services/projectImport/createFilesTruthProject';
@@ -159,6 +160,7 @@ export default function ProjectsPage() {
       await createScaffoldProject(name);
       if (!current()) return;
       setCreateFailure(null);
+      trackDemo('Project created', { how: 'new' });
       toast.success(`Project "${name}" created`);
       await loadProjects();
     } catch (error) {
@@ -320,6 +322,7 @@ export default function ProjectsPage() {
         onClose={() => setIsImportOpen(false)}
         onImported={(projectId) => {
           setIsImportOpen(false);
+          trackDemo('Project created', { how: 'import' });
           toast.success('Project imported');
           navigate(`/editor/${projectId}`);
         }}

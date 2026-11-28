@@ -4,6 +4,8 @@
  * (webDesktop.ts), so the React editor needs no demo-only branches. Cloudflare Turnstile runs inside it; the token goes
  * back to the bridge, which begins the session with the Worker.
  */
+import { DOWNLOAD_URL, trackDemo, type DesktopCtaFrom } from './desktopApp';
+
 export type GateReason = 'required' | 'ended';
 export interface GatePrompt { reason: GateReason; minutes: number; siteKey: string; message?: string }
 export interface SessionGate {
@@ -26,9 +28,18 @@ function loadTurnstile(): Promise<Turnstile> {
 
 const COPY: Record<GateReason, { title: string; body: (m: number) => string }> = {
   required: { title: 'Try Starquix in your browser',
-    body: m => `A demo session lasts ${m} minutes. Your projects are saved in this browser only; download the app to keep them for good.` },
+    body: m => `A demo session lasts ${m} minutes. Your projects are saved in this browser only.` },
   ended: { title: 'Your demo session ended',
     body: m => `Sessions last ${m} minutes. Your projects are still saved in this browser: start a new session to keep editing.` },
+};
+
+/** Under the browser check: the desktop app. The first gate sets expectations (a link); the ended one is the moment to
+ *  move (a button, and how to take the project along). */
+const DESKTOP: Record<GateReason, { text: string; from: DesktopCtaFrom; button: boolean }> = {
+  required: { text: 'The desktop app is free, with no time limit, plus Terminal, Publish and coding agents.',
+    from: 'gate-first', button: false },
+  ended: { text: 'No time limit in the desktop app. Take this project with you: Export it (Settings → Export), unzip '
+    + 'it, then open the folder with Import project in the app.', from: 'gate-ended', button: true },
 };
 
 export function createSessionGate(doc: Document = document): SessionGate {
@@ -46,6 +57,17 @@ export function createSessionGate(doc: Document = document): SessionGate {
       card.append(el('h2', 'margin:0 0 8px;font-size:18px;font-weight:600', COPY[reason].title), el('p', 'margin:0 0 16px', COPY[reason].body(minutes)));
       if (message) { const m = el('p', 'margin:0 0 16px;color:#c0392b', message); m.setAttribute('role', 'alert'); card.append(m); }
       const slot = el('div', 'min-height:65px'); card.append(slot);
+      const d = DESKTOP[reason];
+      const desktop = el('div', 'margin-top:16px;padding-top:16px;border-top:1px solid rgba(127,127,127,.25);font-size:13px');
+      const link = el('a', d.button
+        ? 'display:inline-block;margin-top:10px;padding:6px 12px;border-radius:4px;text-decoration:none;'
+          + 'background:var(--color-btn-primary-fill-default,#eab308);color:var(--color-btn-primary-text-default,#422006)'
+        : 'color:inherit;text-decoration:underline;text-underline-offset:2px', 'Download Starquix ↗');
+      link.href = DOWNLOAD_URL; link.target = '_blank'; link.rel = 'noopener'; link.setAttribute('data-testid', 'demo-gate-download');
+      link.addEventListener('click', () => trackDemo('Download clicked', { from: d.from }));
+      const text = el('p', 'margin:0', d.text);
+      if (d.button) desktop.append(text, link); else { text.append(' ', link); desktop.append(text); }
+      card.append(desktop); trackDemo('Desktop CTA shown', { from: d.from });
       root.append(card); doc.body.append(root);
       return new Promise<string>((resolve, reject) => {
         pending = resolve;

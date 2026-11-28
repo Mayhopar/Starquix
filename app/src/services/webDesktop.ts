@@ -22,6 +22,7 @@
  */
 import type { SqDesktop } from './desktopDriver';
 import { createSessionGate, type GateReason, type SessionGate } from './sessionGate';
+import { trackDemo } from './desktopApp';
 
 type State = Parameters<Parameters<SqDesktop['onState']>[0]>[0];
 type DiskChange = Parameters<Parameters<SqDesktop['onDiskChanged']>[0]>[1];
@@ -118,8 +119,10 @@ export function createWebDesktop(base = '/api', deps: Deps = {}): SqDesktop {
         const token = await gateUi.ask({ reason, minutes: i.minutes, siteKey: i.turnstileSiteKey, message });
         const r = await doFetch(`${base}/session`, { method: 'POST', credentials: 'same-origin',
           headers: { 'content-type': 'application/json' }, body: JSON.stringify({ token }) });
-        if (r.ok) break;
-        message = (await errorOf(r)).message; // full, budget, paused, per-IP, failed check: shown, then try again
+        if (r.ok) { trackDemo('Session started', { reason: reason === 'ended' ? 'ended' : 'first' }); break; }
+        const refusal = await errorOf(r);
+        trackDemo('Session refused', { code: refusal.code ?? `http-${r.status}` });
+        message = refusal.message; // full, budget, paused, per-IP, failed check: shown, then try again
       }
       gateUi.close(); active = true;
       if (reason === 'ended') markLost(); // the container went with the session: every lease is gone
@@ -247,5 +250,5 @@ export function createWebDesktop(base = '/api', deps: Deps = {}): SqDesktop {
   };
 }
 
-/** The editor is the web demo build (VITE_SQ_WEB=1): desktop-only surfaces (Versions, Publish, Terminal, MCP) hide. */
+/** The editor is the web demo build (VITE_SQ_WEB=1): Versions hides; Terminal, Publish and MCP show locked (DesktopOnly). */
 export const isWebDemo = (): boolean => import.meta.env.VITE_SQ_WEB === '1';
