@@ -39,7 +39,7 @@ export function getPropertyGroup(className: string): string {
   // (-mt-4 → mt-), and a bare default is its prefix's group (rounded-tl → rounded-tl-, not rounded-; shadow → shadow-).
   const positive = className.startsWith('-') ? className.slice(1) : className;
   for (const prefix of PROPERTY_PREFIXES) {
-    if (positive.startsWith(prefix) || positive === prefix.slice(0, -1)) {
+    if (positive.startsWith(prefix) || (prefix.length === positive.length + 1 && prefix.startsWith(positive))) {
       return prefix;
     }
   }

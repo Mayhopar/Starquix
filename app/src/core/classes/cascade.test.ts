@@ -117,14 +117,14 @@ describe('every shorthand family overrides the inherited longhands it sets', () 
   });
 
   it.each([
-    ['gap-x-4', /^gap-/, 'gap-6'],
-    ['-mt-4', /^-?m[xytrbl]?-/, 'm-2'],
-    ['rounded-tl-lg rounded-br', /^rounded(-|$)/, 'rounded-xl'],
-    ['border-t-0 border-gray-200', /^border(-[trblxy])?(-\d+)?$/, 'border-2'],
-  ])('%s + md edit to %s stores and reads it', (classes, owned, set) => {
+    ['gap-x-4', /^gap-/, 'gap-6', ['gap-6']],
+    ['-mt-4', /^-?m[xytrbl]?-/, 'm-2', ['m-2']],
+    ['rounded-tl-lg rounded-br', /^rounded(-|$)/, 'rounded-xl', ['rounded-xl']],
+    ['border-t-0 border-gray-200', /^border(-[trblxy])?(-\d+)?$/, 'border-2', ['border-gray-200', 'border-2']],
+  ])('%s, an md edit owning %s to %s, reads %j at md', (classes, owned, set, read) => {
     const next = edit(classes, tokens => [...tokens.filter(t => !owned.test(t)), set], 'md');
     expect(next).toBe(`${classes} md:${set}`);
-    expect(atMd(next)).toEqual([...classes.split(' ').filter(t => !owned.test(t)), set]);
+    expect(atMd(next)).toEqual(read);
   });
 });
 

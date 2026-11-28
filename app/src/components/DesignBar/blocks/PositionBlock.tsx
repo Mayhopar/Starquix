@@ -97,7 +97,7 @@ const INSET_READERS: Record<Side, (classes: string) => string> = {
 };
 const OWNS = {
   position: ownsGroups('standalone:position'),
-  /** A regex owns the side's tokens of both signs. */
+  /** The regex parseInset reads: both signs and the important form (`!top-4`). */
   inset: (side: Side): Owns => {
     const re = utilityPattern(side);
     return token => re.test(token);

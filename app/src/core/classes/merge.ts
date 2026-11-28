@@ -42,11 +42,8 @@ export const SHORTHAND_FAMILIES: Record<string, readonly string[]> = {
   'border-y-': ['border-t-', 'border-b-'],
   'scale-': ['scale-x-', 'scale-y-'],
   'overflow-': ['overflow-x-', 'overflow-y-'],
-  // col-auto and col-span-2 both set grid-column, which sets grid-column-start / -end.
-  'col-': ['col-span-', 'col-start-', 'col-end-'],
-  'col-span-': ['col-', 'col-start-', 'col-end-'],
-  'row-': ['row-span-', 'row-start-', 'row-end-'],
-  'row-span-': ['row-', 'row-start-', 'row-end-'],
+  'col-': ['col-start-', 'col-end-'],
+  'row-': ['row-start-', 'row-end-'],
 };
 
 /**
@@ -90,18 +87,14 @@ function findLastModifierColon(className: string): number {
  * getPropertySlot('bg-[url(data:image)]') // 'bg-' (colon in arbitrary value ignored)
  */
 export function getPropertySlot(className: string): string {
-  // Extract modifier prefix and base class
-  // e.g., 'xl:dark:hover:bg-red-500' → modifierPrefix='xl:dark:hover:', baseClass='bg-red-500'
-  // Note: colons inside brackets are part of arbitrary values, not modifiers
-  const colonIndex = findLastModifierColon(className);
-  const modifierPrefix = colonIndex >= 0 ? className.slice(0, colonIndex + 1) : '';
-  const baseClass = colonIndex >= 0 ? className.slice(colonIndex + 1) : className;
+  return slotParts(className).join('');
+}
 
-  // Use getPropertyGroup from core classes system - it handles standalone groups
-  // (fontFamily, fontWeight, textSize, etc.) that share prefixes but are different slots
-  const group = getPropertyGroup(baseClass);
-
-  return modifierPrefix + group;
+/** A class's modifiers and property group: 'xl:hover:bg-red-500' → ['xl:hover:', 'bg-']. The group itself may
+ *  hold a colon (standalone:fontWeight), so a slot string can't be split back. */
+function slotParts(className: string): [modifiers: string, group: string] {
+  const modifiers = className.slice(0, findLastModifierColon(className) + 1);
+  return [modifiers, getPropertyGroup(className.slice(modifiers.length))];
 }
 
 /**
@@ -140,19 +133,14 @@ export function mergeClasses(
 
   if (overrideArr.length === 0) return baseArr.join(' ');
 
-  // Build map of override slots
+  // Override slots, and the longhand slots an override shorthand also sets under its own modifiers (`md:px-0`
+  // clears `md:pl-*`, not `pl-*`). A base class in a cleared slot is dropped without being replaced.
   const overrideBySlot = new Map<string, string[]>();
-  for (const cls of overrideArr) {
-    const slot = getPropertySlot(cls);
-    overrideBySlot.set(slot, [...overrideBySlot.get(slot) ?? [], cls]);
-  }
-
-  // Longhand slots an override shorthand also sets, under its own modifiers (`md:px-0` clears `md:pl-*`, not
-  // `pl-*`). A base class in one of these slots is dropped without being replaced.
   const clearedSlots = new Set<string>();
   for (const cls of overrideArr) {
-    const modifiers = cls.slice(0, findLastModifierColon(cls) + 1);
-    for (const longhand of SHORTHAND_FAMILIES[getPropertyGroup(cls.slice(modifiers.length))] ?? []) clearedSlots.add(modifiers + longhand);
+    const [modifiers, group] = slotParts(cls);
+    overrideBySlot.set(modifiers + group, [...overrideBySlot.get(modifiers + group) ?? [], cls]);
+    for (const longhand of SHORTHAND_FAMILIES[group] ?? []) clearedSlots.add(modifiers + longhand);
   }
 
   const result: string[] = [];
@@ -167,7 +155,7 @@ export function mergeClasses(
         usedSlots.add(slot);
       }
     } else if (clearedSlots.has(slot)) {
-      // Shorthand/axis superseded by a more specific override — drop it.
+      // A longhand the override's shorthand also sets — drop it.
     } else {
       result.push(cls);
     }

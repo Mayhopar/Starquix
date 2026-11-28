@@ -21,9 +21,9 @@ export const PROPERTY_PREFIXES = [
   'w-', 'h-', 'min-w-', 'max-w-', 'min-h-', 'max-h-', 'size-',
   // Layout
   'flex-', 'grid-cols-', 'grid-rows-', 'grid-flow-', 'grid-', 'gap-', 'gap-x-', 'gap-y-',
-  // Grid child placement (col-start/end and row-start/end are separate properties)
-  'col-start-', 'col-end-', 'col-span-', 'col-',
-  'row-start-', 'row-end-', 'row-span-', 'row-',
+  // Grid child placement: col-span-2 and col-auto both set grid-column (col-); col-start/end are separate properties
+  'col-start-', 'col-end-', 'col-',
+  'row-start-', 'row-end-', 'row-',
   'space-x-', 'space-y-',
   'justify-', 'items-', 'self-', 'place-', 'content-', 'order-',
   // Typography
