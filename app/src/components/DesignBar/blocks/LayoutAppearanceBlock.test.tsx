@@ -35,3 +35,56 @@ describe('LayoutAppearanceBlock min/max: a variant token is not the constraint (
     expect(screen.queryByLabelText('Max width')).toBeNull();
   });
 });
+
+// Owner 2026-11-28: W / H and their min / max take px, %, vw and vh, not only px.
+describe('LayoutAppearanceBlock W/H units', () => {
+  it.each([
+    ['w-[50px] p-4', 'Width', '%', 'p-4 w-[50%]'],
+    ['h-[100px]', 'Height', 'vh', 'h-[100vh]'],
+    ['w-[60vw]', 'Width', 'px', 'w-[60px]'],
+    ['min-w-[10px]', 'Min width', 'vw', 'min-w-[10vw]'],
+    ['max-h-[80px]', 'Max height', '%', 'max-h-[80%]'],
+  ])('%s: picking %s %s writes %s', (classes, label, unit, expected) => {
+    expect(edit(classes, `${label} unit`, unit)).toEqual(expected.split(' ').sort());
+  });
+
+  it.each([
+    ['w-[50%] h-[100vh] min-w-[10vw] max-h-[80%]', [['Width', '50', '%'], ['Height', '100', 'vh'], ['Min width', '10', 'vw'], ['Max height', '80', '%']]],
+    ['w-screen h-1/2', [['Width', '100', 'vw'], ['Height', '50', '%']]],     // Tailwind keywords as their length
+    ['h-screen min-h-screen', [['Height', '100', 'vh'], ['Min height', '100', 'vh']]],
+  ])('%s reads each value and unit back', (classes, fields) => {
+    render(<LayoutAppearanceBlock classes={classes} onClassesChange={vi.fn()} />);
+    for (const [label, value, unit] of fields) {
+      expect((screen.getByLabelText(label) as HTMLInputElement).value, label).toBe(value);
+      expect((screen.getByLabelText(`${label} unit`) as HTMLSelectElement).value, label).toBe(unit);
+    }
+  });
+
+  it('w-3xl (a container size) is not read as a length', () => {
+    render(<LayoutAppearanceBlock classes="w-3xl max-w-3xl" onClassesChange={vi.fn()} />);
+    expect((screen.getByLabelText('Width') as HTMLInputElement).value).toBe('');
+    expect((screen.getByLabelText('Max width') as HTMLInputElement).value).toBe('768');
+  });
+
+  it.each([
+    ['', 'Width', '50%', 'w-[50%]'],
+    ['', 'Height', '100vh', 'h-[100vh]'],
+    ['w-[50%]', 'Width', '60', 'w-[60%]'],      // a bare number keeps the unit
+    ['min-h-[20vh]', 'Min height', '30', 'min-h-[30vh]'],
+  ])('%s + %s typed %s writes %s', (classes, label, text, expected) => {
+    expect(edit(classes, label, text)).toEqual([expected]);
+  });
+
+  it('a typed value that is not a length writes nothing', () => {
+    const spy = vi.fn();
+    render(<LayoutAppearanceBlock classes="w-[50px]" onClassesChange={spy} />);
+    fireEvent.change(screen.getByLabelText('Width'), { target: { value: '50em' } });
+    expect(spy).not.toHaveBeenCalled();
+  });
+
+  it('several selected: 50px and 50% read Mixed', async () => {
+    const { renderInMulti } = await import('../multi/__tests__/renderInMulti');
+    renderInMulti(<LayoutAppearanceBlock classes="" onClassesChange={vi.fn()} />, ['w-[50px]', 'w-[50%]']);
+    expect((screen.getByLabelText('Width') as HTMLInputElement).placeholder).toBe('Mixed');
+  });
+});
