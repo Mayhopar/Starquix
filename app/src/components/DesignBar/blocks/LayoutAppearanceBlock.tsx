@@ -137,17 +137,15 @@ const STRETCH_ICON = AlignItemsStretchIcon;
 // Size Parsing Helpers
 // ============================================================================
 
-/** The bare `prefix-` token as a length in one of SIZE_UNITS (`w-[50%]`, `w-80` = 320px, `w-screen` = 100vw); null otherwise. */
-const parseLength = (classes: string, prefix: Parameters<typeof parseDimension>[1]): Length | null => {
-  const { value, unit } = parseDimension(classes, prefix);
-  return value !== null && SIZE_UNITS.includes(unit) ? { value, unit } : null;
-};
+/** A parseDimension read as a length in one of SIZE_UNITS (`w-[50%]`, `w-80` = 320px, `h-screen` = 100vh); null otherwise. */
+const asLength = ({ value, unit }: ReturnType<typeof parseDimension>): Length | null =>
+  value !== null && SIZE_UNITS.includes(unit) ? { value, unit } : null;
 
 const parseSizeState = (classes: string, dim: Dimension): SizeState => {
   const base = { value: null, unit: 'px', minValue: parseConstraint(classes, dim, 'min'), maxValue: parseConstraint(classes, dim, 'max') };
   if (findClass(classes, new RegExp(`^${dim}-full$`)) || findClass(classes, /^(flex-1|grow)$/)) return { ...base, mode: 'fill' };
   if (findClass(classes, new RegExp(`^${dim}-(fit|min)$`))) return { ...base, mode: 'hug' };
-  const fixed = parseLength(classes, dim);
+  const fixed = asLength(parseDimension(classes, dim));
   return fixed ? { ...base, mode: 'fixed', ...fixed } : { ...base, mode: 'auto' };
 };
 
@@ -176,16 +174,14 @@ const NAMED_MAX_WIDTH_PX: Record<string, number> = {
 // (group-open:max-h-96, max-md:max-w-full) is a state the bar does not edit — never read or replace it.
 const parseConstraint = (classes: string, dim: Dimension, type: 'min' | 'max'): Length | null => {
   const prefix = `${type}-${dim}` as const;
-  // Keywords: max-w-full, max-w-min, max-w-max, max-w-none, min-w-full — a constraint with no number
-  if (findClass(classes, new RegExp(`^${prefix}-(full|min|max|none|fit)$`))) return { value: -1, unit: 'px' };
-
-  // Named sizes: max-w-md, max-w-screen-lg, etc. (max-w only, not min-w)
-  if (type === 'max') {
-    for (const [name, px] of Object.entries(NAMED_MAX_WIDTH_PX)) {
-      if (findClass(classes, new RegExp(`^${prefix}-${name}$`))) return { value: px, unit: 'px' };
-    }
-  }
-  return parseLength(classes, prefix);
+  const read = parseDimension(classes, prefix);
+  const suffix = read.raw?.slice(prefix.length + 1);
+  if (suffix === undefined) return null;
+  // Keywords: max-w-full, max-w-none… — a constraint with no number
+  if (/^(full|min|max|none|fit)$/.test(suffix)) return { value: -1, unit: 'px' };
+  // Named sizes: max-w-md, max-w-screen-lg, etc.
+  if (type === 'max' && Object.prototype.hasOwnProperty.call(NAMED_MAX_WIDTH_PX, suffix)) return { value: NAMED_MAX_WIDTH_PX[suffix], unit: 'px' };
+  return asLength(read);
 };
 
 const parseAspectRatio = (classes: string): { scale: string; arbitrary: string | null } => {

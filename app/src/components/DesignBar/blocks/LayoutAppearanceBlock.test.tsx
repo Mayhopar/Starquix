@@ -38,14 +38,6 @@ describe('LayoutAppearanceBlock min/max: a variant token is not the constraint (
 
 // Owner 2026-11-28: W / H and their min / max take px, %, vw and vh, not only px.
 describe('LayoutAppearanceBlock W/H units', () => {
-  const written = (spy: ReturnType<typeof vi.fn>) => spy.mock.calls.at(-1)![0].split(/\s+/).sort();
-  const pickUnit = (classes: string, label: string, unit: string) => {
-    const spy = vi.fn();
-    render(<LayoutAppearanceBlock classes={classes} onClassesChange={spy} />);
-    fireEvent.change(screen.getByLabelText(`${label} unit`), { target: { value: unit } });
-    return written(spy);
-  };
-
   it.each([
     ['w-[50px] p-4', 'Width', '%', 'p-4 w-[50%]'],
     ['h-[100px]', 'Height', 'vh', 'h-[100vh]'],
@@ -53,23 +45,25 @@ describe('LayoutAppearanceBlock W/H units', () => {
     ['min-w-[10px]', 'Min width', 'vw', 'min-w-[10vw]'],
     ['max-h-[80px]', 'Max height', '%', 'max-h-[80%]'],
   ])('%s: picking %s %s writes %s', (classes, label, unit, expected) => {
-    expect(pickUnit(classes, label, unit)).toEqual(expected.split(' ').sort());
+    expect(edit(classes, `${label} unit`, unit)).toEqual(expected.split(' ').sort());
   });
 
-  it('reads the value and its unit back', () => {
-    render(<LayoutAppearanceBlock classes="w-[50%] h-[100vh] min-w-[10vw] max-h-[80%]" onClassesChange={vi.fn()} />);
-    for (const [label, value, unit] of [['Width', '50', '%'], ['Height', '100', 'vh'], ['Min width', '10', 'vw'], ['Max height', '80', '%']]) {
+  it.each([
+    ['w-[50%] h-[100vh] min-w-[10vw] max-h-[80%]', [['Width', '50', '%'], ['Height', '100', 'vh'], ['Min width', '10', 'vw'], ['Max height', '80', '%']]],
+    ['w-screen h-1/2', [['Width', '100', 'vw'], ['Height', '50', '%']]],     // Tailwind keywords as their length
+    ['h-screen min-h-screen', [['Height', '100', 'vh'], ['Min height', '100', 'vh']]],
+  ])('%s reads each value and unit back', (classes, fields) => {
+    render(<LayoutAppearanceBlock classes={classes} onClassesChange={vi.fn()} />);
+    for (const [label, value, unit] of fields) {
       expect((screen.getByLabelText(label) as HTMLInputElement).value, label).toBe(value);
       expect((screen.getByLabelText(`${label} unit`) as HTMLSelectElement).value, label).toBe(unit);
     }
   });
 
-  it('reads Tailwind keywords as their length: w-screen = 100vw, h-1/2 = 50%', () => {
-    render(<LayoutAppearanceBlock classes="w-screen h-1/2" onClassesChange={vi.fn()} />);
-    expect((screen.getByLabelText('Width') as HTMLInputElement).value).toBe('100');
-    expect((screen.getByLabelText('Width unit') as HTMLSelectElement).value).toBe('vw');
-    expect((screen.getByLabelText('Height') as HTMLInputElement).value).toBe('50');
-    expect((screen.getByLabelText('Height unit') as HTMLSelectElement).value).toBe('%');
+  it('w-3xl (a container size) is not read as a length', () => {
+    render(<LayoutAppearanceBlock classes="w-3xl max-w-3xl" onClassesChange={vi.fn()} />);
+    expect((screen.getByLabelText('Width') as HTMLInputElement).value).toBe('');
+    expect((screen.getByLabelText('Max width') as HTMLInputElement).value).toBe('768');
   });
 
   it.each([
