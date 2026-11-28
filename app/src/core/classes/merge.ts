@@ -8,11 +8,8 @@
 import { getPropertyGroup } from './properties';
 
 /**
- * Slots that conflict with each other beyond exact-slot match. When an
- * override names any slot on the right-hand side, the shorthand slot on the
- * left-hand side must be cleared from the base — otherwise a push that
- * refines `p-5` into `px-0 py-10` leaves `p-5` in the source, which Tailwind
- * quietly still applies first and clutters the file.
+ * A property group and the longhand groups it also sets, as in CSS: a later `md:p-6` overrides an inherited
+ * `py-0`, and an override `p-6` clears a base `pt-0`. Each entry lists every longhand (not one level).
  */
 export const SHORTHAND_FAMILIES: Record<string, readonly string[]> = {
   'p-': ['px-', 'py-', 'pt-', 'pr-', 'pb-', 'pl-'],
@@ -21,20 +18,36 @@ export const SHORTHAND_FAMILIES: Record<string, readonly string[]> = {
   'm-': ['mx-', 'my-', 'mt-', 'mr-', 'mb-', 'ml-'],
   'mx-': ['ml-', 'mr-'],
   'my-': ['mt-', 'mb-'],
+  'gap-': ['gap-x-', 'gap-y-'],
+  'size-': ['w-', 'h-'],
+  'inset-': ['inset-x-', 'inset-y-', 'top-', 'right-', 'bottom-', 'left-', 'start-', 'end-'],
+  'inset-x-': ['left-', 'right-', 'start-', 'end-'],
+  'inset-y-': ['top-', 'bottom-'],
+  'rounded-': [
+    'rounded-t-', 'rounded-r-', 'rounded-b-', 'rounded-l-', 'rounded-s-', 'rounded-e-',
+    'rounded-tl-', 'rounded-tr-', 'rounded-br-', 'rounded-bl-',
+  ],
+  'rounded-t-': ['rounded-tl-', 'rounded-tr-'],
+  'rounded-r-': ['rounded-tr-', 'rounded-br-'],
+  'rounded-b-': ['rounded-br-', 'rounded-bl-'],
+  'rounded-l-': ['rounded-tl-', 'rounded-bl-'],
+  'standalone:borderWidth': [
+    'standalone:borderWidthT', 'standalone:borderWidthR', 'standalone:borderWidthB', 'standalone:borderWidthL',
+    'standalone:borderWidthX', 'standalone:borderWidthY',
+  ],
+  'standalone:borderWidthX': ['standalone:borderWidthL', 'standalone:borderWidthR'],
+  'standalone:borderWidthY': ['standalone:borderWidthT', 'standalone:borderWidthB'],
+  'border-': ['border-t-', 'border-r-', 'border-b-', 'border-l-', 'border-x-', 'border-y-'],
+  'border-x-': ['border-l-', 'border-r-'],
+  'border-y-': ['border-t-', 'border-b-'],
+  'scale-': ['scale-x-', 'scale-y-'],
+  'overflow-': ['overflow-x-', 'overflow-y-'],
+  // col-auto and col-span-2 both set grid-column, which sets grid-column-start / -end.
+  'col-': ['col-span-', 'col-start-', 'col-end-'],
+  'col-span-': ['col-', 'col-start-', 'col-end-'],
+  'row-': ['row-span-', 'row-start-', 'row-end-'],
+  'row-span-': ['row-', 'row-start-', 'row-end-'],
 };
-
-/**
- * Given a slot, return the set of base slots it should clear in addition to
- * its own. Modifier prefixes (`md:`, `hover:`, …) are preserved: `md:px-` only
- * clears `md:pl-` / `md:pr-`, not their unprefixed counterparts.
- */
-function slotsClearedBy(slot: string): string[] {
-  const colonIndex = slot.lastIndexOf(':');
-  const prefix = colonIndex >= 0 ? slot.slice(0, colonIndex + 1) : '';
-  const base = colonIndex >= 0 ? slot.slice(colonIndex + 1) : slot;
-  const conflicts = SHORTHAND_FAMILIES[base];
-  return conflicts ? conflicts.map(c => prefix + c) : [];
-}
 
 /**
  * Find the last modifier colon in a Tailwind class name.
@@ -134,12 +147,12 @@ export function mergeClasses(
     overrideBySlot.set(slot, [...overrideBySlot.get(slot) ?? [], cls]);
   }
 
-  // Slots cleared transitively by overrides (e.g. `px-0` clears existing
-  // `p-*` and `pl-*`/`pr-*` in base). A base class in one of these slots is
-  // dropped without being replaced.
+  // Longhand slots an override shorthand also sets, under its own modifiers (`md:px-0` clears `md:pl-*`, not
+  // `pl-*`). A base class in one of these slots is dropped without being replaced.
   const clearedSlots = new Set<string>();
-  for (const slot of overrideBySlot.keys()) {
-    for (const cleared of slotsClearedBy(slot)) clearedSlots.add(cleared);
+  for (const cls of overrideArr) {
+    const modifiers = cls.slice(0, findLastModifierColon(cls) + 1);
+    for (const longhand of SHORTHAND_FAMILIES[getPropertyGroup(cls.slice(modifiers.length))] ?? []) clearedSlots.add(modifiers + longhand);
   }
 
   const result: string[] = [];

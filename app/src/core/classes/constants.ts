@@ -14,9 +14,7 @@ export const THEME_PREFIXES = ['dark'] as const;
  * Sorted by length (longest first) for matching.
  */
 export const PROPERTY_PREFIXES = [
-  // Negative margins (must come before positive)
-  '-m-', '-mx-', '-my-', '-mt-', '-mr-', '-mb-', '-ml-',
-  // Spacing
+  // Spacing (a negative -mt-4 is the mt- group: getPropertyGroup)
   'p-', 'px-', 'py-', 'pt-', 'pr-', 'pb-', 'pl-',
   'm-', 'mx-', 'my-', 'mt-', 'mr-', 'mb-', 'ml-',
   // Sizing
