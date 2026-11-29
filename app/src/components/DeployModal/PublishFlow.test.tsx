@@ -112,7 +112,8 @@ describe('PublishFlow — the two layers (the owner\'s drawing, 2026-11-29)', ()
     expect(sw.getAttribute('aria-checked')).toBe('false');
     const gh = row('Push to GitHub');
     expect(icon(gh)).toBe('CircleDashedIcon');
-    expect(screen.getByText('Push to GitHub')).toHaveClass('text-text-secondary');
+    expect(screen.getByText('Push to GitHub').parentElement).toHaveClass('text-text-secondary');
+    expect(screen.getByText('Push to GitHub')).toHaveClass('text-sm-medium'); // the name medium (owner: "semibold"; the kit's weights are 400/500)
     expect(within(gh).getByText('We recommend enabling this option')).toBeTruthy();
     const head = line('Push to GitHub'); // owner 2026-11-29: "on the same line" — the icon, the title and the toggle; the subline under
     expect([head.querySelector('[data-icon]'), within(head).getByRole('switch')].every(Boolean)).toBe(true);
@@ -139,7 +140,7 @@ describe('PublishFlow — the two layers (the owner\'s drawing, 2026-11-29)', ()
     fireEvent.click(await screen.findByRole('switch', { name: 'Push to GitHub' }));
     expect(gitHub().getAttribute('aria-checked')).toBe('true');
     expect(icon(row('Push to GitHub'))).toBe('CircleBigIcon');
-    expect(screen.getByText('Push to GitHub')).toHaveClass('text-text');
+    expect(screen.getByText('Push to GitHub').parentElement).toHaveClass('text-text');
     expect(screen.queryByText('We recommend enabling this option')).toBeNull();
     const items = screen.getByRole('group', { name: 'GitHub settings' });
     expect(within(items).getByRole('button', { name: 'Log in' })).toHaveClass('bg-btn-primary-fill-default');
@@ -179,6 +180,8 @@ describe('PublishFlow — the two layers (the owner\'s drawing, 2026-11-29)', ()
     expect(account('Push to GitHub').textContent).toBe('as olegLog out');
     expect(account('Deploy to').textContent).toBe('as MineLog out');
     expect(account('Push to GitHub')).toHaveClass('text-text-secondary');
+    expect(account('Push to GitHub')).not.toHaveClass('text-sm-medium'); // "as oleg" regular
+    expect(screen.getByText('Deploy to')).toHaveClass('text-sm-medium');
     expect(line('Deploy to').textContent).toMatch(/^Deploy to.*as Mine/); // after the host field
     const out = within(account('Push to GitHub')).getByRole('button', { name: 'Log out' });
     expect(out).toHaveClass('opacity-0', 'group-hover/layer:opacity-100', 'focus-visible:opacity-100'); // on hover (or keyboard focus)

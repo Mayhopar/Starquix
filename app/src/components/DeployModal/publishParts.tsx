@@ -130,9 +130,9 @@ export function Layer({ name, on = true, title, control, account, caption, right
       <div className="group/layer">{/* one hover group: the account's Log out */}
         <Row skeleton={skeleton} hover={false} right={right} className={cx('px-4', !!caption && 'pb-0', live && !!control && !caption && 'py-1')}
           left={[{ type: 'icon', className: 'mr-2.5 text-text-muted', icon: on ? <CircleBigIcon className="w-4 h-4" /> : <CircleDashedIcon className="w-4 h-4" /> }]}
-          title={live && control ? ( // a field in the line: 8px either side of it
-            <span className={cx('flex items-center gap-2', on ? 'text-text' : 'text-text-secondary')}><span>{title}</span>{control}{account}</span>
-          ) : <span className={on ? 'text-text' : 'text-text-secondary'}>{title}{live && account && <> {account}</>}</span>} />
+          title={live && control ? ( // a field in the line: 8px either side of it; the name medium, the account regular (owner 2026-11-29)
+            <span className={cx('flex items-center gap-2', on ? 'text-text' : 'text-text-secondary')}><span className="text-sm-medium">{title}</span>{control}{account}</span>
+          ) : <span className={on ? 'text-text' : 'text-text-secondary'}><span className="text-sm-medium">{title}</span>{live && account && <> {account}</>}</span>} />
         {caption && <div className="pl-12 pr-6 pb-2.5 text-xs text-text-secondary truncate">{skeleton ? <SkeletonText line="h-4" bar="h-2.5">{caption}</SkeletonText> : caption}</div>}
       </div>
       {Children.toArray(children).length > 0 && (
