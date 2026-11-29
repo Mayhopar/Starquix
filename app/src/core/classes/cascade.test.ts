@@ -50,6 +50,34 @@ describe('a later slot still overrides an earlier one', () => {
   });
 });
 
+// Owner 2026-11-27: Padding Y 24 on a breakpoint snapped to 0. The Spacing block wrote md:p-6 (all sides 24), but
+// the inherited py-0 / pt-0 stayed in force in the editor's cascade, though in CSS md:p-6 overrides them at md.
+describe('a later slot shorthand overrides the inherited longhands it sets', () => {
+  const allPadding = (px: string) => (tokens: string[]) => [...tokens.filter(t => !/^p[xytrbl]?-/.test(t)), px];
+  it.each([
+    ['px-6 py-0', 'px-6 py-0 md:p-6'],
+    ['px-6 pt-0 pb-0', 'px-6 pt-0 pb-0 md:p-6'],
+    // The slot's p-6 equals the inherited p-6, but it still has to override the inherited py-0.
+    ['p-6 py-0', 'p-6 py-0 md:p-6'],
+  ])('%s + md Padding 24 → %s, read back as p-6', (classes, expected) => {
+    const next = edit(classes, allPadding('p-6'), 'md');
+    expect(next).toBe(expected);
+    expect(getEffectiveClasses(parseClasses(next), 'md', 'light', 'default')).toEqual(['p-6']);
+  });
+
+  it('md:py-2 overrides inherited pt-0 pb-0, keeps px-6', () => {
+    expect(getEffectiveClasses(parseClasses('px-6 pt-0 pb-0 md:py-2'), 'md', 'light', 'default')).toEqual(['px-6', 'py-2']);
+  });
+
+  it('a longhand in a later slot does not drop the inherited shorthand', () => {
+    expect(getEffectiveClasses(parseClasses('p-6 md:py-0'), 'md', 'light', 'default')).toEqual(['p-6', 'py-0']);
+  });
+
+  it('an unrelated edit on md stores no padding', () => {
+    expect(edit('p-6 py-0', setOpacity, 'md')).toBe('p-6 py-0 md:opacity-50');
+  });
+});
+
 describe('mergeClasses keeps every override token of a slot (audit #2, write-back path)', () => {
   it('an override carrying ring-2 ring-blue-500 keeps both', () => {
     expect(mergeClasses('p-4 ring-1 ring-gray-300', 'ring-2 ring-blue-500 opacity-50')).toBe('p-4 ring-2 ring-blue-500 opacity-50');
