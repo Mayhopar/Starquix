@@ -17,7 +17,7 @@ import { GitHubSignIn } from '@/components/VersionPanel/GitHubSignIn';
 import { GitError, parseGitError, type DeployStatus, type GitClient, type GitStatus, type Host, type TypeCheck } from '@/services/git/gitClient';
 import { CloudflarePublish, type GitHubStep } from './CloudflarePublish';
 import { chooserLabel, chooserNote, chooserReady, chosenRef, linkChosen, RepoList, RepoRows, useChooser } from './RepoChooser';
-import { bare, Block, Cancel, destination, DESTINATIONS, Layer, Layers, LoadingFooter, isDestination, noAccess, Notices, NoticeView, open,
+import { AccountLine, bare, Block, Cancel, destination, DESTINATIONS, Layer, Layers, LoadingFooter, isDestination, loggedInAs, noAccess, Notices, NoticeView, open,
   openIcon, adoptSiteAddress, Pane, Prop, stamp, Status, SwitchConfirm, TypeErrors, useAdoptSiteAddress, usePoll, WATCH_MS, type Destination,
   type Notice, type StateBadge } from './publishParts';
 
@@ -290,7 +290,7 @@ export function PublishFlow({ client, projectName, check, onOpenVersions, active
       onSwitch={op => { setPendingSwitch(null); void run('switch', op); }} />
   ) : null;
 
-  const logOut = <Button variant="outline" size="md" label="Log out" loading={busy === 'signOut'} disabled={locked} onClick={() => void run('signOut', client.signOut)} />;
+  const logOut = <Button variant="ghost" size="md" label="Log out" loading={busy === 'signOut'} disabled={locked} onClick={() => void run('signOut', client.signOut)} />;
   const options = [...new Set([s.branch, ...branches])].map(b => ({ value: b, label: short(b) }));
   const builds = pick !== 'cloudflare' && live && !ours && offLive ? `${info.title} builds ${deploy?.liveBranch}` : null; // the live site follows another branch
   const repository = linked && !switching && ( // signed out too: the repository is known here (43)
@@ -305,7 +305,7 @@ export function PublishFlow({ client, projectName, check, onOpenVersions, active
   );
   // Owner 2026-11-29: the account is the first item of every layer — Log in, or the login + Log out.
   const github = ghOn && (<>
-    {signedIn ? <Prop label="GitHub" value={login} actions={logOut} /> : <GitHubSignIn labeled client={client} onSignedIn={() => void refresh()} />}
+    {signedIn ? <AccountLine who={loggedInAs(login)} action={logOut} /> : <GitHubSignIn labeled client={client} onSignedIn={() => void refresh()} />}
     {signedIn && choosing
       ? <RepoRows chooser={chooser} login={login} host={ghHost} disabled={locked} onUseHost={h => { if (isDestination(h)) choose(h); }} />
       : repository}

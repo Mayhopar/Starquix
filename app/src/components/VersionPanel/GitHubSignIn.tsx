@@ -1,14 +1,14 @@
 /**
  * GitHub device-flow sign-in (D2), shared by Versions and Publish: Sign in with GitHub → the code + Open GitHub + Cancel in the
  * same place; errors in a notice (docs/plans/2026-10-14-github-publish-design.md cases 7–10). Versions draws it as one row;
- * Publish (`labeled`) as a window form item — "GitHub" on top, Log in (docs/plans/2026-10-21-publish-figma-ledger.md).
+ * a window (`labeled`) as its account line — "Not logged in" · Log in (owner 2026-11-29: an identity is a fact, not a field).
  * Signed out, a window's decision (Publish, Back up) is disabled until GitHub is reached, so Log in — then Open GitHub — is the
  * window's one live primary (owner 2026-10-22: "login github button must be primary when not logged").
  */
 import { useState } from 'react';
-import { Button, Field, InputGroup, Labeled, OperationNotice, Row } from '@/components/ui';
+import { Button, OperationNotice, Row } from '@/components/ui';
 import { parseGitError, type GitClient, type GitError } from '@/services/git/gitClient';
-import { CONTROL_ROW, open } from '@/components/DeployModal/publishParts';
+import { AccountLine, CONTROL_ROW, open } from '@/components/DeployModal/publishParts';
 
 const COPY: Partial<Record<GitError['code'], { title: string; detail?: string }>> = {
   'not-configured': { title: "GitHub sign-in isn't set up in this build." },
@@ -43,17 +43,15 @@ export function GitHubSignIn({ client, onSignedIn, labeled = false }: Props) {
     <OperationNotice {...(COPY[error.code] ?? { title: "That didn't work.", detail: error.message })}
       action={FINAL.has(error.code) ? undefined : { label: 'Try again', onClick: () => void signIn() }} />
   );
-  if (labeled) return (
+  if (labeled) return ( // a window's account line: Not logged in · Log in → Enter <code> on GitHub · Open GitHub · Cancel
     <>
-      <Labeled label="GitHub" caption={device ? 'Enter this code on GitHub' : null} role={device ? 'status' : undefined}>
-        <InputGroup layout="row" gap={2}>
-          {device ? (<>
-            <Field size="lg" readOnly mono value={device.userCode} onChange={() => {}} aria-label="GitHub code" className="flex-1" />
-            <Button variant="primary" size="md" label="Open GitHub" onClick={() => open(device.verificationUri)} />
+      {device ? (
+        <AccountLine status who={<>Enter <span className="font-mono text-text select-all" data-testid="device-code">{device.userCode}</span> on GitHub</>}
+          action={<>
             <Button variant="ghost" size="md" label="Cancel" onClick={() => void client.signInCancel()} />
-          </>) : <Button variant="primary" size="md" label="Log in" onClick={() => void signIn()} />}
-        </InputGroup>
-      </Labeled>
+            <Button variant="primary" size="md" label="Open GitHub" onClick={() => open(device.verificationUri)} />
+          </>} />
+      ) : <AccountLine who="Not logged in" action={<Button variant="primary" size="md" label="Log in" onClick={() => void signIn()} />} />}
       {notice}
     </>
   );

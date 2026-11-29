@@ -9,7 +9,7 @@ import { ChevronDownIcon } from '@/assets/icons';
 import { Badge, Button, Field, Labeled, Menu, MenuItem } from '@/components/ui';
 import { GitError, parseGitError, type CloudflareStatus, type DomainState, type GitClient, type GitErrorCode, type GitStatus } from '@/services/git/gitClient';
 import { CloudflareDomain, dash } from './CloudflareDomain';
-import { bare, Cancel, LoadingFooter, Notices, NoticeView, open, openIcon, Pane, Prop, stamp, Status, usePoll, useReportBusy, WATCH_MS,
+import { AccountLine, bare, Cancel, LoadingFooter, loggedInAs, Notices, NoticeView, open, openIcon, Pane, Prop, stamp, Status, usePoll, useReportBusy, WATCH_MS,
   adoptSiteAddress, type Notice, type StateBadge } from './publishParts';
 
 const SETTLING: DomainState[] = ['registering', 'setting-up', 'https']; // Cloudflare is still working: polled
@@ -197,9 +197,11 @@ export function CloudflarePublish({ client, status: s, projectName, check, layer
               options={n.accounts.map(a => ({ value: a.id, label: a.name }))} disabled={!!busy} showChevron />
           </Labeled>
         )}
-        {account && ( // the account (case 5): logging out is here, where it matters
-          <Prop label="Account" value={account.name} actions={<Button variant="outline" size="md" label="Log out" loading={busy === 'signOut'} disabled={!!busy}
+        {account ? ( // the account (case 5): logging out is here, where it matters
+          <AccountLine who={loggedInAs(account.name)} action={<Button variant="ghost" size="md" label="Log out" loading={busy === 'signOut'} disabled={!!busy}
             onClick={() => void run('signOut', client.cloudflareDisconnect)} />} />
+        ) : !n.connected && ( // Publish logs in too (ledger 1: one click) — this is the account's own way in, never the primary
+          <AccountLine who="Not logged in" action={<Button variant="outline" size="md" label="Log in" loading={busy === 'connect'} disabled={!!busy} onClick={connect.onClick} />} />
         )}
         {worker && address && reachable ? <Prop label="Address" value={bare(address)} icons={openIcon(address, 'Open site')} testId="publish-state" />
           : worker?.url ? <Prop label="Address" value={bare(worker.url)} caption="Going live… about a minute" testId="publish-state" />

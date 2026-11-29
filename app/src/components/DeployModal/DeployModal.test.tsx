@@ -83,7 +83,7 @@ describe('DeployModal — the Publish window (S3/S4)', () => {
       signOut: vi.fn(async () => { user = null; }) });
     render(<DeployModal isOpen onClose={onClose} doc={new Y.Doc()} projectName="p" client={client as never} onOpenVersions={() => {}} />);
     expect(screen.queryByRole('button', { name: 'Accounts' })).toBeNull();
-    expect(await screen.findByDisplayValue('oleg')).toBeTruthy();
+    expect(await screen.findByText('oleg')).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'Log out' }));
     await waitFor(() => expect(client.signOut).toHaveBeenCalled());
     expect(await screen.findByRole('button', { name: 'Log in' })).toBeTruthy(); // the sheet re-read

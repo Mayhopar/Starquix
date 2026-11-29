@@ -149,7 +149,7 @@ describe('PublishFlow — the two layers (the owner\'s drawing, 2026-11-29)', ()
     const items = screen.getByRole('group', { name: 'GitHub settings' });
     expect((within(items).getByLabelText('Repository name') as HTMLInputElement).value).toBe('my-site');
     expect(within(items).getByRole('button', { name: 'Use existing' })).toBeTruthy();
-    expect(text(items.firstElementChild as HTMLElement)).toMatch(/^GitHub.*oleg/); // the account first
+    expect(text(items.firstElementChild as HTMLElement)).toMatch(/^Logged in as oleg/); // the account first
     expect(within(items).getByRole('button', { name: 'Log out' })).toBeTruthy();
   });
 
@@ -175,10 +175,37 @@ describe('PublishFlow — the two layers (the owner\'s drawing, 2026-11-29)', ()
     expect(within(first('GitHub')).getByRole('button', { name: 'Log in' })).toBeTruthy();
     signedOut.unmount();
     open(fakeClient(status({ ...REPO, host: 'cloudflare' }), { cloudflareStatus: vi.fn(async () => CF_LIVE) }));
-    await screen.findByDisplayValue('Mine');
-    expect(text(first('GitHub'))).toMatch(/^GitHub.*oleg/);
+    await screen.findByText('Mine');
+    expect(text(first('GitHub'))).toMatch(/^Logged in as oleg/);
     expect(within(first('GitHub')).getByRole('button', { name: 'Log out' })).toBeTruthy();
-    expect(text(first('Cloudflare'))).toMatch(/^Account.*Mine/);
+    expect(text(first('Cloudflare'))).toMatch(/^Logged in as Mine/);
+  });
+
+  it('owner 2026-11-29 ("more tasteful"): an account is one line — words on the left, its action on the right; no label, no field', async () => {
+    let c!: ReturnType<typeof fakeClient>;
+    c = fakeClient(status({ user: null }), { cloudflareStatus: vi.fn(async () => ({ ...CF, connected: false, account: null })),
+      signInWait: vi.fn(async () => { c.set(status()); return USER; }) });
+    open(c);
+    fireEvent.click(await screen.findByRole('switch', { name: 'Push to GitHub' }));
+    const gh = screen.getByRole('group', { name: 'GitHub settings' });
+    expect(text(gh.firstElementChild as HTMLElement)).toMatch(/^Not logged in/);
+    expect(within(gh).queryByRole('textbox')).toBeNull();
+    const cf = await screen.findByRole('group', { name: 'Cloudflare settings' });
+    await waitFor(() => expect(text(cf.firstElementChild as HTMLElement)).toMatch(/^Not logged in/));
+    expect(within(cf).getByRole('button', { name: 'Log in' })).not.toHaveClass('bg-btn-primary-fill-default'); // Publish logs in too: never a 2nd primary
+    fireEvent.click(within(cf).getByRole('button', { name: 'Log in' }));
+    await waitFor(() => expect(c.log).toContain('cloudflareConnect'));
+    let release!: () => void;
+    c.signInWait.mockImplementationOnce(() => new Promise(r => { release = () => { c.set(status()); r(USER); }; }));
+    fireEvent.click(within(gh).getByRole('button', { name: 'Log in' }));
+    const code = await within(gh).findByTestId('device-code');
+    expect(code.textContent).toBe('ABCD-1234');
+    expect(code.closest('[role="status"]')!.textContent).toMatch(/^Enter ABCD-1234 on GitHub/);
+    expect(within(gh).getByRole('button', { name: 'Open GitHub' })).toHaveClass('bg-btn-primary-fill-default');
+    await act(async () => { release(); });
+    expect(await within(gh).findByText('oleg')).toBeTruthy();
+    expect(text(gh.firstElementChild as HTMLElement)).toMatch(/^Logged in as oleg/);
+    expect(within(gh).getByRole('button', { name: 'Log out' })).toHaveClass('text-btn-ghost-text-default'); // quiet
   });
 
   it('Branch = the branch you\'re on: a clean pick switches', async () => {

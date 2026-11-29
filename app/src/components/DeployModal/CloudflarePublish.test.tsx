@@ -138,7 +138,7 @@ describe('CloudflarePublish (sheet 15–28)', () => {
     const onBadge = vi.fn();
     open(fakeClient([LIVE]), status({ host: 'cloudflare' }), { onBadge });
     expect(await screen.findByDisplayValue('my-site.oleg.workers.dev')).toBeTruthy();
-    expect(screen.getByDisplayValue('Mine')).toBeTruthy(); // the account, with Log out
+    expect(screen.getByText('Mine')).toBeTruthy(); // the account, with Log out
     expect(screen.getByRole('button', { name: 'Log out' })).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'Open site' }));
     expect(opened()).toEqual(['https://my-site.oleg.workers.dev']);
@@ -151,10 +151,10 @@ describe('CloudflarePublish (sheet 15–28)', () => {
   it('5. the account is an item (no ⋯ menu — the owner\'s Figma): its name + Log out → disconnect, then the re-read drops it', async () => {
     const c = fakeClient([LIVE, S({ connected: false, account: null, worker: WORKER, published: true })]);
     open(c, status({ host: 'cloudflare' }));
-    expect(await screen.findByDisplayValue('Mine')).toBeTruthy();
+    expect(await screen.findByText('Mine')).toBeTruthy();
     fireEvent.click(await enabled('Log out'));
     await waitFor(() => expect(c.log).toContain('disconnect'));
-    await waitFor(() => expect(screen.queryByDisplayValue('Mine')).toBeNull());
+    await waitFor(() => expect(screen.queryByText('Mine')).toBeNull());
   });
 
   it('35/36. changed files or a version after the last publish → unpublished; Publish publishes under "Update site"', async () => {

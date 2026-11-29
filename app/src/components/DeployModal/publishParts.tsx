@@ -134,6 +134,18 @@ export function Layer({ name, on = true, title, caption, control, right, skeleto
   );
 }
 
+/** An account, said as one line (owner 2026-11-29: "more tasteful, elegant"): who is logged in — or that nobody is — in
+ *  words on the left, its action(s) on the right (Log out quiet; Log in the gating primary). No label, no box: an identity
+ *  is a fact, not a field. The first item of its layer, on the items' 48px edge, as tall as a field. */
+export const AccountLine = ({ who, action, status = false }: { who: ReactNode; action: ReactNode; status?: boolean }) => (
+  <div role={status ? 'status' : undefined}>
+    <Row hover={false} className="px-0 h-8 py-0" title={<span className="text-text-secondary">{who}</span>}
+      right={[{ type: 'custom', unboxed: true, node: <div className="flex items-center gap-2">{action}</div> }]} />
+  </div>
+);
+/** "Logged in as <name>", the name in ink. */
+export const loggedInAs = (name: string) => <>Logged in as <span className="text-text">{name}</span></>;
+
 const noop = () => {};
 /** An item of a window form (the Figma Input): the label on top; a read-only value — or a placeholder — with its icon
  *  actions inside the field (`icons`); text actions after it as outline buttons (`actions`); the helper line under it.
