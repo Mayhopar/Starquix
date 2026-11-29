@@ -19,7 +19,7 @@ import { Button } from '@/components/ui';
 import { useDesignBarContext } from './DesignBarContext';
 import { ExpandableRow, OptionalSection, EffectsSection } from './sections';
 import { BlockErrorBoundary } from './BlockErrorBoundary';
-import { BlockOverridePills, BLOCK_PATTERNS } from './BlockOverridePills';
+import { BlockOverridePills, BLOCK_PATTERNS, hasBlockClasses } from './BlockOverridePills';
 import { ContentFieldPickerPair } from './inputs/ContentFieldPickerPair';
 import { PositionBlock } from './blocks/PositionBlock';
 import { AppearanceBlock } from './blocks/AppearanceBlock';
@@ -129,6 +129,8 @@ export default function ElementDesignPanel({ design }: { design: ElementDesignBu
   const show = (section: MultiSection) => !multi || multi.has(section);
   /** Override pills are per element — hidden while ≥2 are selected (C4). */
   const pills = (pattern: RegExp) => multi ? undefined : <BlockOverridePills classes={fullClasses} blockPattern={pattern} onDeletePrefix={deletePrefixClasses} />;
+  /** A section opens on a value the element sets in the layer being edited (owner 2026-11-28). */
+  const sets = (pattern: RegExp) => hasBlockClasses(currentClasses, pattern);
 
   // task-141: local-mode resolved media (img/video source element) keeps Fill.
   const isLocalProject = !!useLocalProjectPath();
@@ -170,7 +172,7 @@ export default function ElementDesignPanel({ design }: { design: ElementDesignBu
       )}
 
       {/* 1. Position */}
-      {show('position') && <ExpandableRow title="Position" className="mt-2" defaultExpanded={false} tags={pills(BLOCK_PATTERNS.position)}>
+      {show('position') && <ExpandableRow title="Position" className="mt-2" defaultExpanded={false} hasValues={sets(BLOCK_PATTERNS.position)} resetKey={key} tags={pills(BLOCK_PATTERNS.position)}>
         <BlockErrorBoundary blockName="Position" resetKey={key}>
           <PositionBlock
             classes={currentClasses}
@@ -180,7 +182,7 @@ export default function ElementDesignPanel({ design }: { design: ElementDesignBu
       </ExpandableRow>}
 
       {/* 2. Appearance */}
-      {show('appearance') && <ExpandableRow title="Appearance" defaultExpanded={false} tags={pills(BLOCK_PATTERNS.appearance)}>
+      {show('appearance') && <ExpandableRow title="Appearance" defaultExpanded={false} hasValues={sets(BLOCK_PATTERNS.appearance)} resetKey={key} tags={pills(BLOCK_PATTERNS.appearance)}>
         <BlockErrorBoundary blockName="Appearance" resetKey={key}>
           {!multi && <ContentFieldPickerPair
             elementKey={key} filterTypes={['image']} autoFieldType="image" enabled={isImageElement}
@@ -195,7 +197,8 @@ export default function ElementDesignPanel({ design }: { design: ElementDesignBu
       </ExpandableRow>}
 
       {/* 3. Layout & Size (combined) - collapsed by default for text elements */}
-      {(show('layout') || show('spacing')) && <ExpandableRow title="Layout" defaultExpanded={!isTextElement} tags={pills(BLOCK_PATTERNS.layout)}>
+      {(show('layout') || show('spacing')) && <ExpandableRow title="Layout" defaultExpanded={!isTextElement}
+        hasValues={sets(BLOCK_PATTERNS.layout) || sets(BLOCK_PATTERNS.spacing)} resetKey={key} tags={pills(BLOCK_PATTERNS.layout)}>
         <BlockErrorBoundary blockName="Layout" resetKey={key}>
           <>
             {show('layout') && <LayoutAppearanceBlock

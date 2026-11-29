@@ -14,7 +14,7 @@ import { getPropertyGroup } from './properties';
  * refines `p-5` into `px-0 py-10` leaves `p-5` in the source, which Tailwind
  * quietly still applies first and clutters the file.
  */
-const SHORTHAND_FAMILIES: Record<string, readonly string[]> = {
+export const SHORTHAND_FAMILIES: Record<string, readonly string[]> = {
   'p-': ['px-', 'py-', 'pt-', 'pr-', 'pb-', 'pl-'],
   'px-': ['pl-', 'pr-'],
   'py-': ['pt-', 'pb-'],
