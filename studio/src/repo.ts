@@ -6,7 +6,7 @@ import { MemoryFS } from './memory-fs';
 
 export interface Remote { url: string; token: string }
 const DIR = '/r';
-const AUTHOR = { name: 'Starquix Studio', email: 'studio@starquix.invalid' };
+const AUTHOR = { name: 'junior', email: 'junior@starquix.invalid' };
 const onAuth = (token: string) => () => ({ username: 'x', password: token.split('?expires=')[0] });
 
 // What the agent may never touch: git, tooling, build output, the deploy config, its own rules, the build marker.

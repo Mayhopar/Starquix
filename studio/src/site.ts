@@ -114,6 +114,7 @@ export class Site {
     const body: any = await req.json().catch(() => ({}));
     if (path === '/config') { await this.store.put('config', body); return json({ ok: true }); }
     if (path === '/update') { await this.update(body.update, !!body.paired, body.role); return json({ ok: true }); }
+    if (path === '/off') { await this.off(); return json({ ok: true }); }
     if (path === '/state') return json({ state: await this.state(), queue: (await this.store.get('queue')) ?? [], alarm: await this.store.getAlarm() });
     return json({ error: 'not found' }, 404);
   }
@@ -219,13 +220,12 @@ export class Site {
       else if (s.kind === 'undoing') await this.undoing(s);
     } catch (e: any) {
       console.error('[studio]', s.kind, e?.stack ?? e);
-      const chat = 'change' in s ? s.change.chat : 'live' in s ? s.live!.chat : null;
       const budget = e instanceof BudgetError || e?.code === 'budget';
       const live = s.kind === 'publishing' && s.pushed;
-      if (chat != null) await this.deps.tg.send(chat, budget ? TEXT.budget : TEXT.failed(live)).catch(() => {});
-      await this.escalate(budget ? 'daily AI budget used up' : `${s.kind} failed: ${e?.message ?? e}`, s).catch(() => {});
+      const who = 'change' in s ? s.change : s.kind === 'undoing' ? { chat: s.live.chat, role: 'owner' as const } : null;
+      if (who) await this.trouble(who.chat, who.role, budget ? TEXT.budget : TEXT.failed(live), budget ? 'daily AI budget used up' : `${s.kind} failed: ${e?.message ?? e}`, s).catch(() => {});
       // Never stuck: back to the last stable state (the preview stays usable when there was one).
-      await this.set(live ? { kind: 'idle', live: { commit: s.change.commit!, chat: s.change.chat } }
+      await this.set(live ? { kind: 'idle', live: { commit: s.change.commit!, chat: s.owner } }
         : 'change' in s && s.change.url ? { kind: 'preview', change: { ...s.change, photos: [], requests: s.kind === 'working' ? s.change.requests.slice(0, -1) : s.change.requests } }
         : { kind: 'idle' });
       await this.next();
@@ -254,7 +254,7 @@ export class Site {
     }
     const rulesBytes = await repo.read('AGENTS.md');
     const result = await d.agent({ repo, rules: rulesBytes && new TextDecoder().decode(rulesBytes), requests: change.requests, photos, spend: n => this.spend(n) });
-    const commit = await repo.commit(`Telegram: ${change.requests.at(-1)!.slice(0, 72)}`);
+    const commit = await repo.commit(`${change.requests.at(-1)!.slice(0, 72)}\n\nAsked by ${change.name} via junior`); // B17
     if (!commit) { // nothing changed: the agent answered or asked something
       // The model can't send links: attach the draft preview, else the live site ("show me the site" asks for exactly this).
       await d.tg.send(change.chat, `${result.summary}\n\n${change.url ? `Draft preview: ${change.url}` : `Your site: ${cfg.liveUrl}`}`);
@@ -285,8 +285,7 @@ export class Site {
       return this.next();
     }
     if (d.now() - s.since > BUILD_MS) {
-      await d.tg.send(c.chat, TEXT.noBuild);
-      await this.escalate(`preview of ${c.branch} (${short(c.commit!)}) did not come up in ${BUILD_MS / 60_000} min; check Workers Builds`, s);
+      await this.trouble(c.chat, c.role, TEXT.noBuild, `preview of ${c.branch} (${short(c.commit!)}) did not come up in ${BUILD_MS / 60_000} min; check Workers Builds`, s);
       await this.set({ kind: 'idle' });
       return this.next();
     }
@@ -320,8 +319,7 @@ export class Site {
       return this.next();
     }
     if (d.now() - s.since > BUILD_MS) {
-      await d.tg.send(s.owner, TEXT.slowLive);
-      await this.escalate(`main is at ${short(c.commit!)} but ${cfg.liveUrl} did not serve it in ${BUILD_MS / 60_000} min; check Workers Builds`, s);
+      await this.trouble(s.owner, 'owner', TEXT.slowLive, `main is at ${short(c.commit!)} but ${cfg.liveUrl} did not serve it in ${BUILD_MS / 60_000} min; check Workers Builds`, s);
       await this.set({ kind: 'idle', live: { commit: c.commit!, chat: s.owner } });
       return this.next();
     }
@@ -343,8 +341,7 @@ export class Site {
       await d.tg.send(s.live.chat, TEXT.undone); await this.set({ kind: 'idle' }); return this.next();
     }
     if (d.now() - s.since > BUILD_MS) {
-      await d.tg.send(s.live.chat, TEXT.slowLive);
-      await this.escalate(`undo commit ${short(s.revert)} not live after ${BUILD_MS / 60_000} min`, s);
+      await this.trouble(s.live.chat, 'owner', TEXT.slowLive, `undo commit ${short(s.revert)} not live after ${BUILD_MS / 60_000} min`, s);
       await this.set({ kind: 'idle' }); return this.next();
     }
     await this.soon(POLL_MS);
@@ -359,11 +356,24 @@ export class Site {
     await this.message(queue[i]);
   }
 
-  private async escalate(reason: string, s: State) {
-    const owner = await this.deps.owner(); if (!owner) return;
-    const cfg = await this.store.get<SiteConfig>('config');
+  /** The asker hears `text`; the owner hears what went wrong — in one message when the owner is the asker (B12, B13). */
+  private async trouble(chat: number, role: Role, text: string, reason: string, s: State) {
+    const tg = this.deps.tg; const cfg = await this.store.get<SiteConfig>('config');
     const c = 'change' in s ? s.change : null;
-    await this.deps.tg.send(owner.chat, [`⚠️ ${cfg?.name ?? 'A site'}: ${reason}`, c && `Request: ${c.requests.at(-1)}`, c && `Branch: ${c.branch}`].filter(Boolean).join('\n'));
+    const report = [`⚠️ ${cfg?.name ?? 'A site'}: ${reason}`, c && `Request: ${c.requests.at(-1)}`, c && `Branch: ${c.branch}`].filter(Boolean).join('\n');
+    if (role === 'owner') return void (await tg.send(chat, `${text}\n\n${report}`));
+    const owner = await this.deps.owner();
+    await tg.send(chat, `${text} ${TEXT.told(owner?.name ?? 'the owner')}`);
+    if (owner) await tg.send(owner.chat, report);
+  }
+
+  /** Junior turned off for this site (B20): the asker hears it; a publish already pushed still goes live. */
+  private async off() {
+    const s = await this.state();
+    const c = 'change' in s ? s.change : null;
+    if (c && !(s.kind === 'publishing' && s.pushed)) await this.deps.tg.send(c.chat, TEXT.off).catch(() => {});
+    await this.store.put('queue', []);
+    await this.set({ kind: 'idle' });
   }
 }
 

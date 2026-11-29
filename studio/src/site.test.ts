@@ -194,7 +194,7 @@ describe('Site', () => {
     await site.alarm();
     w.tick(BUILD_MS + POLL_MS);
     await site.alarm();
-    expect(w.sent.find(s => s.chat === CLIENT && s.text.includes("didn't build"))).toBeTruthy();
+    expect(w.sent.find(s => s.chat === CLIENT && s.text.includes("didn't build"))!.text).toBe("The preview didn't build. Nothing on your live site changed. I've told Jane.");
     expect(w.sent.find(s => s.chat === OWNER)!.text).toMatch(/Acme: preview of c-r1 .* did not come up/);
     expect(await state()).toEqual({ kind: 'idle' });
   });
@@ -310,5 +310,35 @@ describe('Site: owner and client', () => {
     await site.update(msg('Change the title'), false, 'client');
     await site.update(msg('start over'), false, 'client');
     expect(w.last()).toBe('I\'m in the middle of a change. Send "start over" once the preview arrives.');
+  });
+
+  it("B13 the owner's own draft fails: one message to the owner, with the reason", async () => {
+    w.setAgent(async () => { throw new Error('model 500'); });
+    await site.update(msg('Change the title', {}, OWNER), false, 'owner');
+    await site.alarm();
+    const toOwner = w.sent.filter(s => s.chat === OWNER);
+    expect(toOwner).toHaveLength(2); // "On it…" and the failure
+    expect(toOwner[1].text).toMatch(/^Something went wrong\. Your live site is unchanged\.\n\n⚠️ Acme: working failed: model 500/);
+  });
+
+  it("B12 a client's draft fails: the client hears who was told", async () => {
+    w.setAgent(async () => { throw new Error('model 500'); });
+    await site.update(msg('Change the title'), false, 'client');
+    await site.alarm();
+    expect(w.sent.find(s => s.chat === CLIENT && s.text.startsWith('Something'))!.text).toBe("Something went wrong. Your live site is unchanged. I've told Jane.");
+  });
+
+  it('B17 junior commits under its own name, saying who asked', async () => {
+    await preview();
+    expect(w.commits).toEqual(['Change the title\n\nAsked by Ann via junior']);
+  });
+
+  it('B20 junior turned off: the asker is told, the draft and queue are dropped', async () => {
+    await preview();
+    await site.update(msg('Also the footer', {}, OWNER), false, 'owner'); // queued behind the client draft
+    await site.fetch(new Request('https://do/off', { method: 'POST', body: '{}' }));
+    expect(w.sent.at(-1)).toMatchObject({ chat: CLIENT, text: 'This site was disconnected from junior. Your live site is unchanged.' });
+    expect(await state()).toEqual({ kind: 'idle' });
+    expect(await store.get('queue')).toEqual([]);
   });
 });
