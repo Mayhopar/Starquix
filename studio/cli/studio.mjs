@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // starquix-studio: set up the Telegram studio in the builder's Cloudflare account (docs/plans/2026-11-22-telegram-studio-design.md).
-//   init          once: deploy the agent, connect the Telegram bot, register the builder
+//   init          once: deploy the agent, connect the Telegram bot, register the owner
 //   add [dir]     per client site: repo + site Worker + pairing link
 //   link <id>     a new pairing link for a site
 //   update        redeploy the agent (after upgrading this package)
@@ -34,10 +34,11 @@ function git(cwd, args, env) {
   return r.stdout.trim();
 }
 const loadConfig = () => { try { return JSON.parse(readFileSync(CONFIG, 'utf8')); } catch { return die('Run `starquix-studio init` first.'); } };
-async function admin(cfg, pathname, body) {
+/** POST to the studio's admin API; `conflict` replaces the message for a 409. */
+async function admin(cfg, pathname, body, conflict) {
   const r = await fetch(`${cfg.studioUrl}${pathname}`, { method: 'POST', headers: { authorization: `Bearer ${cfg.adminSecret}`, 'content-type': 'application/json' }, body: JSON.stringify(body ?? {}) });
   const j = await r.json().catch(() => ({}));
-  if (!r.ok) die(`studio ${pathname}: ${j.error ?? r.status}`);
+  if (!r.ok) die(r.status === 409 && conflict ? conflict : `studio ${pathname}: ${j.error ?? r.status}`);
   return j;
 }
 async function tg(token, method, body) {
@@ -75,9 +76,11 @@ async function init() {
   mkdirSync(path.dirname(CONFIG), { recursive: true });
   const cfg = { studioUrl, adminSecret, bot: me.username };
   writeFileSync(CONFIG, JSON.stringify(cfg, null, 2)); chmodSync(CONFIG, 0o600);
-  const { code } = await admin(cfg, '/admin/builder-code');
+  const ask = createInterface({ input: process.stdin, output: process.stdout });
+  const name = (await ask.question('Your name (clients see it): ')).trim(); ask.close();
+  const { code } = await admin(cfg, '/admin/owner', { name });
   console.log(`\n✓ Studio is live at ${studioUrl} (bot @${me.username}).`);
-  console.log(`\nOpen this on your phone to register as the builder (you'll get anything the bot can't finish):\n  ${startLink(me.username, code)}`);
+  console.log(`\nOpen this on your phone to register as the owner:\n  ${startLink(me.username, code)}`);
 }
 
 async function add(dirArg = '.') {
@@ -115,7 +118,8 @@ async function add(dirArg = '.') {
   const liveUrl = workersDevUrl(deployed.out);
   if (!deployed.ok || !liveUrl) die('Site deploy failed (see above).');
 
-  const { code } = await admin(cfg, '/admin/sites', { id, name: path.basename(dir), repo: id, remote, worker: workerName, liveUrl, previewHost: new URL(liveUrl).host });
+  const { code } = await admin(cfg, '/admin/sites', { id, name: path.basename(dir), repo: id, remote, worker: workerName, liveUrl, previewHost: new URL(liveUrl).host, clients: true },
+    'Open your owner link first (from `init`).'); // A21: clients need an owner to approve their drafts
   console.log(`\n✓ ${id} is live at ${liveUrl}`);
   console.log(`\nOne manual step (Cloudflare has no API for it), about a minute:
   1. Open ${settingsLink(workerName)}

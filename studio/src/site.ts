@@ -3,21 +3,23 @@
 //   → publishing (fast-forward main, poll the live site) → idle with [Undo] → undoing.
 // Only the Publish / Undo buttons ever move main (design D6).
 import { BudgetError, runAgent, type AgentResult, type Ai } from './agent';
-import { json, type Store } from './directory';
+import { json, type Role, type Store } from './directory';
 import { Repo, remoteHead, revert, type Remote } from './repo';
-import { telegram, type Button, type Telegram } from './telegram';
+import { clip, telegram, type Button, type Telegram } from './telegram';
 
-export interface SiteConfig { id: string; name: string; repo: string; remote: string; worker: string; liveUrl: string; previewHost: string }
-interface Change { chat: number; requests: string[]; photos: string[]; allPhotos: string[]; branch: string; base?: string; commit?: string; url?: string; summary?: string }
-type Live = { commit: string; chat: number };
+export interface SiteConfig { id: string; name: string; repo: string; remote: string; worker: string; liveUrl: string; previewHost: string; clients: boolean }
+/** Who asked: replies go to `chat`, `role` decides the buttons, `name` is shown to the owner and in the commit. */
+interface Asker { chat: number; role: Role; name: string }
+interface Change extends Asker { requests: string[]; photos: string[]; allPhotos: string[]; branch: string; base?: string; commit?: string; url?: string; summary?: string }
+type Live = { commit: string; chat: number }; // chat: the owner's
 export type State =
   | { kind: 'idle'; live?: Live }
   | { kind: 'working'; change: Change }
   | { kind: 'building'; change: Change; since: number }
   | { kind: 'preview'; change: Change }
-  | { kind: 'publishing'; change: Change; since: number; pushed: boolean }
+  | { kind: 'publishing'; change: Change; since: number; pushed: boolean; owner: number }
   | { kind: 'undoing'; live: Live; since: number; revert?: string };
-interface Msg { chat: number; text: string; photos: string[] }
+interface Msg extends Asker { text: string; photos: string[] }
 
 export interface RepoLike { head: string; branch(name: string): Promise<void>; read(path: string): Promise<Uint8Array | null>;
   write(path: string, data: string | Uint8Array): Promise<void>; commit(message: string): Promise<string | null>; push(remoteRef: string, force?: boolean): Promise<void> }
@@ -31,7 +33,7 @@ export interface SiteDeps {
   /** The site's /sq-build.txt (the commit its last build was made from), or null. */
   marker(url: string): Promise<string | null>;
   screenshot(url: string): Promise<Uint8Array | null>;
-  builderChat(): Promise<number | null>;
+  owner(): Promise<{ chat: number; name: string } | null>;
   now(): number;
   random(): string;
 }
@@ -46,26 +48,39 @@ type AlarmStore = Store & { setAlarm(at: number): Promise<void>; getAlarm(): Pro
 export const POLL_MS = 15_000;
 export const BUILD_MS = 6 * 60_000; // past this a build is treated as failed (live builds took ~40 s; Builds' own limit is 20 min)
 const TEXT = {
-  hello: (name: string) => `Hi! I look after ${name}. Tell me what to change: a title, a new blog post, a photo. I'll send you a preview first, nothing goes live until you tap Publish.`,
+  helloClient: (site: string, owner: string) => `Hi! I look after ${site}. Tell me what to change: a title, a new blog post, a photo. I'll send you a preview first; nothing goes live until ${owner} publishes it.`,
+  helloOwner: (site: string) => `I look after ${site}. Tell me what to change. I'll send you a preview first; nothing goes live until you tap Publish.`,
   onIt: 'On it…',
   again: 'Updating the draft…',
   building: 'Building a preview… usually 1–2 minutes.',
-  noBuild: "The preview didn't build. I've passed it to the studio. Nothing on your live site changed.",
+  noBuild: "The preview didn't build. Nothing on your live site changed.",
   publishing: 'Publishing… live in about a minute.',
-  moved: 'The site changed in the meantime. Redoing your change on the latest version…',
-  slowLive: "Publishing is taking longer than usual. I've asked the studio to check.",
+  moved: 'The site changed in the meantime. Redoing the change on the latest version…',
+  slowLive: 'Publishing is taking longer than usual.',
   undoing: 'Undoing…',
   undone: 'Undone ✅ The site is back to how it was.',
-  cantUndo: 'The site changed since then, so I can’t undo this one. Ask the studio.',
-  failed: (live: boolean) => `Something went wrong. I've told the studio.${live ? '' : ' Your live site is unchanged.'}`,
-  budget: "I've reached today's limit. I can continue tomorrow, or ask the studio.",
+  cantUndo: 'The site changed since then, so I can’t undo this one.',
+  failed: (live: boolean) => `Something went wrong.${live ? '' : ' Your live site is unchanged.'}`,
+  budget: "I've reached today's limit. I can continue tomorrow.",
+  told: (owner: string) => `I've told ${owner}.`,
   dropped: 'Dropped the draft. Your live site is unchanged.',
   busy: "I'm in the middle of a change. Send \"start over\" once the preview arrives.",
   textOnly: 'I can read text and photos.',
   whatChange: 'What should I change?',
   outdated: 'This preview is outdated.',
   noUndo: "This can't be undone anymore.",
+  sentFor: (owner: string) => `Sent to ${owner} for approval.`,
+  asked: (client: string, request: string) => `${client} asked: “${request}”`,
+  waiting: (client: string) => `${client}'s draft is waiting for you. Publish or discard it, then I'll do yours.`,
+  otherBusy: "I'm working on another change. I'll do yours right after.",
+  onlyOwner: (owner: string) => `Only ${owner} can do that.`,
+  discarded: (owner: string) => `${owner} didn't publish this change. Your live site is unchanged.`,
+  clientDropped: (client: string) => `${client} dropped their draft.`,
+  useDiscard: (client: string) => `Use Discard on ${client}'s draft.`,
+  notYours: "There's no draft of yours to drop.",
+  off: 'This site was disconnected from junior. Your live site is unchanged.',
 };
+const btn = (text: string, action: 'p' | 'c' | 'd' | 'u', commit: string, site: string): Button => ({ text, callback_data: `${action}:${short(commit)}:${site}` });
 
 /** UNVERIFIED (spike S3): Workers Previews document `<preview-name>-<worker>.<subdomain>.workers.dev`; we assume the
  *  preview name is the branch name (ours are already DNS-safe: `c-` + 10 hex). */
@@ -94,7 +109,7 @@ export class Site {
     const path = new URL(req.url).pathname;
     const body: any = await req.json().catch(() => ({}));
     if (path === '/config') { await this.store.put('config', body); return json({ ok: true }); }
-    if (path === '/update') { await this.update(body.update, !!body.paired); return json({ ok: true }); }
+    if (path === '/update') { await this.update(body.update, !!body.paired, body.role); return json({ ok: true }); }
     if (path === '/state') return json({ state: await this.state(), queue: (await this.store.get('queue')) ?? [], alarm: await this.store.getAlarm() });
     return json({ error: 'not found' }, 404);
   }
@@ -108,24 +123,28 @@ export class Site {
   private set = (s: State) => this.store.put('state', s);
   private soon = (ms = 0) => this.store.setAlarm(this.deps.now() + ms);
 
-  async update(update: any, paired: boolean) {
+  async update(update: any, paired: boolean, role: Role = 'client') { // client by default: least privilege
     const tg = this.deps.tg;
-    if (update?.callback_query) return this.button(update.callback_query);
+    if (update?.callback_query) return this.button(update.callback_query, role);
     const m = update?.message; if (!m) return;
     const chat = m.chat.id as number;
-    if (paired) return void (await tg.send(chat, TEXT.hello((await this.cfg()).name)));
+    const hello = async () => tg.send(chat, role === 'owner' ? TEXT.helloOwner((await this.cfg()).name) : TEXT.helloClient((await this.cfg()).name, await this.ownerName()));
+    if (paired) return void (await hello());
     const text = String(m.text ?? m.caption ?? '').trim();
     const photos = m.photo?.length ? [m.photo.at(-1).file_id as string] : []; // Telegram lists sizes small → large
-    if (text === '/start') return void (await tg.send(chat, TEXT.hello((await this.cfg()).name)));
+    if (text === '/start') return void (await hello());
     if (/^(\/cancel|start over)$/i.test(text)) return this.cancel(chat);
     if (!text && !photos.length) return void (await tg.send(chat, TEXT.textOnly));
-    await this.message({ chat, text: text || 'Use the attached photo.', photos });
+    const name = role === 'owner' ? await this.ownerName()
+      : clip([m.from?.first_name, m.from?.last_name].filter(Boolean).join(' ').trim(), 40) || 'Your client';
+    await this.message({ chat, role, name, text: text || 'Use the attached photo.', photos });
   }
+  private ownerName = async () => (await this.deps.owner())?.name ?? 'the owner';
 
   private async message(msg: Msg) {
     const s = await this.state(); const tg = this.deps.tg;
     if (s.kind === 'idle') {
-      await this.set({ kind: 'working', change: { chat: msg.chat, requests: [msg.text], photos: msg.photos, allPhotos: msg.photos, branch: `c-${this.deps.random()}` } });
+      await this.set({ kind: 'working', change: { chat: msg.chat, role: msg.role, name: msg.name, requests: [msg.text], photos: msg.photos, allPhotos: msg.photos, branch: `c-${this.deps.random()}` } });
       await this.soon(); await tg.send(msg.chat, TEXT.onIt); return;
     }
     if (s.kind === 'preview') {
@@ -145,15 +164,22 @@ export class Site {
     await this.deps.tg.send(chat, TEXT.dropped);
   }
 
-  private async button(cb: any) {
+  private async button(cb: any, role: Role) {
     const [action, sha] = String(cb.data ?? '').split(':');
     const chat = cb.message?.chat?.id as number; const s = await this.state(); const tg = this.deps.tg;
+    if (role !== 'owner' && ['p', 'u', 'd'].includes(action)) return void (await tg.answer(cb.id, TEXT.onlyOwner(await this.ownerName()))); // B6
     const matches = s.kind === 'preview' && !!sha && !!s.change.commit?.startsWith(sha);
     if (action === 'p' && matches) {
-      await this.set({ kind: 'publishing', change: { ...s.change, chat }, since: this.deps.now(), pushed: false });
+      await this.set({ kind: 'publishing', change: s.change, since: this.deps.now(), pushed: false, owner: chat });
       await this.soon(); return void (await tg.answer(cb.id, 'Publishing…'));
     }
-    if (action === 'c' && matches) { await tg.answer(cb.id); return void (await tg.send(chat, TEXT.whatChange)); }
+    if (action === 'd' && matches) { // B5
+      await this.set({ kind: 'idle' });
+      await tg.answer(cb.id, 'Dropped.');
+      if (s.change.chat !== chat) await tg.send(s.change.chat, TEXT.discarded(await this.ownerName()));
+      return this.next();
+    }
+    if (action === 'c' && matches && s.change.chat === chat) { await tg.answer(cb.id); return void (await tg.send(chat, TEXT.whatChange)); }
     if (action === 'u' && s.kind === 'idle' && s.live && !!sha && s.live.commit.startsWith(sha)) {
       await this.set({ kind: 'undoing', live: { ...s.live, chat }, since: this.deps.now() });
       await this.soon(); return void (await tg.answer(cb.id, TEXT.undoing));
@@ -222,10 +248,16 @@ export class Site {
     const d = this.deps; const cfg = await this.cfg(); const c = s.change;
     const url = previewUrl(c.branch, cfg);
     if (sameCommit(await d.marker(url), c.commit!)) {
-      const buttons: Button[] = [{ text: 'Publish', callback_data: `p:${short(c.commit!)}` }, { text: 'Change something', callback_data: `c:${short(c.commit!)}` }];
-      const caption = `${c.summary ?? 'Here is the preview.'}\n\n${url}`;
+      const commit = c.commit!; const caption = `${c.summary ?? 'Here is the preview.'}\n\n${url}`;
       const shot = await d.screenshot(url);
-      if (shot) await d.tg.photo(c.chat, shot, caption, buttons); else await d.tg.send(c.chat, caption, buttons);
+      const show = (chat: number, text: string, buttons: Button[]) => (shot ? d.tg.photo(chat, shot, text, buttons) : d.tg.send(chat, text, buttons));
+      const publish = btn('Publish', 'p', commit, cfg.id); const change = btn('Change something', 'c', commit, cfg.id);
+      if (c.role === 'owner') await show(c.chat, caption, [publish, change]);
+      else {
+        const owner = await d.owner();
+        await show(c.chat, `${caption}\n\n${TEXT.sentFor(owner?.name ?? 'the owner')}`, [change]);
+        if (owner) await show(owner.chat, `${TEXT.asked(c.name, c.requests.at(-1)!)}\n\n${caption}`, [publish, btn('Discard', 'd', commit, cfg.id)]);
+      }
       await this.set({ kind: 'preview', change: { ...c, url } });
       return this.next();
     }
@@ -250,22 +282,24 @@ export class Site {
       if (moved) {
         // One combined request: on a fresh main none of the earlier follow-ups are done yet.
         const all = c.requests.length > 1 ? c.requests.map((r, i) => `${i + 1}. ${r}`).join('\n') : c.requests[0];
-        await this.set({ kind: 'working', change: { chat: c.chat, requests: [all], photos: c.allPhotos, allPhotos: c.allPhotos, branch: `c-${d.random()}` } });
-        await this.soon(); return void (await d.tg.send(c.chat, TEXT.moved));
+        await this.set({ kind: 'working', change: { chat: c.chat, role: c.role, name: c.name, requests: [all], photos: c.allPhotos, allPhotos: c.allPhotos, branch: `c-${d.random()}` } });
+        await this.soon(); return void (await d.tg.send(s.owner, TEXT.moved));
       }
       await this.set({ ...s, pushed: true, since: d.now() });
       await this.soon(POLL_MS);
-      return void (await d.tg.send(c.chat, TEXT.publishing));
+      return void (await d.tg.send(s.owner, TEXT.publishing));
     }
     if (sameCommit(await d.marker(cfg.liveUrl), c.commit!)) {
-      await d.tg.send(c.chat, `Live ✅ ${cfg.liveUrl}`, [{ text: 'Undo', callback_data: `u:${short(c.commit!)}` }]);
-      await this.set({ kind: 'idle', live: { commit: c.commit!, chat: c.chat } });
+      const live = `Live ✅ ${cfg.liveUrl}`;
+      await d.tg.send(s.owner, live, [btn('Undo', 'u', c.commit!, cfg.id)]);
+      if (c.chat !== s.owner) await d.tg.send(c.chat, live);
+      await this.set({ kind: 'idle', live: { commit: c.commit!, chat: s.owner } });
       return this.next();
     }
     if (d.now() - s.since > BUILD_MS) {
-      await d.tg.send(c.chat, TEXT.slowLive);
+      await d.tg.send(s.owner, TEXT.slowLive);
       await this.escalate(`main is at ${short(c.commit!)} but ${cfg.liveUrl} did not serve it in ${BUILD_MS / 60_000} min; check Workers Builds`, s);
-      await this.set({ kind: 'idle', live: { commit: c.commit!, chat: c.chat } });
+      await this.set({ kind: 'idle', live: { commit: c.commit!, chat: s.owner } });
       return this.next();
     }
     await this.soon(POLL_MS);
@@ -302,10 +336,10 @@ export class Site {
   }
 
   private async escalate(reason: string, s: State) {
-    const chat = await this.deps.builderChat(); if (chat == null) return;
+    const owner = await this.deps.owner(); if (!owner) return;
     const cfg = await this.store.get<SiteConfig>('config');
     const c = 'change' in s ? s.change : null;
-    await this.deps.tg.send(chat, [`⚠️ ${cfg?.name ?? 'A site'}: ${reason}`, c && `Request: ${c.requests.at(-1)}`, c && `Branch: ${c.branch}`].filter(Boolean).join('\n'));
+    await this.deps.tg.send(owner.chat, [`⚠️ ${cfg?.name ?? 'A site'}: ${reason}`, c && `Request: ${c.requests.at(-1)}`, c && `Branch: ${c.branch}`].filter(Boolean).join('\n'));
   }
 }
 
@@ -320,7 +354,10 @@ export function realDeps(env: Env): SiteDeps {
       .then(async r => (r.ok ? (await r.text()).trim() : null), () => null),
     screenshot: url => Promise.race([env.BROWSER.quickAction('screenshot', { url }), new Promise<Response>((_, no) => setTimeout(() => no(new Error('screenshot timeout')), 60_000))])
       .then(async r => (r.ok ? new Uint8Array(await r.arrayBuffer()) : null), () => null),
-    builderChat: async () => ((await (await env.DIRECTORY.get(env.DIRECTORY.idFromName('directory')).fetch('https://do/builder', { method: 'POST', body: '{}' })).json()) as any).chat ?? null,
+    owner: async () => {
+      const r: any = await (await env.DIRECTORY.get(env.DIRECTORY.idFromName('directory')).fetch('https://do/owner', { method: 'POST', body: '{}' })).json();
+      return r.owner ?? null;
+    },
     now: () => Date.now(),
     random: () => crypto.randomUUID().replace(/-/g, '').slice(0, 10),
   };

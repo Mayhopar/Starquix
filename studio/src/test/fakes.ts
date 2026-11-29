@@ -15,7 +15,7 @@ export function memStore() {
 }
 
 export const CFG: SiteConfig = { id: 'acme', name: 'Acme', repo: 'acme', remote: 'https://x.artifacts.cloudflare.net/git/starquix/acme.git',
-  worker: 'sq-acme', liveUrl: 'https://acme.com', previewHost: 'sq-acme.jane.workers.dev' };
+  worker: 'sq-acme', liveUrl: 'https://acme.com', previewHost: 'sq-acme.jane.workers.dev', clients: true };
 
 /** A fake git remote + world: refs, commits with parents, served build markers. */
 export function fakeWorld() {
@@ -26,6 +26,8 @@ export function fakeWorld() {
   const photos: Array<{ chat: number; caption: string; buttons?: Array<{ text: string; callback_data: string }> }> = [];
   const answers: Array<{ id: string; text?: string }> = [];
   const clones: Array<{ ref: string; depth?: number }> = [];
+  const commits: string[] = [];
+  let owner: { chat: number; name: string } | null = { chat: 999, name: 'Jane' };
   let clock = Date.parse('2026-11-22T10:00:00Z'); let n = 0;
   let agent: SiteDeps['agent'] = async o => { await o.repo.write('src/pages/index.astro', 'new'); return { summary: 'Title changed.', tokens: 10 }; };
 
@@ -35,7 +37,7 @@ export function fakeWorld() {
     async branch(name: string) { this.ref = name; }
     async read(path: string) { return path === 'AGENTS.md' ? new TextEncoder().encode('# Map') : null; }
     async write(path: string, data: string | Uint8Array) { this.files.set(path, data); this.dirty = true; }
-    async commit() { if (!this.dirty) return null; const c = `commit${++n}`; parents[c] = this.local; this.local = c; this.dirty = false; return c; }
+    async commit(message: string) { if (!this.dirty) return null; commits.push(message); const c = `commit${++n}`; parents[c] = this.local; this.local = c; this.dirty = false; return c; }
     async push(remoteRef: string, force = false) {
       if (!force && refs[remoteRef] && !isAncestor(refs[remoteRef], this.local)) throw Object.assign(new Error('non-ff'), { code: 'push-refused' });
       refs[remoteRef] = this.local;
@@ -61,10 +63,10 @@ export function fakeWorld() {
     agent: o => agent(o),
     marker: async url => markers[url] ?? null,
     screenshot: async () => new Uint8Array([9]),
-    builderChat: async () => 999,
+    owner: async () => owner,
     now: () => clock,
     random: () => `r${++n}`,
   };
-  return { deps, refs, parents, markers, sent, photos, answers, clones, tick: (ms: number) => { clock += ms; },
+  return { deps, refs, parents, markers, sent, photos, answers, clones, commits, setOwner: (o: typeof owner) => { owner = o; }, tick: (ms: number) => { clock += ms; },
     setAgent: (f: SiteDeps['agent']) => { agent = f; }, last: () => sent.at(-1)?.text };
 }

@@ -1,8 +1,9 @@
 // Thin Telegram Bot API client (plan task 4). Bot API: https://core.telegram.org/bots/api
 export type Button = { text: string; callback_data: string };
 export type Telegram = ReturnType<typeof telegram>;
+type Buttons = Button[] | Button[][]; // one row, or rows ("Which site?" has one per row)
 
-const clip = (s: string, n: number) => (s.length > n ? `${s.slice(0, n - 1)}…` : s);
+export const clip = (s: string, n: number) => (s.length > n ? `${s.slice(0, n - 1)}…` : s);
 
 export function telegram(token: string, f: typeof fetch = fetch) {
   const base = `https://api.telegram.org/bot${token}`;
@@ -12,11 +13,11 @@ export function telegram(token: string, f: typeof fetch = fetch) {
     if (!j.ok) throw new Error(`Telegram ${method}: ${j.description ?? r.status}`); // never the token: it is only in the URL
     return j.result;
   }
-  const markup = (buttons?: Button[]) => (buttons?.length ? { inline_keyboard: [buttons] } : undefined);
+  const markup = (b?: Buttons) => (b?.length ? { inline_keyboard: Array.isArray(b[0]) ? (b as Button[][]) : [b as Button[]] } : undefined);
   return {
-    send: (chat: number, text: string, buttons?: Button[]) =>
+    send: (chat: number, text: string, buttons?: Buttons) =>
       api('sendMessage', { chat_id: chat, text: clip(text, 4096), reply_markup: markup(buttons), link_preview_options: { is_disabled: true } }),
-    photo(chat: number, png: Uint8Array, caption: string, buttons?: Button[]) {
+    photo(chat: number, png: Uint8Array, caption: string, buttons?: Buttons) {
       const form = new FormData();
       form.set('chat_id', String(chat));
       form.set('caption', clip(caption, 1024));

@@ -3,9 +3,12 @@ import { BudgetError } from './agent';
 import { BUILD_MS, POLL_MS, Site, previewUrl, type State } from './site';
 import { CFG, fakeWorld, memStore } from './test/fakes';
 
-const CHAT = 42;
-const msg = (text: string, extra: Record<string, unknown> = {}) => ({ message: { chat: { id: CHAT }, from: { id: 7 }, text, ...extra } });
-const tap = (data: string) => ({ callback_query: { id: 'cb', data, from: { id: 7 }, message: { chat: { id: CHAT } } } });
+const CLIENT = 42; const OWNER = 999; // fakeWorld's owner is { chat: 999, name: 'Jane' }
+const msg = (text: string, extra: Record<string, unknown> = {}, chat = CLIENT) =>
+  ({ message: { chat: { id: chat }, from: { id: chat, first_name: 'Ann' }, text, ...extra } });
+const tap = (data: string, chat = OWNER) => ({ callback_query: { id: 'cb', data, from: { id: chat }, message: { chat: { id: chat } } } });
+const ownerTap = (data: string) => site.update(tap(data), false, 'owner');
+const id = (commit: string) => `${commit.slice(0, 12)}:acme`; // button data: <action>:<sha12>:<site>
 
 let w: ReturnType<typeof fakeWorld>; let store: ReturnType<typeof memStore>; let site: Site;
 const state = async () => (await store.get<State>('state'))!;
@@ -26,6 +29,16 @@ async function toPreview(text = 'Change the title') {
   await site.alarm();
   expect((await state()).kind).toBe('preview');
   return { branch, commit: commit as string };
+}
+
+/** The asker's message → agent → preview served → preview sent. Returns the draft commit. */
+async function preview(asker: 'client' | 'owner' = 'client', text = 'Change the title') {
+  await site.update(msg(text, {}, asker === 'owner' ? OWNER : CLIENT), false, asker);
+  await site.alarm();
+  const { branch, commit } = (await state() as any).change;
+  w.markers[previewUrl(branch, CFG)] = commit;
+  await site.alarm();
+  return commit as string;
 }
 
 describe('Site', () => {
@@ -49,14 +62,11 @@ describe('Site', () => {
     expect((await state()).kind).toBe('building');
     w.markers[previewUrl('c-r1', CFG)] = s.change.commit;
     await site.alarm();
-    const p = w.photos.at(-1)!;
-    expect(p.caption).toContain('https://c-r1-sq-acme.jane.workers.dev');
-    expect(p.buttons!.map(b => b.callback_data)).toEqual([`p:${s.change.commit.slice(0, 12)}`, `c:${s.change.commit.slice(0, 12)}`]);
   });
 
   it('Publish fast-forwards main, waits for the live site, then offers Undo; Undo reverts', async () => {
     const { commit } = await toPreview();
-    await site.update(tap(`p:${commit.slice(0, 12)}`), false);
+    await ownerTap(`p:${id(commit)}`);
     expect(w.answers.at(-1)!.text).toBe('Publishing…');
     await site.alarm();
     expect(w.refs.main).toBe(commit);
@@ -67,10 +77,11 @@ describe('Site', () => {
     expect((await state()).kind).toBe('publishing');
     w.markers[CFG.liveUrl] = commit;
     await site.alarm();
-    expect(w.sent.at(-1)).toMatchObject({ text: 'Live ✅ https://acme.com', buttons: [{ text: 'Undo', callback_data: `u:${commit.slice(0, 12)}` }] });
-    expect(await state()).toEqual({ kind: 'idle', live: { commit, chat: CHAT } });
+    expect(w.sent.find(s => s.chat === OWNER && s.text.startsWith('Live'))).toMatchObject({ text: 'Live ✅ https://acme.com', buttons: [{ text: 'Undo', callback_data: `u:${id(commit)}` }] });
+    expect(w.sent.find(s => s.chat === CLIENT && s.text.startsWith('Live'))).toEqual({ chat: CLIENT, text: 'Live ✅ https://acme.com', buttons: undefined });
+    expect(await state()).toEqual({ kind: 'idle', live: { commit, chat: OWNER } });
 
-    await site.update(tap(`u:${commit.slice(0, 12)}`), false);
+    await ownerTap(`u:${id(commit)}`);
     await site.alarm();
     const undo = w.refs.main;
     expect(w.parents[undo]).toBe(commit);
@@ -82,7 +93,7 @@ describe('Site', () => {
 
   it('an old preview button is refused', async () => {
     await toPreview();
-    await site.update(tap('p:deadbeef0000'), false);
+    await ownerTap('p:deadbeef0000:acme');
     expect(w.answers.at(-1)!.text).toBe('This preview is outdated.');
     expect((await state()).kind).toBe('preview');
   });
@@ -90,10 +101,10 @@ describe('Site', () => {
   it('main moved before Publish → the change is redone on the new main (new branch, new preview)', async () => {
     const { commit } = await toPreview();
     w.refs.main = 'builder1';
-    await site.update(tap(`p:${commit.slice(0, 12)}`), false);
+    await ownerTap(`p:${id(commit)}`);
     await site.alarm();
     expect(w.refs.main).toBe('builder1');
-    expect(w.last()).toContain('Redoing your change');
+    expect(w.last()).toContain('Redoing the change');
     const s = await state() as any;
     expect(s).toMatchObject({ kind: 'working', change: { requests: ['Change the title'] } });
     expect(s.change.branch).not.toBe('c-r1');
@@ -109,7 +120,7 @@ describe('Site', () => {
     w.markers[previewUrl(branch, CFG)] = commit;
     await site.alarm();
     w.refs.main = 'builder1';
-    await site.update(tap(`p:${commit.slice(0, 12)}`), false);
+    await ownerTap(`p:${id(commit)}`);
     await site.alarm();
     expect((await state() as any).change.requests).toEqual(['1. Change the title\n2. Make it bigger']);
   });
@@ -183,8 +194,8 @@ describe('Site', () => {
     await site.alarm();
     w.tick(BUILD_MS + POLL_MS);
     await site.alarm();
-    expect(w.sent.find(s => s.chat === CHAT && s.text.includes("didn't build"))).toBeTruthy();
-    expect(w.sent.find(s => s.chat === 999)!.text).toMatch(/Acme: preview of c-r1 .* did not come up/);
+    expect(w.sent.find(s => s.chat === CLIENT && s.text.includes("didn't build"))).toBeTruthy();
+    expect(w.sent.find(s => s.chat === OWNER)!.text).toMatch(/Acme: preview of c-r1 .* did not come up/);
     expect(await state()).toEqual({ kind: 'idle' });
   });
 
@@ -192,8 +203,8 @@ describe('Site', () => {
     w.setAgent(async () => { throw new Error('model 500'); });
     await site.update(msg('Change the title'), false);
     await site.alarm();
-    expect(w.sent.find(s => s.chat === CHAT && s.text.startsWith('Something went wrong'))!.text).toContain('Your live site is unchanged');
-    expect(w.sent.find(s => s.chat === 999)!.text).toContain('working failed: model 500');
+    expect(w.sent.find(s => s.chat === CLIENT && s.text.startsWith('Something went wrong'))!.text).toContain('Your live site is unchanged');
+    expect(w.sent.find(s => s.chat === OWNER)!.text).toContain('working failed: model 500');
     expect(await state()).toEqual({ kind: 'idle' });
   });
 
@@ -202,7 +213,7 @@ describe('Site', () => {
     w.setAgent(async o => { if (!(await o.spend(10))) throw new BudgetError('x'); return { summary: '', tokens: 10 }; });
     await site.update(msg('Change the title'), false);
     await site.alarm();
-    expect(w.sent.find(s => s.chat === CHAT && s.text.includes("today's limit"))).toBeTruthy();
+    expect(w.sent.find(s => s.chat === CLIENT && s.text.includes("today's limit"))).toBeTruthy();
     expect(await state()).toEqual({ kind: 'idle' });
   });
 
@@ -215,14 +226,49 @@ describe('Site', () => {
 
   it('Undo is refused once main moved past the publish', async () => {
     const { commit } = await toPreview();
-    await site.update(tap(`p:${commit.slice(0, 12)}`), false);
+    await ownerTap(`p:${id(commit)}`);
     await site.alarm();
     w.markers[CFG.liveUrl] = commit;
     await site.alarm();
     w.refs.main = 'builder2';
-    await site.update(tap(`u:${commit.slice(0, 12)}`), false);
+    await ownerTap(`u:${id(commit)}`);
     await site.alarm();
     expect(w.last()).toContain("can’t undo");
     expect(w.refs.main).toBe('builder2');
+  });
+});
+
+describe('Site: owner and client', () => {
+  it('B1 the owner asks: the preview comes to the owner with Publish and Change something', async () => {
+    const commit = await preview('owner');
+    expect(w.photos).toEqual([{ chat: OWNER, caption: expect.stringContaining('https://c-r1-'), buttons: [
+      { text: 'Publish', callback_data: `p:${id(commit)}` }, { text: 'Change something', callback_data: `c:${id(commit)}` }] }]);
+  });
+
+  it('B2 a client asks: the client gets Change something; the owner gets Publish and Discard', async () => {
+    const commit = await preview();
+    const client = w.photos.find(p => p.chat === CLIENT)!; const owner = w.photos.find(p => p.chat === OWNER)!;
+    expect(client.caption).toContain('Sent to Jane for approval.');
+    expect(client.buttons).toEqual([{ text: 'Change something', callback_data: `c:${id(commit)}` }]);
+    expect(owner.caption).toMatch(/^Ann asked: “Change the title”/);
+    expect(owner.buttons).toEqual([{ text: 'Publish', callback_data: `p:${id(commit)}` }, { text: 'Discard', callback_data: `d:${id(commit)}` }]);
+  });
+
+  it('B5 the owner discards a client draft: the client is told, nothing changes', async () => {
+    const commit = await preview();
+    await ownerTap(`d:${id(commit)}`);
+    expect(w.answers.at(-1)!.text).toBe('Dropped.');
+    expect(w.sent.at(-1)).toMatchObject({ chat: CLIENT, text: "Jane didn't publish this change. Your live site is unchanged." });
+    expect(w.refs.main).toBe('base0');
+    expect(await state()).toEqual({ kind: 'idle' });
+  });
+
+  it('B6 a client tapping Publish, Undo or Discard is refused', async () => {
+    const commit = await preview();
+    for (const a of ['p', 'u', 'd']) {
+      await site.update(tap(`${a}:${id(commit)}`, CLIENT), false, 'client');
+      expect(w.answers.at(-1)!.text).toBe('Only Jane can do that.');
+    }
+    expect((await state()).kind).toBe('preview');
   });
 });

@@ -9,7 +9,7 @@ describe('worker auth', () => {
     expect(r.status).toBe(403);
   });
   it('rejects admin calls without the bearer secret', async () => {
-    const r = await worker.fetch(new Request('https://s/admin/builder-code', { method: 'POST', headers: { authorization: 'Bearer wrong' } }), env);
+    const r = await worker.fetch(new Request('https://s/admin/owner', { method: 'POST', headers: { authorization: 'Bearer wrong' } }), env);
     expect(r.status).toBe(401);
   });
   it('same() compares whole strings', () => {
@@ -21,7 +21,7 @@ describe('worker auth', () => {
 });
 
 describe('siteConfig', () => {
-  const ok = { id: 'acme', name: 'Acme', repo: 'acme', remote: 'https://a.artifacts.cloudflare.net/git/starquix/acme.git', worker: 'sq-acme', liveUrl: 'https://acme.com/', previewHost: 'sq-acme.jane.workers.dev' };
+  const ok = { id: 'acme', name: 'Acme', repo: 'acme', remote: 'https://a.artifacts.cloudflare.net/git/starquix/acme.git', worker: 'sq-acme', liveUrl: 'https://acme.com/', previewHost: 'sq-acme.jane.workers.dev', clients: true };
   it('accepts a full config and trims the live URL', () => {
     expect(siteConfig(ok)).toEqual({ ...ok, liveUrl: 'https://acme.com' });
   });
@@ -29,5 +29,10 @@ describe('siteConfig', () => {
     expect(siteConfig({ ...ok, id: '../x' })).toMatch(/^id/);
     expect(siteConfig({ ...ok, worker: '' })).toBe('worker required');
     expect(siteConfig({ ...ok, liveUrl: 'http://acme.com' })).toBe('liveUrl must be https');
+  });
+  it('needs clients as true/false and an id of at most 48 characters (button data fits 64 bytes)', () => {
+    expect(siteConfig({ ...ok, clients: 'yes' })).toBe('clients must be true or false');
+    expect(siteConfig({ ...ok, id: 'a'.repeat(49) })).toMatch(/^id/);
+    expect(siteConfig({ ...ok, id: 'a'.repeat(48) })).toMatchObject({ id: 'a'.repeat(48) });
   });
 });
