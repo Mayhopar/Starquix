@@ -149,11 +149,11 @@ describe('PublishFlow — the two layers (the owner\'s drawing, 2026-11-29)', ()
     const items = screen.getByRole('group', { name: 'GitHub settings' });
     expect((within(items).getByLabelText('Repository name') as HTMLInputElement).value).toBe('my-site');
     expect(within(items).getByRole('button', { name: 'Use existing' })).toBeTruthy();
-    expect(within(items).getByDisplayValue('oleg')).toBeTruthy();
+    expect(text(items.firstElementChild as HTMLElement)).toMatch(/^GitHub.*oleg/); // the account first
     expect(within(items).getByRole('button', { name: 'Log out' })).toBeTruthy();
   });
 
-  it('a linked repository, signed in → Repository and Branch side by side (label on top); the account is in the repository menu', async () => {
+  it('a linked repository, signed in → the account, then Repository and Branch side by side (label on top)', async () => {
     const c = fakeClient(status({ ...REPO, host: 'cloudflare' }), { cloudflareStatus: vi.fn(async () => CF_LIVE) });
     open(c);
     const items = await screen.findByRole('group', { name: 'GitHub settings' });
@@ -162,10 +162,23 @@ describe('PublishFlow — the two layers (the owner\'s drawing, 2026-11-29)', ()
     const branch = within(pair).getByRole('combobox', { name: 'Branch' }) as HTMLSelectElement;
     expect(branch.value).toBe('main');
     await waitFor(() => expect([...branch.options].map(o => o.text)).toEqual(['main', 'redesign']));
-    expect(within(items).queryByRole('button', { name: 'Log out' })).toBeNull();
     await menu();
-    fireEvent.click(await screen.findByRole('menuitem', { name: /Log out/ }));
+    expect(screen.queryByRole('menuitem', { name: /Log out/ })).toBeNull(); // the account is an item, not a menu entry
+    fireEvent.click(within(items).getByRole('button', { name: 'Log out' }));
     await waitFor(() => expect(c.signOut).toHaveBeenCalled());
+  });
+
+  it('owner 2026-11-29: the account is the first item of every layer — GitHub (Log in, or the login + Log out), Cloudflare\'s Account', async () => {
+    const first = (layer: string) => screen.getByRole('group', { name: `${layer} settings` }).firstElementChild as HTMLElement;
+    const signedOut = open(fakeClient(status({ ...REPO, host: 'pages', user: null })));
+    await screen.findByDisplayValue('oleg/site');
+    expect(within(first('GitHub')).getByRole('button', { name: 'Log in' })).toBeTruthy();
+    signedOut.unmount();
+    open(fakeClient(status({ ...REPO, host: 'cloudflare' }), { cloudflareStatus: vi.fn(async () => CF_LIVE) }));
+    await screen.findByDisplayValue('Mine');
+    expect(text(first('GitHub'))).toMatch(/^GitHub.*oleg/);
+    expect(within(first('GitHub')).getByRole('button', { name: 'Log out' })).toBeTruthy();
+    expect(text(first('Cloudflare'))).toMatch(/^Account.*Mine/);
   });
 
   it('Branch = the branch you\'re on: a clean pick switches', async () => {

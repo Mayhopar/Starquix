@@ -96,8 +96,9 @@ Never use `p-5`/`p-6`/`gap-5`+ anywhere, and in panels never `p-4`/`gap-4`/`spac
 9. **Choices unfold in place (windows).** A pick-one list is option rows (radio + name). The picked option's settings sit
    right under its row, indented to its label (48px). Never put a separate settings block below the list, and never a
    highlight band: the radio's dot shows the pick.
-10. **Accounts live where they are used.** A destination's account is one of its items ("GitHub": Log in, or the name +
-    Log out). Never a ⋯ account menu in a header.
+10. **Accounts live where they are used.** A section's account is its FIRST item, on top of everything else in it (owner
+    2026-11-29) ("GitHub": Log in, or the name + Log out; Cloudflare's "Account"). Never a ⋯ account menu in a header or a
+    value's menu.
 
 ## Recipes (copy them, don't improvise)
 

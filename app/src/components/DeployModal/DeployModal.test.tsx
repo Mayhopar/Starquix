@@ -76,15 +76,15 @@ describe('DeployModal — the Publish window (S3/S4)', () => {
     expect(client.cloudflarePublish).not.toHaveBeenCalled();
   });
 
-  it('5. the header is the name only (no ⋯, no ✕ — the owner\'s Figma 2026-10-21/22); GitHub\'s account is in its repository menu: Log out → re-read → Log in; Cancel closes', async () => {
+  it('5. the header is the name only (no ⋯, no ✕ — the owner\'s Figma 2026-10-21/22); GitHub\'s account tops its layer: Log out → re-read → Log in; Cancel closes', async () => {
     const onClose = vi.fn();
     let user: { login: string } | null = { login: 'oleg' };
     const client = desktopClient({ status: vi.fn(async () => ({ ...STATUS, user, remote: 'https://github.com/oleg/site.git', github: { owner: 'oleg', repo: 'site' }, host: 'netlify' })),
       signOut: vi.fn(async () => { user = null; }) });
     render(<DeployModal isOpen onClose={onClose} doc={new Y.Doc()} projectName="p" client={client as never} onOpenVersions={() => {}} />);
     expect(screen.queryByRole('button', { name: 'Accounts' })).toBeNull();
-    fireEvent.click(await screen.findByRole('button', { name: 'Repository options' }));
-    fireEvent.click(await screen.findByRole('menuitem', { name: /Log out/ }));
+    expect(await screen.findByDisplayValue('oleg')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Log out' }));
     await waitFor(() => expect(client.signOut).toHaveBeenCalled());
     expect(await screen.findByRole('button', { name: 'Log in' })).toBeTruthy(); // the sheet re-read
     expect(screen.queryByRole('button', { name: 'Close' })).toBeNull();
@@ -114,7 +114,7 @@ describe('DeployModal — the Publish window (S3/S4)', () => {
     await waitFor(() => expect(publish).toBeEnabled());
     fireEvent.click(publish);
     await waitFor(() => expect(client.publishChanges).toHaveBeenCalled());
-    expect(screen.getByRole('button', { name: 'Repository options' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Log out' })).toBeDisabled();
     expect(screen.getByRole('combobox', { name: 'Deploy to' })).toBeDisabled();
     expect(screen.getByRole('switch', { name: 'Push to GitHub' })).toBeDisabled();
     release();

@@ -303,12 +303,13 @@ export function PublishFlow({ client, projectName, check, onOpenVersions, active
         </Labeled>
       </InputGroup>
   );
-  const github = !ghOn ? null
-    : !signedIn ? <>{repository}<GitHubSignIn labeled client={client} onSignedIn={() => void refresh()} /></>
-    : choosing ? (<>
-      <RepoRows chooser={chooser} login={login} host={ghHost} disabled={locked} onUseHost={h => { if (isDestination(h)) choose(h); }} />
-      <Prop label="GitHub" value={login} actions={logOut} />
-    </>) : repository;
+  // Owner 2026-11-29: the account is the first item of every layer — Log in, or the login + Log out.
+  const github = ghOn && (<>
+    {signedIn ? <Prop label="GitHub" value={login} actions={logOut} /> : <GitHubSignIn labeled client={client} onSignedIn={() => void refresh()} />}
+    {signedIn && choosing
+      ? <RepoRows chooser={chooser} login={login} host={ghHost} disabled={locked} onUseHost={h => { if (isDestination(h)) choose(h); }} />
+      : repository}
+  </>);
   const badge = pick !== host ? null : host === 'cloudflare' ? cfBadge : ghBadge;
   const layers = (items: ReactNode) => (
     <Layers>
@@ -326,7 +327,6 @@ export function PublishFlow({ client, projectName, check, onOpenVersions, active
         {gh && <MenuItem label="Open on GitHub" onSelect={close(() => open(`https://github.com/${gh.owner}/${gh.repo}`))} />}
         {pr && <MenuItem label="Open pull request" onSelect={close(() => open(pr))} />}
         <MenuItem label="Use another repository" onSelect={close(() => { setError(null); setTypeErrors(null); chooser.reset(); setSwitching(true); })} />
-        <MenuItem label="Log out" caption={login} onSelect={close(() => void run('signOut', client.signOut))} />
       </Menu>
     </Layers>
   );
@@ -365,13 +365,13 @@ export function PublishFlow({ client, projectName, check, onOpenVersions, active
         loading={busy === 'publish'} disabled={!!busy || !ready || s.merging || (live && !switching && !unpublished)} onClick={() => void publish()} />
     </>)}>
       {layers(<>
-        {address}
-        {workflow && <Prop label="Workflow" value={workflow} tooltip="The repository's own workflow publishes it." />}
-        {siteRow}
-        {live && state === 'none' && info.connectUrl && gh && ( // 26/27: connect the repository once on the host
+        {live && state === 'none' && info.connectUrl && gh && ( // 26/27: connect the repository once on the host (its account: first)
           <Prop label={info.title} caption="Not connected yet" tooltip={`On ${info.title}, choose GitHub, then pick ${gh.owner}/${gh.repo}. Build settings are detected.`}
             actions={<Button variant="outline" size="md" label="Connect" onClick={() => open(info.connectUrl!)} />} />
         )}
+        {address}
+        {workflow && <Prop label="Workflow" value={workflow} tooltip="The repository's own workflow publishes it." />}
+        {siteRow}
         <Notices flush>
           {typeErrors && <TypeErrors check={typeErrors} />}
           {live && state === 'failure' && ( // 21

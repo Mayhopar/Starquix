@@ -149,7 +149,7 @@ export function CloudflarePublish({ client, status: s, projectName, check, layer
     return (
       <Pane footer={<LoadingFooter primary={current ? 'Publish' : 'Publish to Cloudflare'} />}>
         {layers(!read ? ( // the items to come in their loading state (owner 2026-10-22: the skeleton everywhere)
-          <div role="status" aria-label="Loading Cloudflare" className="flex flex-col gap-4"><Prop label="Address" skeleton /><Prop label="Account" skeleton /></div>
+          <div role="status" aria-label="Loading Cloudflare" className="flex flex-col gap-4"><Prop label="Account" skeleton /><Prop label="Address" skeleton /></div>
         ) : <NoticeView notice={{ title: read.title, detail: read.detail, action: error?.code === 'cloudflare-signed-out' ? connect : retry }} />)}
       </Pane>
     );
@@ -191,6 +191,16 @@ export function CloudflarePublish({ client, status: s, projectName, check, layer
   return (
     <Pane footer={footer}>
       {layers(<>
+        {n.connected && !account && ( // the account first (owner 2026-11-29); ledger 11: several accounts — asked once (app-wide); a waiting publish continues
+          <Labeled label="Account">
+            <Field as="select" size="lg" value="" onChange={id => { if (id) void choose(id); }} aria-label="Cloudflare account" placeholder="Choose an account"
+              options={n.accounts.map(a => ({ value: a.id, label: a.name }))} disabled={!!busy} showChevron />
+          </Labeled>
+        )}
+        {account && ( // the account (case 5): logging out is here, where it matters
+          <Prop label="Account" value={account.name} actions={<Button variant="outline" size="md" label="Log out" loading={busy === 'signOut'} disabled={!!busy}
+            onClick={() => void run('signOut', client.cloudflareDisconnect)} />} />
+        )}
         {worker && address && reachable ? <Prop label="Address" value={bare(address)} icons={openIcon(address, 'Open site')} testId="publish-state" />
           : worker?.url ? <Prop label="Address" value={bare(worker.url)} caption="Going live… about a minute" testId="publish-state" />
           : worker ? <Prop label="Address" value={worker.name} caption="On Cloudflare" testId="publish-state" />
@@ -202,16 +212,6 @@ export function CloudflarePublish({ client, status: s, projectName, check, layer
             <Button ref={menuRef} variant="ghost" size="sm" iconOnly aria-label="Domain options" title="Domain options" disabled={!!busy}
               icon={<ChevronDownIcon className="w-4 h-4" />} onClick={toggleDomainMenu} />
           </>} />)}
-        {n.connected && !account && ( // ledger 11: several accounts — asked once (app-wide); a waiting publish continues
-          <Labeled label="Account">
-            <Field as="select" size="lg" value="" onChange={id => { if (id) void choose(id); }} aria-label="Cloudflare account" placeholder="Choose an account"
-              options={n.accounts.map(a => ({ value: a.id, label: a.name }))} disabled={!!busy} showChevron />
-          </Labeled>
-        )}
-        {account && ( // the account (case 5): logging out is here, where it matters
-          <Prop label="Account" value={account.name} actions={<Button variant="outline" size="md" label="Log out" loading={busy === 'signOut'} disabled={!!busy}
-            onClick={() => void run('signOut', client.cloudflareDisconnect)} />} />
-        )}
         <Notices flush>
           {waiting && n.connected && !account && <NoticeView notice={{ title: 'Choose the Cloudflare account to publish to.' }} />}
           {view?.notice && <NoticeView notice={view.notice} />}
