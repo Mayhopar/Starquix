@@ -9,7 +9,7 @@ import { ChevronDownIcon } from '@/assets/icons';
 import { Badge, Button, Field, Labeled, Menu, MenuItem } from '@/components/ui';
 import { GitError, parseGitError, type CloudflareStatus, type DomainState, type GitClient, type GitErrorCode, type GitStatus } from '@/services/git/gitClient';
 import { CloudflareDomain, dash } from './CloudflareDomain';
-import { AccountLine, bare, Cancel, LoadingFooter, loggedInAs, Notices, NoticeView, open, openIcon, Pane, Prop, stamp, Status, usePoll, useReportBusy, WATCH_MS,
+import { bare, Cancel, LoadingFooter, LoggedIn, Notices, NoticeView, open, openIcon, Pane, Prop, stamp, Status, usePoll, useReportBusy, WATCH_MS,
   adoptSiteAddress, type Notice, type StateBadge } from './publishParts';
 
 const SETTLING: DomainState[] = ['registering', 'setting-up', 'https']; // Cloudflare is still working: polled
@@ -36,8 +36,8 @@ interface Props {
   client: GitClient; status: GitStatus; projectName: string;
   /** The Export guard (unpushed instance edits) — runs before anything signs in or builds (ledger 38). */
   check: () => Promise<void>;
-  /** The window's layers; Cloudflare's items go under Deploy to. */
-  layers: (items: ReactNode) => ReactNode;
+  /** The window's layers; Cloudflare's items go under Deploy to, its account on that row's line. */
+  layers: (items: ReactNode, account?: ReactNode) => ReactNode;
   /** Cloudflare is where the site lives (host = cloudflare). */
   current: boolean;
   /** What stays when Publish moves the site here ("GitHub Pages stays online."). */
@@ -149,7 +149,7 @@ export function CloudflarePublish({ client, status: s, projectName, check, layer
     return (
       <Pane footer={<LoadingFooter primary={current ? 'Publish' : 'Publish to Cloudflare'} />}>
         {layers(!read ? ( // the items to come in their loading state (owner 2026-10-22: the skeleton everywhere)
-          <div role="status" aria-label="Loading Cloudflare" className="flex flex-col gap-4"><Prop label="Account" skeleton /><Prop label="Address" skeleton /></div>
+          <div role="status" aria-label="Loading Cloudflare" className="flex flex-col gap-4"><Prop label="Address" skeleton /></div>
         ) : <NoticeView notice={{ title: read.title, detail: read.detail, action: error?.code === 'cloudflare-signed-out' ? connect : retry }} />)}
       </Pane>
     );
@@ -191,17 +191,11 @@ export function CloudflarePublish({ client, status: s, projectName, check, layer
   return (
     <Pane footer={footer}>
       {layers(<>
-        {n.connected && !account && ( // the account first (owner 2026-11-29); ledger 11: several accounts — asked once (app-wide); a waiting publish continues
+        {n.connected && !account && ( // ledger 11: several accounts — asked once (app-wide); a waiting publish continues
           <Labeled label="Account">
             <Field as="select" size="lg" value="" onChange={id => { if (id) void choose(id); }} aria-label="Cloudflare account" placeholder="Choose an account"
               options={n.accounts.map(a => ({ value: a.id, label: a.name }))} disabled={!!busy} showChevron />
           </Labeled>
-        )}
-        {account ? ( // the account (case 5): logging out is here, where it matters
-          <AccountLine who={loggedInAs(account.name)} action={<Button variant="ghost" size="md" label="Log out" loading={busy === 'signOut'} disabled={!!busy}
-            onClick={() => void run('signOut', client.cloudflareDisconnect)} />} />
-        ) : !n.connected && ( // Publish logs in too (ledger 1: one click) — this is the account's own way in, never the primary
-          <AccountLine who="Not logged in" action={<Button variant="outline" size="md" label="Log in" loading={busy === 'connect'} disabled={!!busy} onClick={connect.onClick} />} />
         )}
         {worker && address && reachable ? <Prop label="Address" value={bare(address)} icons={openIcon(address, 'Open site')} testId="publish-state" />
           : worker?.url ? <Prop label="Address" value={bare(worker.url)} caption="Going live… about a minute" testId="publish-state" />
@@ -220,7 +214,8 @@ export function CloudflarePublish({ client, status: s, projectName, check, layer
           {s.merging && <NoticeView notice={{ title: 'Finish the merge in Versions, then publish.', action: { label: 'Open Versions', onClick: onOpenVersions } }} />}
           {notice && <NoticeView notice={notice} />}
         </Notices>
-      </>)}
+      </>, account && ( // the account (case 5): "Deploy to [Cloudflare] as Oleg" once logged in (owner 2026-11-29), Log out on hover
+        <LoggedIn name={account.name} busy={!!busy} onLogOut={() => void run('signOut', client.cloudflareDisconnect)} />))}
       <Menu isOpen={domainMenu} onClose={() => setDomainMenu(false)} triggerRef={menuRef} placement="bottom-end">
         {live && account && <MenuItem label="Manage on Cloudflare" onSelect={closeMenu(() => open(dash(account.id, 'domains/registrations')))} />}
         {domain?.state !== 'registering' && ( // ledger 66 / review 5: never stuck on one domain (while money is in flight: wait)

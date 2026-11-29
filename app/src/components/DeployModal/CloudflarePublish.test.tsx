@@ -43,7 +43,7 @@ const check = vi.fn(async () => {});
 interface Extra { onChanged?: () => void; onOpenVersions?: () => void; onBadge?: (b: unknown) => void; stays?: string | null }
 /** `s.host === 'cloudflare'` = Cloudflare is where the site lives (the parent passes `current`). */
 function open(client: GitClient, s: GitStatus = status(), x: Extra = {}) {
-  return render(<CloudflarePublish client={client} status={s} projectName="My Site" check={check} layers={g => <div>the list{g}</div>} current={s.host === 'cloudflare'}
+  return render(<CloudflarePublish client={client} status={s} projectName="My Site" check={check} layers={(g, account) => <div>the list{account}{g}</div>} current={s.host === 'cloudflare'}
     stays={x.stays ?? null} onBadge={x.onBadge ?? (() => {})} onChanged={x.onChanged ?? (() => {})} onOpenVersions={x.onOpenVersions ?? (() => {})} />);
 }
 const enabled = async (name: string) => {
@@ -60,10 +60,10 @@ afterEach(() => { vi.useRealTimers(); check.mockReset(); check.mockImplementatio
 const opened = () => browser.mock.calls.map(c => c[0]);
 
 describe('CloudflarePublish (sheet 15–28)', () => {
-  it('48. the first read pending → its items in their loading state (Address, Account: label bars over field boxes), no "Loading…" row', async () => {
+  it('48. the first read pending → its items in their loading state (Address: a label bar over a field box; the account is the subline), no "Loading…" row', async () => {
     open(fakeClient([S()], { cloudflareStatus: vi.fn(() => new Promise(() => {})) }));
     const loading = await screen.findByRole('status', { name: 'Loading Cloudflare' });
-    expect(loading.querySelectorAll('.animate-pulse.h-8')).toHaveLength(2); // two 32px field boxes
+    expect(loading.querySelectorAll('.animate-pulse.h-8')).toHaveLength(1); // the 32px field box
     expect(screen.getByText('Address')).toHaveClass('text-transparent');
     expect(screen.queryByText('Loading…')).toBeNull();
   });
@@ -138,7 +138,7 @@ describe('CloudflarePublish (sheet 15–28)', () => {
     const onBadge = vi.fn();
     open(fakeClient([LIVE]), status({ host: 'cloudflare' }), { onBadge });
     expect(await screen.findByDisplayValue('my-site.oleg.workers.dev')).toBeTruthy();
-    expect(screen.getByText('Mine')).toBeTruthy(); // the account, with Log out
+    expect(screen.getByText('as Mine')).toBeTruthy(); // the account, with Log out
     expect(screen.getByRole('button', { name: 'Log out' })).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'Open site' }));
     expect(opened()).toEqual(['https://my-site.oleg.workers.dev']);
@@ -151,10 +151,10 @@ describe('CloudflarePublish (sheet 15–28)', () => {
   it('5. the account is an item (no ⋯ menu — the owner\'s Figma): its name + Log out → disconnect, then the re-read drops it', async () => {
     const c = fakeClient([LIVE, S({ connected: false, account: null, worker: WORKER, published: true })]);
     open(c, status({ host: 'cloudflare' }));
-    expect(await screen.findByText('Mine')).toBeTruthy();
+    expect(await screen.findByText('as Mine')).toBeTruthy();
     fireEvent.click(await enabled('Log out'));
     await waitFor(() => expect(c.log).toContain('disconnect'));
-    await waitFor(() => expect(screen.queryByText('Mine')).toBeNull());
+    await waitFor(() => expect(screen.queryByText('as Mine')).toBeNull());
   });
 
   it('35/36. changed files or a version after the last publish → unpublished; Publish publishes under "Update site"', async () => {

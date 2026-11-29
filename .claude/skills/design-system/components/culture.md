@@ -96,9 +96,10 @@ Never use `p-5`/`p-6`/`gap-5`+ anywhere, and in panels never `p-4`/`gap-4`/`spac
 9. **Choices unfold in place (windows).** A pick-one list is option rows (radio + name). The picked option's settings sit
    right under its row, indented to its label (48px). Never put a separate settings block below the list, and never a
    highlight band: the radio's dot shows the pick.
-10. **Accounts live where they are used.** A section's account is its FIRST item, on top of everything else in it (owner
-    2026-11-29), said as one line — `AccountLine`: "Not logged in" · Log in, or "Logged in as **oleg**" · Log out (ghost).
-    No label, no field: an identity is a fact, not an input. Never a ⋯ account menu in a header or a value's menu.
+10. **Accounts live where they are used.** A section's account sits on its line, right after its name (and its field):
+    "Push to GitHub **as oleg**", "Deploy to [Cloudflare ⌄] **as oleg**" (`LoggedIn`, dimmed, the line's type), Log out right
+    after it on hover (owner 2026-11-29, his drawing). Logged out, nothing on the line; Log in is the first item when it gates
+    the window. No label, no field: an identity is a fact, not an input. Never a ⋯ account menu in a header or a value's menu.
 
 ## Recipes (copy them, don't improvise)
 
@@ -143,13 +144,14 @@ Reuse the parts in `components/DeployModal/publishParts.tsx`; never re-draw them
     <Button variant="primary" size="lg" label="Publish" onClick={publish} />{/* 8px from the right edge */}
   </>}>
     <Layers>{/* the owner's drawing, 2026-11-29: 16px from the header, 16px apart, 24px above the footer */}
-      <Layer name="GitHub" on={on} title="Push to GitHub" caption={on ? undefined : 'We recommend enabling this option'}
+      <Layer name="GitHub" on={on} title="Push to GitHub" account={user && <LoggedIn name={user} onLogOut={logOut} />}{/* "… as oleg" */}
+        caption={on ? undefined : 'We recommend enabling this option'}{/* the subline */}
         right={[{ type: 'toggle', value: on, onChange: setOn, labels: ['Off', 'On'], 'aria-label': 'Push to GitHub' }]}>
-        {/* the layer's items: 48px in, 24px from the right, 8px below its row, 16px apart */}
-        <AccountLine who="Not logged in" action={<Button variant="primary" size="md" label="Log in" onClick={signIn} />} />{/* first; signed out: the live primary */}
+        {/* the layer's items: 48px in, 24px from the right, 8px below, 16px apart */}
+        <Button variant="primary" size="md" label="Log in" onClick={signIn} />{/* logged out: the live primary */}
       </Layer>
       <Layer name="Cloudflare" title="Deploy to" control={<Field as="select" size="lg" aria-label="Deploy to" … />}
-        right={badge && [{ type: 'badge', label: badge.label, variant: badge.variant }]}>
+        account={cfUser && <LoggedIn name={cfUser} onLogOut={cfLogOut} />}>{/* "Deploy to [Cloudflare ⌄] as oleg" */}
         <Prop label="Address" value={bare(url)} icons={openIcon(url, 'Open site')} />
         <Notices flush>{notice && <NoticeView notice={notice} />}</Notices>
       </Layer>

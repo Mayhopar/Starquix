@@ -75,7 +75,7 @@ test('C1/C3: nothing published → Publish to Cloudflare (one click) → built l
 
     await page.getByRole('button', { name: 'Settings', exact: true }).click();
     await page.getByTitle('Publish', { exact: true }).click();
-    // The Publish window opens on its two layers (the owner's drawing, 2026-11-29): Push to GitHub off, Deploy to Cloudflare — one click.
+    // The Publish window opens on its two layers (the owner's drawing, 2026-11-29): Push to GitHub off, Deploy to [Cloudflare] — one click.
     await expect(page.getByRole('switch', { name: 'Push to GitHub' })).toHaveAttribute('aria-checked', 'false');
     await expect(page.getByRole('combobox', { name: 'Deploy to' })).toHaveValue('cloudflare');
     await page.getByRole('button', { name: 'Publish to Cloudflare' }).click();

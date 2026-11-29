@@ -1,14 +1,14 @@
 /**
  * GitHub device-flow sign-in (D2), shared by Versions and Publish: Sign in with GitHub → the code + Open GitHub + Cancel in the
  * same place; errors in a notice (docs/plans/2026-10-14-github-publish-design.md cases 7–10). Versions draws it as one row;
- * a window (`labeled`) as its account line — "Not logged in" · Log in (owner 2026-11-29: an identity is a fact, not a field).
+ * a window (`labeled`) as a form item — "GitHub" on top, Log in; in Publish without the label (its layer's subline says "Not logged in").
  * Signed out, a window's decision (Publish, Back up) is disabled until GitHub is reached, so Log in — then Open GitHub — is the
  * window's one live primary (owner 2026-10-22: "login github button must be primary when not logged").
  */
 import { useState } from 'react';
-import { Button, OperationNotice, Row } from '@/components/ui';
+import { Button, Field, InputGroup, Labeled, OperationNotice, Row } from '@/components/ui';
 import { parseGitError, type GitClient, type GitError } from '@/services/git/gitClient';
-import { AccountLine, CONTROL_ROW, open } from '@/components/DeployModal/publishParts';
+import { CONTROL_ROW, open } from '@/components/DeployModal/publishParts';
 
 const COPY: Partial<Record<GitError['code'], { title: string; detail?: string }>> = {
   'not-configured': { title: "GitHub sign-in isn't set up in this build." },
@@ -20,9 +20,13 @@ const COPY: Partial<Record<GitError['code'], { title: string; detail?: string }>
 /** Retrying cannot help these. */
 const FINAL = new Set<GitError['code']>(['not-configured', 'no-keychain']);
 
-interface Props { client: GitClient; onSignedIn: () => void; labeled?: boolean }
+interface Props {
+  client: GitClient; onSignedIn: () => void; labeled?: boolean;
+  /** `labeled`: the label over Log in; null = none (a Publish layer's subline already says "Not logged in"). */
+  label?: string | null;
+}
 
-export function GitHubSignIn({ client, onSignedIn, labeled = false }: Props) {
+export function GitHubSignIn({ client, onSignedIn, labeled = false, label = 'GitHub' }: Props) {
   const [device, setDevice] = useState<{ userCode: string; verificationUri: string } | null>(null);
   const [error, setError] = useState<GitError | null>(null);
 
@@ -43,18 +47,25 @@ export function GitHubSignIn({ client, onSignedIn, labeled = false }: Props) {
     <OperationNotice {...(COPY[error.code] ?? { title: "That didn't work.", detail: error.message })}
       action={FINAL.has(error.code) ? undefined : { label: 'Try again', onClick: () => void signIn() }} />
   );
-  if (labeled) return ( // a window's account line: Not logged in · Log in → Enter <code> on GitHub · Open GitHub · Cancel
-    <>
-      {device ? (
-        <AccountLine status who={<>Enter <span className="font-mono text-text select-all" data-testid="device-code">{device.userCode}</span> on GitHub</>}
-          action={<>
-            <Button variant="ghost" size="md" label="Cancel" onClick={() => void client.signInCancel()} />
-            <Button variant="primary" size="md" label="Open GitHub" onClick={() => open(device.verificationUri)} />
-          </>} />
-      ) : <AccountLine who="Not logged in" action={<Button variant="primary" size="md" label="Log in" onClick={() => void signIn()} />} />}
-      {notice}
-    </>
-  );
+  if (labeled) { // a window's item: Log in → the code + Open GitHub + Cancel in its place
+    const code = device ? 'Enter this code on GitHub' : null;
+    const controls = (
+      <InputGroup layout="row" gap={2}>
+        {device ? (<>
+          <Field size="lg" readOnly mono value={device.userCode} onChange={() => {}} aria-label="GitHub code" className="flex-1" />
+          <Button variant="primary" size="md" label="Open GitHub" onClick={() => open(device.verificationUri)} />
+          <Button variant="ghost" size="md" label="Cancel" onClick={() => void client.signInCancel()} />
+        </>) : <Button variant="primary" size="md" label="Log in" onClick={() => void signIn()} />}
+      </InputGroup>
+    );
+    return (
+      <>
+        {label ? <Labeled label={label} caption={code} role={device ? 'status' : undefined}>{controls}</Labeled>
+          : code ? <Labeled label={code} role="status">{controls}</Labeled> : controls}
+        {notice}
+      </>
+    );
+  }
   if (device) return (
     <div role="status">
       <Row size="sm" className={CONTROL_ROW} hover={false} title="Enter this code on GitHub"

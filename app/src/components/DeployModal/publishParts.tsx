@@ -4,7 +4,7 @@
  *  polling. */
 import { Children, createContext, useContext, useEffect, useRef, type ReactNode } from 'react';
 import { CircleBigIcon, CircleDashedIcon, CloseIcon, LinkIcon } from '@/assets/icons';
-import { Button, cx, Field, InputGroup, Labeled, Modal, OperationNotice, Row, type RowSlotSpec } from '@/components/ui';
+import { Button, cx, Field, InputGroup, Labeled, Modal, OperationNotice, Row, SkeletonText, type RowSlotSpec } from '@/components/ui';
 import type { GitClient, GitError, Host, TypeCheck } from '@/services/git/gitClient';
 
 const POLL_MS = 10_000;
@@ -116,17 +116,25 @@ export const Layers = ({ skeleton = false, children }: { skeleton?: boolean; chi
   <div role={skeleton ? 'status' : undefined} aria-label={skeleton ? 'Loading' : undefined} className="flex flex-col gap-4 pt-4 pb-6">{children}</div>
 );
 /** One layer: a 40px option row — its icon on the 16px edge (a dashed circle while the layer is off), the name at 48px in
- *  ink (dimmed while off), the caption under it, `control` (a 32px field) 8px after the name, `right` (a toggle, a badge)
- *  on the right — and the layer's items right under it: 48px in, 24px from the right, 8px below the row, 16px apart
- *  (`<name> settings`). `skeleton`: the row's loading state (pass a typical title; its items may be skeletons too). */
-export function Layer({ name, on = true, title, caption, control, right, skeleton = false, children }: {
-  name: string; on?: boolean; title: string; caption?: string; control?: ReactNode; right?: RowSlotSpec[]; skeleton?: boolean; children?: ReactNode;
+ *  ink (dimmed while off), `control` (a 32px field) 8px after it, the account right after them (`account`: LoggedIn — the
+ *  owner's drawing, 2026-11-29: "Push to GitHub as oleg", "Deploy to [Cloudflare] as oleg"), `right` (a toggle, a badge)
+ *  on the same line; the subline under it (`caption`) — and the layer's items right under it: 48px in, 24px from the right,
+ *  8px below, 16px apart (`<name> settings`). `skeleton`: the row's loading state (a typical title; items may be skeletons). */
+export function Layer({ name, on = true, title, control, account, caption, right, skeleton = false, children }: {
+  name: string; on?: boolean; title: string; control?: ReactNode; account?: ReactNode; caption?: ReactNode; right?: RowSlotSpec[];
+  skeleton?: boolean; children?: ReactNode;
 }) {
+  const live = !skeleton;
   return (
     <div>
-      <Row skeleton={skeleton} hover={false} caption={caption} right={right} className={cx('px-4', !!control && !skeleton && 'py-1')}
-        left={[{ type: 'icon', className: 'mr-2.5 text-text-muted', icon: on ? <CircleBigIcon className="w-4 h-4" /> : <CircleDashedIcon className="w-4 h-4" /> }]}
-        title={<span className={cx('flex items-center gap-2', on ? 'text-text' : 'text-text-secondary')}>{title}{!skeleton && control}</span>} />
+      <div className="group/layer">{/* one hover group: the account's Log out */}
+        <Row skeleton={skeleton} hover={false} right={right} className={cx('px-4', !!caption && 'pb-0', live && !!control && !caption && 'py-1')}
+          left={[{ type: 'icon', className: 'mr-2.5 text-text-muted', icon: on ? <CircleBigIcon className="w-4 h-4" /> : <CircleDashedIcon className="w-4 h-4" /> }]}
+          title={live && control ? ( // a field in the line: 8px either side of it
+            <span className={cx('flex items-center gap-2', on ? 'text-text' : 'text-text-secondary')}><span>{title}</span>{control}{account}</span>
+          ) : <span className={on ? 'text-text' : 'text-text-secondary'}>{title}{live && account && <> {account}</>}</span>} />
+        {caption && <div className="pl-12 pr-6 pb-2.5 text-xs text-text-secondary truncate">{skeleton ? <SkeletonText line="h-4" bar="h-2.5">{caption}</SkeletonText> : caption}</div>}
+      </div>
       {Children.toArray(children).length > 0 && (
         <div role="group" aria-label={`${name} settings`} className="flex flex-col gap-4 pl-12 pr-6 pt-2">{children}</div>
       )}
@@ -134,17 +142,14 @@ export function Layer({ name, on = true, title, caption, control, right, skeleto
   );
 }
 
-/** An account, said as one line (owner 2026-11-29: "more tasteful, elegant"): who is logged in — or that nobody is — in
- *  words, its action(s) right after them, 8px off (owner: "why is this logout button so far away?") — Log out quiet, Log
- *  in the gating primary. No label, no box: an identity is a fact, not a field. The first item of its layer, on the items'
- *  48px edge, as tall as a field. */
-export const AccountLine = ({ who, action, status = false }: { who: ReactNode; action: ReactNode; status?: boolean }) => (
-  <div role={status ? 'status' : undefined}>
-    <Row hover={false} className="px-0 h-8 py-0" title={<span className="flex items-center gap-2 text-text-secondary"><span>{who}</span>{action}</span>} />
-  </div>
+/** A layer's account, on its line (the owner's drawing, 2026-11-29): "as oleg", dimmed, in the line's type; Log out right
+ *  after it while the layer is hovered (or the link has keyboard focus). */
+export const LoggedIn = ({ name, onLogOut, busy = false }: { name: string; onLogOut: () => void; busy?: boolean }) => (
+  <span data-testid="account" className="inline-flex items-center gap-2 text-text-secondary">
+    <span>as {name}</span>
+    <Button variant="link" size="lg" label="Log out" disabled={busy} onClick={onLogOut} className="opacity-0 group-hover/layer:opacity-100 focus-visible:opacity-100" />
+  </span>
 );
-/** "Logged in as <name>", the name in ink. */
-export const loggedInAs = (name: string) => <>Logged in as <span className="text-text">{name}</span></>;
 
 const noop = () => {};
 /** An item of a window form (the Figma Input): the label on top; a read-only value — or a placeholder — with its icon
