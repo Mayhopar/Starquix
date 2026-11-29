@@ -136,7 +136,7 @@ SearchSection (`SeoTextField`).
 ### Window (the Figma)
 Reuse the parts in `components/DeployModal/publishParts.tsx`; never re-draw them.
 ```tsx
-<Window isOpen onClose={close} title="Publish">{/* 56px header: the name (text-lg medium) only — no ✕ */}
+<Window isOpen onClose={close} title="Publish" rule={false}>{/* 56px header: the name only — no ✕; Publish: no rule, its steps' line runs from it */}
   <Pane footer={<>                       {/* 56px footer: pl-4 pr-2 py-2, a border-stroke rule (as subtle as Layers') */}
     <Status>{status}</Status>            {/* text-xs secondary on the 16px edge; empty = a spacer */}
     <Button variant="ghost" size="lg" label="Unpublish" onClick={askUnpublish} />
@@ -144,13 +144,13 @@ Reuse the parts in `components/DeployModal/publishParts.tsx`; never re-draw them
     <Button variant="primary" size="lg" label="Publish" onClick={publish} />{/* 8px from the right edge */}
   </>}>
     <Layers>{/* the owner's drawing, 2026-11-29: 16px from the header, 16px apart, 24px above the footer */}
-      <Layer name="GitHub" on={on} title="Push to GitHub" account={user && <LoggedIn name={user} onLogOut={logOut} />}{/* "… as oleg" */}
+      <Layer first name="GitHub" on={on} title="Push to GitHub" account={user && <LoggedIn name={user} onLogOut={logOut} />}{/* "… as oleg" */}
         caption={on ? undefined : 'We recommend enabling this option'}{/* the subline */}
         right={[{ type: 'toggle', value: on, onChange: setOn, labels: ['Off', 'On'], 'aria-label': 'Push to GitHub' }]}>
         {/* the layer's items: 48px in, 24px from the right, 8px below, 16px apart */}
         <Button variant="primary" size="md" label="Log in" onClick={signIn} />{/* logged out: the live primary */}
       </Layer>
-      <Layer name="Cloudflare" title="Deploy to" control={<Field as="select" size="lg" aria-label="Deploy to" … />}
+      <Layer last name="Cloudflare" title="Deploy to" control={<Field as="select" size="lg" aria-label="Deploy to" … />}
         account={cfUser && <LoggedIn name={cfUser} onLogOut={cfLogOut} />}>{/* "Deploy to [Cloudflare ⌄] as oleg" */}
         <Prop label="Address" value={bare(url)} icons={openIcon(url, 'Open site')} />
         <Notices flush>{notice && <NoticeView notice={notice} />}</Notices>

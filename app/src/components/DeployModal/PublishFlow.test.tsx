@@ -133,6 +133,11 @@ describe('PublishFlow — the two layers (the owner\'s drawing, 2026-11-29)', ()
     expect(await button('Cancel')).toBeTruthy();
     expect(await button('Publish to Cloudflare')).toBeTruthy();
     expect(screen.queryByText(/Vercel token/)).toBeNull();
+    // owner 2026-11-29: "a line from Publish to the circles — the order of things": up to the header, down to the next circle
+    const [l1, l2] = screen.getAllByTestId('step-line');
+    expect(l1).toHaveClass('left-6', 'w-px', 'bg-stroke', '-top-4', '-bottom-4');
+    expect(l2).toHaveClass('left-6', 'top-0', 'h-5'); // ends at the last circle's middle
+    expect(gh.querySelector('.sq-icon-slot')).toHaveClass('relative', 'rounded-full', 'bg-bg'); // the circle hides the line
   });
 
   it('GitHub on, signed out → Log in under it (the window\'s one live primary); Publish waits; the circle is whole, the name in ink', async () => {
