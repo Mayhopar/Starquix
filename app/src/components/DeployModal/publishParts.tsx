@@ -135,12 +135,12 @@ export function Layer({ name, on = true, title, caption, control, right, skeleto
 }
 
 /** An account, said as one line (owner 2026-11-29: "more tasteful, elegant"): who is logged in — or that nobody is — in
- *  words on the left, its action(s) on the right (Log out quiet; Log in the gating primary). No label, no box: an identity
- *  is a fact, not a field. The first item of its layer, on the items' 48px edge, as tall as a field. */
+ *  words, its action(s) right after them, 8px off (owner: "why is this logout button so far away?") — Log out quiet, Log
+ *  in the gating primary. No label, no box: an identity is a fact, not a field. The first item of its layer, on the items'
+ *  48px edge, as tall as a field. */
 export const AccountLine = ({ who, action, status = false }: { who: ReactNode; action: ReactNode; status?: boolean }) => (
   <div role={status ? 'status' : undefined}>
-    <Row hover={false} className="px-0 h-8 py-0" title={<span className="text-text-secondary">{who}</span>}
-      right={[{ type: 'custom', unboxed: true, node: <div className="flex items-center gap-2">{action}</div> }]} />
+    <Row hover={false} className="px-0 h-8 py-0" title={<span className="flex items-center gap-2 text-text-secondary"><span>{who}</span>{action}</span>} />
   </div>
 );
 /** "Logged in as <name>", the name in ink. */
