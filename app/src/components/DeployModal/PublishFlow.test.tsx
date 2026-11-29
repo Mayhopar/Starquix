@@ -189,7 +189,8 @@ describe('PublishFlow — the two layers (the owner\'s drawing, 2026-11-29)', ()
     expect(screen.getByText('Deploy to')).toHaveClass('text-sm-medium');
     expect(line('Deploy to').textContent).toMatch(/^Deploy to.*as Mine/); // after the host field
     const out = within(account('Push to GitHub')).getByRole('button', { name: 'Log out' });
-    expect(out).toHaveClass('opacity-0', 'group-hover/layer:opacity-100', 'focus-visible:opacity-100'); // on hover (or keyboard focus)
+    expect(out).toHaveClass('text-text', 'text-sm', 'opacity-0', 'group-hover/layer:opacity-100', 'focus-visible:opacity-100'); // ink, the line's size, on hover
+    expect(out).not.toHaveClass('text-btn-primary-fill-default'); // not the link's yellow
     expect(screen.getByRole('group', { name: 'GitHub settings' }).textContent).not.toContain('Log out'); // not an item
     fireEvent.click(out);
     await waitFor(() => expect(c.signOut).toHaveBeenCalled());

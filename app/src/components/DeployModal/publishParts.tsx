@@ -152,11 +152,11 @@ export function Layer({ name, on = true, title, control, account, caption, right
 }
 
 /** A layer's account, on its line (the owner's drawing, 2026-11-29): "as oleg", dimmed, in the line's type; Log out right
- *  after it while the layer is hovered (or the link has keyboard focus). */
+ *  after it in ink, the same type — quiet, not the link's yellow — while the layer is hovered (or the link has keyboard focus). */
 export const LoggedIn = ({ name, onLogOut, busy = false }: { name: string; onLogOut: () => void; busy?: boolean }) => (
   <span data-testid="account" className="inline-flex items-center gap-2 text-text-secondary">
     <span>as {name}</span>
-    <Button variant="link" size="lg" label="Log out" disabled={busy} onClick={onLogOut} className="opacity-0 group-hover/layer:opacity-100 focus-visible:opacity-100" />
+    <Button variant="link" size="lg" label="Log out" disabled={busy} onClick={onLogOut} className="text-text opacity-0 group-hover/layer:opacity-100 focus-visible:opacity-100" />
   </span>
 );
 
