@@ -12,7 +12,7 @@
        error="Taken"        // boolean → border only; string → border + message line
        mono caption size="sm|md" disabled placeholder
        type="text|number|date|password" min max step onKeyDown onBlur onFocus />
-<Field as="select" options={[{value,label}]} placeholder showChevron />
+<Field as="select" options={[{value,label}]} placeholder showChevron />   // the whole field opens it: the select spans the box, the chevron lies over it
 <Field as="textarea" value onChange rows={4} onKeyDown onBlur onFocus aria-label="Description" />
 ```
 - Numeric fields get universal ↑/↓ (±1) and Shift+↑/↓ (±10) stepping unless you

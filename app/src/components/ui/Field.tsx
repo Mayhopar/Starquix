@@ -177,10 +177,10 @@ export const Field = forwardRef<HTMLInputElement | HTMLSelectElement | HTMLTextA
     const leading = leftSlot ?? icon ?? label;
 
     let trailing: React.ReactNode = props.trailing ?? rightSlot;
-    if (props.as === 'select') {
-      const showChevron = props.showChevron ?? true;
-      if (showChevron && !trailing) trailing = <ChevronDownIcon className="w-4 h-4 shrink-0" />;
-    } else if (props.as !== 'textarea' && (props.unit ?? suffix) && !trailing) {
+    // A select's chevron lies OVER the select (pointer-events none), which spans the whole box: a click anywhere in the field
+    // opens it (owner 2026-11-29: the chevron area beside it did nothing). Its padding keeps the text clear of the chevron.
+    const chevron = props.as === 'select' && (props.showChevron ?? true) && !trailing;
+    if (props.as !== 'select' && props.as !== 'textarea' && (props.unit ?? suffix) && !trailing) {
       trailing = props.unit ?? suffix;
     }
 
@@ -195,7 +195,7 @@ export const Field = forwardRef<HTMLInputElement | HTMLSelectElement | HTMLTextA
         size={size}
         disabled={disabled}
         error={!!error}
-        className={cx(props.as === 'textarea' && 'h-auto', containerClassName || className)}
+        className={cx(props.as === 'textarea' && 'h-auto', chevron && 'relative', containerClassName || className)}
       >
         {prefix && <span className="text-xs text-text-secondary shrink-0 pl-2 -mr-2">{prefix}</span>}
         {props.as === 'textarea' ? (
@@ -203,14 +203,14 @@ export const Field = forwardRef<HTMLInputElement | HTMLSelectElement | HTMLTextA
             aria-label={props['aria-label']} placeholder={props.mixed ? 'Mixed' : props.placeholder} disabled={disabled}
             onChange={handleChange} onKeyDown={props.onKeyDown} onBlur={props.onBlur} onFocus={props.onFocus}
             className={cx(valueClasses, 'py-2 resize-y min-h-20')} />
-        ) : props.as === 'select' ? (
+        ) : props.as === 'select' ? (<>
           <select
             ref={ref as React.Ref<HTMLSelectElement>}
             value={shown}
             onChange={handleChange}
             disabled={disabled}
             aria-label={props['aria-label']}
-            className={cx(valueClasses, 'cursor-pointer appearance-none')}
+            className={cx(valueClasses, 'cursor-pointer appearance-none', chevron && (lg ? 'pr-9' : 'pr-7'))}
           >
             {/* Mixed: shown but never pickable — the placeholder option is a real value ("clear") */}
             {props.mixed
@@ -222,7 +222,12 @@ export const Field = forwardRef<HTMLInputElement | HTMLSelectElement | HTMLTextA
               </option>
             ))}
           </select>
-        ) : (
+          {chevron && (
+            <span aria-hidden className={cx('pointer-events-none absolute right-1 inset-y-0 flex items-center justify-center text-text-secondary', lg ? 'min-w-6' : 'w-4')}>
+              <ChevronDownIcon className="w-4 h-4 shrink-0" />
+            </span>
+          )}
+        </>) : (
           <input
             ref={ref as React.Ref<HTMLInputElement>}
             type={props.type || 'text'}
