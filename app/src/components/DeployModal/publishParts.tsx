@@ -45,16 +45,13 @@ const WindowClose = createContext<(() => void) | null>(null);
 /** A window (the Figma window, culture.md): the kit Modal + a 56px header with its name (text-lg medium) only — the
  *  footer's `Cancel` closes it (owner 2026-10-22: no ✕), as do Esc and a click outside. `closeButton` puts the ✕ back for
  *  a window not yet on that recipe (Versions). */
-export function Window({ isOpen, onClose, title, closeButton = false, rule = true, children }: {
-  isOpen: boolean; onClose: () => void; title: string; closeButton?: boolean;
-  /** The rule under the header; Publish has none — its steps' line runs from the header down (owner 2026-11-29). */
-  rule?: boolean;
-  children: ReactNode;
+export function Window({ isOpen, onClose, title, closeButton = false, children }: {
+  isOpen: boolean; onClose: () => void; title: string; closeButton?: boolean; children: ReactNode;
 }) {
   return (
     <Modal isOpen={isOpen} onClose={onClose} size="md" className="flex flex-col overflow-hidden">
       <Row title={<span className="text-lg text-text">{title}</span>} hover={false}
-        className={cx('shrink-0 pl-4 pr-2', rule && 'border-b border-stroke', closeButton ? 'py-2' : 'py-3.5')} // 56px either way
+        className={cx('shrink-0 pl-4 pr-2 border-b border-stroke', closeButton ? 'py-2' : 'py-3.5')} // 56px either way
         right={closeButton ? [{ type: 'custom', unboxed: true, node: (
           <Button variant="ghost" size="lg" iconOnly aria-label="Close" title="Close" icon={<CloseIcon className="w-4 h-4" />} onClick={onClose} />) }] : undefined} />
       <WindowClose.Provider value={onClose}>{children}</WindowClose.Provider>
@@ -123,22 +120,16 @@ export const Layers = ({ skeleton = false, children }: { skeleton?: boolean; chi
  *  owner's drawing, 2026-11-29: "Push to GitHub as oleg", "Deploy to [Cloudflare] as oleg"), `right` (a toggle, a badge)
  *  on the same line; the subline under it (`caption`) — and the layer's items right under it: 48px in, 24px from the right,
  *  8px below, 16px apart (`<name> settings`). `skeleton`: the row's loading state (a typical title; items may be skeletons). */
-export function Layer({ name, on = true, title, control, account, caption, right, first = false, last = false, skeleton = false, children }: {
+export function Layer({ name, on = true, title, control, account, caption, right, skeleton = false, children }: {
   name: string; on?: boolean; title: string; control?: ReactNode; account?: ReactNode; caption?: ReactNode; right?: RowSlotSpec[];
-  /** The steps' line (owner 2026-11-29: "a line from Publish to the circles — the order of things"): the first layer's runs up
-   *  to the header, a layer's runs down to the next one's circle, the last one's ends at its circle. */
-  first?: boolean; last?: boolean;
   skeleton?: boolean; children?: ReactNode;
 }) {
   const live = !skeleton;
   return (
-    <div className="relative">
-      <span aria-hidden data-testid="step-line" className={cx('absolute left-6 w-px -translate-x-1/2 bg-stroke', first ? '-top-4' : 'top-0',
-        last ? (first ? 'h-9' : 'h-5') : '-bottom-4')} />{/* to / from the circle's middle, 20px down: the circle hides it */}
+    <div>
       <div className="group/layer">{/* one hover group: the account's Log out */}
         <Row skeleton={skeleton} hover={false} right={right} className={cx('px-4', !!caption && 'pb-0', live && !!control && !caption && 'py-1')}
-          left={[{ type: 'icon', className: 'relative mr-2.5 rounded-full bg-bg text-text-muted', // over the line
-            icon: on ? <CircleBigIcon className="w-4 h-4" /> : <CircleDashedIcon className="w-4 h-4" /> }]}
+          left={[{ type: 'icon', className: 'mr-2.5 text-text-muted', icon: on ? <CircleBigIcon className="w-4 h-4" /> : <CircleDashedIcon className="w-4 h-4" /> }]}
           title={live && control ? ( // a field in the line: 8px either side of it; the name medium, the account regular (owner 2026-11-29)
             <span className={cx('flex items-center gap-2', on ? 'text-text' : 'text-text-secondary')}><span className="text-sm-medium">{title}</span>{control}{account}</span>
           ) : <span className={on ? 'text-text' : 'text-text-secondary'}><span className="text-sm-medium">{title}</span>{live && account && <> {account}</>}</span>} />

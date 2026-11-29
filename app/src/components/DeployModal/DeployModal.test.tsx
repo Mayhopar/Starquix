@@ -44,7 +44,6 @@ describe('DeployModal — the Publish window (S3/S4)', () => {
     render(<Window client={client} />);
     expect(screen.getByRole('dialog')).toBeTruthy();
     expect(screen.getByText('Publish', { selector: 'span.text-lg' })).toBeTruthy(); // the window's name
-    expect(screen.getByText('Publish', { selector: 'span.text-lg' }).closest('.pl-4')).not.toHaveClass('border-b'); // no rule: the steps' line runs from it
     expect(screen.queryByRole('tab')).toBeNull();
     expect(await screen.findByRole('switch', { name: 'Push to GitHub' })).toBeTruthy();
     expect(screen.getByRole('combobox', { name: 'Deploy to' })).toBeTruthy();
