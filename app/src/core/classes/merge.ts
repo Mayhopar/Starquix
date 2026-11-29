@@ -8,11 +8,8 @@
 import { getPropertyGroup } from './properties';
 
 /**
- * Slots that conflict with each other beyond exact-slot match. When an
- * override names any slot on the right-hand side, the shorthand slot on the
- * left-hand side must be cleared from the base — otherwise a push that
- * refines `p-5` into `px-0 py-10` leaves `p-5` in the source, which Tailwind
- * quietly still applies first and clutters the file.
+ * A property group and the longhand groups it also sets, as in CSS: a later `md:p-6` overrides an inherited
+ * `py-0`, and an override `p-6` clears a base `pt-0`. Each entry lists every longhand (not one level).
  */
 export const SHORTHAND_FAMILIES: Record<string, readonly string[]> = {
   'p-': ['px-', 'py-', 'pt-', 'pr-', 'pb-', 'pl-'],
@@ -21,20 +18,33 @@ export const SHORTHAND_FAMILIES: Record<string, readonly string[]> = {
   'm-': ['mx-', 'my-', 'mt-', 'mr-', 'mb-', 'ml-'],
   'mx-': ['ml-', 'mr-'],
   'my-': ['mt-', 'mb-'],
+  'gap-': ['gap-x-', 'gap-y-'],
+  'size-': ['w-', 'h-'],
+  'inset-': ['inset-x-', 'inset-y-', 'top-', 'right-', 'bottom-', 'left-', 'start-', 'end-'],
+  'inset-x-': ['left-', 'right-', 'start-', 'end-'],
+  'inset-y-': ['top-', 'bottom-'],
+  'rounded-': [
+    'rounded-t-', 'rounded-r-', 'rounded-b-', 'rounded-l-', 'rounded-s-', 'rounded-e-',
+    'rounded-tl-', 'rounded-tr-', 'rounded-br-', 'rounded-bl-',
+  ],
+  'rounded-t-': ['rounded-tl-', 'rounded-tr-'],
+  'rounded-r-': ['rounded-tr-', 'rounded-br-'],
+  'rounded-b-': ['rounded-br-', 'rounded-bl-'],
+  'rounded-l-': ['rounded-tl-', 'rounded-bl-'],
+  'standalone:borderWidth': [
+    'standalone:borderWidthT', 'standalone:borderWidthR', 'standalone:borderWidthB', 'standalone:borderWidthL',
+    'standalone:borderWidthX', 'standalone:borderWidthY',
+  ],
+  'standalone:borderWidthX': ['standalone:borderWidthL', 'standalone:borderWidthR'],
+  'standalone:borderWidthY': ['standalone:borderWidthT', 'standalone:borderWidthB'],
+  'border-': ['border-t-', 'border-r-', 'border-b-', 'border-l-', 'border-x-', 'border-y-'],
+  'border-x-': ['border-l-', 'border-r-'],
+  'border-y-': ['border-t-', 'border-b-'],
+  'scale-': ['scale-x-', 'scale-y-'],
+  'overflow-': ['overflow-x-', 'overflow-y-'],
+  'col-': ['col-start-', 'col-end-'],
+  'row-': ['row-start-', 'row-end-'],
 };
-
-/**
- * Given a slot, return the set of base slots it should clear in addition to
- * its own. Modifier prefixes (`md:`, `hover:`, …) are preserved: `md:px-` only
- * clears `md:pl-` / `md:pr-`, not their unprefixed counterparts.
- */
-function slotsClearedBy(slot: string): string[] {
-  const colonIndex = slot.lastIndexOf(':');
-  const prefix = colonIndex >= 0 ? slot.slice(0, colonIndex + 1) : '';
-  const base = colonIndex >= 0 ? slot.slice(colonIndex + 1) : slot;
-  const conflicts = SHORTHAND_FAMILIES[base];
-  return conflicts ? conflicts.map(c => prefix + c) : [];
-}
 
 /**
  * Find the last modifier colon in a Tailwind class name.
@@ -77,18 +87,14 @@ function findLastModifierColon(className: string): number {
  * getPropertySlot('bg-[url(data:image)]') // 'bg-' (colon in arbitrary value ignored)
  */
 export function getPropertySlot(className: string): string {
-  // Extract modifier prefix and base class
-  // e.g., 'xl:dark:hover:bg-red-500' → modifierPrefix='xl:dark:hover:', baseClass='bg-red-500'
-  // Note: colons inside brackets are part of arbitrary values, not modifiers
-  const colonIndex = findLastModifierColon(className);
-  const modifierPrefix = colonIndex >= 0 ? className.slice(0, colonIndex + 1) : '';
-  const baseClass = colonIndex >= 0 ? className.slice(colonIndex + 1) : className;
+  return slotParts(className).join('');
+}
 
-  // Use getPropertyGroup from core classes system - it handles standalone groups
-  // (fontFamily, fontWeight, textSize, etc.) that share prefixes but are different slots
-  const group = getPropertyGroup(baseClass);
-
-  return modifierPrefix + group;
+/** A class's modifiers and property group: 'xl:hover:bg-red-500' → ['xl:hover:', 'bg-']. The group itself may
+ *  hold a colon (standalone:fontWeight), so a slot string can't be split back. */
+function slotParts(className: string): [modifiers: string, group: string] {
+  const modifiers = className.slice(0, findLastModifierColon(className) + 1);
+  return [modifiers, getPropertyGroup(className.slice(modifiers.length))];
 }
 
 /**
@@ -127,19 +133,14 @@ export function mergeClasses(
 
   if (overrideArr.length === 0) return baseArr.join(' ');
 
-  // Build map of override slots
+  // Override slots, and the longhand slots an override shorthand also sets under its own modifiers (`md:px-0`
+  // clears `md:pl-*`, not `pl-*`). A base class in a cleared slot is dropped without being replaced.
   const overrideBySlot = new Map<string, string[]>();
-  for (const cls of overrideArr) {
-    const slot = getPropertySlot(cls);
-    overrideBySlot.set(slot, [...overrideBySlot.get(slot) ?? [], cls]);
-  }
-
-  // Slots cleared transitively by overrides (e.g. `px-0` clears existing
-  // `p-*` and `pl-*`/`pr-*` in base). A base class in one of these slots is
-  // dropped without being replaced.
   const clearedSlots = new Set<string>();
-  for (const slot of overrideBySlot.keys()) {
-    for (const cleared of slotsClearedBy(slot)) clearedSlots.add(cleared);
+  for (const cls of overrideArr) {
+    const [modifiers, group] = slotParts(cls);
+    overrideBySlot.set(modifiers + group, [...overrideBySlot.get(modifiers + group) ?? [], cls]);
+    for (const longhand of SHORTHAND_FAMILIES[group] ?? []) clearedSlots.add(modifiers + longhand);
   }
 
   const result: string[] = [];
@@ -154,7 +155,7 @@ export function mergeClasses(
         usedSlots.add(slot);
       }
     } else if (clearedSlots.has(slot)) {
-      // Shorthand/axis superseded by a more specific override — drop it.
+      // A longhand the override's shorthand also sets — drop it.
     } else {
       result.push(cls);
     }
