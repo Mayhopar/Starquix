@@ -220,7 +220,7 @@ describe('Site', () => {
   it('"start over" drops a preview', async () => {
     await toPreview();
     await site.update(msg('start over'), false);
-    expect(w.last()).toContain('Dropped the draft');
+    expect(w.sent.find(s => s.chat === CLIENT && s.text.includes('Dropped the draft'))).toBeTruthy();
     expect(await state()).toEqual({ kind: 'idle' });
   });
 
@@ -270,5 +270,45 @@ describe('Site: owner and client', () => {
       expect(w.answers.at(-1)!.text).toBe('Only Jane can do that.');
     }
     expect((await state()).kind).toBe('preview');
+  });
+
+  it('B7 the owner writes while a client draft waits: queued, told, buttons resent; runs after Publish', async () => {
+    const commit = await preview();
+    await site.update(msg('Add a footer link', {}, OWNER), false, 'owner');
+    expect(w.sent.at(-1)).toMatchObject({ chat: OWNER, text: expect.stringContaining("Ann's draft is waiting for you"),
+      buttons: [{ text: 'Publish', callback_data: `p:${id(commit)}` }, { text: 'Discard', callback_data: `d:${id(commit)}` }] });
+    expect(await store.get('queue')).toHaveLength(1);
+    await ownerTap(`d:${id(commit)}`);
+    expect(await state()).toMatchObject({ kind: 'working', change: { chat: OWNER, role: 'owner', requests: ['Add a footer link'] } });
+  });
+
+  it('B8 a client writing during the owner\'s change never sees the owner\'s request', async () => {
+    await site.update(msg('Secret pricing page', {}, OWNER), false, 'owner');
+    await site.update(msg('Change the title'), false, 'client');
+    expect(w.last()).toBe("I'm working on another change. I'll do yours right after.");
+  });
+
+  it('B10 a client drops their own draft; the owner is told', async () => {
+    await preview();
+    await site.update(msg('start over'), false, 'client');
+    expect(w.sent.slice(-2)).toEqual([
+      { chat: CLIENT, text: 'Dropped the draft. Your live site is unchanged.', buttons: undefined },
+      { chat: OWNER, text: 'Ann dropped their draft.', buttons: undefined }]);
+  });
+
+  it("B11 \"start over\" drops only your own draft", async () => {
+    await preview();
+    await site.update(msg('start over', {}, OWNER), false, 'owner');
+    expect(w.last()).toBe("Use Discard on Ann's draft.");
+    await site.update(msg('start over'), false, 'client'); // the client's own: dropped
+    await preview('owner');
+    await site.update(msg('start over'), false, 'client');
+    expect(w.last()).toBe("There's no draft of yours to drop.");
+  });
+
+  it('"start over" during your own build: busy, not "no draft of yours"', async () => {
+    await site.update(msg('Change the title'), false, 'client');
+    await site.update(msg('start over'), false, 'client');
+    expect(w.last()).toBe('I\'m in the middle of a change. Send "start over" once the preview arrives.');
   });
 });

@@ -81,6 +81,10 @@ const TEXT = {
   off: 'This site was disconnected from junior. Your live site is unchanged.',
 };
 const btn = (text: string, action: 'p' | 'c' | 'd' | 'u', commit: string, site: string): Button => ({ text, callback_data: `${action}:${short(commit)}:${site}` });
+/** The owner's choice on a client's draft. */
+const approve = (commit: string, site: string) => [btn('Publish', 'p', commit, site), btn('Discard', 'd', commit, site)];
+/** Whether `chat` asked for the open change. */
+const mine = (s: State, chat: number) => 'change' in s && s.change.chat === chat;
 
 /** UNVERIFIED (spike S3): Workers Previews document `<preview-name>-<worker>.<subdomain>.workers.dev`; we assume the
  *  preview name is the branch name (ours are already DNS-safe: `c-` + 10 hex). */
@@ -133,7 +137,7 @@ export class Site {
     const text = String(m.text ?? m.caption ?? '').trim();
     const photos = m.photo?.length ? [m.photo.at(-1).file_id as string] : []; // Telegram lists sizes small → large
     if (text === '/start') return void (await hello());
-    if (/^(\/cancel|start over)$/i.test(text)) return this.cancel(chat);
+    if (/^(\/cancel|start over)$/i.test(text)) return this.cancel(chat, role);
     if (!text && !photos.length) return void (await tg.send(chat, TEXT.textOnly));
     const name = role === 'owner' ? await this.ownerName()
       : clip([m.from?.first_name, m.from?.last_name].filter(Boolean).join(' ').trim(), 40) || 'Your client';
@@ -147,21 +151,40 @@ export class Site {
       await this.set({ kind: 'working', change: { chat: msg.chat, role: msg.role, name: msg.name, requests: [msg.text], photos: msg.photos, allPhotos: msg.photos, branch: `c-${this.deps.random()}` } });
       await this.soon(); await tg.send(msg.chat, TEXT.onIt); return;
     }
-    if (s.kind === 'preview') {
+    if (s.kind === 'preview' && mine(s, msg.chat)) { // a follow-up joins the asker's own draft
       const c = s.change;
-      await this.set({ kind: 'working', change: { ...c, chat: msg.chat, requests: [...c.requests, msg.text], photos: msg.photos, allPhotos: [...c.allPhotos, ...msg.photos] } });
+      await this.set({ kind: 'working', change: { ...c, requests: [...c.requests, msg.text], photos: msg.photos, allPhotos: [...c.allPhotos, ...msg.photos] } });
       await this.soon(); await tg.send(msg.chat, TEXT.again); return;
     }
     await this.store.put('queue', [...((await this.store.get<Msg[]>('queue')) ?? []), msg]);
     if ((await this.store.getAlarm()) == null) await this.soon(); // never stuck: a busy state always has its alarm
-    await tg.send(msg.chat, `${busyWith(s, this.deps.now())} I'll do this right after.`);
+    const [text, buttons] = await this.waitReply(s, msg);
+    await tg.send(msg.chat, text, buttons);
   }
 
-  private async cancel(chat: number) {
-    const s = await this.state();
-    if (s.kind === 'preview') await this.set({ kind: 'idle' });
-    else if (s.kind !== 'idle') return void (await this.deps.tg.send(chat, TEXT.busy));
-    await this.deps.tg.send(chat, TEXT.dropped);
+  /** What someone hears while the site is busy (B7–B9). Only the owner and the asker may hear another person's request. */
+  private async waitReply(s: State, msg: Msg): Promise<[string, Button[]?]> {
+    if (msg.role === 'owner' && s.kind === 'preview') { // a client's draft is waiting for the owner (B7)
+      const { name, url, commit } = s.change;
+      return [`${TEXT.waiting(name)}\n\n${url}`, approve(commit!, (await this.cfg()).id)];
+    }
+    if (msg.role === 'owner' || mine(s, msg.chat)) return [`${busyWith(s, this.deps.now())} I'll do this right after.`];
+    return [TEXT.otherBusy]; // B8
+  }
+
+  private async cancel(chat: number, role: Role) {
+    const s = await this.state(); const tg = this.deps.tg;
+    if (s.kind === 'preview' && mine(s, chat)) { // your own draft (B10)
+      await this.set({ kind: 'idle' });
+      await tg.send(chat, TEXT.dropped);
+      const owner = s.change.role === 'client' ? await this.deps.owner() : null;
+      if (owner) await tg.send(owner.chat, TEXT.clientDropped(s.change.name));
+      return this.next();
+    }
+    if ('change' in s && !mine(s, chat) && role === 'client') return void (await tg.send(chat, TEXT.notYours)); // B11
+    if (s.kind === 'preview') return void (await tg.send(chat, TEXT.useDiscard(s.change.name))); // the owner on a client's draft
+    if (s.kind !== 'idle') return void (await tg.send(chat, TEXT.busy));
+    await tg.send(chat, TEXT.dropped);
   }
 
   private async button(cb: any, role: Role) {
@@ -251,12 +274,12 @@ export class Site {
       const commit = c.commit!; const caption = `${c.summary ?? 'Here is the preview.'}\n\n${url}`;
       const shot = await d.screenshot(url);
       const show = (chat: number, text: string, buttons: Button[]) => (shot ? d.tg.photo(chat, shot, text, buttons) : d.tg.send(chat, text, buttons));
-      const publish = btn('Publish', 'p', commit, cfg.id); const change = btn('Change something', 'c', commit, cfg.id);
-      if (c.role === 'owner') await show(c.chat, caption, [publish, change]);
+      const change = btn('Change something', 'c', commit, cfg.id);
+      if (c.role === 'owner') await show(c.chat, caption, [btn('Publish', 'p', commit, cfg.id), change]);
       else {
         const owner = await d.owner();
         await show(c.chat, `${caption}\n\n${TEXT.sentFor(owner?.name ?? 'the owner')}`, [change]);
-        if (owner) await show(owner.chat, `${TEXT.asked(c.name, c.requests.at(-1)!)}\n\n${caption}`, [publish, btn('Discard', 'd', commit, cfg.id)]);
+        if (owner) await show(owner.chat, `${TEXT.asked(c.name, c.requests.at(-1)!)}\n\n${caption}`, approve(commit, cfg.id));
       }
       await this.set({ kind: 'preview', change: { ...c, url } });
       return this.next();
@@ -327,12 +350,13 @@ export class Site {
     await this.soon(POLL_MS);
   }
 
-  /** After reaching idle or preview: the next queued message, if any. */
+  /** After reaching idle or preview: the next queued message that can run now — any when idle, the asker's own follow-up during a preview. */
   private async next() {
-    const queue = (await this.store.get<Msg[]>('queue')) ?? [];
-    if (!queue.length) return;
-    await this.store.put('queue', queue.slice(1));
-    await this.message(queue[0]);
+    const queue = (await this.store.get<Msg[]>('queue')) ?? []; const s = await this.state();
+    const i = queue.findIndex(m => s.kind === 'idle' || (s.kind === 'preview' && mine(s, m.chat)));
+    if (i < 0) return;
+    await this.store.put('queue', queue.filter((_, j) => j !== i));
+    await this.message(queue[i]);
   }
 
   private async escalate(reason: string, s: State) {
