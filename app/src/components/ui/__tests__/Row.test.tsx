@@ -55,6 +55,19 @@ describe('ui/Row', () => {
     expect(onRowClick).not.toHaveBeenCalled();
   });
 
+  it('toggle `labels`: the two states as words either side of the switch, 8px off, the row\'s type, dimmed (owner 2026-11-29)', () => {
+    const onChange = vi.fn();
+    const { container } = render(<Row title="Push" right={[{ type: 'toggle', value: false, onChange, labels: ['Off', 'On'], 'aria-label': 'Push' }]} />);
+    const sw = screen.getByRole('switch', { name: 'Push' });
+    const pair = sw.closest('.gap-2')!;
+    expect([...pair.children].map(c => c.textContent)).toEqual(['Off', '', 'On']);
+    for (const w of [screen.getByText('Off'), screen.getByText('On')]) expect(w).toHaveClass('text-sm', 'text-text-secondary');
+    fireEvent.click(sw);
+    expect(onChange).toHaveBeenCalledWith(true);
+    render(<Row skeleton title="Push" right={[{ type: 'toggle', value: false, labels: ['Off', 'On'] }]} />, { container });
+    expect(screen.getAllByText('On').at(-1)).toHaveClass('text-transparent', 'animate-pulse'); // the loading row keeps the words' width
+  });
+
   it('checkbox slot reports checked state', () => {
     const onChange = vi.fn();
     render(<Row title="Sel" left={[{ type: 'checkbox', checked: false, onChange, 'aria-label': 'Select' }]} />);

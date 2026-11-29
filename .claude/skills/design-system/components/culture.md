@@ -141,15 +141,18 @@ Reuse the parts in `components/DeployModal/publishParts.tsx`; never re-draw them
     <Cancel />                           {/* secondary lg: closes the window (or cancels what's pending: onClick) */}
     <Button variant="primary" size="lg" label="Publish" onClick={publish} />{/* 8px from the right edge */}
   </>}>
-    <DestinationList pick={pick} onPick={setPick} current={host} badge={badge} disabled={busy}>
-      {/* the picked option's items: 48px in, 24px from the right, 16px apart */}
-      <Prop label="Address" value={bare(url)} icons={openIcon(url, 'Open site')} />
-      <Prop label="Repository" value="acme/site" onOpen={toggleMenu}
-        icons={<Button ref={menuRef} variant="ghost" size="sm" iconOnly aria-label="Repository options"
-          icon={<ChevronDownIcon className="w-4 h-4" />} onClick={toggleMenu} />} />
-      <Prop label="GitHub" actions={<Button variant="primary" size="md" label="Log in" onClick={signIn} />} />{/* signed out: the live primary */}
-      <Notices flush>{notice && <NoticeView notice={notice} />}</Notices>
-    </DestinationList>
+    <Layers>{/* the owner's drawing, 2026-11-29: 16px from the header, 16px apart, 24px above the footer */}
+      <Layer name="GitHub" on={on} title="Push to GitHub" caption={on ? undefined : 'We recommend enabling this option'}
+        right={[{ type: 'toggle', value: on, onChange: setOn, labels: ['Off', 'On'], 'aria-label': 'Push to GitHub' }]}>
+        {/* the layer's items: 48px in, 24px from the right, 8px below its row, 16px apart */}
+        <Prop label="GitHub" actions={<Button variant="primary" size="md" label="Log in" onClick={signIn} />} />{/* signed out: the live primary */}
+      </Layer>
+      <Layer name="Cloudflare" title="Deploy to" control={<Field as="select" size="lg" aria-label="Deploy to" … />}
+        right={badge && [{ type: 'badge', label: badge.label, variant: badge.variant }]}>
+        <Prop label="Address" value={bare(url)} icons={openIcon(url, 'Open site')} />
+        <Notices flush>{notice && <NoticeView notice={notice} />}</Notices>
+      </Layer>
+    </Layers>
   </Pane>
 </Window>
 ```

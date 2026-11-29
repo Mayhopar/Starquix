@@ -32,7 +32,7 @@ A list that is still loading renders ITS OWN rows — same props, plus `skeleton
   transparent) — pass the real or a typical title, never a width;
 - the row is not interactive and is `aria-hidden`: wrap the list in `role="status"` + an `aria-label`.
 When the rows depend on data that isn't there yet, declare the loading rows next to the real ones with typical
-content (their words are invisible; only the bar widths show). Examples: `DestinationList skeleton`
+content (their words are invisible; only the bar widths show). Examples: `Layer skeleton`
 (`DeployModal/publishParts.tsx`), the repository list (`RepoChooser.tsx`), `VersionsSkeleton` (`VersionPanel.tsx`);
 fields: `Prop skeleton` (field.md).
 

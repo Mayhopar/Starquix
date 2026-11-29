@@ -75,9 +75,9 @@ test('C1/C3: nothing published → Publish to Cloudflare (one click) → built l
 
     await page.getByRole('button', { name: 'Settings', exact: true }).click();
     await page.getByTitle('Publish', { exact: true }).click();
-    // The Publish window opens on the destination list: Cloudflare is picked, one click (docs/plans/2026-10-20-publish-sheet-design.md).
-    await expect(page.getByRole('radiogroup', { name: 'Where your site lives' })).toBeVisible();
-    await expect(page.getByRole('radio', { name: 'Cloudflare' })).toBeChecked();
+    // The Publish window opens on its two layers (the owner's drawing, 2026-11-29): Push to GitHub off, Deploy to Cloudflare — one click.
+    await expect(page.getByRole('switch', { name: 'Push to GitHub' })).toHaveAttribute('aria-checked', 'false');
+    await expect(page.getByRole('combobox', { name: 'Deploy to' })).toHaveValue('cloudflare');
     await page.getByRole('button', { name: 'Publish to Cloudflare' }).click();
     await expect(page.getByTestId('publish-state').getByRole('textbox')).toHaveValue(/cloudflare-e2e\.e2e\.workers\.dev/, { timeout: 120_000 }); // the Address field (Figma 2026-10-21)
     await expect(page.getByText('Live', { exact: true })).toBeVisible();

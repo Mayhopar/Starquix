@@ -1,10 +1,11 @@
 /** What the Publish and Versions windows share (docs/plans/2026-10-20-publish-sheet-design.md, drawn as the owner's Figma —
- *  docs/plans/2026-10-21-publish-figma-ledger.md): the window shell, the body/footer layout, the destination list with the
- *  picked destination's group, its items (label on top), the footer's confirm and status line, type errors, polling. */
-import { Children, createContext, Fragment, useContext, useEffect, useRef, type ReactNode } from 'react';
-import { CloseIcon, LinkIcon } from '@/assets/icons';
+ *  docs/plans/2026-10-21-publish-figma-ledger.md; Publish's two layers: the owner's drawing, 2026-11-29): the window shell,
+ *  the body/footer layout, the layers with their items (label on top), the footer's confirms and status line, type errors,
+ *  polling. */
+import { Children, createContext, useContext, useEffect, useRef, type ReactNode } from 'react';
+import { CircleBigIcon, CircleDashedIcon, CloseIcon, LinkIcon } from '@/assets/icons';
 import { Button, cx, Field, InputGroup, Labeled, Modal, OperationNotice, Row, type RowSlotSpec } from '@/components/ui';
-import type { GitError, Host, TypeCheck } from '@/services/git/gitClient';
+import type { GitClient, GitError, Host, TypeCheck } from '@/services/git/gitClient';
 
 const POLL_MS = 10_000;
 /** Watch this long after a publish / choice / open, then "Check again" — never poll forever. */
@@ -109,25 +110,26 @@ export function ChoiceRow({ title, meta, badge, checked, onPick, label, disabled
   );
 }
 
-/** The destination list (S1, the Figma option rows): fixed order, 40px rows — the radio on the 16px edge, the name in ink at
- *  48px, the current host's state badge — and the picked one's group right under its row: 48px in, 24px from the right.
- *  `skeleton`: the window's first read is pending — these same rows in the kit's loading state (Row `skeleton`; owner
- *  2026-10-22: "shouldn't be a boutique solution"), no pick, no group. */
-export function DestinationList({ skeleton = false, pick, onPick, current = null, badge = null, disabled = false, children }: {
-  skeleton?: boolean; pick?: Destination; onPick?: (d: Destination) => void; current?: Host | null; badge?: StateBadge | null;
-  disabled?: boolean; children?: ReactNode;
+/** The Publish window's layers (the owner's drawing, 2026-11-29): Push to GitHub, then Deploy to — 16px from the header,
+ *  16px apart, 24px above the footer. `skeleton`: the window's first read is pending (the layers in their loading state). */
+export const Layers = ({ skeleton = false, children }: { skeleton?: boolean; children: ReactNode }) => (
+  <div role={skeleton ? 'status' : undefined} aria-label={skeleton ? 'Loading' : undefined} className="flex flex-col gap-4 pt-4 pb-6">{children}</div>
+);
+/** One layer: a 40px option row — its icon on the 16px edge (a dashed circle while the layer is off), the name at 48px in
+ *  ink (dimmed while off), the caption under it, `control` (a 32px field) 8px after the name, `right` (a toggle, a badge)
+ *  on the right — and the layer's items right under it: 48px in, 24px from the right, 8px below the row, 16px apart
+ *  (`<name> settings`). `skeleton`: the row's loading state (pass a typical title; its items may be skeletons too). */
+export function Layer({ name, on = true, title, caption, control, right, skeleton = false, children }: {
+  name: string; on?: boolean; title: string; caption?: string; control?: ReactNode; right?: RowSlotSpec[]; skeleton?: boolean; children?: ReactNode;
 }) {
   return (
-    <div role={skeleton ? 'status' : 'radiogroup'} aria-label={skeleton ? 'Loading destinations' : 'Where your site lives'} className="py-2">
-      {DESTINATIONS.map(d => (
-        <Fragment key={d.value}>
-          <Row skeleton={skeleton} disabled={disabled} onClick={disabled ? undefined : () => onPick?.(d.value)} className="px-4"
-            title={<span className="font-normal text-text">{d.title}</span>}
-            left={[{ type: 'radio', checked: pick === d.value, onChange: () => onPick?.(d.value), 'aria-label': d.title, disabled }]}
-            right={d.value === current && badge ? [{ type: 'badge', label: badge.label, variant: badge.variant }] : undefined} />
-          {!skeleton && pick === d.value && <div role="group" aria-label={`${d.title} settings`} className="flex flex-col gap-4 pl-12 pr-6 pt-2 pb-4">{children}</div>}
-        </Fragment>
-      ))}
+    <div>
+      <Row skeleton={skeleton} hover={false} caption={caption} right={right} className={cx('px-4', !!control && !skeleton && 'py-1')}
+        left={[{ type: 'icon', className: 'mr-2.5 text-text-muted', icon: on ? <CircleBigIcon className="w-4 h-4" /> : <CircleDashedIcon className="w-4 h-4" /> }]}
+        title={<span className={cx('flex items-center gap-2', on ? 'text-text' : 'text-text-secondary')}>{title}{!skeleton && control}</span>} />
+      {Children.toArray(children).length > 0 && (
+        <div role="group" aria-label={`${name} settings`} className="flex flex-col gap-4 pl-12 pr-6 pt-2">{children}</div>
+      )}
     </div>
   );
 }
@@ -168,6 +170,24 @@ export const openIcon = (href: string, label: string) => (
 export const FooterConfirm = ({ question, actions }: { question: string; actions: ReactNode }) => (
   <><span className="flex-1 min-w-0 text-xs text-text">{question}</span>{actions}</>
 );
+export const unsaved = (n: number) => `${n} unsaved change${n === 1 ? '' : 's'}`;
+/** A branch switch with unsaved changes (Versions, Publish) — the one question a footer holds (culture.md Law 6): keep them
+ *  as a version, or discard them; `onSwitch` runs the switch as the window's op. `cancel` = the window's own Cancel. */
+export function SwitchConfirm({ client, changed, to, size, cancel, onSwitch }: {
+  client: GitClient; changed: number; to: string; size: 'md' | 'lg'; cancel: ReactNode; onSwitch: (op: () => Promise<void>) => void;
+}) {
+  const go = (keep: boolean) => onSwitch(async () => {
+    if (keep) await client.save(`Before switching to ${to}`); else await client.discard();
+    await client.switchBranch(to);
+  });
+  return (
+    <FooterConfirm question={`You have ${unsaved(changed)}. Save or discard them before switching to ${to}.`} actions={<>
+      {cancel}
+      <Button variant="danger" size={size} label="Discard & switch" onClick={() => go(false)} />
+      <Button variant="primary" size={size} label="Save version & switch" onClick={() => go(true)} />
+    </>} />
+  );
+}
 /** The footer's one status sentence on its left edge; it takes the free width, so the buttons sit right (empty = a spacer). */
 export const Status = ({ children }: { children: ReactNode }) => (
   <span className="flex-1 min-w-0 truncate text-xs text-text-secondary" data-testid="unpublished">{children}</span>

@@ -10,7 +10,7 @@ Fixed bounding box: 16×16 (`w-4 h-4`) for both row sizes.
 | `icon` | `icon`, `iconSize?` (16 or 24), `className` |
 | `chevron` | `expanded`, `visible?`, `onToggle` — rotates −90° when collapsed |
 | `checkbox` / `radio` | `checked`, `onChange`, `disabled`, `aria-label` — the radio is the Figma Radiobutton: a 16px `bg-bg-contrast` circle with a `stroke-darker` ring, checked = an 8px `text-muted` dot; never the platform's tinted radio. sm rows: radio/checkbox 8px from the label; md rows (window option rows): the radio 16px from the label |
-| `toggle` | `value`, `onChange`, `disabled`, `aria-label` — 28×16 switch |
+| `toggle` | `value`, `onChange`, `disabled`, `aria-label`, `labels?` — 28×16 switch; `labels: ['Off', 'On']` puts the two states as words either side of it, 8px off, in the row's type, dimmed (the Publish window's Push to GitHub) |
 | `swatch` | `color` (any CSS color; alpha checkerboard) |
 | `badge` | `label`, `variant` |
 | `spinner` | — |

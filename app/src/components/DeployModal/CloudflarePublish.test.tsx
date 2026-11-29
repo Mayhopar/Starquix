@@ -43,7 +43,7 @@ const check = vi.fn(async () => {});
 interface Extra { onChanged?: () => void; onOpenVersions?: () => void; onBadge?: (b: unknown) => void; stays?: string | null }
 /** `s.host === 'cloudflare'` = Cloudflare is where the site lives (the parent passes `current`). */
 function open(client: GitClient, s: GitStatus = status(), x: Extra = {}) {
-  return render(<CloudflarePublish client={client} status={s} projectName="My Site" check={check} list={g => <div>the list{g}</div>} current={s.host === 'cloudflare'}
+  return render(<CloudflarePublish client={client} status={s} projectName="My Site" check={check} layers={g => <div>the list{g}</div>} current={s.host === 'cloudflare'}
     stays={x.stays ?? null} onBadge={x.onBadge ?? (() => {})} onChanged={x.onChanged ?? (() => {})} onOpenVersions={x.onOpenVersions ?? (() => {})} />);
 }
 const enabled = async (name: string) => {

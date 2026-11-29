@@ -1,5 +1,5 @@
 /**
- * Publish → Cloudflare (desktop): the rows and footer under the destination list when Cloudflare is picked. One click builds
+ * Publish → Cloudflare (desktop): the items under Deploy to and the footer when Cloudflare is picked. One click builds
  * the project locally and uploads it as a Worker on the user's own Cloudflare account; "Get a domain" is our search + Buy
  * (CloudflareDomain, a sub-view). Every state and error is a ledger case in docs/plans/2026-10-16-cloudflare-one-click-design.md;
  * the layout is docs/plans/2026-10-20-publish-sheet-design.md (cases 15–28).
@@ -13,19 +13,37 @@ import { bare, Cancel, LoadingFooter, Notices, NoticeView, open, openIcon, Pane,
   adoptSiteAddress, type Notice, type StateBadge } from './publishParts';
 
 const SETTLING: DomainState[] = ['registering', 'setting-up', 'https']; // Cloudflare is still working: polled
+
+/** Push to GitHub is on (PublishFlow owns it): Publish waits until it is `ready` (signed in, a repository chosen) and runs
+ *  the upload inside `publish` (link a repository first, or push after the upload; false = it stopped on the chooser). */
+export interface GitHubStep {
+  ready: boolean;
+  /** GitHub has something to receive (a repository to link, versions to push): Publish stays live. */
+  due: boolean;
+  /** The footer's line for it (the chosen repository's note, the one being switched away from). */
+  note: string | null;
+  /** Cancel cancels a repository switch instead of closing. */
+  cancel?: () => void;
+  /** A question that replaces the footer (a branch switch with unsaved changes). */
+  confirm: ReactNode;
+  /** GitHub's errors in this window's copy. */
+  noticeFor: (e: GitError) => Notice;
+  publish: (upload: () => Promise<void>) => Promise<boolean>;
+}
 const BUSY = 'Building and uploading… usually under a minute';
 
 interface Props {
   client: GitClient; status: GitStatus; projectName: string;
   /** The Export guard (unpushed instance edits) — runs before anything signs in or builds (ledger 38). */
   check: () => Promise<void>;
-  /** The destination list; Cloudflare's items go in its group, under the Cloudflare row. */
-  list: (group: ReactNode) => ReactNode;
+  /** The window's layers; Cloudflare's items go under Deploy to. */
+  layers: (items: ReactNode) => ReactNode;
   /** Cloudflare is where the site lives (host = cloudflare). */
   current: boolean;
   /** What stays when Publish moves the site here ("GitHub Pages stays online."). */
   stays: string | null;
-  /** Cloudflare's state badge for the list (reported once the status is read). */
+  github?: GitHubStep | null;
+  /** Cloudflare's state badge for the Deploy to row (reported once the status is read). */
   onBadge: (badge: StateBadge | null) => void;
   /** After a publish (it saves a version and sets the host): the parent re-reads the git status. */
   onChanged: () => void;
@@ -34,7 +52,7 @@ interface Props {
   onBusy?: (busy: boolean) => void;
 }
 
-export function CloudflarePublish({ client, status: s, projectName, check, list, current, stays, onBadge, onChanged, onOpenVersions, onBusy }: Props) {
+export function CloudflarePublish({ client, status: s, projectName, check, layers, current, stays, github = null, onBadge, onChanged, onOpenVersions, onBusy }: Props) {
   const [n, setN] = useState<CloudflareStatus | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<GitError | null>(null);
@@ -46,7 +64,8 @@ export function CloudflarePublish({ client, status: s, projectName, check, list,
   const [now, setNow] = useState(() => Date.now());
   useReportBusy(!!busy, onBusy);
   const refresh = useCallback(async () => { const next = await client.cloudflareStatus(); setN(next); return next; }, [client]);
-  useEffect(() => { refresh().catch(e => setError(parseGitError(e))); }, [refresh]); // a failed first read never publishes (ledger 48)
+  // A failed first read never publishes (ledger 48); a branch switch re-reads (`published` = HEAD is the uploaded commit).
+  useEffect(() => { refresh().catch(e => setError(parseGitError(e))); }, [refresh, s.branch]);
 
   const worker = n?.worker ?? null;
   const domain = n?.domain ?? null;
@@ -80,7 +99,8 @@ export function CloudflarePublish({ client, status: s, projectName, check, list,
     if (!st.account) { setWaiting(true); throw new GitError('choose-account', 'Choose an account'); } // ledger 11: asked once, then it continues
     setWaiting(false);
     await adoptSiteAddress((await client.cloudflareAddress(projectName)).url); // before the build: the publish carries it
-    await client.cloudflarePublish(projectName, st.worker ? stamp() : 'Publish site');
+    const upload = async () => { await client.cloudflarePublish(projectName, st.worker ? stamp() : 'Publish site'); };
+    if (github) { if (!(await github.publish(upload))) return; } else await upload();
     watch();
   }
   /** Ledger 1/38: the guard, then the first click signs in and carries on. */
@@ -112,9 +132,10 @@ export function CloudflarePublish({ client, status: s, projectName, check, list,
     'no-keychain': () => ({ title: 'No system keychain to keep the Cloudflare sign-in.' }),
     refused: e => ({ title: e.message, detail: e.extra.detail }), // the Export guard's curated copy (ledger 38)
   };
-  const notice = error && (NOTICE[error.code]?.(error) ?? { title: "That didn't work.", detail: error.message });
+  const notice = error && (NOTICE[error.code]?.(error) ?? github?.noticeFor(error) ?? { title: "That didn't work.", detail: error.message });
   const primary = (label: string, disabled = false) => (
-    <Button variant="primary" size="lg" label={label} loading={busy === 'publish'} disabled={!!busy || s.merging || disabled} onClick={() => publish()} />
+    <Button variant="primary" size="lg" label={label} loading={busy === 'publish'} disabled={!!busy || s.merging || disabled || (!!github && !github.ready)}
+      onClick={() => publish()} />
   );
 
   if (searching && n?.account) return (
@@ -127,7 +148,7 @@ export function CloudflarePublish({ client, status: s, projectName, check, list,
     const read = error?.code === 'cloudflare' ? { title: "Cloudflare isn't answering.", detail: 'Try again in a minute.' } : notice;
     return (
       <Pane footer={<LoadingFooter primary={current ? 'Publish' : 'Publish to Cloudflare'} />}>
-        {list(!read ? ( // the items to come in their loading state (owner 2026-10-22: the skeleton everywhere)
+        {layers(!read ? ( // the items to come in their loading state (owner 2026-10-22: the skeleton everywhere)
           <div role="status" aria-label="Loading Cloudflare" className="flex flex-col gap-4"><Prop label="Address" skeleton /><Prop label="Account" skeleton /></div>
         ) : <NoticeView notice={{ title: read.title, detail: read.detail, action: error?.code === 'cloudflare-signed-out' ? connect : retry }} />)}
       </Pane>
@@ -136,7 +157,7 @@ export function CloudflarePublish({ client, status: s, projectName, check, list,
 
   const account = n.account;
   const address = live ? `https://${domain!.name}` : worker?.url ?? null;
-  const unpublished = s.changed > 0 || !n.published; // ledger 35/36
+  const unpublished = s.changed > 0 || !n.published || !!github?.due; // ledger 35/36
   const DOMAIN: Record<DomainState, { badge: StateBadge; notice?: Notice }> = { // ledger 53–62
     registering: { badge: { label: 'Registering', variant: 'info' } },
     'confirm-email': { badge: { label: 'Confirm email', variant: 'warning' }, notice: { title: 'Confirm your email.',
@@ -158,18 +179,18 @@ export function CloudflarePublish({ client, status: s, projectName, check, list,
   const closeMenu = (fn: () => void) => () => { setDomainMenu(false); fn(); };
 
   // U1 (owner 2026-11-10): no question — "you just unpublish and publish"; Publish brings the site back.
-  const footer = (<>
-    <Status>{busy === 'publish' ? BUSY : current ? (worker ? (unpublished ? 'Unpublished changes' : 'Everything is published') : null) : stays}</Status>
+  const footer = github?.confirm || (<>
+    <Status>{busy === 'publish' ? BUSY : github?.note || (current ? (worker ? (unpublished ? 'Unpublished changes' : 'Everything is published') : null) : stays)}</Status>
     {current && worker && <Button variant="ghost" size="lg" label="Unpublish" loading={busy === 'unpublish'} disabled={!!busy}
       onClick={() => void run('unpublish', client.cloudflareUnpublish)} />}
     {settling && !polling && !busy && <Button variant="ghost" size="lg" label="Check again" onClick={recheck} />}
-    <Cancel />
+    <Cancel onClick={github?.cancel} />
     {current && worker ? primary('Publish', !unpublished) : primary('Publish to Cloudflare')}
   </>);
 
   return (
     <Pane footer={footer}>
-      {list(<>
+      {layers(<>
         {worker && address && reachable ? <Prop label="Address" value={bare(address)} icons={openIcon(address, 'Open site')} testId="publish-state" />
           : worker?.url ? <Prop label="Address" value={bare(worker.url)} caption="Going live… about a minute" testId="publish-state" />
           : worker ? <Prop label="Address" value={worker.name} caption="On Cloudflare" testId="publish-state" />
