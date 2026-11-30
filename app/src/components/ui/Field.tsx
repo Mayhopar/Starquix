@@ -186,7 +186,7 @@ export const Field = forwardRef<HTMLInputElement | HTMLSelectElement | HTMLTextA
 
     const lg = size === 'lg';
     // A window's field (lg) shows its value in the dimmed main text, like rows — ink while hovered or focused (owner 2026-11-30)
-    const valueClasses = cx(baseFieldStyles, lg ? 'text-sm text-text-muted group-hover/field:text-text group-focus-within/field:text-text' : 'text-xs',
+    const valueClasses = cx(baseFieldStyles, lg ? 'text-sm text-text-muted transition-colors group-hover/field:text-text group-focus-within/field:text-text' : 'text-xs',
       mono && 'font-mono');
 
     const field = (

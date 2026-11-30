@@ -29,8 +29,8 @@
 
   /* === TEXT === */
   --color-text:                         light-dark(var(--color-stone-800), var(--color-stone-200));         /* Text/Default */
-  --color-text-muted:                   light-dark(var(--color-stone-600), var(--color-stone-400));         /* Active/Secondary */
-  --color-text-muted-hover:             light-dark(var(--color-stone-700), var(--color-stone-300));         /* Active/Secondary Hover */
+  --color-text-muted:                   light-dark(var(--color-stone-700), var(--color-stone-300));         /* Active/Secondary — one step nearer Text (owner 2026-11-30; Figma: 600 / 400) */
+  --color-text-muted-hover:             light-dark(var(--color-stone-800), var(--color-stone-200));         /* Active/Secondary Hover — moved with it (Figma: 700 / 300) */
   --color-text-secondary:               var(--color-stone-500);                                             /* Text/Secondary */
   --color-text-disabled:                light-dark(var(--color-stone-300), var(--color-stone-700));         /* Text/Disabled */
 

@@ -56,7 +56,7 @@ describe('ui/Field', () => {
     render(<Field size="lg" value="oleg/site" onChange={() => {}} aria-label="Repo" />);
     const input = screen.getByLabelText('Repo');
     expect(input.parentElement).toHaveClass('group/field', 'hover:border-input-stroke-hover', 'focus-within:border-input-stroke-hover');
-    expect(input).toHaveClass('text-text-muted', 'group-hover/field:text-text', 'group-focus-within/field:text-text');
+    expect(input).toHaveClass('text-text-muted', 'transition-colors', 'group-hover/field:text-text', 'group-focus-within/field:text-text'); // eased, not a jump
   });
 
   it('error string renders border + message', () => {

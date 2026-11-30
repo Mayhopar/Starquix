@@ -22,8 +22,8 @@ values the lines hold.
 | Background/Selected | `bg-bg-selected` | #e7e5e4 | stone-700 @ 50% |
 | Text/Default | `text-text` | #292524 | #e7e5e4 |
 | Text/Secondary | `text-text-secondary` | #78716c | #78716c |
-| Active/Secondary | `text-text-muted` | #57534e | #a8a29e |
-| Active/Secondary Hover | `text-text-muted-hover` | #44403c | #d6d3d1 |
+| Active/Secondary | `text-text-muted` | #44403c (stone-700) | #d6d3d1 (stone-300) — one step nearer Text than the Figma's #57534e / #a8a29e (owner 2026-11-30) |
+| Active/Secondary Hover | `text-text-muted-hover` | #292524 (stone-800) | #e7e5e4 (stone-200) — moved with it |
 | Text/Disabled | `text-text-disabled` | #d6d3d1 | #44403c |
 | Text/Error · Stroke/Error | `text-error` · `border-error` | #ef4444 | #ef4444 |
 | Stroke/Default | `border-stroke` | #e7e5e4 | #363230 |

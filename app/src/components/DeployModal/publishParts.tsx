@@ -160,7 +160,7 @@ export function LoggedIn({ name, onLogOut, busy = false }: { name: string; onLog
       <Button ref={ref} variant="link" size="md" iconOnly aria-label="Account options" title="Account options" aria-haspopup="menu" aria-expanded={open}
         disabled={busy} icon={<ChevronDownIcon className="w-4 h-4" />} onClick={() => setOpen(o => !o)}
         // 2px down: centered on the lowercase letters ("as oleg"), not the line box (measured 2026-11-30: 1.7px high)
-        className={cx('translate-y-0.5 text-text-secondary hover:text-text', !open && 'opacity-0 group-hover/account:opacity-100 focus-visible:opacity-100')} />
+        className={cx('translate-y-0.5 text-text-secondary hover:text-text transition-opacity', !open && 'opacity-0 group-hover/account:opacity-100 focus-visible:opacity-100')} />
       <Menu isOpen={open} onClose={() => setOpen(false)} triggerRef={ref} placement="bottom-start">
         <MenuItem label="Log out" onSelect={() => { setOpen(false); onLogOut(); }} />
       </Menu>
