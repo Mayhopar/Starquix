@@ -479,8 +479,12 @@ const OPS = {
   cloudflareDisconnect: ctx => ctx.cloudflare.signOut(),
   // Agent (prototype, agent.mjs): one bot per Cloudflare account, so none of these reads the project
   agentStatus: ctx => ctx.agent.status(),
-  agentDeploy: async (ctx, _engine, a) => ctx.agent.deploy((await signedInAccount(ctx.cloudflare)).id, str(a.token, 'token', 200)),
+  /** No `token` on the Slack path: its app is made after Install (it needs the bot's address); `hint` names a new workers.dev. */
+  agentDeploy: async (ctx, _engine, a) => ctx.agent.deploy((await signedInAccount(ctx.cloudflare)).id, a.token == null ? null : str(a.token, 'token', 200),
+    a.hint == null ? undefined : str(a.hint, 'name', 64)),
   agentConnect: (ctx, _engine, a) => ctx.agent.connect(str(a.name, 'name', 64)),
+  agentSlack: async (ctx, _engine, a) => ctx.agent.slack((await signedInAccount(ctx.cloudflare)).id, str(a.token, 'token', 300), str(a.secret, 'secret', 100), str(a.name, 'name', 64)),
+  agentOwner: ctx => ctx.agent.owner(),
   agentGitHubStart: ctx => ctx.agent.githubStart(),
   agentGitHub: ctx => ctx.agent.github(),
   agentBuilt: async (ctx, _engine, a) => ({ commit: await ctx.agent.built(httpsUrl(a.url)) }),
@@ -520,13 +524,14 @@ const OPS = {
     const { code } = await ctx.agent.addSite({ id, name, repo: `${gh.owner}/${gh.repo}`, branch, installation, liveUrl,
       previewHost: `${worker}.${sub}.workers.dev`, clients });
     const bot = code && (await ctx.agent.status())?.bot;
-    return { id, account: account.id, worker, repo: `${gh.owner}/${gh.repo}`, liveUrl, wrote, invite: bot ? `https://t.me/${bot}?start=${code}` : null };
+    // on Slack there is no link: the client sends the code itself to the bot (F4)
+    return { id, account: account.id, worker, repo: `${gh.owner}/${gh.repo}`, liveUrl, wrote, invite: bot ? `https://t.me/${bot}?start=${code}` : null, code: code ?? null };
   },
 };
 export const GIT_OPS = Object.keys(OPS);
 /** Account ops never read the project tree and may wait minutes (device flow, the Cloudflare window): no project lane. */
 export const ACCOUNT_OPS = new Set(['signIn', 'signInWait', 'signInCancel', 'signOut', 'user', 'repos',
-  'cloudflareConnect', 'cloudflareAccount', 'cloudflareSearch', 'cloudflareDisconnect', 'agentStatus', 'agentDeploy', 'agentConnect', 'agentGitHubStart', 'agentGitHub', 'agentBuilt']);
+  'cloudflareConnect', 'cloudflareAccount', 'cloudflareSearch', 'cloudflareDisconnect', 'agentStatus', 'agentDeploy', 'agentConnect', 'agentSlack', 'agentOwner', 'agentGitHubStart', 'agentGitHub', 'agentBuilt']);
 
 export async function runGitOp(ctx, dir, op, args) {
   if (!Object.hasOwn(OPS, op)) throw encodeError(fail('invalid', `Unknown git op: ${op}`));

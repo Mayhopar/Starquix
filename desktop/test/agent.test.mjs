@@ -8,14 +8,16 @@ const URL_ = `https://${AGENT_WORKER}.oleg.workers.dev`;
 const res = (body, status = 200) => ({ ok: status < 400, status, json: async () => body, text: async () => (typeof body === 'string' ? body : JSON.stringify(body)) });
 
 /** Telegram answers getMe/setWebhook; the Worker answers its own 404 after `warmup` Cloudflare pages. */
-function world({ me = { ok: true, result: { username: 'acme_bot' } }, warmup = 1, migrationTag = null, saved = null, sub = 'oleg', bundle = async () => 'export default {}' } = {}) {
+function world({ slackMe = { ok: true, team: 'Acme', user: 'agent', team_id: 'T1', user_id: 'U1', bot_id: 'B1' }, me = { ok: true, result: { username: 'acme_bot' } }, warmup = 1, migrationTag = null, saved = null, sub = 'oleg', bundle = async () => 'export default {}' } = {}) {
   const calls = []; let pages = warmup; let blob = saved && JSON.stringify(saved);
   const fetch = vi.fn(async (url, init = {}) => {
     calls.push({ url, init });
     if (url.includes('/getMe')) return res(me);
     if (url.includes('api.telegram.org')) return res({ ok: true, result: true });
     if (url === `${URL_}/`) return pages-- > 0 ? res('<!DOCTYPE html>', 404) : res('not found', 404);
-    if (url === `${URL_}/admin/owner`) return res({ code: 'OWNERCODE' });
+    if (url === `${URL_}/admin/owner`) return init.method === 'POST' ? res({ code: 'OWNERCODE' }) : res({ owner: { name: 'Oleg', app: 'slack' } });
+    if (url === 'https://slack.com/api/auth.test') return res(slackMe);
+    if (url === 'https://slack.com/api/bots.info') return res({ ok: true, bot: { id: 'B1', app_id: 'A1' } });
     if (url === `${URL_}/admin/github/start`) return res({ url: `${URL_}/github/setup?state=S` });
     if (url === `${URL_}/admin/github`) return res({ app: 'starquix-agent-abc', installation: 42 });
     if (url === `${URL_}/admin/sites`) return init.body.includes('"repo":"oleg/acme"') ? res({ code: null }) : res({ error: 'repo: owner/name' }, 400);
@@ -55,7 +57,7 @@ describe('agent install', () => {
     expect(meta.bindings.find(b => b.name === 'BOT_TOKEN').text).toBe(TOKEN);
     expect(w.cloudflare.enableWorkersDev).toHaveBeenCalledWith('a1', AGENT_WORKER);
     expect(w.calls.filter(c => c.url === `${URL_}/`)).toHaveLength(3); // two Cloudflare pages, then the bot itself
-    expect(await w.agent.status()).toEqual({ bot: 'acme_bot', link: null }); // uploaded, not connected yet
+    expect(await w.agent.status()).toEqual({ bot: 'acme_bot', link: null, url: URL_, slack: null }); // uploaded, not connected yet
     expect(w.blob()).toMatchObject({ token: TOKEN, bot: 'acme_bot', url: URL_ });
   });
 
@@ -93,7 +95,7 @@ describe('agent install', () => {
     const owner = w.calls.find(c => c.url === `${URL_}/admin/owner`);
     expect(owner.init.headers.authorization).toBe(`Bearer ${w.blob().admin}`);
     expect(JSON.parse(owner.init.body)).toEqual({ name: 'Oleg' });
-    expect(await w.agent.status()).toEqual({ bot: 'acme_bot', link: 'https://t.me/acme_bot?start=OWNERCODE' }); // every project sees it
+    expect(await w.agent.status()).toMatchObject({ bot: 'acme_bot', link: 'https://t.me/acme_bot?start=OWNERCODE' }); // every project sees it
   });
 
   it('Allow access and connecting a site go through the bot\'s admin API with its secret', async () => {
@@ -116,4 +118,54 @@ describe('agent install', () => {
   it('before an install the admin API says so', async () => {
     await expect(world().agent.github()).rejects.toMatchObject({ code: 'invalid', message: 'Install Agent first' });
   });
+
+  it('deploy without a Telegram bot (the Slack path): no Telegram secret; a new workers.dev address is named after the owner', async () => {
+    const w = world({ sub: null });
+    expect(await w.agent.deploy('a1', null, 'Oleg May')).toEqual({ bot: null });
+    const meta = await metadata(w.calls.find(c => c.init.method === 'PUT'));
+    expect(meta.bindings.map(b => b.name)).not.toContain('BOT_TOKEN');
+    expect(w.cloudflare.createSubdomain).toHaveBeenCalledWith('a1', 'oleg-may');
+    expect(await w.agent.status()).toEqual({ bot: null, link: null, url: URL_, slack: null });
+  });
 });
+
+describe('agent on Slack (plan M5.5, ledger F1, F3)', () => {
+  const XOXB = 'xoxb-1234-5678-AbCdEfGhIjKlMnOpQrStUv';
+  const SECRET = '8f742231b10e8888abcd99eeeddd85a5';
+  it('checks the token with Slack, puts both values on the bot, keeps the owner code to send it', async () => {
+    const w = world();
+    await w.agent.deploy('a1', null, 'Oleg');
+    const first = w.blob();
+    expect(await w.agent.slack('a1', XOXB, SECRET, 'Oleg')).toEqual({ team: 'Acme', bot: 'agent', code: 'OWNERCODE', open: 'https://slack.com/app_redirect?app=A1&team=T1' });
+    const auth = w.calls.find(c => c.url === 'https://slack.com/api/auth.test');
+    expect(auth.init.headers.authorization).toBe(`Bearer ${XOXB}`);
+    const meta = await metadata(w.calls.filter(c => c.init.method === 'PUT').at(-1));
+    const secret = n => meta.bindings.find(b => b.name === n)?.text;
+    expect([secret('SLACK_BOT_TOKEN'), secret('SLACK_SIGNING_SECRET'), secret('ADMIN_SECRET')]).toEqual([XOXB, SECRET, first.admin]);
+    expect(JSON.parse(w.calls.find(c => c.url === `${URL_}/admin/owner`).init.body)).toEqual({ name: 'Oleg' });
+    expect((await w.agent.status()).slack).toEqual({ team: 'Acme', bot: 'agent', code: 'OWNERCODE', open: 'https://slack.com/app_redirect?app=A1&team=T1' });
+  });
+  it('refuses a value that is not Slack’s, before touching Cloudflare', async () => {
+    const w = world({ slackMe: { ok: false, error: 'invalid_auth' } });
+    await w.agent.deploy('a1', null, 'Oleg');
+    const puts = () => w.calls.filter(c => c.init.method === 'PUT').length;
+    await expect(w.agent.slack('a1', 'xoxp-user-token', SECRET, 'Oleg')).rejects.toMatchObject({ code: 'invalid', message: expect.stringContaining('xoxb-') });
+    await expect(w.agent.slack('a1', XOXB, 'not-a-secret', 'Oleg')).rejects.toMatchObject({ code: 'invalid', message: expect.stringContaining('Signing Secret') });
+    await expect(w.agent.slack('a1', XOXB, SECRET, 'Oleg')).rejects.toMatchObject({ code: 'invalid', message: "Slack didn't accept that token" });
+    expect(puts()).toBe(1); // only the install
+  });
+  it('a later Telegram install keeps Slack', async () => {
+    const w = world();
+    await w.agent.deploy('a1', null, 'Oleg');
+    await w.agent.slack('a1', XOXB, SECRET, 'Oleg');
+    await w.agent.deploy('a1', TOKEN);
+    const meta = await metadata(w.calls.filter(c => c.init.method === 'PUT').at(-1));
+    expect(meta.bindings.map(b => b.name)).toEqual(expect.arrayContaining(['BOT_TOKEN', 'SLACK_BOT_TOKEN', 'SLACK_SIGNING_SECRET']));
+  });
+  it('owner: whether the owner has sent the code yet, and from which app', async () => {
+    const w = world();
+    await w.agent.deploy('a1', null, 'Oleg');
+    expect(await w.agent.owner()).toEqual({ owner: { name: 'Oleg', app: 'slack' } });
+  });
+});
+

@@ -13,6 +13,16 @@ describe('worker auth', () => {
     const r = await worker.fetch(new Request('https://s/admin/owner', { method: 'POST', headers: { authorization: 'Bearer wrong' } }), env);
     expect(r.status).toBe(401);
   });
+  it('GET /admin/owner says whether the owner has sent their code, and from which app (the wizard waits for it)', async () => {
+    let owner: unknown = null;
+    const dir = { idFromName: () => 'd', get: () => ({ fetch: async () => Response.json({ owner }) }) };
+    const get = async () => (await worker.fetch(new Request('https://s/admin/owner', { headers: { authorization: 'Bearer admin' } }), { ...env, DIRECTORY: dir }, {} as any)).json();
+    expect(await get()).toEqual({ owner: null });
+    owner = { user: 'U1', chat: 'D1', name: 'Jane' };
+    expect(await get()).toEqual({ owner: { name: 'Jane', app: 'slack' } });
+    owner = { user: 7, chat: 7, name: 'Jane' };
+    expect(await get()).toEqual({ owner: { name: 'Jane', app: 'telegram' } });
+  });
   it('same() compares whole strings', () => {
     expect(same('abc', 'abc')).toBe(true);
     expect(same('abc', 'abcd')).toBe(false);

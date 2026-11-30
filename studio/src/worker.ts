@@ -116,6 +116,10 @@ export default {
     if (req.method === 'GET' && url.pathname.startsWith('/github/')) return (await githubPages(env, url)) ?? new Response('not found', { status: 404 });
     if (url.pathname.startsWith('/admin/')) {
       if (!same(req.headers.get('authorization')?.replace(/^Bearer /, '') ?? null, env.ADMIN_SECRET)) return json({ error: 'unauthorized' }, 401);
+      if (req.method === 'GET' && url.pathname === '/admin/owner') {
+        const { owner } = await post(directory(env), '/owner', {});
+        return json({ owner: owner && { name: owner.name, app: typeof owner.user === 'number' ? 'telegram' : 'slack' } });
+      }
       if (req.method === 'POST' && url.pathname === '/admin/owner') {
         const r = await post(directory(env), '/owner-code', await req.json().catch(() => ({})));
         return json(r, r.error ? 400 : 200);

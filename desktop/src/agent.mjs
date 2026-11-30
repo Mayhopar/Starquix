@@ -1,6 +1,7 @@
 // Agent (PROTOTYPE, owner 2026-11-30, experiment/agent-tab; plan M4.2–M4.4): installs the Telegram bot (studio/) on the
 // owner's Cloudflare with Starquix's own sign-in (spike J-S4: the current scopes are enough), points their Telegram bot
-// at it, and makes the one-time code that registers them as its owner. One bot per account.
+// at it or takes their Slack app's two values (plan M5.5), and makes the one-time code that registers them as its owner.
+// One bot per account.
 import { randomBytes } from 'node:crypto';
 import { COMPATIBILITY_DATE, siteSlug } from './cloudflare.mjs';
 
@@ -22,6 +23,10 @@ export function createAgent({ cloudflare, store, crypto, bundle, fetch = globalT
     if (j.ok) return j.result;
     throw method === 'getMe' ? fail('invalid', "Telegram didn't accept that token") : fail('error', `Telegram ${method}: ${j.description ?? r.status}`);
   }
+  async function slackApi(token, method, args = {}) {
+    const r = await fetch(`https://slack.com/api/${method}`, { method: 'POST', headers: { authorization: `Bearer ${token}` }, body: new URLSearchParams(args), ...timeout(10_000) });
+    return r.json().catch(() => ({}));
+  }
 
   /** The bot's admin API: the app is its only caller (its secret is in agent.bin). */
   async function admin(path, init = {}) {
@@ -33,46 +38,79 @@ export function createAgent({ cloudflare, store, crypto, bundle, fetch = globalT
     return j;
   }
 
-  return {
-    /** `link` = connected: the owner's Open Telegram link (its one-time code). */
-    async status() { const s = await load(); return s ? { bot: s.bot, link: s.link ?? null } : null; },
+  /** Upload the bot to account `a` with saved state `s` (every chat app's secrets: an upload replaces them all), turn on
+   *  workers.dev, and wait for the bot itself to answer. */
+  async function upload(a, s, hint) {
+    const [list, code, existingSub] = await Promise.all([cloudflare.call(`/accounts/${a}/workers/scripts`),
+      bundle().catch(() => { throw fail('not-configured', "This build doesn't include the bot"); }), cloudflare.subdomain(a)]);
+    // 19: an account without a workers.dev address gets one, as a first publish does
+    const sub = existingSub ?? await cloudflare.createSubdomain(a, siteSlug(hint));
+    const existing = list.body.result?.find(w => w.id === AGENT_WORKER);
+    const meta = { main_module: 'worker.js', compatibility_date: COMPATIBILITY_DATE, compatibility_flags: ['nodejs_compat', 'global_fetch_strictly_public'],
+      limits: { cpu_ms: 300000 }, observability: { enabled: true },
+      ...(existing?.migration_tag ? {} : { migrations: { new_tag: 'v1', new_sqlite_classes: ['Site', 'Directory'] } }),
+      // shortcut: studio/wrangler.jsonc by hand, without its Artifacts binding (sites move to GitHub with plan M2)
+      bindings: [
+        { type: 'durable_object_namespace', name: 'SITE', class_name: 'Site' },
+        { type: 'durable_object_namespace', name: 'DIRECTORY', class_name: 'Directory' },
+        { type: 'ai', name: 'AI' }, { type: 'browser', name: 'BROWSER' },
+        ...(s.token ? [{ type: 'secret_text', name: 'BOT_TOKEN', text: s.token }] : []),
+        ...(s.slack ? [{ type: 'secret_text', name: 'SLACK_BOT_TOKEN', text: s.slack.token }, { type: 'secret_text', name: 'SLACK_SIGNING_SECRET', text: s.slack.secret }] : []),
+        { type: 'secret_text', name: 'WEBHOOK_SECRET', text: s.webhook }, { type: 'secret_text', name: 'ADMIN_SECRET', text: s.admin },
+        { type: 'plain_text', name: 'MODEL', text: '@cf/zai-org/glm-5.3' }, { type: 'plain_text', name: 'DAILY_TOKENS', text: '2000000' }] };
+    const form = new FormData();
+    form.append('metadata', new Blob([JSON.stringify(meta)], { type: 'application/json' }));
+    form.append('worker.js', new Blob([code], { type: 'application/javascript+module' }), 'worker.js');
+    await cloudflare.call(`/accounts/${a}/workers/scripts/${AGENT_WORKER}`, { method: 'PUT', body: form });
+    await cloudflare.enableWorkersDev(a, AGENT_WORKER);
+    const url = `https://${AGENT_WORKER}.${sub}.workers.dev`;
+    for (let i = 0; ; i++) {
+      const r = await fetch(`${url}/`, timeout(5000)).catch(() => null);
+      if (r?.status === 404 && (await r.text()).trim() === 'not found') break; // the bot's own answer
+      await r?.body?.cancel?.();
+      if (i >= WAIT_TRIES) throw fail('cloudflare', "The bot was uploaded but doesn't answer yet. Try again in a minute.");
+      await wait(WAIT_MS);
+    }
+    await save({ ...s, url });
+  }
 
-    /** The Cloudflare step on account `a`: upload the bot (its secrets kept across re-installs), turn on workers.dev, wait. */
-    async deploy(a, token) {
-      const me = await telegram(token, 'getMe');
-      const [prev, list, code, existingSub] = await Promise.all([load(), cloudflare.call(`/accounts/${a}/workers/scripts`),
-        bundle().catch(() => { throw fail('not-configured', "This build doesn't include the bot"); }), cloudflare.subdomain(a)]);
-      // 19: an account without a workers.dev address gets one, as a first publish does
-      const sub = existingSub ?? await cloudflare.createSubdomain(a, siteSlug(me.username));
-      const admin = prev?.admin ?? secret(); const webhook = prev?.webhook ?? secret();
-      const existing = list.body.result?.find(w => w.id === AGENT_WORKER);
-      const meta = { main_module: 'worker.js', compatibility_date: COMPATIBILITY_DATE, compatibility_flags: ['nodejs_compat', 'global_fetch_strictly_public'],
-        limits: { cpu_ms: 300000 }, observability: { enabled: true },
-        ...(existing?.migration_tag ? {} : { migrations: { new_tag: 'v1', new_sqlite_classes: ['Site', 'Directory'] } }),
-        // shortcut: studio/wrangler.jsonc by hand, without its Artifacts binding (sites move to GitHub with plan M2)
-        bindings: [
-          { type: 'durable_object_namespace', name: 'SITE', class_name: 'Site' },
-          { type: 'durable_object_namespace', name: 'DIRECTORY', class_name: 'Directory' },
-          { type: 'ai', name: 'AI' }, { type: 'browser', name: 'BROWSER' },
-          { type: 'secret_text', name: 'BOT_TOKEN', text: token }, { type: 'secret_text', name: 'WEBHOOK_SECRET', text: webhook },
-          { type: 'secret_text', name: 'ADMIN_SECRET', text: admin },
-          { type: 'plain_text', name: 'MODEL', text: '@cf/zai-org/glm-5.3' }, { type: 'plain_text', name: 'DAILY_TOKENS', text: '2000000' }] };
-      const form = new FormData();
-      form.append('metadata', new Blob([JSON.stringify(meta)], { type: 'application/json' }));
-      form.append('worker.js', new Blob([code], { type: 'application/javascript+module' }), 'worker.js');
-      await cloudflare.call(`/accounts/${a}/workers/scripts/${AGENT_WORKER}`, { method: 'PUT', body: form });
-      await cloudflare.enableWorkersDev(a, AGENT_WORKER);
-      const url = `https://${AGENT_WORKER}.${sub}.workers.dev`;
-      for (let i = 0; ; i++) {
-        const r = await fetch(`${url}/`, timeout(5000)).catch(() => null);
-        if (r?.status === 404 && (await r.text()).trim() === 'not found') break; // the bot's own answer
-        await r?.body?.cancel?.();
-        if (i >= WAIT_TRIES) throw fail('cloudflare', "The bot was uploaded but doesn't answer yet. Try again in a minute.");
-        await wait(WAIT_MS);
-      }
-      await save({ token, bot: me.username, admin, webhook, url });
-      return { bot: me.username };
+  return {
+    /** `link` = connected: the owner's Open Telegram link (its one-time code); `slack`: the Slack app and the owner's code. */
+    async status() {
+      const s = await load();
+      return s ? { bot: s.bot ?? null, link: s.link ?? null, url: s.url, slack: s.slack ? { team: s.slack.team, bot: s.slack.bot, code: s.slack.code, open: s.slack.open } : null } : null;
     },
+
+    /** The install step on account `a`, with a Telegram bot's `token` or none (Slack comes after: its app needs this bot's
+     *  address). Secrets are kept across re-installs. `hint` names a new workers.dev address when there is no bot. */
+    async deploy(a, token, hint) {
+      const me = token ? await telegram(token, 'getMe') : null;
+      const prev = await load();
+      await upload(a, { ...prev, admin: prev?.admin ?? secret(), webhook: prev?.webhook ?? secret(), ...(me && { token, bot: me.username }) }, me?.username ?? hint ?? 'agent');
+      return { bot: me?.username ?? null };
+    },
+
+    /** The Slack step (F1): the Bot User OAuth Token and the Signing Secret of the app made from the bot's manifest. Both
+     *  checked (the token with Slack, the secret by its shape: Slack can't check it), put on the bot, then the owner's code,
+     *  which the owner sends the bot in a direct message (F3). */
+    async slack(a, token, signing, name) {
+      const s = await load();
+      if (!s) throw fail('invalid', 'Install Agent first');
+      if (!/^xoxb-[\w-]+$/.test(token)) throw fail('invalid', "That isn't the Bot User OAuth Token: it starts with xoxb-");
+      if (!/^[0-9a-f]{32}$/.test(signing)) throw fail('invalid', "That isn't the Signing Secret: 32 letters and digits, under Basic Information");
+      const me = await slackApi(token, 'auth.test');
+      if (!me.ok) throw fail('invalid', "Slack didn't accept that token");
+      const app = (await slackApi(token, 'bots.info', { bot: me.bot_id ?? '' })).bot?.app_id; // opens the bot's direct messages
+      const open = app ? `https://slack.com/app_redirect?app=${app}&team=${me.team_id}` : `https://app.slack.com/client/${me.team_id}`;
+      const slack = { token, secret: signing, team: me.team, bot: me.user, open };
+      await upload(a, { ...s, slack }, s.bot ?? name);
+      const { code } = await admin('/admin/owner', { method: 'POST', body: JSON.stringify({ name }) });
+      await save({ ...(await load()), slack: { ...slack, code } });
+      return { team: slack.team, bot: slack.bot, code, open };
+    },
+
+    /** Whether the owner has sent the bot their code, and from which app. */
+    owner: () => admin('/admin/owner'),
 
     /** The Telegram step: the bot's updates go to the Worker; the owner's one-time code rides on the Open Telegram link. */
     async connect(name) {
