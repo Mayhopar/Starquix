@@ -38,8 +38,10 @@ export interface RowDnd {
 export interface RowProps {
   /** Row title (string or node) */
   title?: React.ReactNode;
-  /** Optional caption/subtitle */
-  caption?: string;
+  /** Optional caption/subtitle (a node: e.g. a window's site address in green while live) */
+  caption?: React.ReactNode;
+  /** A small line above the title — what the title is (e.g. "Live at" over a site's address) */
+  eyebrow?: React.ReactNode;
   /** Right-aligned text (e.g., value display) */
   rightText?: string;
 
@@ -151,6 +153,7 @@ const RowBase = forwardRef<HTMLDivElement, RowProps & { dndState?: ReturnType<ty
     {
       title,
       caption,
+      eyebrow,
       rightText,
       left,
       right,
@@ -269,6 +272,7 @@ const RowBase = forwardRef<HTMLDivElement, RowProps & { dndState?: ReturnType<ty
 
           {/* Title section */}
           <div className={cx('flex-1 min-w-0', (leftContent || (draggable && !skeleton)) ? config.titleGap : false)}>
+            {eyebrow && <div className="text-xs truncate text-text-secondary">{skeleton ? <SkeletonText line="h-4" bar="h-2.5">{eyebrow}</SkeletonText> : eyebrow}</div>}
             {title !== undefined && <div className={titleTextClass}>{skeleton ? <SkeletonText line={config.titleLine}>{title}</SkeletonText> : title}</div>}
             {caption && <div className="text-xs truncate text-text-secondary">{skeleton ? <SkeletonText line="h-4" bar="h-2.5">{caption}</SkeletonText> : caption}</div>}
           </div>

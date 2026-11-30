@@ -137,7 +137,7 @@ describe('PublishFlow — the two layers (the owner\'s drawing, 2026-11-29)', ()
     expect([...hostField().options].map(o => o.text)).toEqual(['Cloudflare', 'GitHub Pages', 'Netlify', 'Vercel']); // no "GitHub only"
     const items = screen.getByRole('group', { name: 'Cloudflare settings' });
     expect(items).toHaveClass('pl-12', 'pr-6', 'pt-2', 'gap-4');
-    expect(await within(items).findByText('Free address on workers.dev')).toBeTruthy();
+    expect(await within(items).findByText('a free address on workers.dev')).toBeTruthy();
     expect(row('Push to GitHub').compareDocumentPosition(deploy) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(screen.queryByRole('button', { name: 'Cancel' })).toBeNull(); // the window's ✕ closes (owner 2026-11-30)
     expect(await button('Publish to Cloudflare')).toBeTruthy();
@@ -220,7 +220,7 @@ describe('PublishFlow — the two layers (the owner\'s drawing, 2026-11-29)', ()
     const logIn = within(gh.firstElementChild as HTMLElement).getByRole('button', { name: 'Log in' });
     expect(logIn).toHaveClass('bg-btn-primary-fill-default');
     expect(within(gh).queryByText('GitHub')).toBeNull(); // no label: the line says GitHub
-    await screen.findByText('Free address on workers.dev');
+    await screen.findByText('a free address on workers.dev');
     expect(within(line('Deploy to')).queryByTestId('account')).toBeNull(); // Publish logs in (ledger 1)
     let release!: () => void;
     c.signInWait.mockImplementationOnce(() => new Promise(r => { release = () => { c.set(status()); r(USER); }; }));
@@ -237,7 +237,7 @@ describe('PublishFlow — the two layers (the owner\'s drawing, 2026-11-29)', ()
     const done = (layer: string) => !!slot(layer).querySelector('[data-icon="CheckIcon"]');
     // nothing published: both dimmed
     const first = open(fakeClient(status({ changed: 1 })));
-    await screen.findByText('Free address on workers.dev');
+    await screen.findByText('a free address on workers.dev');
     expect(slot('Push to GitHub')).toHaveClass('text-text-disabled');
     expect(slot('Deploy to')).toHaveClass('text-text-disabled');
     first.unmount();
@@ -470,7 +470,7 @@ describe('PublishFlow — the two layers (the owner\'s drawing, 2026-11-29)', ()
     await pick('Netlify');
     expect(await button('Publish to Netlify')).toBeTruthy();
     expect(status$()).toBe('GitHub Pages stays online.');
-    expect(address()).toContain('Free address on netlify.app');
+    expect(address()).toContain('Will be ata free address on netlify.app'); // "Will be at" over the address
     expect(screen.queryByRole('img', { name: 'Live' })).toBeNull(); // the Deploy circle shows the picked host's state: the footer says what stays
     await pick('GitHub Pages');
     expect(screen.getByRole('img', { name: 'Live' })).toBeTruthy();
@@ -880,9 +880,9 @@ describe('PublishFlow — the current GitHub destination (sheet 43–64)', () =>
     expect(opened()).toEqual(['https://app.netlify.com/start']);
   });
 
-  it('49. success without a site address → "On Vercel" + View deploy', async () => {
+  it('49. success without a site address → "Live on Vercel" + View deploy', async () => {
     open(fakeClient(status({ ...REPO, host: 'vercel' }), {}, [D({ state: 'success', url: 'https://vercel.com/oleg/site/x', liveUrl: null })]));
-    expect(await screen.findByText('On Vercel')).toBeTruthy();
+    expect(await screen.findByText('Live on Vercel')).toBeTruthy();
     await click('View deploy');
     expect(opened()).toEqual(['https://vercel.com/oleg/site/x']);
   });

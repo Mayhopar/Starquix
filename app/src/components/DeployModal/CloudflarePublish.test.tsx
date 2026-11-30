@@ -1,6 +1,6 @@
 // Ledger case numbers: docs/plans/2026-10-16-cloudflare-one-click-design.md; "sheet N": docs/plans/2026-10-20-publish-sheet-design.md
 import { describe, it, expect, vi, afterEach, beforeEach } from 'vitest';
-import { render, screen, fireEvent, waitFor, act } from '@testing-library/react';
+import { render, screen, fireEvent, waitFor, act, within } from '@testing-library/react';
 import React from 'react';
 
 vi.mock('@/assets/icons', () => {
@@ -72,7 +72,7 @@ describe('CloudflarePublish (sheet 15–28)', () => {
     const c = fakeClient([S({ connected: false, account: null }), S(), LIVE]);
     open(c);
     expect(await screen.findByText('the list')).toBeTruthy();
-    expect(await screen.findByText('Free address on workers.dev')).toBeTruthy();
+    expect(await screen.findByText('a free address on workers.dev')).toBeTruthy(); // "Will be at" over it
     expect(await screen.findByRole('button', { name: 'Publish to Cloudflare' })).toBeDisabled(); // logged out: you can't deploy yet
     const logIn = screen.getByRole('button', { name: 'Log in' });
     expect(logIn).toHaveClass('bg-btn-primary-fill-default');
@@ -189,7 +189,7 @@ describe('CloudflarePublish (sheet 15–28)', () => {
     const onBadge = vi.fn();
     const c = fakeClient([S({ worker: { ...WORKER, reachable: false }, published: true }), LIVE]);
     open(c, status({ host: 'cloudflare' }), { onBadge });
-    expect(await screen.findByText('Going live… about a minute')).toBeTruthy(); // the field's helper (the circle spins)
+    expect(await screen.findByText('Going live at')).toBeTruthy(); // the row's title over the address (the circle spins)
     expect(screen.queryByRole('button', { name: 'Open site' })).toBeNull();
     await waitFor(() => expect(onBadge).toHaveBeenLastCalledWith({ label: 'Going live', variant: 'info' }));
     await act(async () => { await vi.advanceTimersByTimeAsync(10_000); });
@@ -203,7 +203,7 @@ describe('CloudflarePublish (sheet 15–28)', () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     const c = fakeClient([S({ worker: { ...WORKER, reachable: false }, published: true })]);
     open(c, status({ host: 'cloudflare' }));
-    expect(await screen.findByText('Going live… about a minute')).toBeTruthy(); // the field's helper (the circle spins)
+    expect(await screen.findByText('Going live at')).toBeTruthy(); // the row's title over the address (the circle spins)
     await act(async () => { await vi.advanceTimersByTimeAsync(10 * 60_000 + 10_000); });
     const calls = c.cloudflareStatus.mock.calls.length;
     await act(async () => { await vi.advanceTimersByTimeAsync(60_000); });
@@ -316,12 +316,14 @@ describe('CloudflarePublish — the domain (sheet 21–23)', () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     const c = fakeClient([domain('setting-up'), domain('https'), domain('live')]);
     open(c, status({ host: 'cloudflare' }));
-    expect(await screen.findByText('Setting up')).toBeTruthy();
+    expect(within(await screen.findByTestId('domain-state')).getByText('Setting up')).toBeTruthy(); // the domain's own row
+    expect(screen.getByTestId('domain-state').textContent).toContain('bakery.com');
     expect(address()).toContain('my-site.oleg.workers.dev');
     await act(async () => { await vi.advanceTimersByTimeAsync(10_000); });
-    expect(await screen.findByText('Setting up HTTPS')).toBeTruthy();
+    expect(await screen.findByText('Setting up HTTPS for')).toBeTruthy();
     await act(async () => { await vi.advanceTimersByTimeAsync(10_000); });
     await waitFor(() => expect(address()).toContain('bakery.com'));
+    expect(screen.queryByTestId('domain-state')).toBeNull(); // live: the site's row carries it
     await domainMenu();
     fireEvent.click(await screen.findByText('Manage on Cloudflare'));
     expect(opened()).toEqual(['https://dash.cloudflare.com/acc1/domains/registrations']);
@@ -393,7 +395,7 @@ describe('CloudflarePublish — Unpublish (U1–U5, sheet 24)', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'Unpublish' }));
     await waitFor(() => expect(c.log).toEqual(['unpublish']));
     expect(await screen.findByText('my-site.oleg.workers.dev')).toBeTruthy();
-    expect(address()).toContain('Offline');
+    expect(address()).toContain('Was live at');
     expect(screen.getByRole('button', { name: 'Publish to Cloudflare' })).toBeTruthy();
     await waitFor(() => expect(onBadge).toHaveBeenLastCalledWith({ label: 'Offline', variant: 'default' }));
   });

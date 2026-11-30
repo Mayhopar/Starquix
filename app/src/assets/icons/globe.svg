@@ -1,0 +1,12 @@
+<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1" stroke-linecap="round" stroke-linejoin="round" data-sq-icon="globe">
+  <g class="sq-g16">
+    <circle cx="8" cy="8" r="5.5"/>
+    <ellipse cx="8" cy="8" rx="2.5" ry="5.5"/>
+    <path d="M3 8H13" stroke-linecap="square" stroke-linejoin="miter"/>
+  </g>
+  <g class="sq-g24" transform="scale(.8)">
+    <circle cx="10" cy="10" r="6.875"/>
+    <ellipse cx="10" cy="10" rx="3.125" ry="6.875"/>
+    <path d="M3.5 10H16.5" stroke-linecap="square" stroke-linejoin="miter"/>
+  </g>
+</svg>

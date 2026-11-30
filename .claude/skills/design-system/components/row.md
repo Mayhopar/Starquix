@@ -9,6 +9,7 @@ Collections/Database), DesignBar section headers, SEO rows, menu-ish rows.
 ```tsx
 <Row
   title caption rightText                 // title: ReactNode
+  eyebrow                                 // a small xs line above the title: what it is ("Live at" over an address)
   left={[{type:'chevron', expanded, onToggle}, {type:'icon', icon:<X/>}]}
   right={[{type:'toggle', value, onChange}, {type:'custom', node, unboxed:true, showOnHover:true}]}
   size="md|sm"                            // md h-10/h-14, sm h-8/h-12; tree rows: className="h-7"

@@ -4,7 +4,7 @@
  *  polling. */
 import { createPortal } from 'react-dom';
 import { Children, createContext, useContext, useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
-import { CheckIcon, ChevronDownIcon, CircleBigIcon, CircleDashedIcon, CloseIcon, NewtabIcon } from '@/assets/icons';
+import { ArrowUpRightIcon, CheckIcon, ChevronDownIcon, CircleBigIcon, CircleDashedIcon, CloseIcon, GlobeIcon } from '@/assets/icons';
 import { Button, cx, Field, InputGroup, Labeled, Menu, MenuItem, Modal, OperationNotice, Row, SkeletonText, Spinner, type RowSlotSpec } from '@/components/ui';
 import type { GitClient, GitError, Host, TypeCheck } from '@/services/git/gitClient';
 
@@ -242,25 +242,22 @@ export const act = (label: string, onClick: () => void, o: { disabled?: boolean;
   type: 'custom', unboxed: true,
   node: <Button variant="ghost" size="sm" label={label} title={o.title} disabled={o.disabled} loading={o.loading} onClick={onClick} />,
 });
-/** The site's address (owner 2026-11-30): a button-shaped box filling the line — no label, no input — the site green while it is live
- *  (a tint, green words, a green dot), with an open-in-new-tab icon at its end; a click opens it in the browser. Not live
- *  yet (going live, offline, nothing published): the same pill in neutral stroke, a grey dot — not clickable without an
- *  address. `actions` (Get a domain) sit to its right; `caption` (Going live…, Offline) under it. */
-export function SiteAddress({ text, href = null, live = false, caption, openLabel = 'Open site', actions }: {
-  text: string; href?: string | null; live?: boolean; caption?: string | null; openLabel?: string; actions?: ReactNode;
+/** The site's address as a row (owner 2026-11-30): a globe, the state in small words over the address — "Live at" /
+ *  website-name.oleg.workers.dev, the words green while live — an open-in-new-tab button when it can be opened; `right`:
+ *  Get a domain, or the domain's menu. `pending`: the kit spinner instead of the globe (going live, a domain setting up). */
+export function SiteRow({ title, address, href = null, live = false, pending = false, openLabel = 'Open site', right, testId = 'publish-state' }: {
+  title: string; address: string; href?: string | null; live?: boolean; pending?: boolean; openLabel?: string; right?: ReactNode; testId?: string;
 }) {
   return (
-    <div className="flex flex-col gap-1" data-testid="publish-state">
-      <InputGroup layout="row" gap={2}>
-        <Button variant="outline" size="md" disabled={!href} title={href ?? undefined} aria-label={href ? openLabel : undefined} onClick={() => { if (href) open(href); }}
-          className={cx('flex-1 min-w-0 justify-start', live && 'bg-success-subtle hover:bg-success-subtle text-success inset-ring-success/15 hover:inset-ring-success/30')}
-          icon={<span aria-hidden className={cx('w-2 h-2 shrink-0 rounded-full', live ? 'bg-success' : 'bg-text-disabled')} />}
-          iconRight={href ? <NewtabIcon className="w-4 h-4" /> : undefined}>
-          <span className="flex-1 min-w-0 truncate text-left text-sm">{text}</span>{/* the fields' size: Repository, Branch, Deploy to */}
-        </Button>
-        {actions}
-      </InputGroup>
-      {caption && <span className="text-xs text-text-secondary">{caption}</span>}
+    <div data-testid={testId}>
+      <Row hover={false} className="px-0"
+        left={[pending ? { type: 'spinner' } : { type: 'icon', icon: <GlobeIcon className="w-4 h-4" />, className: live ? 'text-success' : undefined }]}
+        eyebrow={<span className={live ? 'text-success' : undefined}>{title}</span>}
+        title={<span className="text-text">{address}</span>}
+        right={href || right ? [{ type: 'custom', unboxed: true, node: <div className="flex items-center gap-3">
+          {href && <Button variant="ghost" size="sm" iconOnly aria-label={openLabel} title={href} icon={<ArrowUpRightIcon className="w-4 h-4" />} onClick={() => open(href)} />}
+          {right}
+        </div> }] : undefined} />
     </div>
   );
 }

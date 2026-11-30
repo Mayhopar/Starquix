@@ -29,6 +29,13 @@ describe('ui/Row', () => {
     expect(screen.getByText('12px')).toBeInTheDocument();
   });
 
+  it('eyebrow: a small line above the title (e.g. "Live at" over an address)', () => {
+    render(<Row eyebrow="Live at" title="site.workers.dev" />);
+    const eyebrow = screen.getByText('Live at');
+    expect(eyebrow).toHaveClass('text-xs');
+    expect(eyebrow.compareDocumentPosition(screen.getByText('site.workers.dev')) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
   it('typed slot controls stop propagation to the row onClick', () => {
     const onRowClick = vi.fn();
     const onToggle = vi.fn();
