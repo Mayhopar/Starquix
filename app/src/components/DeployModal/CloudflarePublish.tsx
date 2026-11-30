@@ -5,7 +5,7 @@
  * the layout is docs/plans/2026-10-20-publish-sheet-design.md (cases 15–28).
  */
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
-import { ChevronDownIcon, GearIcon } from '@/assets/icons';
+import { ChevronDownIcon } from '@/assets/icons';
 import { Button, Field, InputGroup, Labeled, Menu, MenuItem } from '@/components/ui';
 import { GitError, parseGitError, type CloudflareStatus, type DomainState, type GitClient, type GitErrorCode, type GitStatus } from '@/services/git/gitClient';
 import { CloudflareDomain, dash } from './CloudflareDomain';
@@ -183,12 +183,12 @@ export function CloudflarePublish({ client, status: s, projectName, check, layer
     unknown: { title: "Can't check", notice: { title: "Can't check the domain right now.", action: { label: 'Check again', onClick: recheck } } }, // review 6
   };
   const view = domain && DOMAIN[domain.state];
-  // No domain yet: Get a domain under the address (owner 2026-11-30), no Domain item
+  // No domain yet: Get a domain on the address's right (owner 2026-11-30); with one: Manage (its menu)
   const getDomain = worker && account && !domain
-    ? <Button variant="secondary" size="md" label="Get a domain" className="self-start" disabled={!!busy} onClick={() => setSearching(true)} /> : null;
+    ? <Button variant="secondary" size="md" label="Get a domain" disabled={!!busy} onClick={() => setSearching(true)} /> : null;
   const toggleDomainMenu = () => setDomainMenu(o => !o);
-  const domainMenuButton = <Button ref={menuRef} variant="secondary" size="md" label="Domain" disabled={!!busy}
-    icon={<GearIcon className="w-4 h-4" />} iconRight={<ChevronDownIcon className="w-4 h-4" />} onClick={toggleDomainMenu} />;
+  const domainMenuButton = <Button ref={menuRef} variant="secondary" size="md" label="Manage" disabled={!!busy}
+    iconRight={<ChevronDownIcon className="w-4 h-4" />} onClick={toggleDomainMenu} />;
   const closeMenu = (fn: () => void) => () => { setDomainMenu(false); fn(); };
 
   // U1 (owner 2026-11-10): no question — "you just unpublish and publish"; Publish brings the site back.
@@ -216,12 +216,11 @@ export function CloudflarePublish({ client, status: s, projectName, check, layer
           </Labeled>
         )}
         {/* the site's address as a row (owner 2026-11-30): a globe, "Live at" over the address; Get a domain on its right */}
-        {worker && address && reachable ? <SiteRow title="Live at" address={bare(address)} href={address} live right={live ? domainMenuButton : undefined} />
-          : worker?.url ? <SiteRow title="Going live at" address={bare(worker.url)} pending /> // not answering yet: nothing to open
-          : worker ? <SiteRow title="On Cloudflare as" address={worker.name} />
+        {worker && address && reachable ? <SiteRow title="Live at" address={bare(address)} href={address} live right={getDomain ?? (live ? domainMenuButton : undefined)} />
+          : worker?.url ? <SiteRow title="Going live at" address={bare(worker.url)} pending right={getDomain} /> // not answering yet: nothing to open
+          : worker ? <SiteRow title="On Cloudflare as" address={worker.name} right={getDomain} />
           : n.offline ? <SiteRow title="Was live at" address={bare(n.offline)} />
           : <SiteRow title="Will be at" address="a free address on workers.dev" />}
-        {getDomain /* below the address (owner 2026-11-30) */}
         {worker && account && domain && !live && view && ( // a domain on its way: its own row, the state over its name, until it is live
           <SiteRow testId="domain-state" title={view.title} address={domain.name} pending={SETTLING.includes(domain.state)} right={domainMenuButton} />
         )}

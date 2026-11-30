@@ -53,7 +53,7 @@ const enabled = async (name: string) => {
 };
 /** The Address item: its label + helper text, and the field's value or placeholder (Figma 2026-10-21: values live in fields). */
 const address = () => { const el = screen.getByTestId('publish-state'); const f = el.querySelector('input'); return `${el.textContent} ${f?.value ?? ''} ${f?.placeholder ?? ''}`; };
-const domainMenu = async () => fireEvent.click(await screen.findByRole('button', { name: 'Domain' }));
+const domainMenu = async () => fireEvent.click(await screen.findByRole('button', { name: 'Manage' }));
 let browser: ReturnType<typeof vi.spyOn>;
 beforeEach(() => { browser = vi.spyOn(window, 'open').mockImplementation(() => null); });
 afterEach(() => { vi.useRealTimers(); check.mockReset(); check.mockImplementation(async () => {}); browser.mockRestore(); });
