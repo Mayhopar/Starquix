@@ -37,7 +37,7 @@ const sizes: Record<ModalSize, string> = {
   md: 'w-[560px] max-w-[90vw]',
   lg: 'w-[800px] max-w-[90vw]',
   // ⌘K-family pickers (ComponentPickerModal, StylePickerModal) share this shell
-  picker: 'w-[602px] h-[500px] max-w-[90vw] flex flex-col',
+  picker: 'w-[560px] h-[500px] max-w-[90vw] flex flex-col',
   auto: '',
 };
 

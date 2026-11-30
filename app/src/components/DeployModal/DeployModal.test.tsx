@@ -43,7 +43,7 @@ describe('DeployModal — the Publish window (S3/S4)', () => {
     const client = desktopClient();
     render(<Window client={client} />);
     expect(screen.getByRole('dialog')).toBeTruthy();
-    expect(screen.getByText('Publish', { selector: 'span.text-lg' })).toBeTruthy(); // the window's name
+    expect(screen.getByText('Publish', { selector: 'span.text-image-title' })).toBeTruthy(); // the window's name, on its picture
     expect(screen.queryByRole('tab')).toBeNull();
     expect(await screen.findByRole('switch', { name: 'Push to GitHub' })).toBeTruthy();
     expect(screen.getByRole('combobox', { name: 'Deploy to' })).toBeTruthy();

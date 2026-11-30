@@ -34,6 +34,7 @@
   --color-text-muted-hover:             light-dark(var(--color-stone-800), var(--color-stone-200));         /* Active/Secondary Hover — moved with it (Figma: 700 / 300) */
   --color-text-secondary:               var(--color-stone-500);                                             /* Text/Secondary */
   --color-text-disabled:                light-dark(var(--color-stone-300), var(--color-stone-700));         /* Text/Disabled */
+  --color-text-on-image:                var(--color-white);                                                 /* a window's picture header (owner 2026-12-01) */
 
   /* === STROKES === */
   --color-stroke:                       light-dark(var(--color-stone-200), --alpha(var(--color-stone-700) / 70%));         /* Stroke/Default */
@@ -141,6 +142,7 @@
   --text-sm:  14px;   --text-sm--line-height:  20px;
   --text-base: 16px;  --text-base--line-height: 24px;
   --text-lg:  18px;   --text-lg--line-height:  28px;   --text-lg--font-weight: var(--font-weight-medium);   /* a window's title */
+  --text-image-title: 20px; --text-image-title--line-height: 28px; --text-image-title--font-weight: 600;   /* a window's title on its picture header — semibold by the owner's call (2026-11-30) */
   /* Medium styles = a size + the medium weight in ONE class (text-sm-medium). Size comes from the plain style. */
   --text-3xs-medium: var(--text-3xs);
   --text-3xs-medium--line-height: var(--text-3xs--line-height);
