@@ -35,7 +35,7 @@ variables join with the Toggle atom.
 
 Inputs (ours; override: in dark mode an input's fill is half a step lighter than the surface, never darker):
 `bg-input-fill` (panel fields, radios, inline edits, icon buttons in fields: #ffffff / Dark #363230) ·
-`bg-input-fill-window` (Field lg: transparent / Dark #363230) · `border-input-stroke` (Stroke/Default / Dark #44403c).
+`bg-input-fill-window` (Field lg: transparent, both modes) · `border-input-stroke` (Stroke/Default / Dark #44403c).
 
 Ours (no Figma variable): `bg-input-editing` `border-stroke-component` (purple) · `dynamic` (yellow) ·
 `slot` (cyan) identities.

@@ -29,7 +29,7 @@
   </InputGroup>
 </Labeled>
 ```
-- `size="lg"`: 32px, `text-sm` value, `bg-input-fill-window` (Light: transparent, outlined on the window surface; Dark: half a step lighter than the surface, #363230), value 8px inside the border,
+- `size="lg"`: 32px, `text-sm` value, `bg-input-fill-window` (transparent in both modes, outlined on the window surface — owner 2026-11-30), value 8px inside the border,
   24px slots that hold icon buttons (link, chevron) and badges; helper/error lines `text-xs`.
 - `readOnly`: a value the user reads or copies (address, repository, account) — selectable, not editable. `onClick` on a
   read-only field opens its menu (pointer cursor); keep the chevron button for the keyboard.

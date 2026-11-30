@@ -84,7 +84,7 @@
          stay outlined on the surface. Dark (owner 2026-10-22): half a step LIGHTER than the surface, stone-750, with
          Stroke/Darker as the edge (Stroke/Default is stone-750 too and would vanish into the fill). === */
   --color-input-fill:                   light-dark(var(--color-bg-contrast), var(--color-stone-750));
-  --color-input-fill-window:            light-dark(transparent, var(--color-input-fill));
+  --color-input-fill-window:            transparent;                                                         /* owner 2026-11-30: no fill in a window, both modes — the outline is the field */
   --color-input-stroke:                 light-dark(var(--color-stroke), var(--color-stroke-darker));
 
   /* === CANVAS OVERLAYS === */

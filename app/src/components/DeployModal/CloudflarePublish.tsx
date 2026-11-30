@@ -202,7 +202,7 @@ export function CloudflarePublish({ client, status: s, projectName, check, layer
           : worker ? <Prop label="Address" value={worker.name} caption="On Cloudflare" testId="publish-state" />
           : n.offline ? <Prop label="Address" value={bare(n.offline)} caption="Offline" testId="publish-state" />
           : <Prop label="Address" placeholder="Free address on workers.dev" testId="publish-state" />}
-        {worker && account && (!domain ? <Prop label="Domain" actions={<Button variant="outline" size="md" label="Get a domain" disabled={!!busy} onClick={() => setSearching(true)} />} />
+        {worker && account && (!domain ? <Prop label="Domain" actions={<Button variant="secondary" size="md" label="Get a domain" disabled={!!busy} onClick={() => setSearching(true)} />} />
           : <Prop label="Domain" value={domain.name} onOpen={busy ? undefined : toggleDomainMenu} icons={<>
             <Badge variant={view!.badge.variant}>{view!.badge.label}</Badge>
             <Button ref={menuRef} variant="ghost" size="sm" iconOnly aria-label="Domain options" title="Domain options" disabled={!!busy}
