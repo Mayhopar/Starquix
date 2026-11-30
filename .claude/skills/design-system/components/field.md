@@ -12,7 +12,7 @@
        error="Taken"        // boolean → border only; string → border + message line
        mono caption size="sm|md" disabled placeholder
        type="text|number|date|password" min max step onKeyDown onBlur onFocus />
-<Field as="select" options={[{value,label}]} placeholder showChevron />
+<Field as="select" options={[{value,label}]} placeholder showChevron />   // the whole field opens it: the select spans the box, the chevron lies over it
 <Field as="textarea" value onChange rows={4} onKeyDown onBlur onFocus aria-label="Description" />
 ```
 - Numeric fields get universal ↑/↓ (±1) and Shift+↑/↓ (±10) stepping unless you
@@ -39,13 +39,14 @@
   </InputGroup>
 </Labeled>
 ```
-- `size="lg"`: 32px, `text-sm` value, `bg-input-fill-window` (Light: transparent, outlined on the window surface; Dark: half a step lighter than the surface, #363230), value 8px inside the border,
+- `size="lg"`: 32px, `text-sm` value, `bg-input-fill-window` (transparent in both modes, outlined on the window surface — owner 2026-11-30), value 8px inside the border,
   24px slots that hold icon buttons (link, chevron) and badges; helper/error lines `text-xs`.
 - `readOnly`: a value the user reads or copies (address, repository, account) — selectable, not editable. `onClick` on a
   read-only field opens its menu (pointer cursor); keep the chevron button for the keyboard.
 - `Labeled` frames ANY control (Field, Button, SegmentedControl, an InputGroup of them); it passes `title`/`data-testid`
   through. Never hand-write a label `<span>` above a control.
 - `size="sm"`/`"md"` (24/28px, filled `bg-input-fill`: white in Light, #363230 in Dark) stay the panel fields.
+- Hovered or focused, a field lights a little: its edge `border-input-stroke-hover`, and a window field's dimmed value (`text-text-muted`) turns `text-text` — like rows.
 - Every field's edge is `border-input-stroke` (Light = Stroke/Default; Dark = Stroke/Darker #44403c — Stroke/Default is
   #363230 in Dark, the fill's own color). Field-looking triggers (the font and color pickers, the text-align group,
   radios, icon buttons inside fields, the SegmentedControl track) use the same two tokens — never `bg-bg-contrast`. A

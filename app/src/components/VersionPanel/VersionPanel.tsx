@@ -7,7 +7,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { MoreIcon, PlusIcon } from '@/assets/icons';
 import { Button, cx, EmptyState, Field, Menu, MenuItem, OperationNotice, Row, SegmentedControl, type RowSlotSpec } from '@/components/ui';
-import { act as rowAct, Block, CONTROL_ROW, FooterConfirm, Form, Notices, open, Pane, Spacer, useReportBusy, Window } from '@/components/DeployModal/publishParts';
+import { act as rowAct, Block, CONTROL_ROW, Form, Notices, open, Pane, Spacer, SwitchConfirm, unsaved, useReportBusy, Window } from '@/components/DeployModal/publishParts';
 import { chooserLabel, chooserReady, linkChosen, RepoList, RepoRows, useChooser } from '@/components/DeployModal/RepoChooser';
 import { parseGitError, type GitClient, type GitError, type GitStatus, type GitVersion } from '@/services/git/gitClient';
 import { GitHubSignIn } from './GitHubSignIn';
@@ -23,7 +23,6 @@ const COPY: Partial<Record<GitError['code'], { title: string; detail?: string }>
 /** Back up into an existing repo: main writes these sentences (docs/plans/2026-10-18-publish-into-existing-repo-design.md). */
 const MAINS = new Set<GitError['code']>(['repo-unsupported', 'branch-exists', 'runtime-files', 'no-access', 'branch-taken', 'push-refused', 'moved', 'invalid']);
 const copyFor = (e: GitError) => COPY[e.code] ?? (MAINS.has(e.code) ? { title: e.message } : { title: "That didn't work.", detail: 'Try again.' });
-const plural = (n: number) => `${n} unsaved change${n === 1 ? '' : 's'}`;
 
 const rtf = new Intl.RelativeTimeFormat(undefined, { numeric: 'auto' });
 function ago(at: number, now = Date.now()): string {
@@ -116,13 +115,6 @@ export function VersionPanel({ client, projectName, active = true, epoch = 0, on
     if (status?.changed) { setPendingSwitch(name); return; }
     await act('switch', () => client.switchBranch(name));
   }
-  async function resolvePendingSwitch(mode: 'save' | 'discard') {
-    const target = pendingSwitch!; setPendingSwitch(null);
-    await act('switch', async () => {
-      if (mode === 'save') await client.save(`Before switching to ${target}`); else await client.discard();
-      await client.switchBranch(target);
-    });
-  }
   /** Back up (ux 21): links the chosen repo WITHOUT a host — a Cloudflare site keeps Cloudflare; name problems stay on the rows. */
   async function backUp() {
     setBusy('backup'); setError(null);
@@ -155,7 +147,7 @@ export function VersionPanel({ client, projectName, active = true, epoch = 0, on
       </>}>
         <Form>
           {!s.user ? <GitHubSignIn labeled client={client} onSignedIn={() => void reload()} />
-            : <RepoRows chooser={chooser} login={login} host={null} disabled={!!busy} />}
+            : <RepoRows client={client} chooser={chooser} login={login} branch={s.branch} host={null} disabled={!!busy} noticeFor={copyFor} />}
           <Notices flush>{errorNotice}</Notices>
         </Form>
       </Pane>
@@ -175,18 +167,15 @@ export function VersionPanel({ client, projectName, active = true, epoch = 0, on
   // Restore and Disconnect act at once (owner 2026-11-10): a restore is saved as a new version, a disconnected repo
   // stays on GitHub — nothing to ask.
   const footer = pendingSwitch ? (
-    <FooterConfirm question={`You have ${plural(s.changed)}. Save or discard them before switching to ${pendingSwitch}.`}
-      actions={<>
-        <Button variant="ghost" size="md" label="Cancel" onClick={() => setPendingSwitch(null)} />
-        <Button variant="danger" size="md" label="Discard & switch" onClick={() => void resolvePendingSwitch('discard')} />
-        <Button variant="primary" size="md" label="Save version & switch" onClick={() => void resolvePendingSwitch('save')} />
-      </>} />
+    <SwitchConfirm client={client} changed={s.changed} to={pendingSwitch} size="md"
+      cancel={<Button variant="ghost" size="md" label="Cancel" onClick={() => setPendingSwitch(null)} />}
+      onSwitch={op => { setPendingSwitch(null); void act('switch', op); }} />
   ) : merging ? (<>
     <Spacer />
     <Button variant="ghost" size="md" label="Abort" disabled={!!busy} onClick={() => void act('abort', client.abort)} />
     <Button variant="primary" size="md" label="Finish merge" loading={busy === 'finish'} disabled={!!busy} onClick={() => void act('finish', client.finish)} />
   </>) : (<>
-    <span className="shrink-0 text-xs text-text-secondary" data-testid="changed-count">{s.changed ? plural(s.changed) : 'All changes saved'}</span>
+    <span className="shrink-0 text-xs text-text-secondary" data-testid="changed-count">{s.changed ? unsaved(s.changed) : 'All changes saved'}</span>
     <div className="flex-1 min-w-0">
       <Field value={message} onChange={setMessage} placeholder="Describe this version" aria-label="Version message"
         disabled={locked} onKeyDown={e => { if (e.key === 'Enter' && s.changed) void save(); }} />

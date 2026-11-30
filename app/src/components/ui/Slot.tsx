@@ -15,7 +15,7 @@ import { ChevronTreeIcon } from '@/assets/icons';
 import { cx } from './cx';
 import { Swatch } from './Swatch';
 import { Badge } from './Badge';
-import { Skeleton } from './Skeleton';
+import { Skeleton, SkeletonText } from './Skeleton';
 
 export type SlotSize = 'md' | 'sm';
 
@@ -24,7 +24,9 @@ export type SlotSpec =
   | { type: 'chevron'; expanded: boolean; visible?: boolean; onToggle?: (e: React.MouseEvent) => void }
   | { type: 'checkbox'; checked: boolean; onChange?: (checked: boolean) => void; disabled?: boolean; 'aria-label'?: string }
   | { type: 'radio'; checked: boolean; onChange?: () => void; disabled?: boolean; 'aria-label'?: string }
-  | { type: 'toggle'; value: boolean; onChange?: (value: boolean) => void; disabled?: boolean; 'aria-label'?: string }
+  | { type: 'toggle'; value: boolean; onChange?: (value: boolean) => void; disabled?: boolean; 'aria-label'?: string;
+      /** Its two states as words either side of the switch: ['Off', 'On'] */
+      labels?: [string, string] }
   | { type: 'swatch'; color: string; className?: string }
   | { type: 'badge'; label: string; variant?: 'default' | 'success' | 'warning' | 'error' | 'info' | 'accent' }
   | { type: 'spinner' }
@@ -71,7 +73,7 @@ export function Spinner({ className = '' }: { className?: string }) {
       role="status"
       aria-label="Loading"
       className={cx(
-        'inline-block w-4 h-4 rounded-full border-2 border-stroke border-t-text-muted animate-spin',
+        'inline-block w-4 h-4 rounded-full sq-spinner text-text-muted animate-spin', // a 2px ring fading around (theme.css)
         className,
       )}
     />
@@ -80,16 +82,25 @@ export function Spinner({ className = '' }: { className?: string }) {
 
 const stop = (e: React.MouseEvent) => e.stopPropagation();
 
+/** A toggle's `labels`: its two states as words either side of the switch, 8px off, in the smallest type (text-3xs),
+ *  dimmed (owner 2026-11-29, the Publish window); bars of their own width in a skeleton row. */
+function withLabels(labels: [string, string] | undefined, control: React.ReactNode, skeleton = false) {
+  if (!labels) return control;
+  const word = (w: string) => (skeleton ? <SkeletonText line="h-3" bar="h-2">{w}</SkeletonText>
+    : <span aria-hidden className="text-3xs text-text-secondary">{w}</span>);
+  return <span className="flex items-center gap-2">{word(labels[0])}{control}{word(labels[1])}</span>;
+}
+
 /** A slot in a skeleton row (Row `skeleton`): the same outer box — size and margins — as the real control, as a pulsing
  *  shape, so loaded rows land exactly on their placeholders. `custom` draws the shape it declares (`skeleton`), else nothing. */
 export function renderSlotSkeleton(spec: SlotSpec, size: SlotSize = 'md'): React.ReactNode {
   switch (spec.type) {
     case 'radio': return <Skeleton className={cx('shrink-0 w-4 h-4 rounded-full', RADIO_BOX[size])} />;
     case 'checkbox': return <Skeleton className={cx('shrink-0 h-3.5 rounded-sm', CHOICE_BOX[size])} />;
-    case 'toggle': return <Skeleton className="shrink-0 w-7 h-4 rounded-full" />;
+    case 'toggle': return withLabels(spec.labels, <Skeleton className="shrink-0 w-7 h-4 rounded-full" />, true);
     case 'spinner': return <Skeleton className="shrink-0 w-4 h-4 rounded-full" />;
     case 'badge': return <Skeleton className="shrink-0 w-10 h-4 rounded-full" />;
-    case 'icon': return <Skeleton className={cx('shrink-0 rounded-inner', spec.iconSize === 24 ? 'w-6 h-6' : 'w-4 h-4')} />;
+    case 'icon': return <Skeleton className={cx('shrink-0 rounded-inner', spec.iconSize === 24 ? 'w-6 h-6' : 'w-4 h-4', spec.className)} />; // its margin too
     case 'chevron':
     case 'swatch': return <Skeleton className="shrink-0 w-4 h-4 rounded-inner" />;
     case 'custom': return spec.skeleton ? <Skeleton className={cx('shrink-0', spec.skeleton)} /> : null;
@@ -159,7 +170,7 @@ export function renderSlot(spec: SlotSpec, size: SlotSize = 'md'): React.ReactNo
         </SlotBox>
       );
     case 'toggle':
-      return (
+      return withLabels(spec.labels, (
         // Toggle is wider than the box on purpose; the box centers it.
         <SlotBox size={size} className="w-7" onClick={stop}>
           <button
@@ -179,13 +190,13 @@ export function renderSlot(spec: SlotSpec, size: SlotSize = 'md'): React.ReactNo
           >
             <span
               className={cx(
-                'absolute top-0.5 w-3 h-3 rounded-full bg-bg transition-[left]',
+                'absolute top-0.5 w-3 h-3 rounded-full bg-toggle-knob transition-[left]',
                 spec.value ? 'left-3.5' : 'left-0.5',
               )}
             />
           </button>
         </SlotBox>
-      );
+      ));
     case 'swatch':
       return (
         <SlotBox size={size}>

@@ -4,9 +4,9 @@
  * error below is a ledger case in docs/plans/2026-10-16-cloudflare-one-click-design.md (49–57, 64, C8/C9).
  */
 import { useState } from 'react';
-import { Button, Row, SearchField } from '@/components/ui';
+import { Button, InputGroup, Row, SearchField } from '@/components/ui';
 import { parseGitError, type CloudflareAccount, type DomainRow, type GitClient, type GitError, type GitErrorCode } from '@/services/git/gitClient';
-import { Block, CONTROL_ROW, Notices, NoticeView, open, Pane, type Notice } from './publishParts';
+import { Block, Form, Notices, NoticeView, open, Pane, Status, useWindowView, type Notice } from './publishParts';
 
 /** C9 — OWNER DECISION: false = the API's explicit opt-in (unticked); true = Cloudflare's dashboard default. */
 export const AUTO_RENEW_DEFAULT = false;
@@ -69,10 +69,10 @@ export function CloudflareDomain({ client, account, onDone, onBack }: Props) {
   const notice = error && !inline && (NOTICE[error.code] ?? { title: "That didn't work.", detail: error.message });
 
   const actionOf = (r: DomainRow) => { // one primary per view: Buy is secondary (a list can offer several)
-    if (r.kind === 'buy') return <Button variant="secondary" size="sm" label={`Buy ${money(r.price!, r.currency)}`} loading={busy === r.name} disabled={!!busy} onClick={() => void take(r)} />;
-    if (r.kind === 'owned') return <Button variant="ghost" size="sm" label="Use it" loading={busy === r.name} disabled={!!busy} onClick={() => void take(r)} />;
-    if (r.kind === 'dashboard') return <Button variant="ghost" size="sm" label="Buy on Cloudflare" onClick={() => open(dash(account.id, 'registrar/register'))} />; // premium / not via the API
-    if (r.kind === 'inactive') return <Button variant="ghost" size="sm" label="Finish on Cloudflare" onClick={() => open(dash(account.id, r.name))} />; // nameservers not switched yet
+    if (r.kind === 'buy') return <Button variant="secondary" size="md" label={`Buy ${money(r.price!, r.currency)}`} loading={busy === r.name} disabled={!!busy} onClick={() => void take(r)} />;
+    if (r.kind === 'owned') return <Button variant="ghost" size="md" label="Use it" loading={busy === r.name} disabled={!!busy} onClick={() => void take(r)} />;
+    if (r.kind === 'dashboard') return <Button variant="ghost" size="md" label="Buy on Cloudflare" onClick={() => open(dash(account.id, 'registrar/register'))} />; // premium / not via the API
+    if (r.kind === 'inactive') return <Button variant="ghost" size="md" label="Finish on Cloudflare" onClick={() => open(dash(account.id, r.name))} />; // nameservers not switched yet
     return null;
   };
   const captionOf = (r: DomainRow) => (r.kind === 'buy' ? priceOf(r)
@@ -81,31 +81,31 @@ export function CloudflareDomain({ client, account, onDone, onBack }: Props) {
     : r.kind === 'dashboard' ? 'Premium or not sold through Starquix' : 'Not available');
   const buyable = rows?.some(r => r.kind === 'buy');
 
+  // The window's header: "Buy a domain" after a back arrow (owner 2026-11-30); a purchase in flight keeps it (ledger 34)
+  useWindowView('Buy a domain', onBack, !!busy && busy !== 'search');
+
   return (
-    <Pane footer={<Button variant="ghost" size="lg" label="Back" disabled={!!busy && busy !== 'search'} onClick={onBack} />}>
-      <Block>
-        <div className="flex items-center gap-2">
-          <SearchField value={q} onChange={v => { setQ(v); if (inline) setError(null); }} placeholder="yourname.com" aria-label="Domain name"
+    <Pane footer={<Status>{changed ? 'The price changed. ' : ''}Charged to your Cloudflare payment method. Non-refundable.</Status>}>
+      <Form>{/* the window's sizes: a 32px field on the 16px edge, its outline md button beside it (culture.md) */}
+        <InputGroup layout="row" gap={2}>
+          <SearchField size="lg" value={q} onChange={v => { setQ(v); if (inline) setError(null); }} placeholder="yourname.com" aria-label="Domain name"
             autoFocus className="flex-1" onKeyDown={e => { if (e.key === 'Enter') void search(); }} />
-          <Button variant="secondary" size="sm" label="Search" loading={busy === 'search'} disabled={!!busy} onClick={() => void search()} />
-        </div>
-        <Notices>{inline && <NoticeView notice={{ title: inline }} />}</Notices>
-      </Block>
+          <Button variant="outline" size="md" label="Search" loading={busy === 'search'} disabled={!!busy} onClick={() => void search()} />
+        </InputGroup>
+        <Notices flush>{inline && <NoticeView notice={{ title: inline }} />}</Notices>
+      </Form>
       {(rows || notice) && (
         <Block rule>
-          {rows && !rows.length && <Row size="sm" className="px-2" hover={false} title="No domains found. Try another name." />}
+          {rows && !rows.length && <Row size="md" className="px-2 h-10 py-0" hover={false} title="No domains found. Try another name." />}
           {rows?.map(r => {
             const action = actionOf(r);
-            return <Row key={r.name} title={r.name} rightText={captionOf(r)} size="sm" className={CONTROL_ROW} hover={false}
+            return <Row key={r.name} title={r.name} rightText={captionOf(r)} size="md" className="px-2 h-10 py-0" hover={false}
               right={action ? [{ type: 'custom', unboxed: true, node: action }] : undefined} />;
           })}
           {buyable && (
-            <Row title="Renew every year" size="sm" className="px-2" hover={false}
+            <Row title="Renew every year" size="md" className="px-2 h-10 py-0" hover={false}
               rowProps={{ title: autoRenew ? 'Cloudflare renews it every year at the renewal price.' : 'The domain expires after a year unless you renew it on Cloudflare.' }}
               left={[{ type: 'checkbox', checked: autoRenew, onChange: setAutoRenew, 'aria-label': 'Renew automatically every year' }]} />
-          )}
-          {(buyable || changed) && ( // the one meta line of the view
-            <div className="px-2 pt-1 text-2xs text-text-secondary">{changed ? 'The price changed. ' : ''}Charged to your Cloudflare payment method. Non-refundable.</div>
           )}
           <Notices>{notice && <NoticeView notice={notice} />}</Notices>
         </Block>
