@@ -183,6 +183,8 @@ export function createGitClient(projectId: string, deps: GitDeps = desktopDeps) 
     agentStatus: () => run<AgentStatus | null>('agentStatus'),
     /** No token on the Slack path (its app is made after Install: it needs the bot's address); `hint` names a new workers.dev. */
     agentDeploy: (token: string | null, hint?: string) => run<{ bot: string | null }>('agentDeploy', { token, hint }),
+    /** Slack's create-app link; an Agent installed before Slack support is uploaded again first (its data kept). */
+    agentSlackSetup: () => run<{ url: string }>('agentSlackSetup'),
     /** Slack's two values (F1): checked, put on the bot; then the owner's code to send it in a direct message (F3). */
     agentSlack: (token: string, secret: string, name: string) => run<AgentStatus>('agentSlack', { token, secret, name }),
     /** Whether the owner has sent the bot their code, and from which app. */

@@ -21,7 +21,7 @@ const rejectsWith = async (p, code) => { const e = await p.then(() => null, x =>
 const signedOut = { token: async () => null, user: async () => null, start: async () => { throw new Error('x'); }, cancel() {}, signOut: async () => {} };
 
 it('allowlist: exactly the planned ops; unknown op and non-object args are refused', async () => {
-  expect(GIT_OPS.sort()).toEqual(['abort', 'agentBuilt', 'agentConnect', 'agentDeploy', 'agentGitHub', 'agentGitHubStart', 'agentKick', 'agentOwner', 'agentSite', 'agentSlack', 'agentStatus', 'branches', 'cloudflareAccount', 'cloudflareAddress', 'cloudflareConnect', 'cloudflareDisconnect',
+  expect(GIT_OPS.sort()).toEqual(['abort', 'agentBuilt', 'agentConnect', 'agentDeploy', 'agentGitHub', 'agentGitHubStart', 'agentKick', 'agentOwner', 'agentSite', 'agentSlack', 'agentSlackSetup', 'agentStatus', 'branches', 'cloudflareAccount', 'cloudflareAddress', 'cloudflareConnect', 'cloudflareDisconnect',
     'cloudflareDomain', 'cloudflarePublish', 'cloudflareSearch', 'cloudflareStatus', 'cloudflareUnpublish', 'createBranch', 'deployStatus', 'disconnect', 'discard',
     'finish', 'history', 'inspectRepo', 'makePublic', 'pagesBranch', 'publish', 'publishChanges', 'publishInto', 'pull', 'push', 'refresh', 'repos', 'resolve', 'restore', 'save',
     'setHost', 'signIn', 'signInCancel', 'signInWait', 'signOut', 'status', 'switchBranch', 'typeCheck', 'user'].sort());
@@ -102,7 +102,7 @@ it('agent on Slack: Install takes no Telegram token; the Slack values go to the 
 
 it('account ops are exactly the ones that skip the project lane', async () => {
   const { ACCOUNT_OPS } = await import('../src/git/ops.mjs');
-  expect([...ACCOUNT_OPS].sort()).toEqual(['agentBuilt', 'agentConnect', 'agentDeploy', 'agentGitHub', 'agentGitHubStart', 'agentOwner', 'agentSlack', 'agentStatus', 'cloudflareAccount', 'cloudflareConnect', 'cloudflareDisconnect', 'cloudflareSearch',
+  expect([...ACCOUNT_OPS].sort()).toEqual(['agentBuilt', 'agentConnect', 'agentDeploy', 'agentGitHub', 'agentGitHubStart', 'agentOwner', 'agentSlack', 'agentSlackSetup', 'agentStatus', 'cloudflareAccount', 'cloudflareConnect', 'cloudflareDisconnect', 'cloudflareSearch',
     'repos', 'signIn', 'signInCancel', 'signInWait', 'signOut', 'user']);
 });
 

@@ -35,6 +35,7 @@ function world(over: { cf?: boolean; user?: boolean; repo?: boolean; installed?:
     agentDeploy: vi.fn(async (token: string | null) => { w.up = true; return { bot: token ? 'acme_bot' : null }; }),
     agentSlack: vi.fn(async () => { w.slack = SLACK; return { bot: null, link: w.link, url: BOT_URL, slack: SLACK }; }),
     agentOwner: vi.fn(async () => ({ owner: w.owner })),
+    agentSlackSetup: vi.fn(async () => ({ url: `${BOT_URL}/slack/setup` })),
     agentConnect: vi.fn(async () => { w.link = LINK; return { link: LINK }; }),
     agentGitHub: vi.fn(async () => ({ app: w.installation ? 'starquix-agent-abc' : null, installation: w.installation ? 42 : null })),
     agentGitHubStart: vi.fn(async () => ({ url: 'https://starquix-agent.oleg.workers.dev/github/setup?state=S' })),
@@ -165,8 +166,9 @@ describe('Agent setup wizard (prototype)', () => {
       fireEvent.click(await button('Install'));
       await waitFor(() => expect(client.agentDeploy).toHaveBeenCalledWith(null, 'Oleg'));
       expect(client.agentConnect).not.toHaveBeenCalled();
-      fireEvent.click(await button('Create the Slack app'));
-      expect(opened).toHaveBeenCalledWith(`${BOT_URL}/slack/setup`, '_blank', 'noopener,noreferrer');
+      fireEvent.click(await button('Create the Slack app')); // an Agent from before Slack is updated first (desktop)
+      await waitFor(() => expect(opened).toHaveBeenCalledWith(`${BOT_URL}/slack/setup`, '_blank', 'noopener,noreferrer'));
+      expect(client.agentSlackSetup).toHaveBeenCalled();
       fireEvent.change(screen.getByLabelText('Bot User OAuth Token'), { target: { value: XOXB } });
       fireEvent.change(screen.getByLabelText('Signing Secret'), { target: { value: SIGNING } });
       fireEvent.click(await button('Connect'));
@@ -180,7 +182,7 @@ describe('Agent setup wizard (prototype)', () => {
       client.agentSlack.mockRejectedValueOnce(new GitError('invalid', "Slack didn't accept that token"));
       open(client);
       fireEvent.click(await button('Create the Slack app'));
-      fireEvent.change(screen.getByLabelText('Bot User OAuth Token'), { target: { value: 'xoxb-wrong' } });
+      fireEvent.change(await screen.findByLabelText('Bot User OAuth Token'), { target: { value: 'xoxb-wrong' } });
       fireEvent.change(screen.getByLabelText('Signing Secret'), { target: { value: SIGNING } });
       fireEvent.click(await button('Connect'));
       expect(await screen.findByText("Slack didn't accept that token")).toBeInTheDocument();

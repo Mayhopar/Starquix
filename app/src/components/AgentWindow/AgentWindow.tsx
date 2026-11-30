@@ -129,7 +129,7 @@ export function AgentWindow({ isOpen, onClose, client, projectId, projectName }:
     }
     setAgent(await client.agentStatus());
   });
-  const openSlackSetup = () => { open(`${agent?.url}/slack/setup`); update({ slackOpened: true }); };
+  const openSlackSetup = () => run('slack', 'Getting Agent ready for Slack…', async () => { open((await client.agentSlackSetup()).url); update({ slackOpened: true }); });
   const connectSlack = () => run('slack', 'Connecting Slack…', async () => setAgent(await client.agentSlack(slackToken.trim(), slackSecret.trim(), ownerName)));
   // Start in Slack: done once Agent has the owner's code (they send it in Slack; nothing to click here)
   usePoll(isOpen && on && onSlack && current === 'start', async () => { if ((await client.agentOwner()).owner?.app === 'slack') update({ opened: true }); });
@@ -229,7 +229,7 @@ export function AgentWindow({ isOpen, onClose, client, projectId, projectName }:
                 </Labeled>
                 <div className="flex gap-2">
                   <Button variant="primary" size="md" label="Connect" loading={busy?.step === 'slack'} disabled={!!busy || !slackToken.trim() || !slackSecret.trim()} onClick={() => void connectSlack()} />
-                  <Button variant="outline" size="md" label="Open Slack again" onClick={openSlackSetup} />
+                  <Button variant="outline" size="md" label="Open Slack again" disabled={!!busy} onClick={() => void openSlackSetup()} />
                 </div>
               </>)}
               {problem('slack')}

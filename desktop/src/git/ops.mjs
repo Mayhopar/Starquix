@@ -484,6 +484,7 @@ const OPS = {
     a.hint == null ? undefined : str(a.hint, 'name', 64)),
   agentConnect: (ctx, _engine, a) => ctx.agent.connect(str(a.name, 'name', 64)),
   agentSlack: async (ctx, _engine, a) => ctx.agent.slack((await signedInAccount(ctx.cloudflare)).id, str(a.token, 'token', 300), str(a.secret, 'secret', 100), str(a.name, 'name', 64)),
+  agentSlackSetup: async ctx => ctx.agent.slackSetup((await signedInAccount(ctx.cloudflare)).id),
   agentOwner: ctx => ctx.agent.owner(),
   agentGitHubStart: ctx => ctx.agent.githubStart(),
   agentGitHub: ctx => ctx.agent.github(),
@@ -530,7 +531,7 @@ const OPS = {
 export const GIT_OPS = Object.keys(OPS);
 /** Account ops never read the project tree and may wait minutes (device flow, the Cloudflare window): no project lane. */
 export const ACCOUNT_OPS = new Set(['signIn', 'signInWait', 'signInCancel', 'signOut', 'user', 'repos',
-  'cloudflareConnect', 'cloudflareAccount', 'cloudflareSearch', 'cloudflareDisconnect', 'agentStatus', 'agentDeploy', 'agentConnect', 'agentSlack', 'agentOwner', 'agentGitHubStart', 'agentGitHub', 'agentBuilt']);
+  'cloudflareConnect', 'cloudflareAccount', 'cloudflareSearch', 'cloudflareDisconnect', 'agentStatus', 'agentDeploy', 'agentConnect', 'agentSlack', 'agentSlackSetup', 'agentOwner', 'agentGitHubStart', 'agentGitHub', 'agentBuilt']);
 
 export async function runGitOp(ctx, dir, op, args) {
   if (!Object.hasOwn(OPS, op)) throw encodeError(fail('invalid', `Unknown git op: ${op}`));

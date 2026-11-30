@@ -8,7 +8,7 @@ const URL_ = `https://${AGENT_WORKER}.oleg.workers.dev`;
 const res = (body, status = 200) => ({ ok: status < 400, status, json: async () => body, text: async () => (typeof body === 'string' ? body : JSON.stringify(body)) });
 
 /** Telegram answers getMe/setWebhook; the Worker answers its own 404 after `warmup` Cloudflare pages. */
-function world({ slackMe = { ok: true, team: 'Acme', user: 'agent', team_id: 'T1', user_id: 'U1', bot_id: 'B1' }, me = { ok: true, result: { username: 'acme_bot' } }, warmup = 1, migrationTag = null, saved = null, sub = 'oleg', bundle = async () => 'export default {}' } = {}) {
+function world({ slackReady = true, slackMe = { ok: true, team: 'Acme', user: 'agent', team_id: 'T1', user_id: 'U1', bot_id: 'B1' }, me = { ok: true, result: { username: 'acme_bot' } }, warmup = 1, migrationTag = null, saved = null, sub = 'oleg', bundle = async () => 'export default {}' } = {}) {
   const calls = []; let pages = warmup; let blob = saved && JSON.stringify(saved);
   const fetch = vi.fn(async (url, init = {}) => {
     calls.push({ url, init });
@@ -16,6 +16,7 @@ function world({ slackMe = { ok: true, team: 'Acme', user: 'agent', team_id: 'T1
     if (url.includes('api.telegram.org')) return res({ ok: true, result: true });
     if (url === `${URL_}/`) return pages-- > 0 ? res('<!DOCTYPE html>', 404) : res('not found', 404);
     if (url === `${URL_}/admin/owner`) return init.method === 'POST' ? res({ code: 'OWNERCODE' }) : res({ owner: { name: 'Oleg', app: 'slack' } });
+    if (url === `${URL_}/slack/setup`) return slackReady ? res('', 302) : res('not found', 404);
     if (url === 'https://slack.com/api/auth.test') return res(slackMe);
     if (url === 'https://slack.com/api/bots.info') return res({ ok: true, bot: { id: 'B1', app_id: 'A1' } });
     if (url === `${URL_}/admin/github/start`) return res({ url: `${URL_}/github/setup?state=S` });
@@ -161,6 +162,21 @@ describe('agent on Slack (plan M5.5, ledger F1, F3)', () => {
     await w.agent.deploy('a1', TOKEN);
     const meta = await metadata(w.calls.filter(c => c.init.method === 'PUT').at(-1));
     expect(meta.bindings.map(b => b.name)).toEqual(expect.arrayContaining(['BOT_TOKEN', 'SLACK_BOT_TOKEN', 'SLACK_SIGNING_SECRET']));
+  });
+  it('slackSetup: the create-app link; a bot installed before Slack support is uploaded again first, its secrets kept', async () => {
+    const old = world({ slackReady: false });
+    await old.agent.deploy('a1', TOKEN);
+    const before = old.blob();
+    expect(await old.agent.slackSetup('a1')).toEqual({ url: `${URL_}/slack/setup` });
+    const puts = old.calls.filter(c => c.init.method === 'PUT');
+    expect(puts).toHaveLength(2);
+    const meta = await metadata(puts[1]);
+    expect(meta.bindings.find(b => b.name === 'BOT_TOKEN').text).toBe(TOKEN);
+    expect(meta.bindings.find(b => b.name === 'ADMIN_SECRET').text).toBe(before.admin);
+    const current = world();
+    await current.agent.deploy('a1', null, 'Oleg');
+    await current.agent.slackSetup('a1');
+    expect(current.calls.filter(c => c.init.method === 'PUT')).toHaveLength(1); // already serves it: nothing to upload
   });
   it('owner: whether the owner has sent the code yet, and from which app', async () => {
     const w = world();

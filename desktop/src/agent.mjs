@@ -92,6 +92,16 @@ export function createAgent({ cloudflare, store, crypto, bundle, fetch = globalT
       return { bot: me?.username ?? null };
     },
 
+    /** Slack's create-app link (F1), served by the bot with its manifest. A bot installed before Slack support doesn't serve
+     *  it (Slack would check an address that doesn't answer), so it is uploaded again first, its data and secrets kept. */
+    async slackSetup(a) {
+      const s = await load();
+      if (!s) throw fail('invalid', 'Install Agent first');
+      const r = await fetch(`${s.url}/slack/setup`, { redirect: 'manual', ...timeout(10_000) }).catch(() => null);
+      if (r?.status !== 302) await upload(a, s, s.bot ?? 'agent');
+      return { url: `${s.url}/slack/setup` };
+    },
+
     /** The Slack step (F1): the Bot User OAuth Token and the Signing Secret of the app made from the bot's manifest. Both
      *  checked (the token with Slack, the secret by its shape: Slack can't check it), put on the bot, then the owner's code,
      *  which the owner sends the bot in a direct message (F3). Answers the new status. */
