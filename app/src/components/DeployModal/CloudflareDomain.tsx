@@ -6,7 +6,7 @@
 import { useState } from 'react';
 import { Button, InputGroup, Row, SearchField } from '@/components/ui';
 import { parseGitError, type CloudflareAccount, type DomainRow, type GitClient, type GitError, type GitErrorCode } from '@/services/git/gitClient';
-import { Block, CONTROL_ROW, Form, Notices, NoticeView, open, Pane, Status, useWindowView, type Notice } from './publishParts';
+import { Block, Form, Notices, NoticeView, open, Pane, Status, useWindowView, type Notice } from './publishParts';
 
 /** C9 — OWNER DECISION: false = the API's explicit opt-in (unticked); true = Cloudflare's dashboard default. */
 export const AUTO_RENEW_DEFAULT = false;
@@ -69,10 +69,10 @@ export function CloudflareDomain({ client, account, onDone, onBack }: Props) {
   const notice = error && !inline && (NOTICE[error.code] ?? { title: "That didn't work.", detail: error.message });
 
   const actionOf = (r: DomainRow) => { // one primary per view: Buy is secondary (a list can offer several)
-    if (r.kind === 'buy') return <Button variant="secondary" size="sm" label={`Buy ${money(r.price!, r.currency)}`} loading={busy === r.name} disabled={!!busy} onClick={() => void take(r)} />;
-    if (r.kind === 'owned') return <Button variant="ghost" size="sm" label="Use it" loading={busy === r.name} disabled={!!busy} onClick={() => void take(r)} />;
-    if (r.kind === 'dashboard') return <Button variant="ghost" size="sm" label="Buy on Cloudflare" onClick={() => open(dash(account.id, 'registrar/register'))} />; // premium / not via the API
-    if (r.kind === 'inactive') return <Button variant="ghost" size="sm" label="Finish on Cloudflare" onClick={() => open(dash(account.id, r.name))} />; // nameservers not switched yet
+    if (r.kind === 'buy') return <Button variant="secondary" size="md" label={`Buy ${money(r.price!, r.currency)}`} loading={busy === r.name} disabled={!!busy} onClick={() => void take(r)} />;
+    if (r.kind === 'owned') return <Button variant="ghost" size="md" label="Use it" loading={busy === r.name} disabled={!!busy} onClick={() => void take(r)} />;
+    if (r.kind === 'dashboard') return <Button variant="ghost" size="md" label="Buy on Cloudflare" onClick={() => open(dash(account.id, 'registrar/register'))} />; // premium / not via the API
+    if (r.kind === 'inactive') return <Button variant="ghost" size="md" label="Finish on Cloudflare" onClick={() => open(dash(account.id, r.name))} />; // nameservers not switched yet
     return null;
   };
   const captionOf = (r: DomainRow) => (r.kind === 'buy' ? priceOf(r)
@@ -96,14 +96,14 @@ export function CloudflareDomain({ client, account, onDone, onBack }: Props) {
       </Form>
       {(rows || notice) && (
         <Block rule>
-          {rows && !rows.length && <Row size="sm" className="px-2" hover={false} title="No domains found. Try another name." />}
+          {rows && !rows.length && <Row size="md" className="px-2 h-10 py-0" hover={false} title="No domains found. Try another name." />}
           {rows?.map(r => {
             const action = actionOf(r);
-            return <Row key={r.name} title={r.name} rightText={captionOf(r)} size="sm" className={CONTROL_ROW} hover={false}
+            return <Row key={r.name} title={r.name} rightText={captionOf(r)} size="md" className="px-2 h-10 py-0" hover={false}
               right={action ? [{ type: 'custom', unboxed: true, node: action }] : undefined} />;
           })}
           {buyable && (
-            <Row title="Renew every year" size="sm" className="px-2" hover={false}
+            <Row title="Renew every year" size="md" className="px-2 h-10 py-0" hover={false}
               rowProps={{ title: autoRenew ? 'Cloudflare renews it every year at the renewal price.' : 'The domain expires after a year unless you renew it on Cloudflare.' }}
               left={[{ type: 'checkbox', checked: autoRenew, onChange: setAutoRenew, 'aria-label': 'Renew automatically every year' }]} />
           )}

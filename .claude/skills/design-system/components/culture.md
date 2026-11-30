@@ -171,7 +171,8 @@ Reuse the parts in `components/DeployModal/publishParts.tsx`; never re-draw them
   `Cancel` only cancels something pending (a repository switch, a question). Every view of the window has a footer, even
   while loading: `<LoadingFooter />` = the primary, disabled, in its loaded place, so nothing jumps when the data
   arrives. Esc and a click outside also close.
-- A dense list inside a window (choose a repository, search results) stays panel-style: Row sm in a `Block`.
+- A dense list inside a window (choose a repository) stays panel-style: Row sm in a `Block`. Results to act on (Buy a
+  domain) use the window's 40px rows: Row md `h-10 py-0`, md buttons (owner 2026-11-30: "these are tiny").
 
 ### Status, progress, failure, empty
 - Loading (a window's first read, a list fetching, a form reading its values): the same atoms in their `skeleton`
