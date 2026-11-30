@@ -101,7 +101,7 @@ const showOnSite = async (branch: string) => {
 
 describe('PublishFlow — the two layers (the owner\'s drawing, 2026-11-29)', () => {
   const row = (name: string) => screen.getByText(name).closest('[class*="group/layer"]') as HTMLElement; // the layer's head: its row + subline
-  const line = (name: string) => screen.getByText(name).closest('.px-4') as HTMLElement; // its one line: icon · title · control
+  const line = (name: string) => screen.getByText(name).closest('.pl-4') as HTMLElement; // its one line: icon · title · control
   const icon = (r: HTMLElement) => r.querySelector('[data-icon]')!.getAttribute('data-icon');
 
   it('3. the first read pending → the window\'s own rows in their loading state (Row skeleton), no controls, no status yet', async () => {
