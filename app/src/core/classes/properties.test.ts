@@ -105,10 +105,19 @@ describe('getPropertyGroup', () => {
       expect(getPropertyGroup('pt-1')).toBe('pt-');
     });
 
-    it('should identify margin classes including negative', () => {
+    it('a negative utility is its positive form\'s group (same CSS property)', () => {
       expect(getPropertyGroup('m-4')).toBe('m-');
-      expect(getPropertyGroup('-m-4')).toBe('-m-');
-      expect(getPropertyGroup('-mx-2')).toBe('-mx-');
+      expect(getPropertyGroup('-m-4')).toBe('m-');
+      expect(getPropertyGroup('-mx-2')).toBe('mx-');
+      expect(getPropertyGroup('-top-4')).toBe('top-');
+      expect(getPropertyGroup('-custom')).toBe('unique:-custom');
+    });
+
+    it('a bare default is its own prefix group, not a shorter one', () => {
+      expect(getPropertyGroup('rounded')).toBe('rounded-');
+      expect(getPropertyGroup('rounded-t')).toBe('rounded-t-');
+      expect(getPropertyGroup('rounded-tl')).toBe('rounded-tl-');
+      expect(getPropertyGroup('shadow')).toBe('shadow-');
     });
 
     it('should identify border color classes (not border width)', () => {

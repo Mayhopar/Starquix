@@ -201,3 +201,50 @@ describe('Fill +/–', () => {
     expect(screen.queryByRole('button', { name: /^(Add|Remove) fill$/ })).toBeNull();
   });
 });
+
+// Owner 2026-11-28: a section with a value the element sets (0 included: p-0 is set, not the default) opens;
+// padding opens Layout.
+describe('a section the element sets a value in opens', () => {
+  const open = (testId: string) => !!screen.queryByTestId(testId);
+  function Live({ classes, k = 'a', text = false }: { classes: string; k?: string; text?: boolean }) {
+    return (
+      <DesignBarProvider value={{ breakpointOverrides: {}, activeBreakpoint: 'xs', isEditingBreakpoint: false,
+        onRemoveBreakpointOverride: () => {}, descriptor: { effectiveTagName: text ? 'p' : 'div' } } as never}>
+        <ElementDesignPanel design={{ ...baseDesign, key: k, currentClasses: classes, fullClasses: classes, isTextElement: text }} />
+      </DesignBarProvider>
+    );
+  }
+
+  it.each([
+    ['relative', 'sec-position'], ['-top-2', 'sec-position'],
+    ['opacity-50', 'sec-appearance'], ['rounded-lg', 'sec-appearance'], ['hidden', 'sec-appearance'],
+    ['p-0', 'sec-spacing'], ['py-6', 'sec-spacing'], ['!p-4', 'sec-spacing'], ['w-full', 'sec-spacing'],
+  ])('%s opens %s (text element: Layout is closed by default)', (classes, testId) => {
+    render(<Live classes={classes} text />);
+    expect(open(testId)).toBe(true);
+  });
+
+  it('nothing set: Position, Appearance and a text element\'s Layout stay closed', () => {
+    render(<Live classes="text-lg font-bold" text />);
+    expect(open('sec-position') || open('sec-appearance') || open('sec-spacing')).toBe(false);
+  });
+
+  it('z-10 opens Appearance, not Position', () => {
+    render(<Live classes="z-10" />);
+    expect(open('sec-appearance')).toBe(true);
+    expect(open('sec-position')).toBe(false);
+  });
+
+  it('opens when a value appears and on the next selection that has one; never closes by itself', () => {
+    const { rerender } = render(<Live classes="" />);
+    expect(open('sec-position')).toBe(false);
+    rerender(<Live classes="relative" />);
+    expect(open('sec-position')).toBe(true);
+    rerender(<Live classes="" />);
+    expect(open('sec-position')).toBe(true);
+    fireEvent.click(screen.getByText('Position'));
+    expect(open('sec-position')).toBe(false);
+    rerender(<Live classes="relative" k="b" />);
+    expect(open('sec-position')).toBe(true);
+  });
+});

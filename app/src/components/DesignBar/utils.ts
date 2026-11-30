@@ -90,7 +90,7 @@ export const parseDimension = (
 
   // Special values
   if (suffix === 'full') return { value: 100, unit: '%', raw: token };
-  if (suffix === 'screen') return { value: 100, unit: 'vw', raw: token };
+  if (suffix === 'screen') return { value: 100, unit: prefix.endsWith('h') ? 'vh' : 'vw', raw: token };
   if (suffix === 'auto') return { value: null, unit: 'auto', raw: token };
   if (suffix === 'px') return { value: 1, unit: 'px', raw: token };
 
@@ -104,8 +104,8 @@ export const parseDimension = (
     };
   }
 
-  // Numeric scale: w-4 = 1rem = 16px
-  const num = parseFloat(suffix);
+  // Numeric scale: w-4 = 1rem = 16px. Strict: w-3xl (a container size) is unread, not 12px.
+  const num = Number(suffix);
   if (!isNaN(num)) {
     return { value: num * 4, unit: 'px', raw: token };
   }

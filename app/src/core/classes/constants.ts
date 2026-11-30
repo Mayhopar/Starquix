@@ -14,18 +14,16 @@ export const THEME_PREFIXES = ['dark'] as const;
  * Sorted by length (longest first) for matching.
  */
 export const PROPERTY_PREFIXES = [
-  // Negative margins (must come before positive)
-  '-m-', '-mx-', '-my-', '-mt-', '-mr-', '-mb-', '-ml-',
-  // Spacing
+  // Spacing (a negative -mt-4 is the mt- group: getPropertyGroup)
   'p-', 'px-', 'py-', 'pt-', 'pr-', 'pb-', 'pl-',
   'm-', 'mx-', 'my-', 'mt-', 'mr-', 'mb-', 'ml-',
   // Sizing
   'w-', 'h-', 'min-w-', 'max-w-', 'min-h-', 'max-h-', 'size-',
   // Layout
   'flex-', 'grid-cols-', 'grid-rows-', 'grid-flow-', 'grid-', 'gap-', 'gap-x-', 'gap-y-',
-  // Grid child placement (col-start/end and row-start/end are separate properties)
-  'col-start-', 'col-end-', 'col-span-', 'col-',
-  'row-start-', 'row-end-', 'row-span-', 'row-',
+  // Grid child placement: col-span-2 and col-auto both set grid-column (col-); col-start/end are separate properties
+  'col-start-', 'col-end-', 'col-',
+  'row-start-', 'row-end-', 'row-',
   'space-x-', 'space-y-',
   'justify-', 'items-', 'self-', 'place-', 'content-', 'order-',
   // Typography
