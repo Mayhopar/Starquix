@@ -13,6 +13,7 @@ const seo = vi.hoisted(() => ({ ensureSiteAddress: vi.fn(async (_url: string) =>
 vi.mock('@/store/seo/seoFiles', () => seo);
 
 import { CloudflarePublish } from './CloudflarePublish';
+import { Window } from './publishParts';
 import { GitError, type CloudflareStatus, type GitClient, type GitStatus } from '@/services/git/gitClient';
 
 const ACCOUNT = { id: 'acc1', name: 'Mine' };
@@ -40,11 +41,12 @@ function fakeClient(states: CloudflareStatus[], over: Record<string, unknown> = 
   return c as unknown as GitClient & { log: string[] } & Record<string, ReturnType<typeof vi.fn>>;
 }
 const check = vi.fn(async () => {});
-interface Extra { onChanged?: () => void; onOpenVersions?: () => void; onBadge?: (b: unknown) => void; stays?: string | null }
+interface Extra { onChanged?: () => void; onOpenVersions?: () => void; onBadge?: (b: unknown) => void; stays?: string | null; window?: boolean }
 /** `s.host === 'cloudflare'` = Cloudflare is where the site lives (the parent passes `current`). */
 function open(client: GitClient, s: GitStatus = status(), x: Extra = {}) {
-  return render(<CloudflarePublish client={client} status={s} projectName="My Site" check={check} layers={(g, account) => <div>the list{account}{g}</div>} current={s.host === 'cloudflare'}
-    stays={x.stays ?? null} onBadge={x.onBadge ?? (() => {})} onChanged={x.onChanged ?? (() => {})} onOpenVersions={x.onOpenVersions ?? (() => {})} />);
+  const view = <CloudflarePublish client={client} status={s} projectName="My Site" check={check} layers={(g, account) => <div>the list{account}{g}</div>} current={s.host === 'cloudflare'}
+    stays={x.stays ?? null} onBadge={x.onBadge ?? (() => {})} onChanged={x.onChanged ?? (() => {})} onOpenVersions={x.onOpenVersions ?? (() => {})} />;
+  return render(x.window ? <Window isOpen onClose={() => {}} title="Publish" closeButton>{view}</Window> : view);
 }
 const enabled = async (name: string) => {
   const b = await screen.findByRole('button', { name }) as HTMLButtonElement;
@@ -287,13 +289,16 @@ describe('CloudflarePublish (sheet 15–28)', () => {
 describe('CloudflarePublish — the domain (sheet 21–23)', () => {
   it('23/49. Get a domain is a sub-view (the list leaves); Back returns and re-reads', async () => {
     const c = fakeClient([LIVE]);
-    open(c, status({ host: 'cloudflare' }));
+    open(c, status({ host: 'cloudflare' }), { window: true });
     fireEvent.click(await screen.findByRole('button', { name: 'Get a domain' }));
     expect(await screen.findByLabelText('Domain name')).toBeTruthy();
     expect(screen.queryByText('the list')).toBeNull();
+    expect(screen.getByText('Buy a domain')).toBeTruthy(); // the window's header (owner 2026-11-30)
     const reads = c.cloudflareStatus.mock.calls.length;
-    fireEvent.click(screen.getByRole('button', { name: 'Back' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Back' })); // the header's arrow
     expect(await screen.findByRole('button', { name: 'Get a domain' })).toBeTruthy();
+    expect(screen.queryByText('Buy a domain')).toBeNull(); // the header is the window's again
+    expect(screen.queryByRole('button', { name: 'Back' })).toBeNull();
     await waitFor(() => expect(c.cloudflareStatus.mock.calls.length).toBeGreaterThan(reads));
   });
 

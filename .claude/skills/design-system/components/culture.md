@@ -162,7 +162,9 @@ Reuse the parts in `components/DeployModal/publishParts.tsx`; never re-draw them
 - An editable setting is `<Labeled label="Repository" error={e}>` around `<InputGroup layout="row" gap={2}>` with
   `<Field size="lg" className="flex-1" …/>` and the field's outline md buttons.
 - A value with no field (only an action) is `<Prop label="Domain" actions={<Button variant="outline" size="md" …/>} />`.
-- A form that is a whole sub-view puts its items in `<Form>` (16px edge, 16px apart). The footer keeps Back + the primary.
+- A sub-view of a window (Buy a domain) calls `useWindowView(title, onBack, backDisabled)`: the header shows its title
+  after a ← back arrow while it shows (owner 2026-11-30) — never a Back in the footer. Its items go in `<Form>` (16px
+  edge, 16px apart); its footer keeps its primary, or its one `Status` line.
 - A choice the user must make to go on (Law 6: never a yes/no about a delete) is the same footer with
   `<FooterConfirm question="You have 2 unsaved changes…" actions={…} />` and its options.
 - The ✕ in the header closes a window (`Window closeButton`, owner 2026-11-30: "remove the Cancel button"); a footer's

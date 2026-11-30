@@ -4,7 +4,7 @@
  *  polling. */
 import { createPortal } from 'react-dom';
 import { Children, createContext, useContext, useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
-import { ArrowUpRightIcon, CheckIcon, ChevronDownIcon, CircleBigIcon, CircleDashedIcon, CloseIcon } from '@/assets/icons';
+import { ArrowLeftIcon, ArrowUpRightIcon, CheckIcon, ChevronDownIcon, CircleBigIcon, CircleDashedIcon, CloseIcon } from '@/assets/icons';
 import { Button, cx, Field, InputGroup, Labeled, Menu, MenuItem, Modal, OperationNotice, Row, SkeletonText, Spinner, type RowSlotSpec } from '@/components/ui';
 import type { GitClient, GitError, Host, TypeCheck } from '@/services/git/gitClient';
 
@@ -42,6 +42,18 @@ export type StateBadge = { label: string; variant: 'success' | 'error' | 'warnin
 
 /** The window's close, for its footer's Cancel. */
 const WindowClose = createContext<(() => void) | null>(null);
+type HeaderView = { title: string; back: () => void; backDisabled: boolean };
+/** A sub-view's claim on the window's header (`useWindowView`). */
+const WindowHeader = createContext<((v: HeaderView | null) => void) | null>(null);
+/** A sub-view of a window (Buy a domain) takes its header while it shows: its title after a back arrow — no Back in the
+ *  footer (owner 2026-11-30). The header is the window's again once the view leaves. */
+export function useWindowView(title: string, onBack: () => void, backDisabled = false) {
+  const set = useContext(WindowHeader);
+  const latest = useRef(onBack);
+  useEffect(() => { latest.current = onBack; });
+  useEffect(() => { set?.({ title, back: () => latest.current(), backDisabled }); }, [set, title, backDisabled]);
+  useEffect(() => () => set?.(null), [set]);
+}
 
 /** A window (the Figma window, culture.md): the kit Modal + a 56px header with its name (text-lg medium) only — the
  *  footer's `Cancel` closes it (owner 2026-10-22: no ✕), as do Esc and a click outside. `closeButton` puts the ✕ back for
@@ -49,13 +61,16 @@ const WindowClose = createContext<(() => void) | null>(null);
 export function Window({ isOpen, onClose, title, closeButton = false, children }: {
   isOpen: boolean; onClose: () => void; title: string; closeButton?: boolean; children: ReactNode;
 }) {
+  const [view, setView] = useState<HeaderView | null>(null);
   return (
     <Modal isOpen={isOpen} onClose={onClose} size="md" className="relative flex flex-col overflow-hidden">
-      <Row title={<span className="text-lg text-text">{title}</span>} hover={false}
-        className={cx('shrink-0 pl-4 pr-2 border-b border-stroke', closeButton ? 'py-2' : 'py-3.5')} // 56px either way
+      <Row title={<span className="text-lg text-text">{view?.title ?? title}</span>} hover={false}
+        className={cx('shrink-0 pr-2 border-b border-stroke', view ? 'pl-2' : 'pl-4', closeButton || view ? 'py-2' : 'py-3.5')} // 56px either way
+        left={view ? [{ type: 'custom', unboxed: true, node: (
+          <Button variant="ghost" size="lg" iconOnly aria-label="Back" title="Back" disabled={view.backDisabled} icon={<ArrowLeftIcon className="w-4 h-4" />} onClick={view.back} />) }] : undefined}
         right={closeButton ? [{ type: 'custom', unboxed: true, node: (
           <Button variant="ghost" size="lg" iconOnly aria-label="Close" title="Close" icon={<CloseIcon className="w-4 h-4" />} onClick={onClose} />) }] : undefined} />
-      <WindowClose.Provider value={onClose}>{children}</WindowClose.Provider>
+      <WindowHeader.Provider value={setView}><WindowClose.Provider value={onClose}>{children}</WindowClose.Provider></WindowHeader.Provider>
     </Modal>
   );
 }
