@@ -21,7 +21,7 @@ const rejectsWith = async (p, code) => { const e = await p.then(() => null, x =>
 const signedOut = { token: async () => null, user: async () => null, start: async () => { throw new Error('x'); }, cancel() {}, signOut: async () => {} };
 
 it('allowlist: exactly the planned ops; unknown op and non-object args are refused', async () => {
-  expect(GIT_OPS.sort()).toEqual(['abort', 'branches', 'cloudflareAccount', 'cloudflareAddress', 'cloudflareConnect', 'cloudflareDisconnect',
+  expect(GIT_OPS.sort()).toEqual(['abort', 'agentBuilt', 'agentConnect', 'agentDeploy', 'agentGitHub', 'agentGitHubStart', 'agentKick', 'agentSite', 'agentStatus', 'branches', 'cloudflareAccount', 'cloudflareAddress', 'cloudflareConnect', 'cloudflareDisconnect',
     'cloudflareDomain', 'cloudflarePublish', 'cloudflareSearch', 'cloudflareStatus', 'cloudflareUnpublish', 'createBranch', 'deployStatus', 'disconnect', 'discard',
     'finish', 'history', 'inspectRepo', 'makePublic', 'pagesBranch', 'publish', 'publishChanges', 'publishInto', 'pull', 'push', 'refresh', 'repos', 'resolve', 'restore', 'save',
     'setHost', 'signIn', 'signInCancel', 'signInWait', 'signOut', 'status', 'switchBranch', 'typeCheck', 'user'].sort());
@@ -77,9 +77,18 @@ it('encodeError maps network failures to offline and git 401 to signed-out, keep
   expect(decode(encodeError(Object.assign(new Error('taken'), { code: 'name-taken', suggestion: 'x-2' })))).toEqual({ code: 'name-taken', message: 'taken', suggestion: 'x-2' });
 });
 
+it('agentSite: a project must be on Cloudflare, then on GitHub, before Agent can take it', async () => {
+  const cloudflare = { account: async () => ({ id: 'a1', name: 'Mine' }), connected: async () => true };
+  const agent = { github: async () => ({ app: 'x', installation: 42 }) };
+  const ctx = createGitContext({ auth: signedOut, http, cloudflare, agent });
+  const dir = await tmp();
+  await expect(runGitOp(ctx, dir, 'agentSite', { name: 'Acme' })).rejects.toThrow('Publish this site to Cloudflare first');
+  await expect(runGitOp(ctx, dir, 'agentBuilt', { url: 'http://insecure.example' })).rejects.toThrow('Invalid address');
+});
+
 it('account ops are exactly the ones that skip the project lane', async () => {
   const { ACCOUNT_OPS } = await import('../src/git/ops.mjs');
-  expect([...ACCOUNT_OPS].sort()).toEqual(['cloudflareAccount', 'cloudflareConnect', 'cloudflareDisconnect', 'cloudflareSearch',
+  expect([...ACCOUNT_OPS].sort()).toEqual(['agentBuilt', 'agentConnect', 'agentDeploy', 'agentGitHub', 'agentGitHubStart', 'agentStatus', 'cloudflareAccount', 'cloudflareConnect', 'cloudflareDisconnect', 'cloudflareSearch',
     'repos', 'signIn', 'signInCancel', 'signInWait', 'signOut', 'user']);
 });
 
