@@ -126,6 +126,9 @@ export function ChoiceRow({ title, meta, badge, checked, onPick, label, disabled
 }
 
 export type StepState = 'idle' | 'running' | 'done' | 'failed';
+/** The step circle's check / cross (owner 2026-11-30): 2px like the circle, a bit smaller than it — the 16px icon drawn in
+ *  its 14px middle (`p-px`), the stroke kept at 2px on screen. `!`: the icons' base rules are unlayered. */
+const MARK = 'w-4 h-4 p-px! stroke-2! [&_path]:[vector-effect:non-scaling-stroke]';
 /** The Publish window's layers (the owner's drawing, 2026-11-29): Push to GitHub, then Deploy to — 16px from the header,
  *  16px apart, 24px above the footer. `skeleton`: the window's first read is pending (the layers in their loading state). */
 export const Layers = ({ skeleton = false, children }: { skeleton?: boolean; children: ReactNode }) => (
@@ -140,7 +143,7 @@ export function Layer({ name, on = true, step = 'idle', stateLabel, title, contr
   name: string; on?: boolean;
   /** Its circle (owner 2026-11-30): idle = dimmed (disabled) until the step has gone out; running = the kit Spinner while it
    *  runs (pushing, uploading, building); done = filled, with a check (GitHub: a repository linked; Deploy: live there);
-   *  failed = filled red, with a cross. The marks are 2px like the circle (owner 2026-11-30): `!` beats the icons' unlayered 1px. */
+   *  failed = filled red, with a cross (`MARK`). */
   step?: StepState;
   /** The site's state in words (Live, Building, Going live, Build failed, Waiting, Offline): the circle's name and its
    *  tooltip — the circle alone shows it (owner 2026-11-30: "circle only"). */
@@ -155,8 +158,8 @@ export function Layer({ name, on = true, step = 'idle', stateLabel, title, contr
         <Row skeleton={skeleton} hover={false} right={right} className={cx('px-4', !!caption && 'pb-0', live && !!control && !caption && 'py-1')}
           left={[{ type: 'icon', className: cx('mr-2.5', step === 'idle' ? 'text-text-disabled' : 'text-text-muted'),
             icon: <span role="img" aria-label={stateLabel ?? undefined} title={stateLabel ?? undefined} className="contents">{step === 'running' ? <Spinner />
-              : step === 'done' ? <span className="flex w-4 h-4 items-center justify-center rounded-full bg-text-muted text-bg"><CheckIcon className="w-4 h-4 stroke-2!" /></span>
-              : step === 'failed' ? <span className="flex w-4 h-4 items-center justify-center rounded-full bg-error text-bg"><CloseIcon className="w-4 h-4 stroke-2!" /></span>
+              : step === 'done' ? <span className="flex w-4 h-4 items-center justify-center rounded-full bg-text-muted text-bg"><CheckIcon className={MARK} /></span>
+              : step === 'failed' ? <span className="flex w-4 h-4 items-center justify-center rounded-full bg-error text-bg"><CloseIcon className={MARK} /></span>
               : on ? <CircleBigIcon className="w-4 h-4" /> : <CircleDashedIcon className="w-4 h-4" />}</span> }]}
           title={live && control ? ( // a field in the line: 8px either side of it; the name medium, the account regular (owner 2026-11-29)
             <span className={cx('flex items-center gap-2', on ? 'text-text' : 'text-text-secondary')}><span className="text-sm-medium">{title}</span>{control}{account}</span>
