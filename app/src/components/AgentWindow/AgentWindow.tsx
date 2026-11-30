@@ -2,25 +2,33 @@
  *  of every real step a customer takes — nothing done behind their back, every outside page opened from here — so the
  *  owner can feel the whole setup and improve it. One switch above everything (off: every step dashed, nothing asked).
  *  Steps, one at a time, each with its own button (the window's one live primary):
- *   1 Cloudflare log in · 2 a Telegram bot from @BotFather · 3 the site on GitHub · 4 install Agent (upload, connect the
- *   bot; publishes the site first if it never was) · 5 Allow access (GitHub creates Agent's app, then installs it) ·
- *   6 Cloudflare builds the site from GitHub (the owner connects it on Cloudflare) · 7 Open Telegram (Start = owner).
+ *   1 Cloudflare log in · 2 the chat app: a Telegram bot from @BotFather, or Slack · 3 the site on GitHub · 4 install Agent
+ *   (upload, connect the Telegram bot) · on Slack, its app (made from Agent's manifest link, so after Install; two values
+ *   pasted) · 5 Allow access (GitHub creates Agent's app, then installs it; publishes the site first if it never was) ·
+ *   6 Cloudflare builds the site from GitHub (the owner connects it on Cloudflare) · 7 Telegram's Start, or the owner's
+ *   code sent to Agent in Slack (that makes them the owner).
  *  The client switch ("Allow client to ask Agent for changes") comes back once clients pair through the bot (plan M4.6). */
 import { useEffect, useState, type ReactNode } from 'react';
 import { dash } from '@/components/DeployModal/CloudflareDomain';
 import { Badge, Button, Field, Labeled, OperationNotice, type RowSlotSpec } from '@/components/ui';
-import { parseGitError, type CloudflareStatus, type GitClient, type GitStatus } from '@/services/git/gitClient';
+import { parseGitError, type AgentStatus, type CloudflareStatus, type GitClient, type GitStatus } from '@/services/git/gitClient';
 import { Layer, Layers, LoggedIn, open, Pane, Prop, slug, Status, Window, type StepState } from '@/components/DeployModal/publishParts';
 import { GitHubSignIn } from '@/components/VersionPanel/GitHubSignIn';
 
-const STEPS = ['cloudflare', 'telegram', 'github', 'install', 'access', 'builds', 'start'] as const;
-type Step = typeof STEPS[number];
+type ChatApp = 'telegram' | 'slack';
+type Step = 'cloudflare' | 'chat' | 'github' | 'install' | 'slack' | 'access' | 'builds' | 'start';
+const STEPS: Record<ChatApp, Step[]> = {
+  telegram: ['cloudflare', 'chat', 'github', 'install', 'access', 'builds', 'start'],
+  slack: ['cloudflare', 'chat', 'github', 'install', 'slack', 'access', 'builds', 'start'], // Slack's app needs Agent's address
+};
 /** The shape @BotFather hands out: the bot's id, a colon, its secret (a looser match only asks Telegram less often). */
 const TOKEN = /^\d{6,}:[\w-]{30,}$/;
 type Site = { id: string; account: string; worker: string; repo: string; liveUrl: string };
 /** shortcut: per-project state in localStorage (the token only while it's typed; the installed bot's copy is in agent.bin). */
-interface Saved { on: boolean; token: string; bot?: { token: string; name: string | null }; site?: Site; opened?: boolean; cloudflareOpened?: boolean; kicked?: boolean;
-  /** Clients may ask too (their drafts come to the owner with Publish / Discard); `invite` = the link to send one. */
+interface Saved { on: boolean; chat?: ChatApp; token: string; bot?: { token: string; name: string | null }; site?: Site; opened?: boolean;
+  cloudflareOpened?: boolean; kicked?: boolean; slackOpened?: boolean;
+  /** Clients may ask too (their drafts come to the owner with Publish / Discard); `invite` = the link (Telegram) or the code
+   *  (Slack: the client sends it to Agent) to send one. */
   clients?: boolean; invite?: string | null }
 const OFF: Saved = { on: false, token: '' };
 const key = (projectId: string) => `sq-agent-setup:${projectId}`; // setup v2: a fresh start after the one-form prototype
@@ -62,7 +70,9 @@ export function AgentWindow({ isOpen, onClose, client, projectId, projectName }:
   const [saved, setSaved] = useState(() => load(projectId));
   const [cf, setCf] = useState<CloudflareStatus | null>(null);
   const [git, setGit] = useState<GitStatus | null>(null);
-  const [agent, setAgent] = useState<{ bot: string; link: string | null } | null>(null);
+  const [agent, setAgent] = useState<AgentStatus | null>(null);
+  const [slackToken, setSlackToken] = useState(''); // Slack's two values: only while typed (Agent keeps them)
+  const [slackSecret, setSlackSecret] = useState('');
   const [built, setBuilt] = useState<string | null>(null);
   const [busy, setBusy] = useState<{ step: Step; status: string } | null>(null);
   const [error, setError] = useState<{ step: Step; message: string } | null>(null);
@@ -94,11 +104,13 @@ export function AgentWindow({ isOpen, onClose, client, projectId, projectName }:
 
   const repo = git?.github ? `${git.github.owner}/${git.github.repo}` : null;
   const botName = bot ?? agent?.bot; // once installed, the bot is known without its token
+  const app = saved.chat ?? 'telegram'; const onSlack = app === 'slack';
+  const ownerName = git?.user?.name || git?.user?.login || 'Owner';
   const done: Record<Step, boolean> = {
-    cloudflare: !!cf?.connected, telegram: !!botName, github: !!git?.user && !!repo, install: !!agent?.link,
-    access: !!site, builds: !!built, start: !!saved.opened,
+    cloudflare: !!cf?.connected, chat: onSlack || !!botName, github: !!git?.user && !!repo, install: onSlack ? !!agent : !!agent?.link,
+    slack: !!agent?.slack, access: !!site, builds: !!built, start: !!saved.opened,
   };
-  const current = STEPS.find(s => !done[s]) ?? null; // the one step that asks
+  const current = STEPS[app].find(s => !done[s]) ?? null; // the one step that asks
   const step = (s: Step): StepState => (!on ? 'idle' : error?.step === s ? 'failed' : done[s] ? 'done' : busy?.step === s ? 'running' : 'idle');
   const asks = (s: Step) => on && current === s;
   const problem = (s: Step) => on && error?.step === s && <OperationNotice title={error.message} />;
@@ -111,11 +123,25 @@ export function AgentWindow({ isOpen, onClose, client, projectId, projectName }:
   const logIn = () => run('cloudflare', 'Logging in to Cloudflare…', async () => { await client.cloudflareConnect().catch(() => {}); await readCf(); });
   const createRepo = () => run('github', 'Creating the repository…', async () => { await client.publish(slug(projectName), true, 'Back up to GitHub'); await readGit(); });
   const install = () => run('install', 'Uploading Agent to Cloudflare…', async () => {
-    const { bot: name } = await client.agentDeploy(token);
-    setBusy({ step: 'install', status: 'Connecting your bot…' });
-    const { link } = await client.agentConnect(git?.user?.name || git?.user?.login || 'Owner');
-    setAgent({ bot: name, link });
+    if (onSlack) await client.agentDeploy(null, ownerName);
+    else {
+      await client.agentDeploy(token);
+      setBusy({ step: 'install', status: 'Connecting your bot…' });
+      await client.agentConnect(ownerName);
+    }
+    setAgent(await client.agentStatus());
   });
+  const openSlackSetup = () => { open(`${agent?.url}/slack/setup`); update({ slackOpened: true }); };
+  const connectSlack = () => run('slack', 'Connecting Slack…', async () => {
+    await client.agentSlack(slackToken.trim(), slackSecret.trim(), ownerName);
+    setAgent(await client.agentStatus());
+  });
+  useEffect(() => { // Start in Slack: done once Agent has the owner's code (they send it in Slack; nothing to click here)
+    if (!isOpen || !on || !onSlack || current !== 'start') return;
+    const check = () => void client.agentOwner().then(r => { if (r.owner?.app === 'slack') update({ opened: true }); }, () => {});
+    check(); const t = setInterval(check, 3000);
+    return () => clearInterval(t);
+  }, [isOpen, on, onSlack, current]); // eslint-disable-line react-hooks/exhaustive-deps
   const connectSite = () => run('access', 'Connecting this site…', async () => {
     if (!cf?.worker) { // Agent edits a published site: publish it once if it never was (per project, unlike Install)
       setBusy({ step: 'access', status: 'Publishing this site on Cloudflare…' });
@@ -139,9 +165,10 @@ export function AgentWindow({ isOpen, onClose, client, projectId, projectName }:
     return () => clearInterval(t);
   }, [isOpen, on, site, built]); // eslint-disable-line react-hooks/exhaustive-deps
   const setClients = (v: boolean) => run('start', v ? 'Making a link for your client…' : 'Turning clients off…', async () => {
-    const r = await client.agentSite(projectName, v); update({ clients: v, invite: r.invite });
+    const r = await client.agentSite(projectName, v); update({ clients: v, invite: onSlack ? r.code : r.invite });
   });
-  const copyInvite = () => void navigator.clipboard?.writeText(saved.invite ?? '').then(() => { setCopied(true); setTimeout(() => setCopied(false), 1500); }).catch(() => {});
+  const copy = (text: string) => void navigator.clipboard?.writeText(text).then(() => { setCopied(true); setTimeout(() => setCopied(false), 1500); }).catch(() => {});
+  const copyButton = (text: string) => <Button variant="outline" size="md" label={copied ? 'Copied' : 'Copy'} onClick={() => copy(text)} />;
   const openTelegram = () => { open(saved.opened || !agent?.link ? `https://t.me/${botName}` : agent.link); update({ opened: true }); };
   const primary = (label: string, onClick: () => void, s: Step) => (
     <div><Button variant="primary" size="md" label={label} loading={busy?.step === s} disabled={!!busy && busy.step !== s} onClick={onClick} /></div>
@@ -151,7 +178,8 @@ export function AgentWindow({ isOpen, onClose, client, projectId, projectName }:
     : waitingGitHub ? <Status working>Waiting for GitHub: Create, then Install…</Status>
     : current === 'builds' && saved.kicked ? <Status working>Waiting for Cloudflare's first build… You can close this window: every step is saved.</Status>
     : current === 'builds' && saved.cloudflareOpened ? <Status>Every step is saved: you can close this window and come back.</Status>
-    : !current ? <Status>Agent is set up. Write to @{botName} in Telegram.</Status> : null;
+    : current === 'start' && onSlack ? <Status working>Waiting for your code in Slack…</Status>
+    : !current ? <Status>Agent is set up. {onSlack ? 'Write to Agent in Slack.' : `Write to @${botName} in Telegram.`}</Status> : null;
   return (
     <Window isOpen={isOpen} onClose={onClose} title="Agent" closeButton control={toggle(on, 'Agent for this site', v => update({ on: v }))}>
       <Pane footer={status ?? undefined}>
@@ -163,11 +191,13 @@ export function AgentWindow({ isOpen, onClose, client, projectId, projectName }:
             {problem('cloudflare')}
           </Layer>
 
-          <Layer name="Telegram" on={on} step={step('telegram')} title="Telegram bot" account={botName ? dim(`@${botName}`) : undefined}
-            caption={asks('telegram') ? 'Agent talks to you through your own Telegram bot.' : undefined}>
-            {asks('telegram') && howTo([<>In BotFather, send {b('/newbot')}.</>, 'Pick a name, then a username ending in “bot”.', 'Copy the token it sends and paste it below.'])}
-            {asks('telegram') && <div><Button variant="outline" size="md" label="Open BotFather" onClick={() => open('https://t.me/BotFather')} /></div>}
-            {asks('telegram') && (
+          <Layer name="Chat" on={on} step={step('chat')} title="Talks on" account={!onSlack && botName ? dim(`@${botName}`) : undefined}
+            control={<Field as="select" size="lg" value={app} onChange={v => update({ chat: v as ChatApp })} aria-label="Chat app" disabled={!on || !!busy}
+              options={[{ value: 'telegram', label: 'Telegram' }, { value: 'slack', label: 'Slack' }]} />}
+            caption={asks('chat') ? 'Agent talks to you through your own Telegram bot.' : undefined}>
+            {asks('chat') && howTo([<>In BotFather, send {b('/newbot')}.</>, 'Pick a name, then a username ending in “bot”.', 'Copy the token it sends and paste it below.'])}
+            {asks('chat') && <div><Button variant="outline" size="md" label="Open BotFather" onClick={() => open('https://t.me/BotFather')} /></div>}
+            {asks('chat') && (
               <Labeled label="Bot token" error={bot === null ? "That token didn't work. Copy it again from BotFather." : undefined}>
                 <Field size="lg" type="password" value={saved.token} placeholder="Paste the token" aria-label="Bot token" error={bot === null}
                   onChange={v => update({ token: v })} trailing={bot ? <Badge variant="success">@{bot}</Badge> : undefined} />
@@ -188,6 +218,32 @@ export function AgentWindow({ isOpen, onClose, client, projectId, projectName }:
             {asks('install') && primary('Install', install, 'install')}
             {problem('install')}
           </Layer>
+
+          {onSlack && (
+            <Layer name="Slack" on={on} step={step('slack')} title="Slack app" account={agent?.slack ? dim(agent.slack.team) : undefined}
+              caption={asks('slack') ? 'Agent gets its own app in your Slack. Clients reach it as guests or in a shared channel.' : undefined}>
+              {asks('slack') && howTo([
+                <>Click {b('Create the Slack app')}: Slack opens with everything filled in.</>,
+                <>Pick your workspace, then {b('Next')} → {b('Create')}.</>,
+                <>Click {b('Install to Workspace')}, then {b('Allow')}.</>,
+                <>In {b('OAuth & Permissions')}, copy the {b('Bot User OAuth Token')} and paste it below.</>,
+                <>In {b('Basic Information')}, show the {b('Signing Secret')}, copy it and paste it below.</>])}
+              {asks('slack') && !saved.slackOpened && primary('Create the Slack app', openSlackSetup, 'slack')}
+              {asks('slack') && saved.slackOpened && (<>
+                <Labeled label="Bot User OAuth Token">
+                  <Field size="lg" type="password" value={slackToken} placeholder="xoxb-…" aria-label="Bot User OAuth Token" onChange={setSlackToken} />
+                </Labeled>
+                <Labeled label="Signing Secret">
+                  <Field size="lg" type="password" value={slackSecret} placeholder="Paste the Signing Secret" aria-label="Signing Secret" onChange={setSlackSecret} />
+                </Labeled>
+                <div className="flex gap-2">
+                  <Button variant="primary" size="md" label="Connect" loading={busy?.step === 'slack'} disabled={!!busy || !slackToken.trim() || !slackSecret.trim()} onClick={() => void connectSlack()} />
+                  <Button variant="outline" size="md" label="Open Slack again" onClick={openSlackSetup} />
+                </div>
+              </>)}
+              {problem('slack')}
+            </Layer>
+          )}
 
           <Layer name="Access" on={on} step={step('access')} title="Agent's access to GitHub" account={site ? dim(site.repo) : undefined}
             caption={asks('access') ? 'Agent gets its own GitHub app, allowed on this repository only.' : undefined}>
@@ -218,19 +274,23 @@ export function AgentWindow({ isOpen, onClose, client, projectId, projectName }:
             {problem('builds')}
           </Layer>
 
-          <Layer name="Start" on={on} step={step('start')} title="Start in Telegram"
-            caption={asks('start') ? 'Press Start in Telegram: that makes you the owner.' : undefined}>
-            {asks('start') && primary('Open Telegram', openTelegram, 'start')}
+          <Layer name="Start" on={on} step={step('start')} title={onSlack ? 'Start in Slack' : 'Start in Telegram'}
+            caption={asks('start') ? (onSlack ? 'Send Agent this code in a direct message: that makes you the owner.' : 'Press Start in Telegram: that makes you the owner.') : undefined}>
+            {asks('start') && onSlack && agent?.slack && <Prop label="Your code" value={agent.slack.code} actions={copyButton(agent.slack.code)} />}
+            {asks('start') && (onSlack ? agent?.slack && primary('Open Slack', () => open(agent.slack!.open), 'start') : primary('Open Telegram', openTelegram, 'start'))}
           </Layer>
 
           {!current && (
             <Layer name="Client" on={on && !!saved.clients} title="Allow client to ask Agent for changes"
               right={on ? [toggle(!!saved.clients, 'Allow client to ask Agent for changes', v => void setClients(v))] : undefined}
-              caption={on && saved.clients ? 'Their changes come to you in Telegram: nothing goes live until you tap Publish.' : undefined}>
-              {on && saved.clients && saved.invite && (
+              caption={on && saved.clients ? `Their changes come to you in ${onSlack ? 'Slack' : 'Telegram'}: nothing goes live until you tap Publish.` : undefined}>
+              {on && saved.clients && saved.invite && (onSlack ? (
+                <Prop label="Send this code to your client" value={saved.invite} caption="It works once: in your Slack (as a guest or in a shared channel), they send it to Agent."
+                  actions={copyButton(saved.invite)} />
+              ) : (
                 <Prop label="Send this link to your client" value={saved.invite} caption="It works once: your client opens it in Telegram and presses Start."
-                  actions={<Button variant="outline" size="md" label={copied ? 'Copied' : 'Copy'} onClick={copyInvite} />} />
-              )}
+                  actions={copyButton(saved.invite)} />
+              ))}
               {problem('start')}
             </Layer>
           )}

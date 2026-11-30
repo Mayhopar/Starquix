@@ -178,9 +178,15 @@ export function createGitClient(projectId: string, deps: GitDeps = desktopDeps) 
       run<{ state: string | null }>('cloudflareDomain', { domain, ...buy }),
     cloudflareDisconnect: () => run<void>('cloudflareDisconnect'),
     // Agent (prototype, desktop/src/agent.mjs): one bot per Cloudflare account
-    /** `link` = connected: the owner's Open Telegram link. */
-    agentStatus: () => run<{ bot: string; link: string | null } | null>('agentStatus'),
-    agentDeploy: (token: string) => run<{ bot: string }>('agentDeploy', { token }),
+    /** `link` = connected: the owner's Open Telegram link; `url` = the bot's address; `slack` = its Slack app, the owner's code
+     *  and the link that opens the bot's direct messages. */
+    agentStatus: () => run<AgentStatus | null>('agentStatus'),
+    /** No token on the Slack path (its app is made after Install: it needs the bot's address); `hint` names a new workers.dev. */
+    agentDeploy: (token: string | null, hint?: string) => run<{ bot: string | null }>('agentDeploy', { token, hint }),
+    /** Slack's two values (F1): checked, put on the bot; then the owner's code to send it in a direct message (F3). */
+    agentSlack: (token: string, secret: string, name: string) => run<SlackApp>('agentSlack', { token, secret, name }),
+    /** Whether the owner has sent the bot their code, and from which app. */
+    agentOwner: () => run<{ owner: { name: string; app: 'telegram' | 'slack' } | null }>('agentOwner'),
     agentConnect: (name: string) => run<{ link: string }>('agentConnect', { name }),
     agentGitHubStart: () => run<{ url: string }>('agentGitHubStart'),
     /** Allow access is done once there is an installation. */
@@ -188,7 +194,7 @@ export function createGitClient(projectId: string, deps: GitDeps = desktopDeps) 
     /** Connects this project to Agent; `wrote` = its Cloudflare build config was added (and pushed). */
     /** `clients`: a client may ask too; then `invite` is the one-time link to send them. */
     agentSite: (name: string, clients = false) =>
-      run<{ id: string; account: string; worker: string; repo: string; liveUrl: string; wrote: boolean; invite: string | null }>('agentSite', { name, clients }),
+      run<{ id: string; account: string; worker: string; repo: string; liveUrl: string; wrote: boolean; invite: string | null; code: string | null }>('agentSite', { name, clients }),
     /** The commit Cloudflare last built `url` from, or null before its first build. */
     agentBuilt: (url: string) => run<{ commit: string | null }>('agentBuilt', { url }),
     /** Starts Cloudflare's first build: a version pushed to GitHub (empty if nothing changed). */
@@ -198,3 +204,5 @@ export function createGitClient(projectId: string, deps: GitDeps = desktopDeps) 
   };
 }
 export type GitClient = ReturnType<typeof createGitClient>;
+export interface SlackApp { team: string; bot: string; code: string; open: string }
+export interface AgentStatus { bot: string | null; link: string | null; url: string; slack: SlackApp | null }
