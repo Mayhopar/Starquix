@@ -137,7 +137,7 @@ describe('PublishFlow — the two layers (the owner\'s drawing, 2026-11-29)', ()
     expect([...hostField().options].map(o => o.text)).toEqual(['Cloudflare', 'GitHub Pages', 'Netlify', 'Vercel']); // no "GitHub only"
     const items = screen.getByRole('group', { name: 'Cloudflare settings' });
     expect(items).toHaveClass('pl-12', 'pr-6', 'pt-2', 'gap-4');
-    expect(await within(items).findByPlaceholderText('Free address on workers.dev')).toBeTruthy();
+    expect(await within(items).findByText('Free address on workers.dev')).toBeTruthy();
     expect(row('Push to GitHub').compareDocumentPosition(deploy) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(screen.queryByRole('button', { name: 'Cancel' })).toBeNull(); // the window's ✕ closes (owner 2026-11-30)
     expect(await button('Publish to Cloudflare')).toBeTruthy();
@@ -220,7 +220,7 @@ describe('PublishFlow — the two layers (the owner\'s drawing, 2026-11-29)', ()
     const logIn = within(gh.firstElementChild as HTMLElement).getByRole('button', { name: 'Log in' });
     expect(logIn).toHaveClass('bg-btn-primary-fill-default');
     expect(within(gh).queryByText('GitHub')).toBeNull(); // no label: the line says GitHub
-    await screen.findByPlaceholderText('Free address on workers.dev');
+    await screen.findByText('Free address on workers.dev');
     expect(within(line('Deploy to')).queryByTestId('account')).toBeNull(); // Publish logs in (ledger 1)
     let release!: () => void;
     c.signInWait.mockImplementationOnce(() => new Promise(r => { release = () => { c.set(status()); r(USER); }; }));
@@ -237,7 +237,7 @@ describe('PublishFlow — the two layers (the owner\'s drawing, 2026-11-29)', ()
     const done = (layer: string) => !!slot(layer).querySelector('[data-icon="CheckIcon"]');
     // nothing published: both dimmed
     const first = open(fakeClient(status({ changed: 1 })));
-    await screen.findByPlaceholderText('Free address on workers.dev');
+    await screen.findByText('Free address on workers.dev');
     expect(slot('Push to GitHub')).toHaveClass('text-text-disabled');
     expect(slot('Deploy to')).toHaveClass('text-text-disabled');
     first.unmount();
@@ -804,7 +804,7 @@ describe('PublishFlow — the current GitHub destination (sheet 43–64)', () =>
 
   it('44/51. live on Pages: the address (↗ opens it), Live, "Everything is published", Publish disabled', async () => {
     open(fakeClient(status({ ...REPO, host: 'pages' }), {}, [D({ state: 'success', url: 'https://github.com/oleg/site/actions/runs/1', liveUrl: 'https://oleg.github.io/site/' })]));
-    expect(await screen.findByDisplayValue('oleg.github.io/site')).toBeTruthy();
+    expect(await screen.findByText('oleg.github.io/site')).toBeTruthy();
     expect(screen.getByRole('img', { name: 'Live' })).toBeTruthy();
     await click('Open site');
     expect(opened()).toEqual(['https://oleg.github.io/site/']);
@@ -831,7 +831,7 @@ describe('PublishFlow — the current GitHub destination (sheet 43–64)', () =>
 
   it('54/28. from Cloudflare, a GitHub destination says the Cloudflare site stays online', async () => {
     open(fakeClient(status({ ...REPO, host: 'cloudflare' }), { cloudflareStatus: vi.fn(async () => CF_LIVE) }));
-    expect(await screen.findByDisplayValue('my-site.oleg.workers.dev')).toBeTruthy();
+    expect(await screen.findByText('my-site.oleg.workers.dev')).toBeTruthy();
     await pick('GitHub Pages');
     expect(status$()).toBe('Your Cloudflare site stays online.');
     expect(await button('Publish to GitHub Pages')).toBeTruthy();
@@ -882,7 +882,7 @@ describe('PublishFlow — the current GitHub destination (sheet 43–64)', () =>
 
   it('49. success without a site address → "On Vercel" + View deploy', async () => {
     open(fakeClient(status({ ...REPO, host: 'vercel' }), {}, [D({ state: 'success', url: 'https://vercel.com/oleg/site/x', liveUrl: null })]));
-    expect(await screen.findByPlaceholderText('On Vercel')).toBeTruthy();
+    expect(await screen.findByText('On Vercel')).toBeTruthy();
     await click('View deploy');
     expect(opened()).toEqual(['https://vercel.com/oleg/site/x']);
   });

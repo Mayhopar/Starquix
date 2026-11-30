@@ -17,8 +17,8 @@ import { GitHubSignIn } from '@/components/VersionPanel/GitHubSignIn';
 import { GitError, parseGitError, type DeployStatus, type GitClient, type GitStatus, type Host, type TypeCheck } from '@/services/git/gitClient';
 import { CloudflarePublish, type GitHubStep } from './CloudflarePublish';
 import { chooserLabel, chooserNote, chooserReady, chosenRef, linkChosen, RepoList, RepoRows, useChooser } from './RepoChooser';
-import { bare, Block, Cancel, Confetti, destination, DESTINATIONS, Layer, Layers, LoadingFooter, isDestination, LoggedIn, noAccess, Notices, NoticeView, open,
-  openIcon, adoptSiteAddress, Pane, Prop, stamp, Status, SwitchConfirm, TypeErrors, useAdoptSiteAddress, usePoll, WATCH_MS, type Destination,
+import { bare, Block, Cancel, Confetti, SiteAddress, destination, DESTINATIONS, Layer, Layers, LoadingFooter, isDestination, LoggedIn, noAccess, Notices, NoticeView, open,
+  adoptSiteAddress, Pane, Prop, stamp, Status, SwitchConfirm, TypeErrors, useAdoptSiteAddress, usePoll, WATCH_MS, type Destination,
   type Notice, type StateBadge, type StepState } from './publishParts';
 
 const SILENT_MS = 120_000; // case 22: Actions disabled / out of minutes
@@ -259,11 +259,12 @@ export function PublishFlow({ client, projectName, check, onOpenVersions, active
   const ref = choosing ? (signedIn ? chosenRef(chooser.c, login) : null) : gh;
   const liveUrl = live ? deploy?.liveUrl ?? null : null;
   const predicted = pick === 'pages' && ref ? pagesAddress(ref.owner, ref.repo) : null; // GitHub Pages' address is known up front
-  const address = liveUrl ? <Prop label="Address" value={bare(liveUrl)} icons={openIcon(liveUrl, 'Open site')} testId="publish-state" />
+  const up = live && state === 'success'; // the address chip's dot: green while the site is live
+  const address = liveUrl ? <SiteAddress text={bare(liveUrl)} href={liveUrl} live={up} />
     : live && state === 'success' && deploy?.url && pick !== 'pages' // case 28: the host reports success, no address known
-      ? <Prop label="Address" placeholder={`On ${info.title}`} icons={openIcon(deploy.url, 'View deploy')} testId="publish-state" />
-    : live && predicted ? <Prop label="Address" value={predicted} icons={openIcon(`https://${predicted}`, 'Open site')} testId="publish-state" />
-    : <Prop label="Address" testId="publish-state" placeholder={predicted ?? (live ? 'After the first build' : `Free address on ${info.free}`)} />;
+      ? <SiteAddress text={`On ${info.title}`} href={deploy.url} live openLabel="View deploy" />
+    : live && predicted ? <SiteAddress text={predicted} href={`https://${predicted}`} live={up} />
+    : <SiteAddress text={predicted ?? (live ? 'After the first build' : `Free address on ${info.free}`)} />;
   const workflow = pick === 'pages' ? (choosing ? into?.pagesWorkflow : s.pagesWorkflow) ?? null : null; // into 37: the repo's own
   const pr = gh && main && s.branch !== main ? `https://github.com/${gh.owner}/${gh.repo}/compare/${main}...${s.branch}?expand=1` : null; // E6/53
   // The site branch (B4, site ledger 1–8, 48): Starquix's own Pages workflow, always shown (owner 2026-10-20: "can't select

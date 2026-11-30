@@ -79,8 +79,8 @@ test('C1/C3: nothing published → Publish to Cloudflare (one click) → built l
     await expect(page.getByRole('switch', { name: 'Push to GitHub' })).toHaveAttribute('aria-checked', 'false');
     await expect(page.getByRole('combobox', { name: 'Deploy to' })).toHaveValue('cloudflare');
     await page.getByRole('button', { name: 'Publish to Cloudflare' }).click();
-    await expect(page.getByTestId('publish-state').getByRole('textbox')).toHaveValue(/cloudflare-e2e\.e2e\.workers\.dev/, { timeout: 120_000 }); // the Address field (Figma 2026-10-21)
-    await expect(page.getByText('Live', { exact: true })).toBeVisible();
+    await expect(page.getByTestId('publish-state')).toContainText(/cloudflare-e2e\.e2e\.workers\.dev/, { timeout: 120_000 }); // the site's address box (owner 2026-11-30)
+    await expect(page.getByRole('img', { name: 'Live' })).toBeVisible(); // the Deploy circle (owner 2026-11-30: circle only)
     await expect(page.getByText('Everything is published')).toBeVisible(); // ledger 41: the build left the folder clean
     expect(await app.evaluate(({ app: electronApp }) => electronApp.userAgentFallback)).not.toMatch(/Electron\//); // ledger 12: popups too
 
@@ -107,7 +107,7 @@ test('C1/C3: nothing published → Publish to Cloudflare (one click) → built l
     await page.getByLabel('Domain name').press('Enter');
     await expect(page.getByText('$10.44/year')).toBeVisible();
     await page.getByRole('button', { name: 'Buy $10.44' }).click();
-    await expect(page.getByTestId('publish-state').getByRole('textbox')).toHaveValue(/bakery-e2e\.com/, { timeout: 30_000 });
+    await expect(page.getByTestId('publish-state')).toContainText(/bakery-e2e\.com/, { timeout: 30_000 });
     expect(api.got.registrations).toEqual([{ domain_name: 'bakery-e2e.com', years: 1, auto_renew: false }]); // C8/C9
     expect(api.got.attached.map(d => d.hostname)).toEqual(['bakery-e2e.com', 'www.bakery-e2e.com']);
     expect(await cfg('starquix.cloudflareDomain')).toBe('bakery-e2e.com');
@@ -115,12 +115,12 @@ test('C1/C3: nothing published → Publish to Cloudflare (one click) → built l
     // Unpublish (ledger U2–U4): acts at once, no confirm (2026-11-11, delete-then-undo); the Worker + its domain bindings
     // leave, the domain stays registered; Publish again brings the same address (and the domain) back.
     await page.getByRole('button', { name: 'Unpublish' }).click();
-    await expect(page.getByTestId('publish-state').getByRole('textbox')).toHaveValue('cloudflare-e2e.e2e.workers.dev', { timeout: 30_000 });
+    await expect(page.getByTestId('publish-state')).toContainText('cloudflare-e2e.e2e.workers.dev', { timeout: 30_000 });
     await expect(page.getByTestId('publish-state')).toContainText('Offline'); // the old address + its helper (Figma 2026-10-21)
     expect(api.got.deleted).toEqual(['d1', 'd2', 'cloudflare-e2e?force=true']);
     expect(api.got.registrations).toHaveLength(1); // never touched
     await page.getByRole('button', { name: 'Publish to Cloudflare' }).click();
-    await expect(page.getByTestId('publish-state').getByRole('textbox')).toHaveValue(/bakery-e2e\.com/, { timeout: 120_000 }); // same Worker, domain re-attached
+    await expect(page.getByTestId('publish-state')).toContainText(/bakery-e2e\.com/, { timeout: 120_000 }); // same Worker, domain re-attached
     expect(await cfg('starquix.cloudflareWorker')).toBe('cloudflare-e2e');
   } catch (error) {
     await fail(app, temp, info, error);

@@ -9,7 +9,7 @@ import { ChevronDownIcon } from '@/assets/icons';
 import { Badge, Button, Field, InputGroup, Labeled, Menu, MenuItem } from '@/components/ui';
 import { GitError, parseGitError, type CloudflareStatus, type DomainState, type GitClient, type GitErrorCode, type GitStatus } from '@/services/git/gitClient';
 import { CloudflareDomain, dash } from './CloudflareDomain';
-import { bare, Cancel, LoadingFooter, LoggedIn, Notices, NoticeView, open, openIcon, Pane, Prop, stamp, Status, usePoll, useReportBusy, WATCH_MS,
+import { bare, Cancel, LoadingFooter, LoggedIn, SiteAddress, Notices, NoticeView, open, Pane, Prop, stamp, Status, usePoll, useReportBusy, WATCH_MS,
   adoptSiteAddress, type Notice, type StateBadge } from './publishParts';
 
 const SETTLING: DomainState[] = ['registering', 'setting-up', 'https']; // Cloudflare is still working: polled
@@ -181,6 +181,9 @@ export function CloudflarePublish({ client, status: s, projectName, check, layer
     unknown: { badge: { label: 'Unknown', variant: 'default' }, notice: { title: "Can't check the domain right now.", action: { label: 'Check again', onClick: recheck } } }, // review 6
   };
   const view = domain && DOMAIN[domain.state];
+  // No domain yet: Get a domain sits beside the address (owner 2026-11-30), no Domain item
+  const getDomain = worker && account && !domain
+    ? <Button variant="secondary" size="md" label="Get a domain" disabled={!!busy} onClick={() => setSearching(true)} /> : null;
   const toggleDomainMenu = () => setDomainMenu(o => !o);
   const closeMenu = (fn: () => void) => () => { setDomainMenu(false); fn(); };
 
@@ -209,13 +212,12 @@ export function CloudflarePublish({ client, status: s, projectName, check, layer
           </Labeled>
         )}
         {/* the state is the Deploy circle's (owner 2026-11-30: "circle only"); the field's helper says what it can't */}
-        {worker && address && reachable ? <Prop label="Address" value={bare(address)} icons={openIcon(address, 'Open site')} testId="publish-state" />
-          : worker?.url ? <Prop label="Address" value={bare(worker.url)} caption="Going live… about a minute" testId="publish-state" />
-          : worker ? <Prop label="Address" value={worker.name} caption="On Cloudflare" testId="publish-state" />
-          : n.offline ? <Prop label="Address" value={bare(n.offline)} caption="Offline" testId="publish-state" />
-          : <Prop label="Address" placeholder="Free address on workers.dev" testId="publish-state" />}
-        {worker && account && (!domain ? <Prop label="Domain" actions={<Button variant="secondary" size="md" label="Get a domain" disabled={!!busy} onClick={() => setSearching(true)} />} />
-          : <Prop label="Domain" value={domain.name} onOpen={busy ? undefined : toggleDomainMenu} icons={<>
+        {worker && address && reachable ? <SiteAddress text={bare(address)} href={address} live actions={getDomain} />
+          : worker?.url ? <SiteAddress text={bare(worker.url)} caption="Going live… about a minute" actions={getDomain} /> // not answering yet: nothing to open
+          : worker ? <SiteAddress text={worker.name} caption="On Cloudflare" actions={getDomain} />
+          : n.offline ? <SiteAddress text={bare(n.offline)} caption="Offline" />
+          : <SiteAddress text="Free address on workers.dev" />}
+        {worker && account && domain && (<Prop label="Domain" value={domain.name} onOpen={busy ? undefined : toggleDomainMenu} icons={<>
             <Badge variant={view!.badge.variant}>{view!.badge.label}</Badge>
             <Button ref={menuRef} variant="ghost" size="sm" iconOnly aria-label="Domain options" title="Domain options" disabled={!!busy}
               icon={<ChevronDownIcon className="w-4 h-4" />} onClick={toggleDomainMenu} />

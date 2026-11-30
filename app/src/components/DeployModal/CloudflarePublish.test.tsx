@@ -72,7 +72,7 @@ describe('CloudflarePublish (sheet 15–28)', () => {
     const c = fakeClient([S({ connected: false, account: null }), S(), LIVE]);
     open(c);
     expect(await screen.findByText('the list')).toBeTruthy();
-    expect(await screen.findByPlaceholderText('Free address on workers.dev')).toBeTruthy();
+    expect(await screen.findByText('Free address on workers.dev')).toBeTruthy();
     expect(await screen.findByRole('button', { name: 'Publish to Cloudflare' })).toBeDisabled(); // logged out: you can't deploy yet
     const logIn = screen.getByRole('button', { name: 'Log in' });
     expect(logIn).toHaveClass('bg-btn-primary-fill-default');
@@ -80,7 +80,7 @@ describe('CloudflarePublish (sheet 15–28)', () => {
     fireEvent.click(await enabled('Publish to Cloudflare'));
     await waitFor(() => expect(c.log).toEqual(['connect', 'publish:"My Site","Publish site"']));
     expect(check).toHaveBeenCalledTimes(1);
-    expect(await screen.findByDisplayValue('my-site.oleg.workers.dev')).toBeTruthy();
+    expect(await screen.findByText('my-site.oleg.workers.dev')).toBeTruthy();
   });
 
   it('16/2. closing the sign-in window is a choice: no notice, nothing published', async () => {
@@ -141,7 +141,7 @@ describe('CloudflarePublish (sheet 15–28)', () => {
   it('19. live: the address (↗ opens it), the account, Everything is published, Publish disabled, Get a domain; the badge is Live', async () => {
     const onBadge = vi.fn();
     open(fakeClient([LIVE]), status({ host: 'cloudflare' }), { onBadge });
-    expect(await screen.findByDisplayValue('my-site.oleg.workers.dev')).toBeTruthy();
+    expect(await screen.findByText('my-site.oleg.workers.dev')).toBeTruthy();
     expect(screen.getByText('as Mine')).toBeTruthy(); // the account, with Log out
     expect(screen.getByRole('button', { name: 'Account options' })).toBeTruthy(); // its chevron opens Log out
     fireEvent.click(screen.getByRole('button', { name: 'Open site' }));
@@ -253,13 +253,13 @@ describe('CloudflarePublish (sheet 15–28)', () => {
     expect(await screen.findByText("Cloudflare isn't answering.")).toBeTruthy();
     expect(screen.getByText('the list')).toBeTruthy(); // other destinations stay pickable
     fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
-    expect(await screen.findByDisplayValue('my-site.oleg.workers.dev')).toBeTruthy();
+    expect(await screen.findByText('my-site.oleg.workers.dev')).toBeTruthy();
     view.unmount();
     const out = fakeClient([LIVE], { cloudflareStatus: vi.fn().mockRejectedValueOnce(new GitError('cloudflare-signed-out', 'x')).mockResolvedValue(LIVE) });
     open(out, status({ host: 'cloudflare' }));
     expect(await screen.findByText('Connect Cloudflare again.')).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'Connect Cloudflare' }));
-    expect(await screen.findByDisplayValue('my-site.oleg.workers.dev')).toBeTruthy();
+    expect(await screen.findByText('my-site.oleg.workers.dev')).toBeTruthy();
   });
 
   it('25/9/6/5. no account granted → Allow + Connect; not set up in this build / no keychain → their own copy', async () => {
@@ -392,7 +392,7 @@ describe('CloudflarePublish — Unpublish (U1–U5, sheet 24)', () => {
     open(c, status({ host: 'cloudflare' }), { onBadge });
     fireEvent.click(await screen.findByRole('button', { name: 'Unpublish' }));
     await waitFor(() => expect(c.log).toEqual(['unpublish']));
-    expect(await screen.findByDisplayValue('my-site.oleg.workers.dev')).toBeTruthy();
+    expect(await screen.findByText('my-site.oleg.workers.dev')).toBeTruthy();
     expect(address()).toContain('Offline');
     expect(screen.getByRole('button', { name: 'Publish to Cloudflare' })).toBeTruthy();
     await waitFor(() => expect(onBadge).toHaveBeenLastCalledWith({ label: 'Offline', variant: 'default' }));
@@ -403,6 +403,6 @@ describe('CloudflarePublish — Unpublish (U1–U5, sheet 24)', () => {
     open(c, status({ host: 'cloudflare' }));
     fireEvent.click(await screen.findByRole('button', { name: 'Unpublish' }));
     expect(await screen.findByText("Cloudflare didn't accept this.")).toBeTruthy();
-    expect(screen.getByDisplayValue('my-site.oleg.workers.dev')).toBeTruthy();
+    expect(screen.getByText('my-site.oleg.workers.dev')).toBeTruthy();
   });
 });

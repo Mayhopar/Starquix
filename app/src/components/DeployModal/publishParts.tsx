@@ -4,7 +4,7 @@
  *  polling. */
 import { createPortal } from 'react-dom';
 import { Children, createContext, useContext, useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
-import { CheckIcon, ChevronDownIcon, CircleBigIcon, CircleDashedIcon, CloseIcon, LinkIcon } from '@/assets/icons';
+import { CheckIcon, ChevronDownIcon, CircleBigIcon, CircleDashedIcon, CloseIcon, NewtabIcon } from '@/assets/icons';
 import { Button, cx, Field, InputGroup, Labeled, Menu, MenuItem, Modal, OperationNotice, Row, SkeletonText, Spinner, type RowSlotSpec } from '@/components/ui';
 import type { GitClient, GitError, Host, TypeCheck } from '@/services/git/gitClient';
 
@@ -242,10 +242,28 @@ export const act = (label: string, onClick: () => void, o: { disabled?: boolean;
   type: 'custom', unboxed: true,
   node: <Button variant="ghost" size="sm" label={label} title={o.title} disabled={o.disabled} loading={o.loading} onClick={onClick} />,
 });
-/** The link icon in an address field: opens the address in the browser. */
-export const openIcon = (href: string, label: string) => (
-  <Button variant="ghost" size="sm" iconOnly aria-label={label} title={label} icon={<LinkIcon className="w-4 h-4" />} onClick={() => open(href)} />
-);
+/** The site's address (owner 2026-11-30): a button-shaped box filling the line — no label, no input — the site green while it is live
+ *  (a tint, green words, a green dot), with an open-in-new-tab icon at its end; a click opens it in the browser. Not live
+ *  yet (going live, offline, nothing published): the same pill in neutral stroke, a grey dot — not clickable without an
+ *  address. `actions` (Get a domain) sit to its right; `caption` (Going live…, Offline) under it. */
+export function SiteAddress({ text, href = null, live = false, caption, openLabel = 'Open site', actions }: {
+  text: string; href?: string | null; live?: boolean; caption?: string | null; openLabel?: string; actions?: ReactNode;
+}) {
+  return (
+    <div className="flex flex-col gap-1" data-testid="publish-state">
+      <InputGroup layout="row" gap={2}>
+        <Button variant="outline" size="md" disabled={!href} title={href ?? undefined} aria-label={href ? openLabel : undefined} onClick={() => { if (href) open(href); }}
+          className={cx('flex-1 min-w-0 justify-start', live && 'bg-success-subtle hover:bg-success-subtle text-success inset-ring-success/15 hover:inset-ring-success/30')}
+          icon={<span aria-hidden className={cx('w-2 h-2 shrink-0 rounded-full', live ? 'bg-success' : 'bg-text-disabled')} />}
+          iconRight={href ? <NewtabIcon className="w-4 h-4" /> : undefined}>
+          <span className="flex-1 min-w-0 truncate text-left text-sm">{text}</span>{/* the fields' size: Repository, Branch, Deploy to */}
+        </Button>
+        {actions}
+      </InputGroup>
+      {caption && <span className="text-xs text-text-secondary">{caption}</span>}
+    </div>
+  );
+}
 
 /** The footer asking before an action (Unpublish, Disconnect, Restore, a dirty branch switch): the question, then the verbs. */
 export const FooterConfirm = ({ question, actions }: { question: string; actions: ReactNode }) => (
