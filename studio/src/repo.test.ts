@@ -14,7 +14,7 @@ describe('safePath', () => {
   it('keeps normal paths, refuses escapes and protected files', () => {
     expect(safePath('./src/pages/index.astro')).toBe('src/pages/index.astro');
     expect(safePath('/public/uploads/a.jpg')).toBe('public/uploads/a.jpg');
-    for (const bad of ['../x', 'src/../../x', '.git/config', 'node_modules/a.js', 'dist/index.html', 'wrangler.jsonc', 'package.json', 'AGENTS.md', 'sq-build.txt', '', '.'])
+    for (const bad of ['../x', 'src/../../x', '.git/config', 'node_modules/a.js', 'dist/index.html', '.starquix/project.json', 'wrangler.jsonc', 'package.json', 'AGENTS.md', 'sq-build.txt', '', '.'])
       expect(safePath(bad), bad).toBeNull();
     expect(safePath('src/package.json')).toBe('src/package.json'); // only the root one is protected
   });

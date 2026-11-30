@@ -10,7 +10,7 @@ const AUTHOR = { name: 'Agent', email: 'agent@starquix.invalid' };
 const onAuth = (token: string) => () => ({ username: 'x', password: token.split('?expires=')[0] });
 
 // What the agent may never touch: git, tooling, build output, the deploy config, its own rules, the build marker.
-const DENY_DIRS = ['.git', 'node_modules', 'dist', '.sq', '.astro'];
+const DENY_DIRS = ['.git', 'node_modules', 'dist', '.sq', '.starquix', '.astro'];
 const DENY_FILES = ['wrangler.jsonc', 'wrangler.json', 'wrangler.toml', 'package.json', 'package-lock.json',
   'pnpm-lock.yaml', 'yarn.lock', 'bun.lockb', 'AGENTS.md', 'sq-build.txt'];
 

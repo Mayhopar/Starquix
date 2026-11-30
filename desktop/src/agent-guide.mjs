@@ -1,0 +1,56 @@
+// The site guide Agent (studio/) reads before every change: AGENTS.md in the site's repository. Starquix writes it when
+// the site is connected (owner 2026-11-30: "this agent doesn't have any context about Starquix"). The rules carry what
+// the editor's own AI follows (app/src/ai/prompts/userPrompts.ts) into plain file edits; the map is this site's own.
+import fsp from 'node:fs/promises';
+import path from 'node:path';
+
+/** Every file under `rel` (sorted, repo-relative), or none when the folder is missing. */
+async function files(dir, rel) {
+  const out = [];
+  const walk = async r => {
+    for (const e of await fsp.readdir(path.join(dir, r), { withFileTypes: true }).catch(() => [])) {
+      const p = `${r}/${e.name}`;
+      if (e.isDirectory()) await walk(p); else out.push(p);
+    }
+  };
+  await walk(rel);
+  return out.sort();
+}
+const list = items => items.map(i => `- \`${i}\``).join('\n');
+
+export async function siteGuide(dir, name) {
+  const pages = (await files(dir, 'src/pages')).filter(p => /\.(astro|md|mdx)$/.test(p));
+  const components = (await files(dir, 'src/components')).filter(p => p.endsWith('.astro'));
+  const collections = [...new Set((await files(dir, 'src/content')).map(p => p.split('/').slice(0, 3).join('/')))].filter(p => p.split('/').length === 3);
+  const home = pages.find(p => /^src\/pages\/index\.(astro|md|mdx)$/.test(p));
+  return `# Site guide for Agent
+
+${name} is made with Starquix, a visual editor for Astro sites. Its owner also edits it in Starquix, so keep every file the
+way Starquix writes it. Starquix wrote this guide; read it before every change.
+
+## How the site is built
+- Pages are \`src/pages/<name>.astro\`; the address follows the file name (\`index.astro\` is the home page).
+- Page sections usually live in components, \`src/components/<Name>.astro\`, imported at the top of a page. A page's big
+  headline is usually inside such a component (the hero), not in the page's \`<title>\`.
+- Styling is Tailwind classes only: no inline styles, no \`<style>\` or \`<script>\` tags. Mobile first: base classes, then
+  \`sm:\`, \`md:\`, \`lg:\`.
+- Colors, fonts and spacing: reuse the classes and \`var(--…)\` variables the site already has. Never invent new colors.
+- Blog posts and other collections live in \`src/content/<collection>/\` (their fields: \`src/content.config.ts\`).
+- Files in \`public/\` are served from \`/\`; photos the owner sends are saved in \`public/uploads/\`.
+- Never touch \`.sq/\`, \`.starquix/\`, \`.astro/\`, \`dist/\`, \`node_modules/\`, \`package.json\`, \`astro.config.mjs\`,
+  \`wrangler.jsonc\` or this file.
+
+## Rules
+- Do only what was asked; leave everything else as it is. Offer more in your answer instead of doing it.
+- Change text in place: keep the markup, classes and structure around it.
+- Never invent facts: prices, addresses, dates, links, names. Leave out what you don't know and say so.
+
+## This site
+${home ? `- Home: \`${home}\`\n` : ''}Pages:
+${list(pages)}
+
+${components.length ? `Components:\n${list(components)}` : 'Components: none yet'}
+
+${collections.length ? `Collections:\n${list(collections.map(c => `${c}/`))}` : 'Collections: none yet'}
+`;
+}

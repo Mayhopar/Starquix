@@ -8,6 +8,7 @@ import { parseRemote } from './github.mjs';
 import { lfs, partition } from './into.mjs';
 import { deploysPages, ownPagesWorkflow, PAGES_WORKFLOW, pagesFilesCurrent, writePagesFiles } from './pages.mjs';
 import { ASSET_CONFIG, COMPATIBILITY_DATE, freeName, pageHash, siteSlug } from '../cloudflare.mjs';
+import { siteGuide } from '../agent-guide.mjs';
 
 const fail = (code, message, extra) => Object.assign(new Error(message), { code }, extra);
 const str = (v, name, max = 200) => {
@@ -505,13 +506,15 @@ const OPS = {
     if (!installation) throw fail('invalid', 'Allow Agent on GitHub first');
     const [sub, branch, domain] = await Promise.all([cached(ctx, `cf-sub:${account.id}`, () => cf.subdomain(account.id)),
       liveBranch(ctx, gh), engine.config(CF.domain)]);
-    let wrote = false;
-    const config = path.join(engine.dir, 'wrangler.jsonc');
-    if (!(await fsp.access(config).then(() => true, () => false))) {
-      // the same Worker settings an app publish uploads (404 page, trailing slashes), so both serve the site alike
-      await fsp.writeFile(config, siteWrangler(worker));
-      await engine.save('Let Cloudflare build this site (Agent)', commitAuthor(await currentUser(ctx).catch(() => null)));
-      await engine.push(); wrote = true;
+    // What Agent needs in the repo, written once and pushed in one version: Cloudflare's build config (the same Worker
+    // settings an app publish uploads, so both serve the site alike) and the site guide Agent reads before every change.
+    const missing = async f => !(await fsp.access(path.join(engine.dir, f)).then(() => true, () => false));
+    const add = { 'wrangler.jsonc': await missing('wrangler.jsonc') && siteWrangler(worker), 'AGENTS.md': await missing('AGENTS.md') && await siteGuide(engine.dir, name) };
+    const wrote = Object.values(add).some(Boolean);
+    if (wrote) {
+      for (const [f, text] of Object.entries(add)) if (text) await fsp.writeFile(path.join(engine.dir, f), text);
+      await engine.save('Let Agent edit this site: Cloudflare build config and site guide', commitAuthor(await currentUser(ctx).catch(() => null)));
+      await engine.push();
     }
     await cf.enableWorkersDev(account.id, worker, true);
     const id = worker.slice(0, 48).replace(/-+$/, '');
