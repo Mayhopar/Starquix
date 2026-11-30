@@ -136,7 +136,7 @@ describe('agent on Slack (plan M5.5, ledger F1, F3)', () => {
     const w = world();
     await w.agent.deploy('a1', null, 'Oleg');
     const first = w.blob();
-    expect(await w.agent.slack('a1', XOXB, SECRET, 'Oleg')).toEqual({ team: 'Acme', bot: 'agent', code: 'OWNERCODE', open: 'https://slack.com/app_redirect?app=A1&team=T1' });
+    expect((await w.agent.slack('a1', XOXB, SECRET, 'Oleg')).slack).toEqual({ team: 'Acme', bot: 'agent', code: 'OWNERCODE', open: 'https://slack.com/app_redirect?app=A1&team=T1' });
     const auth = w.calls.find(c => c.url === 'https://slack.com/api/auth.test');
     expect(auth.init.headers.authorization).toBe(`Bearer ${XOXB}`);
     const meta = await metadata(w.calls.filter(c => c.init.method === 'PUT').at(-1));

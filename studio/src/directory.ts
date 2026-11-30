@@ -37,6 +37,8 @@ const RECENT = 200; // Slack event ids kept to spot its retries
 export const json = (v: unknown, status = 200) => new Response(JSON.stringify(v), { status, headers: { 'content-type': 'application/json' } });
 const sha256 = async (s: string) => [...new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(s)))]
   .map(b => b.toString(16).padStart(2, '0')).join('');
+/** A one-time code (16 random bytes, base64url): what randomCode makes, so the Slack adapter can tell one from a message. */
+export const CODE = /^[\w-]{22}$/;
 const randomCode = () => btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(16)))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
 /** The site a button belongs to: `<action>:<sha>:<site>`, or `s:<site>` from "Which site?". */
 const siteOf = (data: string) => { const p = data.split(':'); return p[0] === 's' ? p[1] : p[2]; };

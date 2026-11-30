@@ -33,12 +33,12 @@ function world(over: { cf?: boolean; user?: boolean; repo?: boolean; installed?:
     signInWait: vi.fn(() => new Promise(() => {})), signInCancel: vi.fn(async () => {}), signOut: vi.fn(async () => {}), user: vi.fn(async () => USER),
     agentStatus: vi.fn(async () => (w.up ? { bot: w.link ? 'acme_bot' : null, link: w.link, url: BOT_URL, slack: w.slack } : null)),
     agentDeploy: vi.fn(async (token: string | null) => { w.up = true; return { bot: token ? 'acme_bot' : null }; }),
-    agentSlack: vi.fn(async () => { w.slack = SLACK; return SLACK; }),
+    agentSlack: vi.fn(async () => { w.slack = SLACK; return { bot: null, link: w.link, url: BOT_URL, slack: SLACK }; }),
     agentOwner: vi.fn(async () => ({ owner: w.owner })),
     agentConnect: vi.fn(async () => { w.link = LINK; return { link: LINK }; }),
     agentGitHub: vi.fn(async () => ({ app: w.installation ? 'starquix-agent-abc' : null, installation: w.installation ? 42 : null })),
     agentGitHubStart: vi.fn(async () => ({ url: 'https://starquix-agent.oleg.workers.dev/github/setup?state=S' })),
-    agentSite: vi.fn(async (_n: string, clients?: boolean) => ({ ...SITE, invite: clients && w.link ? 'https://t.me/acme_bot?start=CLIENTCODE' : null, code: clients ? 'CLIENTCODE' : null })),
+    agentSite: vi.fn(async (_n: string, clients?: boolean) => ({ ...SITE, code: clients ? 'CLIENTCODE' : null })),
     agentBuilt: vi.fn(async () => ({ commit: w.built ? 'abc123' : null })),
     agentKick: vi.fn(async () => ({ wrote: false })),
   };
@@ -193,8 +193,8 @@ describe('Agent setup wizard (prototype)', () => {
       fireEvent.click(await button('Open Slack'));
       expect(opened).toHaveBeenCalledWith(SLACK.open, '_blank', 'noopener,noreferrer');
       w.owner = { name: 'Oleg', app: 'slack' };
-      expect(await screen.findByText(/Agent is set up/, {}, { timeout: 5000 })).toBeInTheDocument();
-    });
+      expect(await screen.findByText(/Agent is set up/, {}, { timeout: 15_000 })).toBeInTheDocument(); // the next check (10 s)
+    }, 20_000);
     it('a client gets a code to send Agent in Slack, not a link', async () => {
       seed({ on: true, chat: 'slack', site: SITE, opened: true });
       const { client } = world({ slack: true, installation: true, built: true });

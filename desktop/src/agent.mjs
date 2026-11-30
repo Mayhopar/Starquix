@@ -74,12 +74,14 @@ export function createAgent({ cloudflare, store, crypto, bundle, fetch = globalT
     await save({ ...s, url });
   }
 
+  /** `link` = connected: the owner's Open Telegram link (its one-time code); `slack`: the Slack app and the owner's code. */
+  async function status() {
+    const s = await load();
+    return s ? { bot: s.bot ?? null, link: s.link ?? null, url: s.url, slack: s.slack ? { team: s.slack.team, bot: s.slack.bot, code: s.slack.code, open: s.slack.open } : null } : null;
+  }
+
   return {
-    /** `link` = connected: the owner's Open Telegram link (its one-time code); `slack`: the Slack app and the owner's code. */
-    async status() {
-      const s = await load();
-      return s ? { bot: s.bot ?? null, link: s.link ?? null, url: s.url, slack: s.slack ? { team: s.slack.team, bot: s.slack.bot, code: s.slack.code, open: s.slack.open } : null } : null;
-    },
+    status,
 
     /** The install step on account `a`, with a Telegram bot's `token` or none (Slack comes after: its app needs this bot's
      *  address). Secrets are kept across re-installs. `hint` names a new workers.dev address when there is no bot. */
@@ -92,7 +94,7 @@ export function createAgent({ cloudflare, store, crypto, bundle, fetch = globalT
 
     /** The Slack step (F1): the Bot User OAuth Token and the Signing Secret of the app made from the bot's manifest. Both
      *  checked (the token with Slack, the secret by its shape: Slack can't check it), put on the bot, then the owner's code,
-     *  which the owner sends the bot in a direct message (F3). */
+     *  which the owner sends the bot in a direct message (F3). Answers the new status. */
     async slack(a, token, signing, name) {
       const s = await load();
       if (!s) throw fail('invalid', 'Install Agent first');
@@ -106,7 +108,7 @@ export function createAgent({ cloudflare, store, crypto, bundle, fetch = globalT
       await upload(a, { ...s, slack }, s.bot ?? name);
       const { code } = await admin('/admin/owner', { method: 'POST', body: JSON.stringify({ name }) });
       await save({ ...(await load()), slack: { ...slack, code } });
-      return { team: slack.team, bot: slack.bot, code, open };
+      return status();
     },
 
     /** Whether the owner has sent the bot their code, and from which app. */

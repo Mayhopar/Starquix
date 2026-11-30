@@ -1,5 +1,5 @@
 // Test-only fakes: Durable Object storage and the Site's dependencies.
-import type { Button, Id } from '../chat';
+import type { Buttons, Id } from '../chat';
 import type { RepoLike, SiteConfig, SiteDeps } from '../site';
 
 export function memStore() {
@@ -23,8 +23,8 @@ export function fakeWorld() {
   const refs: Record<string, string> = { main: 'base0' };
   const parents: Record<string, string> = {};
   const markers: Record<string, string> = {};
-  const sent: Array<{ chat: Id; text: string; buttons?: Button[] | Button[][] }> = [];
-  const photos: Array<{ chat: Id; caption: string; buttons?: Button[] | Button[][] }> = [];
+  const sent: Array<{ chat: Id; text: string; buttons?: Buttons }> = [];
+  const photos: Array<{ chat: Id; caption: string; buttons?: Buttons }> = [];
   const answers: Array<{ id: string; text?: string }> = [];
   const clones: Array<{ ref: string; depth?: number }> = [];
   const commits: string[] = [];

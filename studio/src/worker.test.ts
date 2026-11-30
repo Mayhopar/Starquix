@@ -77,12 +77,13 @@ describe('Slack endpoints (F2, F5, F6)', () => {
   /** A Directory that records what it is asked to route, and a ctx whose waitUntil work the test awaits. */
   function world(secret: string | null = SECRET) {
     const routed: any[] = []; const later: Promise<unknown>[] = [];
-    const dir = { idFromName: () => 'd', get: () => ({ fetch: async (url: string, init: RequestInit) => {
+    const stub = (route: unknown) => ({ idFromName: () => 'd', get: () => ({ fetch: async (url: string, init: RequestInit) => {
       routed.push({ path: new URL(url).pathname, body: JSON.parse(String(init.body)) });
-      return Response.json({ kind: 'ignore' });
-    } }) };
+      return Response.json(route);
+    } }) });
+    const dir = stub({ kind: 'site', site: 'acme', role: 'client' });
     vi.stubGlobal('fetch', async () => Response.json({ ok: true, user: { real_name: 'Ann Lee' } })); // Slack's users.info
-    return { routed, later, env: { ...env, DIRECTORY: dir, SLACK_SIGNING_SECRET: secret ?? undefined, SLACK_BOT_TOKEN: 'xoxb-1' },
+    return { routed, later, env: { ...env, DIRECTORY: dir, SITE: stub({ ok: true }), SLACK_SIGNING_SECRET: secret ?? undefined, SLACK_BOT_TOKEN: 'xoxb-1' },
       ctx: { waitUntil: (p: Promise<unknown>) => void later.push(p) } };
   }
   afterEach(() => { vi.unstubAllGlobals(); });
@@ -95,12 +96,13 @@ describe('Slack endpoints (F2, F5, F6)', () => {
     expect((await worker.fetch(signed('/slack/actions', 'payload=%7B%7D', now(), 'wrong'), w.env as any, w.ctx as any)).status).toBe(401);
     expect(w.routed).toEqual([]);
   });
-  it('a message is acknowledged at once and routed afterwards, with the sender’s name', async () => {
+  it('a message is acknowledged at once and routed afterwards; a client’s request gets the sender’s name', async () => {
     const w = world();
     const r = await worker.fetch(signed('/slack/events', dm), w.env as any, w.ctx as any);
     expect(r.status).toBe(200);
     await Promise.all(w.later);
-    expect(w.routed[0]).toEqual({ path: '/route', body: { event: 'Ev1', user: 'U7', chat: 'D7', name: 'Ann Lee', text: 'Change the title', photos: [] } });
+    expect(w.routed[0]).toEqual({ path: '/route', body: { event: 'Ev1', user: 'U7', chat: 'D7', name: '', text: 'Change the title', photos: [] } });
+    expect(w.routed[1]).toEqual({ path: '/update', body: { msg: { event: 'Ev1', user: 'U7', chat: 'D7', name: 'Ann Lee', text: 'Change the title', photos: [] }, paired: false, role: 'client' } });
   });
   it('a button tap (form-encoded payload) is routed as a tap', async () => {
     const w = world();

@@ -29,12 +29,14 @@ export interface Chat {
 }
 
 export const clip = (s: string, n: number) => (s.length > n ? `${s.slice(0, n - 1)}…` : s);
+/** The app a chat or user id lives in. */
+export const appOf = (id: Id) => (typeof id === 'number' ? 'telegram' : 'slack');
 
 /** One Chat over both apps: each call goes to the app its chat id belongs to. */
 export function chats(telegram: Chat | null, slack: Chat | null): Chat {
   const app = (chat: Id) => {
-    const a = typeof chat === 'number' ? telegram : slack;
-    if (!a) throw new Error(`${typeof chat === 'number' ? 'Telegram' : 'Slack'} is not set up`);
+    const a = appOf(chat) === 'telegram' ? telegram : slack;
+    if (!a) throw new Error(`${appOf(chat) === 'telegram' ? 'Telegram' : 'Slack'} is not set up`);
     return a;
   };
   return {

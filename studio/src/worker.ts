@@ -2,7 +2,7 @@
 import { json } from './directory';
 import { GITHUB_HEADERS } from './github-app';
 import { chatsFor, type Env as SiteEnv, type SiteConfig } from './site';
-import type { Incoming } from './chat';
+import { appOf, type Id, type Incoming } from './chat';
 import { fromSlackAction, fromSlackEvent, slack, slackManifest, verifySlack } from './slack';
 import { fromTelegram } from './telegram';
 
@@ -40,29 +40,31 @@ export function siteConfig(b: any): SiteConfig | string {
     previewHost: b.previewHost, clients: b.clients };
 }
 
-/** One message from any chat app: the Directory decides who may talk to which site, the Site does the change. */
-async function deliver(env: Env, msg: Incoming) {
+/** One message from any chat app: the Directory decides who may talk to which site, the Site does the change. `nameOf`: the
+ *  app's lookup of a sender's name when its messages don't carry it (Slack), asked only for a client's request. */
+async function deliver(env: Env, msg: Incoming, nameOf?: (user: Id) => Promise<string>) {
   const route = await post(directory(env), '/route', msg);
   const chat = chatsFor(env);
   if (route.callback) await chat.answer(msg.chat, route.callback).catch(() => {});
   if (route.kind === 'reply') await chat.send(route.chat, route.text, route.buttons);
-  if (route.kind === 'site') await post(site(env, route.site), '/update', { msg: route.msg ?? msg, paired: !!route.paired, role: route.role });
+  if (route.kind !== 'site') return;
+  if (route.role === 'client' && !route.paired && !msg.tap && !msg.name && nameOf) msg.name = await nameOf(msg.user);
+  await post(site(env, route.site), '/update', { msg: route.msg ?? msg, paired: !!route.paired, role: route.role });
 }
 
 const parse = (s: string | null) => { try { return JSON.parse(s ?? ''); } catch { return null; } };
 /** Slack's webhooks (F2, F5): signed with the app's signing secret, answered at once (Slack's 3-second rule), the work done after. */
-async function slackHook(req: Request, env: Env, ctx: ExecutionContext, path: string): Promise<Response> {
+async function slackHook(req: Request, env: Env, ctx: ExecutionContext, events: boolean): Promise<Response> {
   const body = await req.text();
   const ok = await verifySlack(env.SLACK_SIGNING_SECRET, req.headers.get('x-slack-request-timestamp'), req.headers.get('x-slack-signature'), body);
-  const b = path === '/slack/events' ? parse(body) : parse(new URLSearchParams(body).get('payload'));
+  const b = events ? parse(body) : parse(new URLSearchParams(body).get('payload'));
   // Slack checks the address when the app is created, before Starquix has its signing secret: echoing the challenge reveals nothing
-  if (path === '/slack/events' && b?.type === 'url_verification' && (ok || !env.SLACK_SIGNING_SECRET)) return new Response(String(b.challenge ?? ''));
+  if (events && b?.type === 'url_verification' && (ok || !env.SLACK_SIGNING_SECRET)) return new Response(String(b.challenge ?? ''));
   if (!ok) return new Response('unauthorized', { status: 401 });
-  const msg = path === '/slack/events' ? fromSlackEvent(b) : path === '/slack/actions' ? fromSlackAction(b) : null;
-  if (msg) ctx.waitUntil((async () => {
-    if (!msg.tap && env.SLACK_BOT_TOKEN) msg.name = await slack(env.SLACK_BOT_TOKEN).name(String(msg.user));
-    await deliver(env, msg); // a retry (same event id) is dropped by the Directory (F6)
-  })().catch(e => console.error('[studio slack]', e?.stack ?? e)));
+  const msg = events ? fromSlackEvent(b) : fromSlackAction(b);
+  const token = env.SLACK_BOT_TOKEN;
+  // a retry (same event id) is dropped by the Directory (F6)
+  if (msg) ctx.waitUntil(deliver(env, msg, token ? user => slack(token).name(String(user)) : undefined).catch(e => console.error('[studio slack]', e?.stack ?? e)));
   return new Response('');
 }
 
@@ -110,7 +112,7 @@ export default {
       try { if (msg) await deliver(env, msg); } catch (e: any) { console.error('[studio webhook]', e?.stack ?? e); } // 200 anyway: the update id is recorded, a retry would be dropped
       return new Response('ok');
     }
-    if (req.method === 'POST' && url.pathname.startsWith('/slack/')) return slackHook(req, env, ctx, url.pathname);
+    if (req.method === 'POST' && (url.pathname === '/slack/events' || url.pathname === '/slack/actions')) return slackHook(req, env, ctx, url.pathname === '/slack/events');
     if (req.method === 'GET' && url.pathname === '/slack/setup') // F1: Slack's create-app page, filled in for this bot
       return Response.redirect(`https://api.slack.com/apps?new_app=1&manifest_json=${encodeURIComponent(JSON.stringify(slackManifest(url.origin)))}`, 302);
     if (req.method === 'GET' && url.pathname.startsWith('/github/')) return (await githubPages(env, url)) ?? new Response('not found', { status: 404 });
@@ -118,7 +120,7 @@ export default {
       if (!same(req.headers.get('authorization')?.replace(/^Bearer /, '') ?? null, env.ADMIN_SECRET)) return json({ error: 'unauthorized' }, 401);
       if (req.method === 'GET' && url.pathname === '/admin/owner') {
         const { owner } = await post(directory(env), '/owner', {});
-        return json({ owner: owner && { name: owner.name, app: typeof owner.user === 'number' ? 'telegram' : 'slack' } });
+        return json({ owner: owner && { name: owner.name, app: appOf(owner.user) } });
       }
       if (req.method === 'POST' && url.pathname === '/admin/owner') {
         const r = await post(directory(env), '/owner-code', await req.json().catch(() => ({})));

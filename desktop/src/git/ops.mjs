@@ -523,9 +523,8 @@ const OPS = {
     // clients on: the bot answers with a one-time code — the link the owner sends their client (A15, D16)
     const { code } = await ctx.agent.addSite({ id, name, repo: `${gh.owner}/${gh.repo}`, branch, installation, liveUrl,
       previewHost: `${worker}.${sub}.workers.dev`, clients });
-    const bot = code && (await ctx.agent.status())?.bot;
-    // on Slack there is no link: the client sends the code itself to the bot (F4)
-    return { id, account: account.id, worker, repo: `${gh.owner}/${gh.repo}`, liveUrl, wrote, invite: bot ? `https://t.me/${bot}?start=${code}` : null, code: code ?? null };
+    // `code`: the client's one-time code — Telegram's invite link carries it, on Slack the client sends it to the bot (F4)
+    return { id, account: account.id, worker, repo: `${gh.owner}/${gh.repo}`, liveUrl, wrote, code: code ?? null };
   },
 };
 export const GIT_OPS = Object.keys(OPS);

@@ -2,6 +2,7 @@
 // People reach the bot by direct message, or by mentioning it in a channel it was added to: a client joins the
 // owner's Slack as a guest or through a Slack Connect channel (F4, owner's call on T1).
 import { clip, type Button, type Buttons, type Chat, type Id, type Incoming } from './chat';
+import { CODE } from './directory';
 
 const enc = (s: string) => new TextEncoder().encode(s);
 const WINDOW_S = 5 * 60; // Slack's own rule: an older request may be a replay
@@ -14,7 +15,6 @@ export async function verifySlack(secret: string | undefined, ts: string | null,
   return crypto.subtle.verify('HMAC', key, Uint8Array.from(hex.match(/../g)!, h => parseInt(h, 16)), enc(`v0:${ts}:${body}`)); // constant time
 }
 
-const CODE = /^[\w-]{22}$/; // the Directory's one-time codes: 16 random bytes, base64url
 /** Slack's markup undone: mentions dropped, links as typed (`<url|label>` → label), entities decoded. */
 const plain = (t: string) => t.replace(/<@\w+>/g, '').replace(/<[^<>|]+\|([^<>]+)>/g, '$1').replace(/<([^<>]+)>/g, '$1')
   .replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&').trim();
