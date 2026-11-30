@@ -7,15 +7,12 @@ const USER = { login: 'oleg', name: 'Oleg', email: null, avatarUrl: '', id: 7 };
 const TOKEN = '7731906145:AAFk2Jx9QwErTyUiOpAsDfGhJkLzXcVbNm1';
 const LINK = 'https://t.me/acme_bot?start=OWNERCODE';
 const BOT_URL = 'https://starquix-agent.oleg.workers.dev';
-const SLACK = { team: 'Acme', bot: 'agent', code: 'OWNERCODE', open: 'https://slack.com/app_redirect?app=A1&team=T1' };
-const XOXB = 'xoxb-1234-5678-AbCdEfGhIjKlMnOp';
-const SIGNING = '8f742231b10e8888abcd99eeeddd85a5';
 const SITE = { id: 'acme-site', account: 'a1', worker: 'acme-site', repo: 'oleg/acme-site', liveUrl: 'https://acme-site.oleg.workers.dev', wrote: true };
 
 /** A world that changes as the steps run: logins, the repo, the installed bot, GitHub access, Cloudflare's builds. */
-function world(over: { cf?: boolean; user?: boolean; repo?: boolean; installed?: boolean; slack?: boolean; installation?: boolean; built?: boolean } = {}) {
+function world(over: { cf?: boolean; user?: boolean; repo?: boolean; installed?: boolean; installation?: boolean; built?: boolean } = {}) {
   const w = { cf: over.cf ?? true, user: over.user ?? true, repo: over.repo ?? true, link: over.installed ? LINK : null as string | null,
-    up: !!(over.installed || over.slack), slack: over.slack ? SLACK : null, owner: null as { name: string; app: string } | null,
+    up: !!over.installed,
     installation: over.installation ?? false, built: over.built ?? false, worker: over.installed ? 'acme-site' : null as string | null };
   const status = (): GitStatus => ({ initialized: true, branch: 'main', changed: 0, files: [], merging: false, conflicts: null,
     remote: w.repo ? 'https://github.com/oleg/acme-site.git' : null, github: w.repo ? { owner: 'oleg', repo: 'acme-site' } : null,
@@ -31,11 +28,8 @@ function world(over: { cf?: boolean; user?: boolean; repo?: boolean; installed?:
     publish: vi.fn(async () => { w.repo = true; return { owner: 'oleg', repo: 'acme-site', htmlUrl: '' }; }),
     signIn: vi.fn(async () => ({ userCode: 'ABCD-1234', verificationUri: 'https://github.com/login/device' })),
     signInWait: vi.fn(() => new Promise(() => {})), signInCancel: vi.fn(async () => {}), signOut: vi.fn(async () => {}), user: vi.fn(async () => USER),
-    agentStatus: vi.fn(async () => (w.up ? { bot: w.link ? 'acme_bot' : null, link: w.link, url: BOT_URL, slack: w.slack } : null)),
+    agentStatus: vi.fn(async () => (w.up ? { bot: w.link ? 'acme_bot' : null, link: w.link, url: BOT_URL, slack: null } : null)),
     agentDeploy: vi.fn(async (token: string | null) => { w.up = true; return { bot: token ? 'acme_bot' : null }; }),
-    agentSlack: vi.fn(async () => { w.slack = SLACK; return { bot: null, link: w.link, url: BOT_URL, slack: SLACK }; }),
-    agentOwner: vi.fn(async () => ({ owner: w.owner })),
-    agentSlackSetup: vi.fn(async () => ({ url: `${BOT_URL}/slack/setup` })),
     agentConnect: vi.fn(async () => { w.link = LINK; return { link: LINK }; }),
     agentGitHub: vi.fn(async () => ({ app: w.installation ? 'starquix-agent-abc' : null, installation: w.installation ? 42 : null })),
     agentGitHubStart: vi.fn(async () => ({ url: 'https://starquix-agent.oleg.workers.dev/github/setup?state=S' })),
@@ -154,56 +148,6 @@ describe('Agent setup wizard (prototype)', () => {
     open(client);
     fireEvent.click(within(await screen.findByRole('group', { name: 'GitHub settings' })).getByRole('button', { name: 'Log in' }));
     expect(await screen.findByDisplayValue('ABCD-1234')).toBeInTheDocument();
-  });
-
-  describe('on Slack (plan M5.5, ledger F1, F3, F4)', () => {
-    const pickSlack = async () => fireEvent.change(await screen.findByRole('combobox', { name: 'Chat app' }), { target: { value: 'slack' } });
-    it('picked in the chat step; Install uploads Agent without a Telegram bot; then the Slack app from its own link, its two values pasted', async () => {
-      seed({ on: true });
-      const { client } = world();
-      open(client);
-      await pickSlack();
-      fireEvent.click(await button('Install'));
-      await waitFor(() => expect(client.agentDeploy).toHaveBeenCalledWith(null, 'Oleg'));
-      expect(client.agentConnect).not.toHaveBeenCalled();
-      fireEvent.click(await button('Create the Slack app')); // an Agent from before Slack is updated first (desktop)
-      await waitFor(() => expect(opened).toHaveBeenCalledWith(`${BOT_URL}/slack/setup`, '_blank', 'noopener,noreferrer'));
-      expect(client.agentSlackSetup).toHaveBeenCalled();
-      fireEvent.change(screen.getByLabelText('Bot User OAuth Token'), { target: { value: XOXB } });
-      fireEvent.change(screen.getByLabelText('Signing Secret'), { target: { value: SIGNING } });
-      fireEvent.click(await button('Connect'));
-      await waitFor(() => expect(client.agentSlack).toHaveBeenCalledWith(XOXB, SIGNING, 'Oleg'));
-      expect(await button('Allow access')).toBeInTheDocument();
-    });
-    it('a value Slack refuses is said under the step', async () => {
-      seed({ on: true, chat: 'slack' });
-      const { client } = world({ slack: false });
-      client.agentStatus.mockResolvedValue({ bot: null, link: null, url: BOT_URL, slack: null });
-      client.agentSlack.mockRejectedValueOnce(new GitError('invalid', "Slack didn't accept that token"));
-      open(client);
-      fireEvent.click(await button('Create the Slack app'));
-      fireEvent.change(await screen.findByLabelText('Bot User OAuth Token'), { target: { value: 'xoxb-wrong' } });
-      fireEvent.change(screen.getByLabelText('Signing Secret'), { target: { value: SIGNING } });
-      fireEvent.click(await button('Connect'));
-      expect(await screen.findByText("Slack didn't accept that token")).toBeInTheDocument();
-    });
-    it('the last step: the owner sends the code to Agent in Slack; done when Agent has it', async () => {
-      seed({ on: true, chat: 'slack', site: SITE });
-      const { w, client } = world({ slack: true, installation: true, built: true });
-      open(client);
-      expect(await screen.findByDisplayValue('OWNERCODE')).toBeInTheDocument();
-      fireEvent.click(await button('Open Slack'));
-      expect(opened).toHaveBeenCalledWith(SLACK.open, '_blank', 'noopener,noreferrer');
-      w.owner = { name: 'Oleg', app: 'slack' };
-      expect(await screen.findByText(/Agent is set up/, {}, { timeout: 15_000 })).toBeInTheDocument(); // the next check (10 s)
-    }, 20_000);
-    it('a client gets a code to send Agent in Slack, not a link', async () => {
-      seed({ on: true, chat: 'slack', site: SITE, opened: true });
-      const { client } = world({ slack: true, installation: true, built: true });
-      open(client);
-      fireEvent.click(await screen.findByRole('switch', { name: 'Allow client to ask Agent for changes' }));
-      expect(await screen.findByDisplayValue('CLIENTCODE')).toBeInTheDocument();
-    });
   });
 
   describe('opening the project brings in what Agent published', () => {

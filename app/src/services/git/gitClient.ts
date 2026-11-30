@@ -181,14 +181,7 @@ export function createGitClient(projectId: string, deps: GitDeps = desktopDeps) 
     /** `link` = connected: the owner's Open Telegram link; `url` = the bot's address; `slack` = its Slack app, the owner's code
      *  and the link that opens the bot's direct messages. */
     agentStatus: () => run<AgentStatus | null>('agentStatus'),
-    /** No token on the Slack path (its app is made after Install: it needs the bot's address); `hint` names a new workers.dev. */
-    agentDeploy: (token: string | null, hint?: string) => run<{ bot: string | null }>('agentDeploy', { token, hint }),
-    /** Slack's create-app link; an Agent installed before Slack support is uploaded again first (its data kept). */
-    agentSlackSetup: () => run<{ url: string }>('agentSlackSetup'),
-    /** Slack's two values (F1): checked, put on the bot; then the owner's code to send it in a direct message (F3). */
-    agentSlack: (token: string, secret: string, name: string) => run<AgentStatus>('agentSlack', { token, secret, name }),
-    /** Whether the owner has sent the bot their code, and from which app. */
-    agentOwner: () => run<{ owner: { name: string; app: ChatApp } | null }>('agentOwner'),
+    agentDeploy: (token: string) => run<{ bot: string | null }>('agentDeploy', { token }),
     agentConnect: (name: string) => run<{ link: string }>('agentConnect', { name }),
     agentGitHubStart: () => run<{ url: string }>('agentGitHubStart'),
     /** Allow access is done once there is an installation. */
@@ -206,6 +199,5 @@ export function createGitClient(projectId: string, deps: GitDeps = desktopDeps) 
   };
 }
 export type GitClient = ReturnType<typeof createGitClient>;
-export type ChatApp = 'telegram' | 'slack';
 export interface SlackApp { team: string; bot: string; code: string; open: string }
 export interface AgentStatus { bot: string | null; link: string | null; url: string; slack: SlackApp | null }
