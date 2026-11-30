@@ -352,32 +352,6 @@ describe('PublishFlow — the two layers (the owner\'s drawing, 2026-11-29)', ()
 
   // Owner 2026-11-30: "first pushes to GitHub and then deploys to Cloudflare … once a step is complete it must show a check
   // mark … if something doesn't work, a cross, red".
-  it('owner 2026-11-30: confetti once the site is published — Cloudflare: the upload went through; not after a failed one', async () => {
-    const c = fakeClient(status({ changed: 1 }), { cloudflareAddress: vi.fn(async () => ({ url: '' })),
-      cloudflarePublish: vi.fn().mockRejectedValueOnce(new GitError('cloudflare', 'nope')).mockResolvedValue({ wrote: false }) });
-    open(c);
-    fireEvent.click(await enabled('Publish to Cloudflare'));
-    expect(await screen.findByText("Cloudflare didn't accept this.")).toBeTruthy();
-    expect(screen.queryByTestId('confetti')).toBeNull();
-    fireEvent.click(await enabled('Publish to Cloudflare'));
-    const confetti = await screen.findByTestId('confetti');
-    expect(confetti.querySelectorAll('.sq-confetti-y')).toHaveLength(36); // a burst from the Publish button
-    expect(confetti).toHaveClass('pointer-events-none', 'fixed', 'inset-0', 'z-modal'); // above the window: its edge never cuts it
-    expect(confetti.parentElement).toBe(document.body);
-  });
-
-  it('confetti for a GitHub host once its build of the push succeeds — not at the push', async () => {
-    vi.useFakeTimers({ shouldAdvanceTime: true });
-    const c = fakeClient(status({ ...REPO, host: 'netlify', changed: 1 }), {}, // reads: open · after the push · the poll
-      [D({ state: 'pending' }), D({ state: 'pending' }), D({ state: 'success', liveUrl: 'https://site.netlify.app' })]);
-    open(c);
-    fireEvent.click(await enabled('Publish'));
-    await waitFor(() => expect(c.publishChanges).toHaveBeenCalled());
-    expect(screen.queryByTestId('confetti')).toBeNull(); // pushed, still building
-    await act(async () => { await vi.advanceTimersByTimeAsync(10_000); }); // the poll reads success
-    expect(await screen.findByTestId('confetti')).toBeTruthy();
-  });
-
   describe('the steps while publishing (GitHub, then Cloudflare)', () => {
     const slot = (layer: string) => line(layer).querySelector('.sq-icon-slot') as HTMLElement;
     const state = (layer: string) => (within(line(layer)).queryByRole('status', { name: 'Loading' }) ? 'running'

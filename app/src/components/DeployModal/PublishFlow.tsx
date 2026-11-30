@@ -17,7 +17,7 @@ import { GitHubSignIn } from '@/components/VersionPanel/GitHubSignIn';
 import { GitError, parseGitError, type DeployStatus, type GitClient, type GitStatus, type Host, type TypeCheck } from '@/services/git/gitClient';
 import { CloudflarePublish, type GitHubStep } from './CloudflarePublish';
 import { chooserLabel, chooserNote, chooserReady, chosenRef, linkChosen, RepoList, RepoRows, useChooser } from './RepoChooser';
-import { bare, Block, Cancel, Confetti, SiteRow, destination, DESTINATIONS, Layer, Layers, LoadingFooter, isDestination, LoggedIn, noAccess, Notices, NoticeView, open,
+import { bare, Block, Cancel, SiteRow, destination, DESTINATIONS, Layer, Layers, LoadingFooter, isDestination, LoggedIn, noAccess, Notices, NoticeView, open,
   adoptSiteAddress, Pane, Prop, stamp, Status, SwitchConfirm, TypeErrors, useAdoptSiteAddress, usePoll, WATCH_MS, type Destination,
   type Notice, type StateBadge, type StepState } from './publishParts';
 
@@ -60,8 +60,6 @@ export function PublishFlow({ client, projectName, check, onOpenVersions, active
   // This publish's steps (owner 2026-11-30): running → done (a check) → the next one runs; failed = a red cross. Kept until the
   // status says the same (a re-read drops what it can tell itself) or the user changes the setup.
   const [progress, setProgress] = useState<{ github?: StepState; deploy?: StepState }>({});
-  const [celebrate, setCelebrate] = useState(0); // confetti bursts: the site is published
-  const party = () => setCelebrate(n => n + 1);
   const [repoMenu, setRepoMenu] = useState(false);
   const menuRef = useRef<HTMLButtonElement>(null);
   const [siteMenu, setSiteMenu] = useState(false);
@@ -109,11 +107,6 @@ export function PublishFlow({ client, projectName, check, onOpenVersions, active
   const watching = state === 'pending' || now - since < WATCH_MS; // case 40
   const polling = active && live && pick !== 'cloudflare' && !settled && !offLive && watching && !switching;
   usePoll(polling, async () => { setNow(Date.now()); setDeploy(await client.deployStatus()); });
-  // GitHub hosts publish when their build of the push succeeds (a push from this window): confetti, once per push.
-  const partied = useRef<number | null>(null);
-  useEffect(() => {
-    if (state === 'success' && pushedAt !== null && partied.current !== pushedAt) { partied.current = pushedAt; party(); }
-  }, [state, pushedAt]);
 
   /** One op at a time; its error lands in the notice; status is re-read either way (case 39); `done` runs after the
    *  re-read when the op went through (`false` = it stopped on purpose) — the view never flips before the status does. */
@@ -389,16 +382,13 @@ export function PublishFlow({ client, projectName, check, onOpenVersions, active
         return true;
       },
     };
-    return (<>
-      <Confetti fire={celebrate} />
+    return (
       <CloudflarePublish client={client} status={s} projectName={projectName} check={check} layers={layers} current={host === 'cloudflare'}
-        stays={stays} github={step} onBadge={setCfBadge} onChanged={() => void refresh().catch(() => {})} onOpenVersions={onOpenVersions} onBusy={setCfBusy}
-        onPublished={party} />
-    </>);
+        stays={stays} github={step} onBadge={setCfBadge} onChanged={() => void refresh().catch(() => {})} onOpenVersions={onOpenVersions} onBusy={setCfBusy} />
+    );
   }
 
   return (<>
-    <Confetti fire={celebrate} />
     <Pane footer={confirm || (<>
       <Status working={checking || busy === 'publish'}>{status}</Status>
       {live && signedIn && !polling && !settled && !offLive && (

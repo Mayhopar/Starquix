@@ -50,11 +50,9 @@ interface Props {
   /** The merge note's way to Versions (ledger 37). */
   onOpenVersions: () => void;
   onBusy?: (busy: boolean) => void;
-  /** The upload went through: the site is published (confetti). */
-  onPublished?: () => void;
 }
 
-export function CloudflarePublish({ client, status: s, projectName, check, layers, current, stays, github = null, onBadge, onChanged, onOpenVersions, onBusy, onPublished }: Props) {
+export function CloudflarePublish({ client, status: s, projectName, check, layers, current, stays, github = null, onBadge, onChanged, onOpenVersions, onBusy }: Props) {
   const [n, setN] = useState<CloudflareStatus | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<GitError | null>(null);
@@ -108,7 +106,6 @@ export function CloudflarePublish({ client, status: s, projectName, check, layer
     const upload = async () => { await client.cloudflarePublish(projectName, st.worker ? stamp() : 'Publish site'); };
     if (github) { if (!(await github.publish(upload))) return; } else await upload();
     watch();
-    onPublished?.();
   }
   /** Ledger 1/38: the guard, then the first click signs in and carries on. */
   function publish(st: CloudflareStatus | null = n) {
