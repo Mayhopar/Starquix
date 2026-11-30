@@ -13,7 +13,7 @@ const seo = vi.hoisted(() => ({ ensureSiteAddress: vi.fn(async (_url: string) =>
 vi.mock('@/store/seo/seoFiles', () => seo);
 
 import { CloudflarePublish } from './CloudflarePublish';
-import { Window } from './publishParts';
+import { LoggedIn, Window } from './publishParts';
 import { GitError, type CloudflareStatus, type GitClient, type GitStatus } from '@/services/git/gitClient';
 
 const ACCOUNT = { id: 'acc1', name: 'Mine' };
@@ -287,6 +287,13 @@ describe('CloudflarePublish (sheet 15–28)', () => {
 });
 
 describe('CloudflarePublish — the domain (sheet 21–23)', () => {
+  it('nothing published yet: Get a domain shows, disabled — a domain needs the site on Cloudflare first (owner 2026-11-30)', async () => {
+    open(fakeClient([S()]), status());
+    const get = await screen.findByRole('button', { name: 'Get a domain' });
+    expect(get).toBeDisabled();
+    expect(get.closest('[title]')).toHaveAttribute('title', 'Publish first, then get a domain'); // the hint on hover
+  });
+
   it('23/49. Get a domain is a sub-view (the list leaves); Back returns and re-reads', async () => {
     const c = fakeClient([LIVE]);
     open(c, status({ host: 'cloudflare' }), { window: true });
@@ -411,5 +418,15 @@ describe('CloudflarePublish — Unpublish (U1–U5, sheet 24)', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'Unpublish' }));
     expect(await screen.findByText("Cloudflare didn't accept this.")).toBeTruthy();
     expect(screen.getByText('my-site.oleg.workers.dev')).toBeTruthy();
+  });
+});
+
+describe('LoggedIn (owner 2026-11-30: the Cloudflare account was too long)', () => {
+  it('drops "\'s Account" and puts … in the middle of an email; the full name on hover', () => {
+    render(<LoggedIn name="oleg.mayhopar@gmail.com's Account" onLogOut={() => {}} />);
+    const name = screen.getByText('as oleg.may…@gmail.com');
+    expect(name).toHaveAttribute('title', "oleg.mayhopar@gmail.com's Account");
+    render(<LoggedIn name="Mayhopar" onLogOut={() => {}} />);
+    expect(screen.getByText('as Mayhopar')).toBeTruthy(); // a short name stays as it is
   });
 });

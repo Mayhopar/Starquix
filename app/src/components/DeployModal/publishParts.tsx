@@ -175,12 +175,19 @@ export function Layer({ name, on = true, step = 'idle', stateLabel, title, contr
 
 /** A layer's account, on its line (the owner's drawing, 2026-11-29): "as oleg", dimmed, in the line's type; its chevron —
  *  shown only while "as oleg" is hovered (owner 2026-11-30), focused or its menu is open — opens a Menu with Log out. */
+/** An account's name, short (owner 2026-11-30): Cloudflare's default "<email>'s Account" loses "'s Account", and an
+ *  email keeps 8 letters before the … and its whole domain (oleg.may…@gmail.com). */
+const shortName = (name: string) => {
+  const n = name.replace(/'s account$/i, '');
+  const at = n.lastIndexOf('@');
+  return at > 8 ? `${n.slice(0, 8)}…${n.slice(at)}` : n;
+};
 export function LoggedIn({ name, onLogOut, busy = false }: { name: string; onLogOut: () => void; busy?: boolean }) {
   const [open, setOpen] = useState(false);
   const ref = useRef<HTMLButtonElement>(null);
   return (
     <span data-testid="account" className="group/account inline-flex items-center gap-1 text-text-secondary">
-      <span>as {name}</span>
+      <span title={shortName(name) === name ? undefined : name}>as {shortName(name)}</span>
       <Button ref={ref} variant="link" size="md" iconOnly aria-label="Account options" title="Account options" aria-haspopup="menu" aria-expanded={open}
         disabled={busy} icon={<ChevronDownIcon className="w-4 h-4" />} onClick={() => setOpen(o => !o)}
         // 2px down: centered on the lowercase letters ("as oleg"), not the line box (measured 2026-11-30: 1.7px high)

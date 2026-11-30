@@ -164,6 +164,7 @@ describe('PublishFlow — the two layers (the owner\'s drawing, 2026-11-29)', ()
     expect((within(items).getByLabelText('Repository name') as HTMLInputElement).value).toBe('my-site');
     expect(within(items).getByLabelText('Repository name').closest('.grid')).toHaveClass('grid-cols-2'); // Repository · Branch
     expect(within(items).getByLabelText('Branch')).toHaveValue('main'); // a new repository receives the branch you're on
+    expect(screen.getByText('Then deploy to')).toBeTruthy(); // GitHub on: the deploy comes after the push (owner 2026-11-30)
     fireEvent.click(within(items).getByRole('button', { name: 'Repository options' }));
     await waitFor(() => expect(screen.getAllByRole('menuitem').map(r => r.textContent)).toEqual(['New repository', 'oleg/site', 'acme/docsPrivate', 'Find a repository…']));
     expect(screen.getAllByRole('menuitem')[0].querySelector('[data-icon="PlusIcon"]')).toBeTruthy(); // "+ New repository" looks different, and is the pick
@@ -191,11 +192,11 @@ describe('PublishFlow — the two layers (the owner\'s drawing, 2026-11-29)', ()
     await screen.findByText('as Mine');
     const account = (layer: string) => within(line(layer)).getByTestId('account');
     expect(account('Push to GitHub').textContent).toBe('as oleg');
-    expect(account('Deploy to').textContent).toBe('as Mine');
+    expect(account('Then deploy to').textContent).toBe('as Mine');
     expect(account('Push to GitHub')).toHaveClass('text-text-secondary');
     expect(account('Push to GitHub')).not.toHaveClass('text-sm-medium'); // "as oleg" regular
-    expect(screen.getByText('Deploy to')).toHaveClass('text-sm-medium');
-    expect(line('Deploy to').textContent).toMatch(/^Deploy to.*as Mine/); // after the host field
+    expect(screen.getByText('Then deploy to')).toHaveClass('text-sm-medium');
+    expect(line('Then deploy to').textContent).toMatch(/^Then deploy to.*as Mine/); // after the host field
     expect(screen.queryByRole('button', { name: 'Log out' })).toBeNull(); // Log out is in the menu, not on the line
     const chevron = within(account('Push to GitHub')).getByRole('button', { name: 'Account options' });
     expect(account('Push to GitHub')).toHaveClass('group/account');
@@ -205,7 +206,7 @@ describe('PublishFlow — the two layers (the owner\'s drawing, 2026-11-29)', ()
     expect(chevron).not.toHaveClass('opacity-0'); // stays while its menu is open
     fireEvent.click(await screen.findByRole('menuitem', { name: 'Log out' })); // the kit's Menu rows
     await waitFor(() => expect(c.signOut).toHaveBeenCalled());
-    fireEvent.click(within(account('Deploy to')).getByRole('button', { name: 'Account options' }));
+    fireEvent.click(within(account('Then deploy to')).getByRole('button', { name: 'Account options' }));
     fireEvent.click(await screen.findByRole('menuitem', { name: 'Log out' }));
     await waitFor(() => expect(c.log).toContain('cloudflareDisconnect'));
   });
@@ -221,7 +222,7 @@ describe('PublishFlow — the two layers (the owner\'s drawing, 2026-11-29)', ()
     expect(logIn).toHaveClass('bg-btn-primary-fill-default');
     expect(within(gh).queryByText('GitHub')).toBeNull(); // no label: the line says GitHub
     await screen.findByText('a free address on workers.dev');
-    expect(within(line('Deploy to')).queryByTestId('account')).toBeNull(); // Publish logs in (ledger 1)
+    expect(within(line('Then deploy to')).queryByTestId('account')).toBeNull(); // Publish logs in (ledger 1)
     let release!: () => void;
     c.signInWait.mockImplementationOnce(() => new Promise(r => { release = () => { c.set(status()); r(USER); }; }));
     fireEvent.click(logIn);
@@ -365,13 +366,13 @@ describe('PublishFlow — the two layers (the owner\'s drawing, 2026-11-29)', ()
       open(c);
       fireEvent.click(await enabled('Publish to Cloudflare'));
       await waitFor(() => expect(state('Push to GitHub')).toBe('running'));
-      expect(state('Deploy to')).toBe('idle');
+      expect(state('Then deploy to')).toBe('idle');
       await act(async () => { push(); });
-      await waitFor(() => expect(state('Deploy to')).toBe('running'));
+      await waitFor(() => expect(state('Then deploy to')).toBe('running'));
       expect(state('Push to GitHub')).toBe('done'); // not back to a bare circle while Cloudflare runs
       c.cloudflareStatus.mockResolvedValue(CF_LIVE); c.set(status({ ...REPO, host: 'cloudflare' }));
       await act(async () => { upload(); });
-      await waitFor(() => expect(state('Deploy to')).toBe('done'));
+      await waitFor(() => expect(state('Then deploy to')).toBe('done'));
       expect(state('Push to GitHub')).toBe('done');
     });
 
@@ -381,7 +382,7 @@ describe('PublishFlow — the two layers (the owner\'s drawing, 2026-11-29)', ()
       fireEvent.click(await enabled('Publish to Cloudflare'));
       await waitFor(() => expect(state('Push to GitHub')).toBe('failed'));
       expect(slot('Push to GitHub').querySelector('.rounded-full')).toHaveClass('bg-error', 'text-bg');
-      expect(state('Deploy to')).toBe('idle');
+      expect(state('Then deploy to')).toBe('idle');
       expect(c.cloudflarePublish).not.toHaveBeenCalled();
       expect(await screen.findByText('GitHub refused the update to main.')).toBeTruthy();
     });
@@ -390,10 +391,10 @@ describe('PublishFlow — the two layers (the owner\'s drawing, 2026-11-29)', ()
       const c = setup({ cloudflarePublish: vi.fn().mockRejectedValueOnce(new GitError('cloudflare', 'nope')).mockResolvedValue({ wrote: false }) });
       open(c);
       fireEvent.click(await enabled('Publish to Cloudflare'));
-      await waitFor(() => expect(state('Deploy to')).toBe('failed'));
+      await waitFor(() => expect(state('Then deploy to')).toBe('failed'));
       expect(state('Push to GitHub')).toBe('done');
       fireEvent.click(await enabled('Publish to Cloudflare'));
-      await waitFor(() => expect(state('Deploy to')).not.toBe('failed'));
+      await waitFor(() => expect(state('Then deploy to')).not.toBe('failed'));
     });
 
     it('Cloudflare alone (GitHub off): a failed upload is a red cross on Deploy', async () => {

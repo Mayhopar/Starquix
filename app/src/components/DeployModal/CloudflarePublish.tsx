@@ -181,8 +181,9 @@ export function CloudflarePublish({ client, status: s, projectName, check, layer
   };
   const view = domain && DOMAIN[domain.state];
   // No domain yet: Get a domain on the address's right (owner 2026-11-30); with one: Manage (its menu)
-  const getDomain = worker && account && !domain
-    ? <Button variant="secondary" size="md" label="Get a domain" disabled={!!busy} onClick={() => setSearching(true)} /> : null;
+  // Not published yet: there, disabled — Cloudflare puts a domain on the site's Worker, so the site goes up first
+  const getDomain = account && !domain ? <span title={worker ? undefined : 'Publish first, then get a domain'}>
+    <Button variant="secondary" size="md" label="Get a domain" disabled={!!busy || !worker} onClick={() => setSearching(true)} /></span> : null;
   const toggleDomainMenu = () => setDomainMenu(o => !o);
   const domainMenuButton = <Button ref={menuRef} variant="secondary" size="md" label="Manage" disabled={!!busy}
     iconRight={<ChevronDownIcon className="w-4 h-4" />} onClick={toggleDomainMenu} />;
@@ -217,7 +218,7 @@ export function CloudflarePublish({ client, status: s, projectName, check, layer
           : worker?.url ? <SiteRow title="Going live at" address={bare(worker.url)} pending right={getDomain} /> // not answering yet: nothing to open
           : worker ? <SiteRow title="On Cloudflare as" address={worker.name} right={getDomain} />
           : n.offline ? <SiteRow title="Was live at" address={bare(n.offline)} />
-          : <SiteRow title="Will be at" address="a free address on workers.dev" />}
+          : <SiteRow title="Will be at" address="a free address on workers.dev" right={getDomain} />}
         {worker && account && domain && !live && view && ( // a domain on its way: its own row, the state over its name, until it is live
           <SiteRow testId="domain-state" title={view.title} address={domain.name} pending={SETTLING.includes(domain.state)} right={domainMenuButton} />
         )}

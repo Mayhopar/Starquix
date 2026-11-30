@@ -343,7 +343,7 @@ export function PublishFlow({ client, projectName, check, onOpenVersions, active
         {github}
         {pick === 'cloudflare' && error && <NoticeView notice={noticeFor(error)} />}
       </Layer>
-      <Layer name={info.title} step={deployStep(cf)} stateLabel={hostState?.label} title="Deploy to" account={account}
+      <Layer name={info.title} step={deployStep(cf)} stateLabel={hostState?.label} title={ghOn ? 'Then deploy to' : 'Deploy to'} account={account}
         control={<Field as="select" size="lg" value={pick} onChange={v => choose(v as Destination)} aria-label="Deploy to" disabled={locked}
           options={DESTINATIONS.map(d => ({ value: d.value, label: d.title }))} />}>
         {items}
