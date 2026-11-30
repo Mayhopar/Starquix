@@ -314,12 +314,12 @@ export function PublishFlow({ client, projectName, check, onOpenVersions, active
   const badge = pick !== host ? null : host === 'cloudflare' ? cfBadge : ghBadge; // the picked host's state, when it is where the site lives
   const layers = (items: ReactNode, account?: ReactNode) => (
     <Layers>
-      <Layer name="GitHub" on={ghOn} title="Push to GitHub" account={ghAccount} caption={ghOn ? undefined : RECOMMEND}
+      <Layer name="GitHub" on={ghOn} done={linked} title="Push to GitHub" account={ghAccount} caption={ghOn ? undefined : RECOMMEND}
         right={[{ type: 'toggle', value: ghOn, onChange: pushToGitHub, labels: ['Off', 'On'], 'aria-label': 'Push to GitHub', disabled: locked || s.merging }]}>
         {github}
         {pick === 'cloudflare' && error && <NoticeView notice={noticeFor(error)} />}
       </Layer>
-      <Layer name={info.title} title="Deploy to" account={account} right={badge ? [{ type: 'badge', label: badge.label, variant: badge.variant }] : undefined}
+      <Layer name={info.title} done={pick === host && (host === 'cloudflare' ? !!cfBadge && cfBadge.label !== 'Offline' : linked)} title="Deploy to" account={account} right={badge ? [{ type: 'badge', label: badge.label, variant: badge.variant }] : undefined}
         control={<Field as="select" size="lg" value={pick} onChange={v => choose(v as Destination)} aria-label="Deploy to" disabled={locked}
           options={DESTINATIONS.map(d => ({ value: d.value, label: d.title }))} />}>
         {items}
