@@ -31,7 +31,7 @@ const pagesAddress = (owner: string, repo: string) => {
   const root = `${owner.toLowerCase()}.github.io`;
   return repo.toLowerCase() === root ? root : `${root}/${repo}`;
 };
-const RECOMMENDED = <span className="text-text-secondary">Recommended</span>; // on the line while GitHub is off (owner 2026-11-30)
+const RECOMMENDED = <span className="font-normal text-text-secondary">(Recommended)</span>; // on the line while GitHub is off (owner 2026-11-30)
 
 interface Props {
   client: GitClient; projectName: string;

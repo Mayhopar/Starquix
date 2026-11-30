@@ -123,7 +123,7 @@ describe('PublishFlow — the two layers (the owner\'s drawing, 2026-11-29)', ()
     expect(icon(gh)).toBe('CircleDashedIcon');
     expect(screen.getByText('Push to GitHub').parentElement).toHaveClass('text-text-secondary');
     expect(screen.getByText('Push to GitHub')).toHaveClass('text-sm-medium'); // the name medium (owner: "semibold"; the kit's weights are 400/500)
-    expect(within(line('Push to GitHub')).getByText('Recommended')).toHaveClass('text-text-secondary'); // on the line (owner 2026-11-30)
+    expect(within(line('Push to GitHub')).getByText('(Recommended)')).toHaveClass('font-normal', 'text-text-secondary'); // on the line, in brackets, regular (owner 2026-11-30)
     const head = line('Push to GitHub'); // owner 2026-11-29: "on the same line" — the icon, the title and the toggle; the subline under
     expect([head.querySelector('[data-icon]'), within(head).getByRole('switch')].every(Boolean)).toBe(true);
     expect(row('Push to GitHub').textContent).not.toContain('We recommend'); // no long sentence under it
@@ -150,7 +150,7 @@ describe('PublishFlow — the two layers (the owner\'s drawing, 2026-11-29)', ()
     expect(gitHub().getAttribute('aria-checked')).toBe('true');
     expect(icon(row('Push to GitHub'))).toBe('CircleBigIcon');
     expect(screen.getByText('Push to GitHub').parentElement).toHaveClass('text-text');
-    expect(screen.queryByText('Recommended')).toBeNull();
+    expect(screen.queryByText('(Recommended)')).toBeNull();
     const items = screen.getByRole('group', { name: 'GitHub settings' });
     expect(within(items).getByRole('button', { name: 'Log in' })).toHaveClass('bg-btn-primary-fill-default');
     expect(await button('Publish to Cloudflare')).toBeDisabled();
