@@ -116,7 +116,7 @@ test('C1/C3: nothing published → Publish to Cloudflare (one click) → built l
     // leave, the domain stays registered; Publish again brings the same address (and the domain) back.
     await page.getByRole('button', { name: 'Unpublish' }).click();
     await expect(page.getByTestId('publish-state')).toContainText('cloudflare-e2e.e2e.workers.dev', { timeout: 30_000 });
-    await expect(page.getByTestId('publish-state')).toContainText('Offline'); // the old address + its helper (Figma 2026-10-21)
+    await expect(page.getByTestId('publish-state')).toContainText('Was live at'); // the old address under its state (owner 2026-11-30)
     expect(api.got.deleted).toEqual(['d1', 'd2', 'cloudflare-e2e?force=true']);
     expect(api.got.registrations).toHaveLength(1); // never touched
     await page.getByRole('button', { name: 'Publish to Cloudflare' }).click();
