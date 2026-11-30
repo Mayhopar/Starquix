@@ -14,8 +14,8 @@ export function memStore() {
   };
 }
 
-export const CFG: SiteConfig = { id: 'acme', name: 'Acme', repo: 'acme', remote: 'https://x.artifacts.cloudflare.net/git/starquix/acme.git',
-  worker: 'sq-acme', liveUrl: 'https://acme.com', previewHost: 'sq-acme.jane.workers.dev', clients: true };
+export const CFG: SiteConfig = { id: 'acme', name: 'Acme', repo: 'jane/acme', branch: 'main', installation: 42,
+  liveUrl: 'https://acme.com', previewHost: 'acme.jane.workers.dev', clients: true };
 
 /** A fake git remote + world: refs, commits with parents, served build markers. */
 export function fakeWorld() {
@@ -53,12 +53,12 @@ export function fakeWorld() {
       typing: async () => {},
       file: async () => new Uint8Array([1, 2, 3]),
     },
-    remote: async () => ({ url: CFG.remote, token: 't' }),
+    remote: async () => ({ url: `https://github.com/${CFG.repo}.git`, token: 't' }),
     clone: async (_r, ref, depth) => { clones.push({ ref, depth }); return new FakeRepo(refs[ref], ref); },
     remoteHead: async (_r, b) => refs[b] ?? null,
-    revert: async (_r, commit) => {
-      if (refs.main !== commit) throw Object.assign(new Error('moved'), { code: 'moved' });
-      const c = `revert${++n}`; parents[c] = commit; refs.main = c; return c;
+    revert: async (_r, commit, branch) => {
+      if (refs[branch] !== commit) throw Object.assign(new Error('moved'), { code: 'moved' });
+      const c = `revert${++n}`; parents[c] = commit; refs[branch] = c; return c;
     },
     agent: o => agent(o),
     marker: async url => markers[url] ?? null,

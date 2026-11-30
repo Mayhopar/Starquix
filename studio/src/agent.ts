@@ -1,21 +1,25 @@
 // The edit loop: Workers AI with tool calling over the in-memory repo (plan task 3). It only edits files; committing,
 // pushing and publishing belong to the Site state machine.
-import { safePath, type Repo } from './repo';
+import { isBinary, safePath, type Repo } from './repo';
 
 export interface Ai { run(model: string, input: unknown): Promise<any> }
 export interface AgentResult { summary: string; tokens: number }
 export class BudgetError extends Error { code = 'budget'; }
 
-const MAX_READ = 100_000;
 const MAX_RESULT = 20_000;
+const PART = MAX_RESULT - 100; // a part of a big file, leaving room for the "[Lines …]" line
+const EMPTY = 'Your reply was empty. Use a tool, or call done with a short summary of what you changed or why not.';
 const str = (description: string) => ({ type: 'string', description });
-const fn = (name: string, description: string, properties: Record<string, unknown> = {}) =>
-  ({ type: 'function', function: { name, description, parameters: { type: 'object', properties, required: Object.keys(properties) } } });
+const fn = (name: string, description: string, properties: Record<string, unknown> = {}, optional: string[] = []) =>
+  ({ type: 'function', function: { name, description, parameters: { type: 'object', properties, required: Object.keys(properties).filter(k => !optional.includes(k)) } } });
 
 export const TOOLS = [
   fn('list_files', 'List every file path in the site.'),
-  fn('read_file', 'Read one text file.', { path: str('Repo-relative path, e.g. src/pages/index.astro') }),
-  fn('write_file', 'Create or replace a whole text file.', { path: str('Repo-relative path'), content: str('The complete new file content') }),
+  fn('read_file', 'Read one text file. A big file comes in parts: read on with start_line.',
+    { path: str('Repo-relative path, e.g. src/pages/index.astro'), start_line: { type: 'integer', description: 'First line to show (default 1)' } }, ['start_line']),
+  fn('edit_file', 'Change a file: replace one exact piece of its text (copied from read_file) with new text.',
+    { path: str('Repo-relative path'), old: str('The exact text to replace; it must appear once in the file'), new: str('The text to put there') }),
+  fn('write_file', 'Create a new text file. Existing files are changed with edit_file.', { path: str('Repo-relative path'), content: str('The file content') }),
   fn('delete_file', 'Delete one file.', { path: str('Repo-relative path') }),
   fn('search', 'Find lines containing some text (case-insensitive) across all text files.', { query: str('Text to find') }),
   fn('done', 'Finish. If you could not do the request or need to ask the client something, make no changes and put the question here.',
@@ -26,7 +30,9 @@ export function systemPrompt(rules: string | null) {
   return [
     "You edit a small business website (an Astro project) for its owner, who writes to you in Telegram. They are not technical.",
     'Do exactly what they ask, nothing more. Keep the site\'s existing style, structure and wording elsewhere.',
-    'Always read a file before you change it, and write the whole file back. Never invent facts (prices, addresses, dates).',
+    'Read a file before you change it, then change it with edit_file: replace one exact piece of text. Never rewrite an existing file.',
+    'Never invent facts (prices, addresses, dates, links, names): leave what you do not know out.',
+    'Words mean what a visitor sees: "the title" or "the headline" is the big visible heading on the page (its <h1>, often in a component the page imports). Change the browser-tab <title> only when they say tab, browser or SEO title.',
     'When finished, call done. Your summary is sent to the owner together with a preview link.',
     'Your edits are a draft: never say the site is updated, live or deployed. The owner publishes with a button after checking the preview.',
     'If they only want to see the site or ask a question, change nothing and call done with a short answer: the site link is added for you. Never write URLs yourself.',
@@ -58,6 +64,14 @@ const args = (a: unknown): Record<string, unknown> => {
 };
 const clip = (s: string, n = MAX_RESULT) => (s.length > n ? `${s.slice(0, n)}\n…[truncated]` : s);
 
+/** Whole lines from `from` (1-based) up to one part's size, then where to read on. */
+function part(text: string, from: number) {
+  const lines = text.split('\n'); let out = ''; let i = from - 1;
+  while (i < lines.length && out.length + lines[i].length + 1 <= PART) out += `${lines[i++]}\n`;
+  if (i === from - 1 && i < lines.length) out += `${lines[i++].slice(0, PART)}…\n`; // one line longer than a part
+  return `${out}[Lines ${from}–${i} of ${lines.length}.${i < lines.length ? ` Read on with start_line: ${i + 1}.` : ''}]`;
+}
+
 async function tool(repo: Repo, name: string, a: Record<string, unknown>): Promise<string> {
   const raw = String(a.path ?? '');
   const path = safePath(raw);
@@ -68,12 +82,27 @@ async function tool(repo: Repo, name: string, a: Record<string, unknown>): Promi
       if (raw.split('/').includes('..')) return `Refused: ${raw} is outside the site.`;
       const b = raw && await repo.read(raw.replace(/^\/+/, '')); // reading protected files is fine; writing is not
       if (!b) return `No such file: ${raw}`;
-      if (b.subarray(0, 8000).includes(0)) return `[binary file, ${b.length} bytes]`;
-      return clip(new TextDecoder().decode(b), MAX_READ);
+      if (isBinary(b)) return `[binary file, ${b.length} bytes]`;
+      const all = new TextDecoder().decode(b);
+      if (all.length <= PART && a.start_line == null) return all;
+      return part(all, Math.max(1, Math.floor(Number(a.start_line) || 1)));
+    }
+    case 'edit_file': {
+      if (!path) return `Refused: ${raw} is protected or outside the site.`;
+      const b = await repo.read(path);
+      if (!b) return `No such file: ${raw}`;
+      if (isBinary(b)) return `Refused: ${path} is not a text file.`;
+      const old = String(a.old ?? ''); const parts = old ? new TextDecoder().decode(b).split(old) : [];
+      if (parts.length < 2) return `Refused: that text is not in ${path}. Copy it exactly from read_file.`;
+      if (parts.length > 2) return `Refused: that text is in ${path} ${parts.length - 1} times. Include more around it so it is unique.`;
+      await repo.write(path, parts.join(String(a.new ?? '')));
+      return `Edited ${path}.`;
     }
     case 'write_file':
       if (!path) return `Refused: ${raw} is protected or outside the site.`;
       if (typeof a.content !== 'string') return 'Refused: content must be text.';
+      // Whole-file rewrites through the model drop what it can't reproduce (icon-font glyphs: spike J-S1).
+      if (await repo.read(path)) return `Refused: ${path} already exists. Change it with edit_file.`;
       await repo.write(path, a.content);
       return `Wrote ${path}.`;
     case 'delete_file':
@@ -94,10 +123,18 @@ export async function runAgent(o: { ai: Ai; model: string; repo: Repo; rules: st
     if (!(await o.spend(used))) throw new BudgetError('Daily AI budget used up');
     const { message, calls } = normalize(out);
     messages.push(message);
-    if (!calls.length) return { summary: String(message.content ?? '').trim() || 'Done.', tokens };
+    if (!calls.length) {
+      const text = String(message.content ?? '').trim();
+      if (text) return { summary: text, tokens };
+      // An empty reply is not "done" (spike J-S1: the owner was told "Done." while nothing changed): ask to go on.
+      messages.push({ role: 'user', content: EMPTY });
+      continue;
+    }
     for (const c of calls) {
       const a = args(c.arguments);
-      if (c.name === 'done') return { summary: String(a.summary ?? '').trim() || 'Done.', tokens };
+      const summary = String(a.summary ?? '').trim();
+      if (c.name === 'done' && summary) return { summary, tokens };
+      if (c.name === 'done') { messages.push({ role: 'tool', tool_call_id: c.id, content: EMPTY }); continue; } // never an empty "Done.
       const result = await tool(o.repo, c.name, a).catch((e: Error) => `Error: ${e.message}`);
       messages.push({ role: 'tool', tool_call_id: c.id, content: clip(result) });
     }

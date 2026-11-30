@@ -96,7 +96,7 @@ describe('Directory: clients', () => {
   });
   it('A17 a client of a removed site', async () => {
     await client(7); await call('/unsite', { id: 'acme' });
-    expect(await dir.route(msg(7, 'hi'))).toEqual({ kind: 'reply', chat: 7, text: 'This site is no longer connected to junior.' });
+    expect(await dir.route(msg(7, 'hi'))).toEqual({ kind: 'reply', chat: 7, text: 'This site is no longer connected to Agent.' });
   });
   it("A19 a client's tap reaches only their own site", async () => {
     await site('beta', 'Beta', true); await client(7);
@@ -119,5 +119,26 @@ describe('Directory: strangers, retries, setup order', () => {
   it('A21 clients cannot be turned on before an owner exists', async () => {
     expect(await site('acme', 'Acme', true)).toEqual({ error: 'register as owner first' });
     expect(await site('acme', 'Acme', false)).toEqual({ ok: true });
+  });
+});
+
+describe("Directory: Agent's GitHub access (C1, spike J-S3)", () => {
+  const APP = { id: 7, slug: 'starquix-agent-abc', pem: 'PEM', owner: 'oleg' };
+  it('the app and its installation are kept only for the setup that started them', async () => {
+    expect(await call('/github')).toEqual({ app: null, installation: null });
+    const { state } = await call('/github-start');
+    expect(state).toMatch(/^[\w-]{20,}$/);
+    expect(await call('/github-check', { state })).toEqual({ ok: true });
+    expect(await call('/github-app', { state: 'forged', app: APP })).toEqual({ error: 'unknown setup' });
+    expect(await call('/github-app', { state, app: APP })).toEqual({ ok: true });
+    expect(await call('/github-installed', { state: 'forged', installation: 5 })).toEqual({ error: 'unknown setup' });
+    expect(await call('/github-installed', { state, installation: '187568912' })).toEqual({ ok: true });
+    expect(await call('/github')).toEqual({ app: APP, installation: 187568912 });
+  });
+  it('a setup link expires after an hour', async () => {
+    const { state } = await call('/github-start');
+    now += 3600_001;
+    expect(await call('/github-check', { state })).toEqual({ ok: false });
+    expect(await call('/github-app', { state, app: APP })).toEqual({ error: 'unknown setup' });
   });
 });

@@ -6,7 +6,7 @@ import { MemoryFS } from './memory-fs';
 
 export interface Remote { url: string; token: string }
 const DIR = '/r';
-const AUTHOR = { name: 'junior', email: 'junior@starquix.invalid' };
+const AUTHOR = { name: 'Agent', email: 'agent@starquix.invalid' };
 const onAuth = (token: string) => () => ({ username: 'x', password: token.split('?expires=')[0] });
 
 // What the agent may never touch: git, tooling, build output, the deploy config, its own rules, the build marker.
@@ -22,7 +22,10 @@ export function safePath(p: string): string | null {
   return parts.join('/');
 }
 
-const isBinary = (b: Uint8Array) => b.subarray(0, 8000).includes(0);
+export const isBinary = (b: Uint8Array) => b.subarray(0, 8000).includes(0);
+/** A search hit's text: the line, or ±100 characters around the match in a long one (imported pages have very long lines). */
+const around = (line: string, at: number, n: number) => (line.length <= 200 ? line.trim()
+  : `${at > 100 ? '…' : ''}${line.slice(Math.max(0, at - 100), at + n + 100).trim()}${at + n + 100 < line.length ? '…' : ''}`);
 const MAX_SEARCH_BYTES = 200_000;
 
 export class Repo {
@@ -31,7 +34,11 @@ export class Repo {
   /** Shallow clone of one branch (depth 2 when the parent must be readable: publish's fast-forward check, undo). */
   static async clone(remote: Remote, ref: string, depth = 1): Promise<Repo> {
     const fs = new MemoryFS();
-    await git.clone({ fs, http, dir: DIR, url: remote.url, ref, singleBranch: true, depth, onAuth: onAuth(remote.token) });
+    await git.clone({ fs, http, dir: DIR, url: remote.url, ref, singleBranch: true, depth, onAuth: onAuth(remote.token) }).catch(e => {
+      // C1: gone, renamed or no longer ours — the server won't say which
+      if (e?.code === 'HttpError' && [401, 403, 404].includes(e.data?.statusCode)) throw Object.assign(new Error(e.message), { code: 'no-access' });
+      throw e;
+    });
     return new Repo(fs, remote, await git.resolveRef({ fs, dir: DIR, ref: 'HEAD' }));
   }
 
@@ -63,7 +70,9 @@ export class Repo {
       const b = await this.read(path);
       if (!b || b.length > MAX_SEARCH_BYTES || isBinary(b)) continue;
       new TextDecoder().decode(b).split('\n').forEach((line, i) => {
-        if (hits.length < limit && line.toLowerCase().includes(q)) hits.push(`${path}:${i + 1}: ${line.trim().slice(0, 200)}`);
+        if (hits.length >= limit) return;
+        const at = line.toLowerCase().indexOf(q);
+        if (at >= 0) hits.push(`${path}:${i + 1}: ${around(line, at, q.length)}`);
       });
       if (hits.length >= limit) break;
     }
@@ -86,8 +95,13 @@ export class Repo {
   async push(remoteRef: string, force = false) {
     const ref = await git.currentBranch({ fs: this.fs, dir: DIR });
     if (!ref) throw new Error('No branch checked out');
-    const r = await git.push({ fs: this.fs, http, dir: DIR, url: this.remote.url, ref, remoteRef, force, onAuth: onAuth(this.remote.token) });
-    if (!r.ok || r.error) throw Object.assign(new Error(`Push refused: ${r.error ?? JSON.stringify(r.refs)}`), { code: 'push-refused' });
+    const said: string[] = []; // the server's own words (GitHub names a protected branch there: GH006)
+    await git.push({ fs: this.fs, http, dir: DIR, url: this.remote.url, ref, remoteRef, force, onAuth: onAuth(this.remote.token), onMessage: m => void said.push(m) })
+      .catch(e => {
+        if (e?.code !== 'GitPushError' && e?.code !== 'PushRejectedError') throw e;
+        const why = `${e.message} ${said.join(' ')}`;
+        throw Object.assign(new Error(`Push refused: ${why}`), { code: /GH006|protected branch/i.test(why) ? 'protected' : 'push-refused', branch: remoteRef }); // C9
+      });
   }
 }
 
@@ -98,14 +112,14 @@ export async function remoteHead(remote: Remote, branch = 'main'): Promise<strin
 }
 
 /** Undo a published commit: only while it is still main's tip (else 'moved'); the new commit has its parent's tree. */
-export async function revert(remote: Remote, published: string): Promise<string> {
-  const repo = await Repo.clone(remote, 'main', 2);
-  if (repo.head !== published) throw Object.assign(new Error('main moved since the publish'), { code: 'moved' });
+export async function revert(remote: Remote, published: string, branch: string): Promise<string> {
+  const repo = await Repo.clone(remote, branch, 2);
+  if (repo.head !== published) throw Object.assign(new Error(`${branch} moved since the publish`), { code: 'moved' });
   const fs = repo.fs;
   const [parent] = (await git.readCommit({ fs, dir: DIR, oid: published })).commit.parent;
   if (!parent) throw new Error('Nothing to undo: the published commit has no parent');
   const { tree } = (await git.readCommit({ fs, dir: DIR, oid: parent })).commit;
-  const oid = await git.commit({ fs, dir: DIR, message: `Undo ${published.slice(0, 7)}`, author: AUTHOR, tree, parent: [published], ref: 'refs/heads/main' });
-  await repo.push('main');
+  const oid = await git.commit({ fs, dir: DIR, message: `Undo ${published.slice(0, 7)}`, author: AUTHOR, tree, parent: [published], ref: `refs/heads/${branch}` });
+  await repo.push(branch);
   return oid;
 }

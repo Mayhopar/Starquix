@@ -8,7 +8,6 @@
   "limits": { "cpu_ms": 300000 }, // git pack/unpack + SHA-1 are CPU work; Paid allows up to 5 min
   "ai": { "binding": "AI" },
   "browser": { "binding": "BROWSER" }, // unverified key name for Browser Run (formerly Browser Rendering)
-  "artifacts": [{ "binding": "ARTIFACTS", "namespace": "starquix" }],
   "durable_objects": {
     "bindings": [
       { "name": "SITE", "class_name": "Site" },

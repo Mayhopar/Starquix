@@ -238,6 +238,59 @@ describe('Site', () => {
   });
 });
 
+describe('Site on GitHub (ledger C)', () => {
+  it('C3 a repository whose main branch is called trunk: drafts start from trunk; Publish and Undo move trunk', async () => {
+    await store.put('config', { ...CFG, branch: 'trunk' });
+    w.refs.trunk = 'base0'; delete w.refs.main;
+    const { commit } = await toPreview();
+    expect(w.clones[0].ref).toBe('trunk');
+    await ownerTap(`p:${id(commit)}`);
+    await site.alarm();
+    expect(w.refs.trunk).toBe(commit);
+    expect(w.refs.main).toBeUndefined();
+    w.markers[CFG.liveUrl] = commit;
+    await site.alarm();
+    await ownerTap(`u:${id(commit)}`);
+    await site.alarm();
+    expect(w.parents[w.refs.trunk]).toBe(commit);
+  });
+
+  it('C1 Agent lost access to the repository: the asker hears it, the owner gets where to fix it', async () => {
+    w.deps.clone = async () => { throw Object.assign(new Error('HTTP 404'), { code: 'no-access' }); };
+    await site.update(msg('Change the title'), false);
+    await site.alarm();
+    expect(w.sent.find(s => s.chat === CLIENT && s.text.startsWith("I can't"))!.text).toBe("I can't reach the site's files. I've told Jane.");
+    expect(w.sent.find(s => s.chat === OWNER)!.text).toContain('https://github.com/settings/installations');
+    expect(await state()).toEqual({ kind: 'idle' });
+  });
+
+  it('C9 the branch is protected: the owner hears how to fix it and gets the preview back', async () => {
+    const { commit } = await toPreview();
+    const clone = w.deps.clone;
+    w.deps.clone = async (r, ref, depth) => {
+      const repo = await clone(r, ref, depth);
+      repo.push = async (branch: string) => { throw Object.assign(new Error('protected branch hook declined'), { code: 'protected', branch }); };
+      return repo;
+    };
+    await ownerTap(`p:${id(commit)}`);
+    await site.alarm();
+    expect(w.sent.find(s => s.chat === OWNER && s.text.startsWith('GitHub refused'))!.text)
+      .toBe('GitHub refused the publish: main is protected. Let Agent push to it, or turn protection off.');
+    expect(w.refs.main).toBe('base0');
+    expect(await state()).toMatchObject({ kind: 'preview', change: { commit } });
+  });
+
+  it('C9 Undo on a protected branch: the owner hears the same, nothing moves', async () => {
+    const { commit } = await toPreview();
+    await ownerTap(`p:${id(commit)}`); await site.alarm();
+    w.markers[CFG.liveUrl] = commit; await site.alarm();
+    w.deps.revert = async (_r, _c, branch) => { throw Object.assign(new Error('GH006'), { code: 'protected', branch }); };
+    await ownerTap(`u:${id(commit)}`); await site.alarm();
+    expect(w.last()).toBe('GitHub refused the publish: main is protected. Let Agent push to it, or turn protection off.');
+    expect(w.refs.main).toBe(commit);
+  });
+});
+
 describe('Site: owner and client', () => {
   it('B1 the owner asks: the preview comes to the owner with Publish and Change something', async () => {
     const commit = await preview('owner');
@@ -328,16 +381,16 @@ describe('Site: owner and client', () => {
     expect(w.sent.find(s => s.chat === CLIENT && s.text.startsWith('Something'))!.text).toBe("Something went wrong. Your live site is unchanged. I've told Jane.");
   });
 
-  it('B17 junior commits under its own name, saying who asked', async () => {
+  it('B17 Agent commits under its own name, saying who asked', async () => {
     await preview();
-    expect(w.commits).toEqual(['Change the title\n\nAsked by Ann via junior']);
+    expect(w.commits).toEqual(['Change the title\n\nAsked by Ann via Agent']);
   });
 
-  it('B20 junior turned off: the asker is told, the draft and queue are dropped', async () => {
+  it('B20 Agent turned off: the asker is told, the draft and queue are dropped', async () => {
     await preview();
     await site.update(msg('Also the footer', {}, OWNER), false, 'owner'); // queued behind the client draft
     await site.fetch(new Request('https://do/off', { method: 'POST', body: '{}' }));
-    expect(w.sent.at(-1)).toMatchObject({ chat: CLIENT, text: 'This site was disconnected from junior. Your live site is unchanged.' });
+    expect(w.sent.at(-1)).toMatchObject({ chat: CLIENT, text: 'This site was disconnected from Agent. Your live site is unchanged.' });
     expect(await state()).toEqual({ kind: 'idle' });
     expect(await store.get('queue')).toEqual([]);
   });

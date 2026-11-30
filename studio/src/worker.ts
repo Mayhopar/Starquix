@@ -1,5 +1,6 @@
-// Entry: Telegram webhook + the CLI's admin API (plan task 7).
+// Entry: Telegram webhook, the app's admin API, and the GitHub setup pages (Allow access).
 import { json } from './directory';
+import { GITHUB_HEADERS } from './github-app';
 import type { Env as SiteEnv, SiteConfig } from './site';
 import { telegram } from './telegram';
 
@@ -21,14 +22,55 @@ const post = (stub: DurableObjectStub, path: string, body: unknown) =>
 const directory = (env: Env) => env.DIRECTORY.get(env.DIRECTORY.idFromName('directory'));
 const site = (env: Env, id: string) => env.SITE.get(env.SITE.idFromName(id));
 
+const BRANCH = /^(?!-)(?!.*\.\.)[\w./-]{1,100}$/;
 const ID = /^[a-z0-9][a-z0-9-]{0,47}$/; // ≤ 48: a button's data `x:<12-char sha>:<id>` must fit Telegram's 64 bytes
-/** The admin body for a site, or an error message (the CLI is the only caller, but it is still a trust boundary). */
+const REPO = /^[\w.-]{1,100}\/[\w.-]{1,100}$/;
+/** The admin body for a site, or an error message (the app is the only caller, but it is still a trust boundary). */
 export function siteConfig(b: any): SiteConfig | string {
   if (!b || !ID.test(b.id ?? '')) return 'id: lowercase letters, digits, dashes, at most 48';
-  for (const k of ['name', 'repo', 'remote', 'worker', 'liveUrl', 'previewHost'] as const) if (typeof b[k] !== 'string' || !b[k]) return `${k} required`;
-  for (const k of ['remote', 'liveUrl'] as const) if (!/^https:\/\//.test(b[k])) return `${k} must be https`;
+  for (const k of ['name', 'liveUrl', 'previewHost'] as const) if (typeof b[k] !== 'string' || !b[k]) return `${k} required`;
+  if (typeof b.repo !== 'string' || !REPO.test(b.repo)) return 'repo: owner/name';
+  if (b.branch !== undefined && !(typeof b.branch === 'string' && BRANCH.test(b.branch))) return 'branch: a git branch name';
+  if (!Number.isSafeInteger(b.installation) || b.installation <= 0) return 'installation: a GitHub installation id';
+  if (!/^https:\/\//.test(b.liveUrl)) return 'liveUrl must be https';
   if (typeof b.clients !== 'boolean') return 'clients must be true or false';
-  return { id: b.id, name: b.name, repo: b.repo, remote: b.remote, worker: b.worker, liveUrl: b.liveUrl.replace(/\/+$/, ''), previewHost: b.previewHost, clients: b.clients };
+  return { id: b.id, name: b.name, repo: b.repo, branch: b.branch ?? 'main', installation: b.installation, liveUrl: b.liveUrl.replace(/\/+$/, ''),
+    previewHost: b.previewHost, clients: b.clients };
+}
+
+const html = (body: string, status = 200) => new Response(`<!doctype html><meta charset=utf-8><title>Starquix Agent</title><body style="font:16px system-ui;margin:48px;max-width:560px">${body}`,
+  { status, headers: { 'content-type': 'text/html; charset=utf-8' } });
+const EXPIRED = () => html('This link has expired. Start again from Starquix.', 404);
+
+/** Allow access (spike J-S3): the app opens /github/setup?state=… (made by /admin/github/start); GitHub creates Agent's app
+ *  from the manifest (Create), comes back to /github/callback, then the install page (pick the repository, Install), then
+ *  /github/installed. The pages are public, so every step must carry the live setup's state. */
+async function githubPages(env: Env, url: URL): Promise<Response | null> {
+  const q = url.searchParams; const dir = directory(env); const state = q.get('state') ?? '';
+  if (url.pathname === '/github/setup') {
+    if (!(await post(dir, '/github-check', { state })).ok) return EXPIRED();
+    const manifest = { name: `starquix-agent-${crypto.randomUUID().slice(0, 6)}`, url: url.origin, public: false,
+      hook_attributes: { url: `${url.origin}/github/hook`, active: false },
+      redirect_url: `${url.origin}/github/callback`, setup_url: `${url.origin}/github/installed`, setup_on_update: true,
+      default_permissions: { contents: 'write', metadata: 'read', statuses: 'read', checks: 'read', deployments: 'read' }, default_events: [] };
+    return html(`<p>Opening GitHub…</p><form id=f method=post action="https://github.com/settings/apps/new?state=${encodeURIComponent(state)}">
+      <input type=hidden name=manifest value='${JSON.stringify(manifest).replace(/'/g, '&#39;')}'><button>Continue to GitHub</button></form>
+      <script>document.getElementById('f').submit()</script>`);
+  }
+  if (url.pathname === '/github/callback') {
+    if (!(await post(dir, '/github-check', { state })).ok) return EXPIRED();
+    const r = await fetch(`https://api.github.com/app-manifests/${encodeURIComponent(q.get('code') ?? '')}/conversions`, { method: 'POST', headers: GITHUB_HEADERS });
+    const b: any = await r.json().catch(() => ({}));
+    if (!r.ok || !b.id || !b.pem) return html(`GitHub didn't create the app (${r.status}). Start again from Starquix.`, 502);
+    await post(dir, '/github-app', { state, app: { id: b.id, slug: b.slug, pem: b.pem, owner: b.owner?.login ?? '' } });
+    return Response.redirect(`https://github.com/apps/${b.slug}/installations/new?state=${encodeURIComponent(state)}`, 302);
+  }
+  if (url.pathname === '/github/installed') {
+    const r = await post(dir, '/github-installed', { state, installation: q.get('installation_id') });
+    return r.ok ? html('<h2>Done ✓</h2><p>Agent can now edit the repository you picked. Go back to Starquix.</p>')
+      : EXPIRED();
+  }
+  return null;
 }
 
 export default {
@@ -46,12 +88,18 @@ export default {
       } catch (e: any) { console.error('[studio webhook]', e?.stack ?? e); } // 200 anyway: the update id is recorded, a retry would be dropped
       return new Response('ok');
     }
+    if (req.method === 'GET' && url.pathname.startsWith('/github/')) return (await githubPages(env, url)) ?? new Response('not found', { status: 404 });
     if (url.pathname.startsWith('/admin/')) {
       if (!same(req.headers.get('authorization')?.replace(/^Bearer /, '') ?? null, env.ADMIN_SECRET)) return json({ error: 'unauthorized' }, 401);
       if (req.method === 'POST' && url.pathname === '/admin/owner') {
         const r = await post(directory(env), '/owner-code', await req.json().catch(() => ({})));
         return json(r, r.error ? 400 : 200);
       }
+      if (req.method === 'POST' && url.pathname === '/admin/github/start') { // Allow access: the link the app opens
+        const { state } = await post(directory(env), '/github-start', {});
+        return json({ url: `${url.origin}/github/setup?state=${encodeURIComponent(state)}` });
+      }
+      if (url.pathname === '/admin/github') { const g = await post(directory(env), '/github', {}); return json({ app: g.app?.slug ?? null, installation: g.installation }); }
       if (req.method === 'POST' && url.pathname === '/admin/sites') {
         const cfg = siteConfig(await req.json().catch(() => null));
         if (typeof cfg === 'string') return json({ error: cfg }, 400);

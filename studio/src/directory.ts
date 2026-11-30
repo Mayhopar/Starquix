@@ -20,13 +20,16 @@ export const PRIVATE = 'This bot is private. Open the link your web studio sent 
 const TEXT = {
   expired: 'This link has expired or was already used. Ask for a new one.',
   owner: "You're the owner. Write to me to change any of your sites.",
-  noSites: 'No sites yet. In Starquix, open a project → Junior → turn it on.',
+  noSites: 'No sites yet. In Starquix, open a project, then Agent, and turn it on.',
   which: 'Which site?',
   picked: (site: string) => `Now working on ${site}.`,
   direct: (site: string, owner: string) => `${site} is handled by ${owner} directly now.`,
-  gone: 'This site is no longer connected to junior.',
+  gone: 'This site is no longer connected to Agent.',
 };
 const CODE_MS = 7 * 24 * 3600_000;
+const SETUP_MS = 3600_000; // a GitHub setup link (Allow access in the app) works for an hour
+/** Agent's own GitHub App (spike J-S3): made from a manifest on the owner's account, installed on their repositories. */
+export interface GitHubApp { id: number; slug: string; pem: string; owner: string }
 const NAME_MAX = 40;
 const MAX_BUTTONS = 100; // Telegram's inline keyboard limit
 
@@ -50,7 +53,21 @@ export class Directory {
     if (path === '/owner-code') return json(await this.ownerCode(body.name));
     if (path === '/site') return json(await this.addSite(body));
     if (path === '/unsite') return json(await this.removeSite(String(body.id ?? '')));
+    if (path === '/github') return json({ app: (await this.store.get<GitHubApp>('githubApp')) ?? null, installation: (await this.store.get<number>('githubInstallation')) ?? null });
+    if (path === '/github-start') { const state = randomCode(); await this.store.put('githubSetup', { state, expires: this.now() + SETUP_MS }); return json({ state }); }
+    if (path === '/github-check') return json({ ok: await this.setup(body.state) });
+    if (path === '/github-app') return json(await this.setup(body.state) ? (await this.store.put('githubApp', body.app), { ok: true }) : { error: 'unknown setup' });
+    if (path === '/github-installed') {
+      if (!(await this.setup(body.state))) return json({ error: 'unknown setup' });
+      await this.store.put('githubInstallation', Number(body.installation)); return json({ ok: true });
+    }
     return json({ error: 'not found' }, 404);
+  }
+
+  /** Whether `state` is the live GitHub setup the app started (its pages are public: nothing else may set the app). */
+  private async setup(state: unknown) {
+    const s = await this.store.get<{ state: string; expires: number }>('githubSetup');
+    return !!s && typeof state === 'string' && state === s.state && s.expires > this.now();
   }
 
   private sites = async () => (await this.store.get<Record<string, SiteEntry>>('sites')) ?? {};

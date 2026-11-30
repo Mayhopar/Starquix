@@ -31,12 +31,13 @@ const spendOk = async () => true;
 describe('runAgent', () => {
   it('reads, writes, finishes with done; tool results carry tool_call_id', async () => {
     const ai = scripted([[['search', { query: 'old title' }]], [['read_file', { path: 'src/pages/index.astro' }]],
-      [['write_file', { path: 'src/pages/index.astro', content: '<h1>New title</h1>\n' }]], [['done', { summary: 'Title changed.' }]]]);
+      [['edit_file', { path: 'src/pages/index.astro', old: 'Old title', new: 'New title' }]], [['done', { summary: 'Title changed.' }]]]);
     const r = await runAgent({ ai, model: 'm', repo, rules: '# Map', requests: ['Change the title'], photos: [], spend: spendOk });
     expect(r).toEqual({ summary: 'Title changed.', tokens: 400 });
     expect(new TextDecoder().decode((await repo.read('src/pages/index.astro'))!)).toBe('<h1>New title</h1>\n');
     const last = ai.seen.at(-1);
     expect(last[0].content).toContain('# Map');
+    expect(last[0].content).toMatch(/"the title".*big visible heading.*browser-tab <title> only/); // owner 2026-11-30: it changed the tab title
     expect(last.find((m: any) => m.role === 'tool' && m.content === '<h1>Old title</h1>\n')).toMatchObject({ tool_call_id: 'c2_0' });
   });
 
@@ -47,6 +48,49 @@ describe('runAgent', () => {
     const results = ai.seen.at(-1).filter((m: any) => m.role === 'tool').map((m: any) => m.content);
     expect(results).toEqual(['Refused: AGENTS.md is protected or outside the site.', 'Refused: ../x is outside the site.', 'Refused: .git/config is protected or outside the site.']);
     expect(new TextDecoder().decode((await repo.read('AGENTS.md'))!)).toBe('# Map\n');
+  });
+
+  const text = async (p: string) => new TextDecoder().decode((await repo.read(p))!);
+  const results = (ai: ReturnType<typeof scripted>) => ai.seen.at(-1).filter((m: any) => m.role === 'tool').map((m: any) => m.content);
+
+  it('edit_file replaces one exact snippet; everything else stays byte for byte (icon-font glyphs too)', async () => {
+    await repo.write('src/x.astro', '<i>\uf502</i>\n<input value="Comment" />\n');
+    const ai = scripted([[['edit_file', { path: 'src/x.astro', old: 'value="Comment"', new: 'value="Send"' }]], [['done', { summary: 'ok' }]]]);
+    await runAgent({ ai, model: 'm', repo, rules: null, requests: ['x'], photos: [], spend: spendOk });
+    expect(await text('src/x.astro')).toBe('<i>\uf502</i>\n<input value="Send" />\n');
+  });
+
+  it('edit_file refuses a snippet that is missing or not unique; write_file only creates new files', async () => {
+    await repo.write('src/x.astro', '<p>a</p><p>b</p>\n');
+    const ai = scripted([[['edit_file', { path: 'src/x.astro', old: 'zzz', new: 'y' }], ['edit_file', { path: 'src/x.astro', old: '<p>', new: '<div>' }],
+      ['write_file', { path: 'src/x.astro', content: 'whole new file' }], ['write_file', { path: 'src/new.md', content: 'hi' }]], [['done', { summary: 'ok' }]]]);
+    await runAgent({ ai, model: 'm', repo, rules: null, requests: ['x'], photos: [], spend: spendOk });
+    expect(results(ai)).toEqual(['Refused: that text is not in src/x.astro. Copy it exactly from read_file.',
+      'Refused: that text is in src/x.astro 2 times. Include more around it so it is unique.',
+      'Refused: src/x.astro already exists. Change it with edit_file.', 'Wrote src/new.md.']);
+    expect(await text('src/x.astro')).toBe('<p>a</p><p>b</p>\n');
+    expect(await text('src/new.md')).toBe('hi');
+  });
+
+  it('read_file shows a big file in parts, whole lines, and says how to read on', async () => {
+    const lines = Array.from({ length: 300 }, (_, i) => `line ${i + 1} ${'x'.repeat(100)}`);
+    await repo.write('src/big.astro', lines.join('\n'));
+    const ai = scripted([[['read_file', { path: 'src/big.astro' }]], [['read_file', { path: 'src/big.astro', start_line: 190 }]], [['done', { summary: 'ok' }]]]);
+    await runAgent({ ai, model: 'm', repo, rules: null, requests: ['x'], photos: [], spend: spendOk });
+    const [first, second] = results(ai);
+    expect(first.startsWith('line 1 x')).toBe(true);
+    expect(first).toMatch(/\[Lines 1–\d+ of 300\. Read on with start_line: (\d+)\.\]$/);
+    expect(first.length).toBeLessThanOrEqual(20_000);
+    expect(second.startsWith('line 190 x')).toBe(true);
+    expect(second.endsWith(`${lines[299]}\n[Lines 190–300 of 300.]`)).toBe(true);
+  });
+
+  it('an empty reply is never reported as done: the model is asked to go on', async () => {
+    const ai = scripted(['', [['done', { summary: ' ' }]], [['done', { summary: 'Title changed.' }]]]);
+    const r = await runAgent({ ai, model: 'm', repo, rules: null, requests: ['x'], photos: [], spend: spendOk });
+    expect(r.summary).toBe('Title changed.');
+    expect(ai.seen[1].at(-1)).toMatchObject({ role: 'user', content: expect.stringContaining('call done') });
+    expect(ai.seen[2].at(-1)).toMatchObject({ role: 'tool', content: expect.stringContaining('call done') }); // an empty done summary too
   });
 
   it('a plain-text answer ends the loop (a question for the client)', async () => {

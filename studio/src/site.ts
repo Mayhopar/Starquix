@@ -4,10 +4,14 @@
 // Only the Publish / Undo buttons ever move main (design D6).
 import { BudgetError, runAgent, type AgentResult, type Ai } from './agent';
 import { json, type Role, type Store } from './directory';
+import { githubApp } from './github-app';
 import { Repo, remoteHead, revert, type Remote } from './repo';
 import { clip, telegram, type Button, type Telegram } from './telegram';
 
-export interface SiteConfig { id: string; name: string; repo: string; remote: string; worker: string; liveUrl: string; previewHost: string; clients: boolean }
+/** A site on GitHub (plan M2.2): `repo` = owner/name, reached with Agent's GitHub App `installation`; `branch` = its main
+ *  branch, read when the site is registered (C3) — drafts start there, Publish moves it. Cloudflare builds every branch
+ *  from GitHub: a draft's preview is `<branch>-<previewHost>` (Workers preview alias = the branch). */
+export interface SiteConfig { id: string; name: string; repo: string; branch: string; installation: number; liveUrl: string; previewHost: string; clients: boolean }
 /** Who asked: replies go to `chat`, `role` decides the buttons, `name` is shown to the owner and in the commit. */
 interface Asker { chat: number; role: Role; name: string }
 interface Change extends Asker { requests: string[]; photos: string[]; allPhotos: string[]; branch: string; base?: string; commit?: string; url?: string; summary?: string }
@@ -28,7 +32,7 @@ export interface SiteDeps {
   remote(cfg: SiteConfig): Promise<Remote>;
   clone(remote: Remote, ref: string, depth?: number): Promise<RepoLike>;
   remoteHead(remote: Remote, branch: string): Promise<string | null>;
-  revert(remote: Remote, commit: string): Promise<string>;
+  revert(remote: Remote, commit: string, branch: string): Promise<string>;
   agent(o: { repo: RepoLike; rules: string | null; requests: string[]; photos: string[]; spend: (n: number) => Promise<boolean> }): Promise<AgentResult>;
   /** The site's /sq-build.txt (the commit its last build was made from), or null. */
   marker(url: string): Promise<string | null>;
@@ -39,8 +43,7 @@ export interface SiteDeps {
 }
 export interface Env {
   AI: Ai; BOT_TOKEN: string; MODEL: string; DAILY_TOKENS?: string;
-  BROWSER: { quickAction(action: 'screenshot', o: { url: string }): Promise<Response> };
-  ARTIFACTS: { get(name: string): Promise<{ createToken(scope?: 'read' | 'write', ttl?: number): Promise<{ plaintext: string }> }> };
+  BROWSER: { quickAction(action: 'screenshot', o: { url: string; gotoOptions?: { waitUntil?: string; timeout?: number } }): Promise<Response> };
   DIRECTORY: DurableObjectNamespace;
 }
 
@@ -78,8 +81,12 @@ const TEXT = {
   clientDropped: (client: string) => `${client} dropped their draft.`,
   useDiscard: (client: string) => `Use Discard on ${client}'s draft.`,
   notYours: "There's no draft of yours to drop.",
-  off: 'This site was disconnected from junior. Your live site is unchanged.',
+  off: 'This site was disconnected from Agent. Your live site is unchanged.',
+  noAccess: "I can't reach the site's files.", // C1
+  protected: (branch: string) => `GitHub refused the publish: ${branch} is protected. Let Agent push to it, or turn protection off.`, // C9
 };
+/** Where the owner fixes Agent's GitHub access (C1). */
+const GITHUB_ACCESS = 'https://github.com/settings/installations';
 const btn = (text: string, action: 'p' | 'c' | 'd' | 'u', commit: string, site: string): Button => ({ text, callback_data: `${action}:${short(commit)}:${site}` });
 /** The owner's choice on a client's draft. */
 const approve = (commit: string, site: string) => [btn('Publish', 'p', commit, site), btn('Discard', 'd', commit, site)];
@@ -223,7 +230,12 @@ export class Site {
       const budget = e instanceof BudgetError || e?.code === 'budget';
       const live = s.kind === 'publishing' && s.pushed;
       const who = 'change' in s ? s.change : s.kind === 'undoing' ? { chat: s.live.chat, role: 'owner' as const } : null;
-      if (who) await this.trouble(who.chat, who.role, budget ? TEXT.budget : TEXT.failed(live), budget ? 'daily AI budget used up' : `${s.kind} failed: ${e?.message ?? e}`, s).catch(() => {});
+      const [text, reason] = budget ? [TEXT.budget, 'daily AI budget used up']
+        : e?.code === 'no-access' ? [TEXT.noAccess, `Agent can't reach the repository (${e.message}). Check its GitHub access: ${GITHUB_ACCESS}`]
+        : [TEXT.failed(live), `${s.kind} failed: ${e?.message ?? e}`];
+      // C9: only the owner can lift a branch protection (Publish and Undo are theirs); the draft or live site stays as it was
+      if (e?.code === 'protected') await this.deps.tg.send(s.kind === 'undoing' ? s.live.chat : (s as { owner: number }).owner, TEXT.protected(e.branch)).catch(() => {});
+      else if (who) await this.trouble(who.chat, who.role, text, reason, s).catch(() => {});
       // Never stuck: back to the last stable state (the preview stays usable when there was one).
       await this.set(live ? { kind: 'idle', live: { commit: s.change.commit!, chat: s.owner } }
         : 'change' in s && s.change.url ? { kind: 'preview', change: { ...s.change, photos: [], requests: s.kind === 'working' ? s.change.requests.slice(0, -1) : s.change.requests } }
@@ -245,7 +257,7 @@ export class Site {
     if (!(await this.spend(0))) throw new BudgetError('Daily AI budget used up');
     await d.tg.typing(change.chat);
     const remote = await d.remote(cfg);
-    const repo = await d.clone(remote, change.commit ? change.branch : 'main'); // a follow-up continues its draft
+    const repo = await d.clone(remote, change.commit ? change.branch : cfg.branch); // a follow-up continues its draft
     if (!change.commit) { change.base = repo.head; await repo.branch(change.branch); }
     const photos: string[] = [];
     for (const id of change.photos) {
@@ -254,7 +266,7 @@ export class Site {
     }
     const rulesBytes = await repo.read('AGENTS.md');
     const result = await d.agent({ repo, rules: rulesBytes && new TextDecoder().decode(rulesBytes), requests: change.requests, photos, spend: n => this.spend(n) });
-    const commit = await repo.commit(`${change.requests.at(-1)!.slice(0, 72)}\n\nAsked by ${change.name} via junior`); // B17
+    const commit = await repo.commit(`${change.requests.at(-1)!.slice(0, 72)}\n\nAsked by ${change.name} via Agent`); // B17
     if (!commit) { // nothing changed: the agent answered or asked something
       // The model can't send links: attach the draft preview, else the live site ("show me the site" asks for exactly this).
       await d.tg.send(change.chat, `${result.summary}\n\n${change.url ? `Draft preview: ${change.url}` : `Your site: ${cfg.liveUrl}`}`);
@@ -296,9 +308,9 @@ export class Site {
     const d = this.deps; const cfg = await this.cfg(); const c = s.change;
     if (!s.pushed) {
       const remote = await d.remote(cfg);
-      let moved = (await d.remoteHead(remote, 'main')) !== c.base;
+      let moved = (await d.remoteHead(remote, cfg.branch)) !== c.base;
       if (!moved) {
-        try { await (await d.clone(remote, c.branch, 2)).push('main'); } // fast-forward only: refused if main moved meanwhile
+        try { await (await d.clone(remote, c.branch, 2)).push(cfg.branch); } // fast-forward only: refused if main moved meanwhile
         catch (e: any) { if (e?.code !== 'push-refused') throw e; moved = true; }
       }
       if (moved) {
@@ -330,7 +342,7 @@ export class Site {
     const d = this.deps; const cfg = await this.cfg();
     if (!s.revert) {
       let oid: string;
-      try { oid = await d.revert(await d.remote(cfg), s.live.commit); } catch (e: any) {
+      try { oid = await d.revert(await d.remote(cfg), s.live.commit, cfg.branch); } catch (e: any) {
         if (e?.code !== 'moved') throw e;
         await d.tg.send(s.live.chat, TEXT.cantUndo); await this.set({ kind: 'idle' }); return this.next();
       }
@@ -367,7 +379,7 @@ export class Site {
     if (owner) await tg.send(owner.chat, report);
   }
 
-  /** Junior turned off for this site (B20): the asker hears it; a publish already pushed still goes live. */
+  /** Agent turned off for this site (B20): the asker hears it; a publish already pushed still goes live. */
   private async off() {
     const s = await this.state();
     const c = 'change' in s ? s.change : null;
@@ -377,16 +389,27 @@ export class Site {
   }
 }
 
+/** Agent's GitHub App from the Directory, one per isolate (its tokens are cached there: C2). */
+let app: { id: number; tokens: ReturnType<typeof githubApp> } | null = null;
+async function gitHub(env: Env) {
+  if (app) return app.tokens; // read once per isolate; a lost installation (C1) clears it, so a re-made app is read again
+  const r: any = await (await env.DIRECTORY.get(env.DIRECTORY.idFromName('directory')).fetch('https://do/github', { method: 'POST', body: '{}' })).json();
+  if (!r.app) throw Object.assign(new Error("Agent has no GitHub access yet"), { code: 'no-access' });
+  app = { id: r.app.id, tokens: githubApp({ appId: r.app.id, pem: r.app.pem }) };
+  return app.tokens;
+}
+
 export function realDeps(env: Env): SiteDeps {
   return {
     tg: telegram(env.BOT_TOKEN),
-    remote: async cfg => ({ url: cfg.remote, token: (await (await env.ARTIFACTS.get(cfg.repo)).createToken('write', 900)).plaintext }),
+    remote: async cfg => ({ url: `https://github.com/${cfg.repo}.git`, token: await (await gitHub(env)).token(cfg.installation)
+      .catch(e => { if (e?.code === 'no-access') app = null; throw e; }) }),
     clone: (remote, ref, depth) => Repo.clone(remote, ref, depth),
     remoteHead, revert,
     agent: o => runAgent({ ai: env.AI, model: env.MODEL, ...o, repo: o.repo as Repo }),
     marker: url => fetch(`${url}/sq-build.txt?t=${Date.now()}`, { headers: { 'cache-control': 'no-cache' }, signal: AbortSignal.timeout(10_000) })
       .then(async r => (r.ok ? (await r.text()).trim() : null), () => null),
-    screenshot: url => Promise.race([env.BROWSER.quickAction('screenshot', { url }), new Promise<Response>((_, no) => setTimeout(() => no(new Error('screenshot timeout')), 60_000))])
+    screenshot: url => Promise.race([env.BROWSER.quickAction('screenshot', { url, gotoOptions: { waitUntil: 'networkidle0', timeout: 45_000 } }) /* images loaded, not a half-drawn page */, new Promise<Response>((_, no) => setTimeout(() => no(new Error('screenshot timeout')), 60_000))])
       .then(async r => (r.ok ? new Uint8Array(await r.arrayBuffer()) : null), () => null),
     owner: async () => {
       const r: any = await (await env.DIRECTORY.get(env.DIRECTORY.idFromName('directory')).fetch('https://do/owner', { method: 'POST', body: '{}' })).json();
