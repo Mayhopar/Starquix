@@ -288,3 +288,23 @@ svg[data-sq-icon]:is([width="16"], [class~="w-4"], [class~="size-4"]) .sq-g24 { 
 .sq-icon-slot.sq-icon-size-16 > svg[data-sq-icon] .sq-g24 { display: none; }
 .sq-icon-slot:is(.sq-icon-size-20, .sq-icon-size-24) > svg[data-sq-icon] .sq-g16 { display: none; }
 .sq-icon-slot:is(.sq-icon-size-20, .sq-icon-size-24) > svg[data-sq-icon] .sq-g24 { display: inline; }
+
+/* The kit Spinner (owner 2026-11-30): a 2px ring whose stroke fades around the circle, from the line's colour to nothing —
+   a conic gradient masked to a ring; it turns with animate-spin. */
+.sq-spinner {
+  background: conic-gradient(from 0deg, transparent, currentColor);
+  -webkit-mask: radial-gradient(farthest-side, transparent calc(100% - 2px), black calc(100% - 2px));
+  mask: radial-gradient(farthest-side, transparent calc(100% - 2px), black calc(100% - 2px));
+}
+/* Work in progress said in words (a window footer's status while it publishes, owner 2026-11-30): a lighter band sweeps the
+   dimmed text from left to right, like a skeleton's pulse. */
+@keyframes sq-shimmer { from { background-position: 100% 0; } to { background-position: 0% 0; } }
+.sq-text-shimmer {
+  background: linear-gradient(90deg, var(--color-text-secondary) 40%, var(--color-text) 50%, var(--color-text-secondary) 60%);
+  background-size: 300% 100%;
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  animation: sq-shimmer 1.6s linear infinite;
+}
+@media (prefers-reduced-motion: reduce) { .sq-text-shimmer { animation: none; background: none; color: var(--color-text-secondary); } }

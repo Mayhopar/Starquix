@@ -185,7 +185,8 @@ export const Field = forwardRef<HTMLInputElement | HTMLSelectElement | HTMLTextA
     }
 
     const lg = size === 'lg';
-    const valueClasses = cx(baseFieldStyles, lg ? 'text-sm' : 'text-xs', mono && 'font-mono');
+    // A window's field (lg) shows its value in the dimmed main text, like rows (owner 2026-11-30)
+    const valueClasses = cx(baseFieldStyles, lg ? 'text-sm text-text-muted' : 'text-xs', mono && 'font-mono');
 
     const field = (
       <InputContainer

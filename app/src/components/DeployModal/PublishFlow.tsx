@@ -266,7 +266,7 @@ export function PublishFlow({ client, projectName, check, onOpenVersions, active
   const ghHost = pick === 'cloudflare' ? null : pick; // Cloudflare links a repository the Back up way: no host
   const ready = signedIn && (!choosing || chooserReady(chooser.c, ghHost));
   const ghNote = (choosing && chooserNote(chooser.c, ghHost)) || (switching && gh ? `${gh.owner}/${gh.repo} stays on GitHub as it is.` : null); // R3
-  const status = checking ? 'Checking the site…' : ghNote || (live ? (unpublished ? 'Unpublished changes' : 'Everything is published') : stays);
+  const status = checking ? 'Checking the site…' : busy === 'publish' ? 'Pushing to GitHub…' : ghNote || (live ? (unpublished ? 'Unpublished changes' : 'Everything is published') : stays);
   const close = (fn: () => void) => () => { setRepoMenu(false); fn(); };
   const toggleRepoMenu = () => setRepoMenu(o => !o);
   const locked = !!busy || cfBusy;
@@ -365,7 +365,7 @@ export function PublishFlow({ client, projectName, check, onOpenVersions, active
 
   return (
     <Pane footer={confirm || (<>
-      <Status>{status}</Status>
+      <Status working={checking || busy === 'publish'}>{status}</Status>
       {live && signedIn && !polling && !settled && !offLive && (
         <Button variant="ghost" size="lg" label="Check again" disabled={!!busy} onClick={() => { watch(); void refresh().catch(() => {}); }} />
       )}

@@ -222,9 +222,10 @@ export function SwitchConfirm({ client, changed, to, size, cancel, onSwitch }: {
     </>} />
   );
 }
-/** The footer's one status sentence on its left edge; it takes the free width, so the buttons sit right (empty = a spacer). */
-export const Status = ({ children }: { children: ReactNode }) => (
-  <span className="flex-1 min-w-0 truncate text-xs text-text-secondary" data-testid="unpublished">{children}</span>
+/** The footer's one status sentence on its left edge; it takes the free width, so the buttons sit right (empty = a spacer).
+ *  `working`: it says what is being done right now — a shimmer sweeps it (owner 2026-11-30). */
+export const Status = ({ children, working = false }: { children: ReactNode; working?: boolean }) => (
+  <span className={cx('flex-1 min-w-0 truncate text-xs text-text-secondary', working && 'sq-text-shimmer')} data-testid="unpublished">{children}</span>
 );
 
 /** The site's own `astro check` failed (docs/plans/2026-10-20-prepublish-type-check-design.md 19–21): the notice says what

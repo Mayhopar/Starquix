@@ -180,7 +180,7 @@ export function CloudflarePublish({ client, status: s, projectName, check, layer
 
   // U1 (owner 2026-11-10): no question — "you just unpublish and publish"; Publish brings the site back.
   const footer = github?.confirm || (<>
-    <Status>{busy === 'publish' ? BUSY : github?.note || (current ? (worker ? (unpublished ? 'Unpublished changes' : 'Everything is published') : null) : stays)}</Status>
+    <Status working={busy === 'publish'}>{busy === 'publish' ? BUSY : github?.note || (current ? (worker ? (unpublished ? 'Unpublished changes' : 'Everything is published') : null) : stays)}</Status>
     {current && worker && <Button variant="ghost" size="lg" label="Unpublish" loading={busy === 'unpublish'} disabled={!!busy}
       onClick={() => void run('unpublish', client.cloudflareUnpublish)} />}
     {settling && !polling && !busy && <Button variant="ghost" size="lg" label="Check again" onClick={recheck} />}

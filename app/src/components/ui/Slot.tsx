@@ -73,7 +73,7 @@ export function Spinner({ className = '' }: { className?: string }) {
       role="status"
       aria-label="Loading"
       className={cx(
-        'inline-block w-4 h-4 rounded-full border-2 border-stroke border-t-text-muted animate-spin',
+        'inline-block w-4 h-4 rounded-full sq-spinner text-text-muted animate-spin', // a 2px ring fading around (theme.css)
         className,
       )}
     />
