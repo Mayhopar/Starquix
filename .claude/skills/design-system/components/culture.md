@@ -144,8 +144,8 @@ Reuse the parts in `components/DeployModal/publishParts.tsx`; never re-draw them
     <Button variant="primary" size="lg" label="Publish" onClick={publish} />{/* 8px from the right edge */}
   </>}>
     <Layers>{/* the owner's drawing, 2026-11-29: 16px from the header, 16px apart, 24px above the footer */}
-      <Layer name="GitHub" on={on} title="Push to GitHub" account={user && <LoggedIn name={user} onLogOut={logOut} />}{/* "… as oleg" */}
-        caption={on ? undefined : 'We recommend enabling this option'}{/* the subline */}
+      <Layer name="GitHub" on={on} title="Push to GitHub"{/* "… as oleg"; off: "… Recommended" — a word on the line, not a sentence */}
+        account={on ? user && <LoggedIn name={user} onLogOut={logOut} /> : <span className="text-text-secondary">Recommended</span>}
         right={[{ type: 'toggle', value: on, onChange: setOn, labels: ['Off', 'On'], 'aria-label': 'Push to GitHub' }]}>
         {/* the layer's items: 48px in, 24px from the right, 8px below, 16px apart */}
         <Button variant="primary" size="md" label="Log in" onClick={signIn} />{/* logged out: the live primary */}

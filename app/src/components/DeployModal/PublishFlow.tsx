@@ -31,7 +31,7 @@ const pagesAddress = (owner: string, repo: string) => {
   const root = `${owner.toLowerCase()}.github.io`;
   return repo.toLowerCase() === root ? root : `${root}/${repo}`;
 };
-const RECOMMEND = 'We recommend enabling this option';
+const RECOMMENDED = <span className="text-text-secondary">Recommended</span>; // on the line while GitHub is off (owner 2026-11-30)
 
 interface Props {
   client: GitClient; projectName: string;
@@ -202,7 +202,7 @@ export function PublishFlow({ client, projectName, check, onOpenVersions, active
     return ( // owner 2026-10-21: the loading screen is the window's own rows in their loading state, not a lone "Loading…" row
       <Pane footer={<LoadingFooter />}>{!n ? (
         <Layers skeleton>
-          <Layer skeleton name="GitHub" on={false} title="Push to GitHub" caption={RECOMMEND} right={[{ type: 'toggle', value: false, labels: ['Off', 'On'] }]} />
+          <Layer skeleton name="GitHub" on={false} title="Push to GitHub" right={[{ type: 'toggle', value: false, labels: ['Off', 'On'] }]} />
           <Layer skeleton name="Deploy" title="Deploy to Cloudflare"><Prop label="Address" skeleton /></Layer>
         </Layers>
       ) : <Block><NoticeView notice={{ ...n,
@@ -321,7 +321,7 @@ export function PublishFlow({ client, projectName, check, onOpenVersions, active
     : pick === host && (host === 'cloudflare' ? !!cfBadge && cfBadge.label !== 'Offline' : linked) ? 'done' : 'idle');
   const layers = (items: ReactNode, account?: ReactNode, cfDeploying = false) => (
     <Layers>
-      <Layer name="GitHub" on={ghOn} step={ghStep} title="Push to GitHub" account={ghAccount} caption={ghOn ? undefined : RECOMMEND}
+      <Layer name="GitHub" on={ghOn} step={ghStep} title="Push to GitHub" account={ghOn ? ghAccount : RECOMMENDED}
         right={[{ type: 'toggle', value: ghOn, onChange: pushToGitHub, labels: ['Off', 'On'], 'aria-label': 'Push to GitHub', disabled: locked || s.merging }]}>
         {github}
         {pick === 'cloudflare' && error && <NoticeView notice={noticeFor(error)} />}

@@ -117,7 +117,7 @@ export const Layers = ({ skeleton = false, children }: { skeleton?: boolean; chi
 );
 /** One layer: a 40px option row — its icon on the 16px edge (a dashed circle while the layer is off), the name at 48px in
  *  ink (dimmed while off), `control` (a 32px field) 8px after it, the account right after them (`account`: LoggedIn — the
- *  owner's drawing, 2026-11-29: "Push to GitHub as oleg", "Deploy to [Cloudflare] as oleg"), `right` (a toggle, a badge)
+ *  owner's drawing, 2026-11-29: "Push to GitHub as oleg", "Deploy to [Cloudflare] as oleg"; or a dimmed word: "Recommended"), `right` (a toggle, a badge)
  *  on the same line; the subline under it (`caption`) — and the layer's items right under it: 48px in, 24px from the right,
  *  8px below, 16px apart (`<name> settings`). `skeleton`: the row's loading state (a typical title; items may be skeletons). */
 export function Layer({ name, on = true, step = 'idle', title, control, account, caption, right, skeleton = false, children }: {
