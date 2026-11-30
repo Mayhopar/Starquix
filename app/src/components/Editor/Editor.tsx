@@ -54,6 +54,7 @@ import { planEntryDeletion, publishEntryDeletions, type EntryDeletion } from '@/
 import { startMaterializer, requestMaterialization } from '@/services/durableEdits/materializer';
 import { armPageSwitchFlushBoundary, flushPendingSourceWrites } from '@/utils/pendingSourceWrites';
 import { DeployModal } from '@/components/DeployModal';
+import { AgentWindow, useAgentPull } from '@/components/AgentWindow/AgentWindow';
 import { VersionsWindow } from '@/components/VersionPanel';
 import { isDesktop } from '@/services/desktopDriver';
 import { createGitClient } from '@/services/git/gitClient';
@@ -183,8 +184,9 @@ function EditorContent({ projectId, onProjectMissing }: EditorContentProps) {
   const [project, setProject] = useState<Project | null>(null);
   const [isExporting, setIsExporting] = useState(false);
   // Publish and Versions are two windows, one open at a time (docs/plans/2026-10-20-publish-sheet-design.md S3).
-  const [publishWindow, setPublishWindow] = useState<'publish' | 'versions' | null>(null);
+  const [publishWindow, setPublishWindow] = useState<'publish' | 'versions' | 'agent' | null>(null);
   const deployGithub = useMemo(() => (isDesktop() ? { client: createGitClient(projectId) } : undefined), [projectId]);
+  useAgentPull(deployGithub?.client, projectId); // Agent's published changes show up when the project opens
   const [activeDragId, setActiveDragId] = useState<string | null>(null);
   const [isReorderPending, setHideGutterHandles] = useState(false);
   const reorderPendingRef = useRef(false);
@@ -934,6 +936,7 @@ function EditorContent({ projectId, onProjectMissing }: EditorContentProps) {
           isExporting={isExporting}
           onDeploy={() => setPublishWindow('publish')}
           onVersions={isDesktop() ? () => setPublishWindow('versions') : undefined}
+          onAgent={isDesktop() ? () => setPublishWindow('agent') : undefined}
           onHome={handleBackToProjects}
           hideTools={!designSurface}
         />
@@ -948,7 +951,7 @@ function EditorContent({ projectId, onProjectMissing }: EditorContentProps) {
         )}
       </DragOverlay>
 
-      {/* Publish and Versions windows (desktop git client only) */}
+      {/* Publish, Versions and Agent windows (desktop git client only) */}
       {deployGithub && (<>
         <DeployModal
           isOpen={publishWindow === 'publish'}
@@ -962,6 +965,13 @@ function EditorContent({ projectId, onProjectMissing }: EditorContentProps) {
           isOpen={publishWindow === 'versions'}
           onClose={() => setPublishWindow(null)}
           client={deployGithub.client}
+          projectName={project?.name || 'my-project'}
+        />
+        <AgentWindow
+          isOpen={publishWindow === 'agent'}
+          onClose={() => setPublishWindow(null)}
+          client={deployGithub.client}
+          projectId={projectId}
           projectName={project?.name || 'my-project'}
         />
       </>)}

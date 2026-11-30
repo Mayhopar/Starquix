@@ -177,6 +177,20 @@ export function createGitClient(projectId: string, deps: GitDeps = desktopDeps) 
     cloudflareDomain: (domain: string | null, buy?: { price: string; currency: string; autoRenew: boolean }) =>
       run<{ state: string | null }>('cloudflareDomain', { domain, ...buy }),
     cloudflareDisconnect: () => run<void>('cloudflareDisconnect'),
+    // Agent (prototype, desktop/src/agent.mjs): one bot per Cloudflare account
+    /** `link` = connected: the owner's Open Telegram link. */
+    agentStatus: () => run<{ bot: string; link: string | null } | null>('agentStatus'),
+    agentDeploy: (token: string) => run<{ bot: string }>('agentDeploy', { token }),
+    agentConnect: (name: string) => run<{ link: string }>('agentConnect', { name }),
+    agentGitHubStart: () => run<{ url: string }>('agentGitHubStart'),
+    /** Allow access is done once there is an installation. */
+    agentGitHub: () => run<{ app: string | null; installation: number | null }>('agentGitHub'),
+    /** Connects this project to Agent; `wrote` = its Cloudflare build config was added (and pushed). */
+    agentSite: (name: string) => run<{ id: string; account: string; worker: string; repo: string; liveUrl: string; wrote: boolean }>('agentSite', { name }),
+    /** The commit Cloudflare last built `url` from, or null before its first build. */
+    agentBuilt: (url: string) => run<{ commit: string | null }>('agentBuilt', { url }),
+    /** Starts Cloudflare's first build: a version pushed to GitHub (empty if nothing changed). */
+    agentKick: () => run<{ wrote: boolean }>('agentKick'),
     /** Takes the site offline (the Worker leaves Cloudflare); the domain stays registered. */
     cloudflareUnpublish: () => run<{ wrote: boolean }>('cloudflareUnpublish'),
   };

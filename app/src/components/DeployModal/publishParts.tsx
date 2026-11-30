@@ -57,18 +57,23 @@ export function useWindowView(title: string, onBack: () => void, backDisabled = 
 /** A window (the Figma window, culture.md): the kit Modal + a 56px header with its name (text-lg medium) only — the
  *  footer's `Cancel` closes it (owner 2026-10-22: no ✕), as do Esc and a click outside. `closeButton` puts the ✕ back for
  *  a window not yet on that recipe (Versions). */
-export function Window({ isOpen, onClose, title, closeButton = false, children }: {
-  isOpen: boolean; onClose: () => void; title: string; closeButton?: boolean; children: ReactNode;
+export function Window({ isOpen, onClose, title, closeButton = false, control, children }: {
+  isOpen: boolean; onClose: () => void; title: string; closeButton?: boolean;
+  /** The one switch above everything (Agent, owner 2026-11-30): on the header's right, before the ✕. */
+  control?: RowSlotSpec;
+  children: ReactNode;
 }) {
   const [view, setView] = useState<HeaderView | null>(null);
+  const close: RowSlotSpec = { type: 'custom', unboxed: true, node: (
+    <Button variant="ghost" size="lg" iconOnly aria-label="Close" title="Close" icon={<CloseIcon className="w-4 h-4" />} onClick={onClose} />) };
+  const right = [...(control ? [control] : []), ...(closeButton ? [close] : [])];
   return (
     <Modal isOpen={isOpen} onClose={onClose} size="md" className="relative flex flex-col overflow-hidden">
       <Row title={<span className="text-lg text-text">{view?.title ?? title}</span>} hover={false}
         className={cx('shrink-0 pr-2 border-b border-stroke', view ? 'pl-2' : 'pl-4', closeButton || view ? 'py-2' : 'py-3.5')} // 56px either way
         left={view ? [{ type: 'custom', unboxed: true, node: (
           <Button variant="ghost" size="lg" iconOnly aria-label="Back" title="Back" disabled={view.backDisabled} icon={<ArrowLeftIcon className="w-4 h-4" />} onClick={view.back} />) }] : undefined}
-        right={closeButton ? [{ type: 'custom', unboxed: true, node: (
-          <Button variant="ghost" size="lg" iconOnly aria-label="Close" title="Close" icon={<CloseIcon className="w-4 h-4" />} onClick={onClose} />) }] : undefined} />
+        right={right.length ? right : undefined} />
       <WindowHeader.Provider value={setView}><WindowClose.Provider value={onClose}>{children}</WindowClose.Provider></WindowHeader.Provider>
     </Modal>
   );
