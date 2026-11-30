@@ -267,8 +267,16 @@ export class Site {
     const result = await d.agent({ repo, rules: rulesBytes && new TextDecoder().decode(rulesBytes), requests: change.requests, photos, spend: n => this.spend(n) });
     const commit = await repo.commit(`${change.requests.at(-1)!.slice(0, 72)}\n\nAsked by ${change.name} via Agent`); // B17
     if (!commit) { // nothing changed: the agent answered or asked something
-      // The model can't send links: attach the draft preview, else the live site ("show me the site" asks for exactly this).
-      await d.chat.send(change.chat, `${result.summary}\n\n${change.url ? `Draft preview: ${change.url}` : `Your site: ${cfg.liveUrl}`}`);
+      // The model can't send links or pictures: attach how the site looks now — the draft, else the live site ("send me
+      // a preview" asks for exactly this; owner 2026-11-30: a client must see a picture, not only a link).
+      const url = change.url ?? cfg.liveUrl;
+      const text = `${result.summary}\n\n${change.url ? 'Draft preview' : 'Your site'}: ${url}`;
+      const shot = await d.screenshot(url);
+      await (shot ? d.chat.photo(change.chat, shot, text) : d.chat.send(change.chat, text));
+      if (change.role === 'client') { // the owner sees what their client asks, even when nothing changes
+        const owner = await d.owner();
+        if (owner) await d.chat.send(owner.chat, `${TEXT.asked(change.name, change.requests.at(-1)!)}\nNothing changed. Agent answered: ${result.summary}`);
+      }
       await this.set(change.commit ? { kind: 'preview', change: { ...change, photos: [], requests: change.requests.slice(0, -1) } } : { kind: 'idle' });
       return this.next();
     }
