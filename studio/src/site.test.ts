@@ -172,13 +172,23 @@ describe('Site', () => {
     expect(store.alarm()).not.toBeNull();
   });
 
-  it('no change made → the agent\'s answer is sent and nothing is built', async () => {
+  it('no change made → the answer comes with a picture of the site; the owner hears what the client asked; nothing is built', async () => {
     w.setAgent(async () => ({ summary: 'Which page?', tokens: 5 }));
-    await site.update(msg('change it'), false);
+    await site.update(msg('send me a preview'), false);
     await site.alarm();
-    expect(w.last()).toBe('Which page?\n\nYour site: https://acme.com'); // the link is always attached
+    expect(w.photos.at(-1)).toEqual({ chat: CLIENT, caption: 'Which page?\n\nYour site: https://acme.com', buttons: undefined });
+    expect(w.sent.find(s => s.chat === OWNER)!.text).toBe('Ann asked: “send me a preview”\nNothing changed. Agent answered: Which page?');
     expect(await state()).toEqual({ kind: 'idle' });
     expect(Object.keys(w.refs)).toEqual(['main']);
+  });
+
+  it('no picture when the screenshot fails: the answer and the link as text', async () => {
+    w.deps.screenshot = async () => null;
+    w.setAgent(async () => ({ summary: 'Which page?', tokens: 5 }));
+    await site.update(msg('change it', {}, OWNER), false, 'owner');
+    await site.alarm();
+    expect(w.last()).toBe('Which page?\n\nYour site: https://acme.com');
+    expect(w.sent.some(s => s.text.includes('asked'))).toBe(false); // the owner asked: no note to themself
   });
 
   it('a photo is saved into public/uploads and handed to the agent', async () => {
