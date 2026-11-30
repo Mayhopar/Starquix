@@ -9,7 +9,7 @@ import { ChevronDownIcon } from '@/assets/icons';
 import { Badge, Button, Field, InputGroup, Labeled, Menu, MenuItem } from '@/components/ui';
 import { GitError, parseGitError, type CloudflareStatus, type DomainState, type GitClient, type GitErrorCode, type GitStatus } from '@/services/git/gitClient';
 import { CloudflareDomain, dash } from './CloudflareDomain';
-import { bare, Cancel, LoadingFooter, LoggedIn, Notices, NoticeView, open, openIcon, Pane, Prop, stamp, Status, usePoll, useReportBusy, WATCH_MS,
+import { bare, Cancel, LoadingFooter, LoggedIn, stateBadge, Notices, NoticeView, open, openIcon, Pane, Prop, stamp, Status, usePoll, useReportBusy, WATCH_MS,
   adoptSiteAddress, type Notice, type StateBadge } from './publishParts';
 
 const SETTLING: DomainState[] = ['registering', 'setting-up', 'https']; // Cloudflare is still working: polled
@@ -80,6 +80,7 @@ export function CloudflarePublish({ client, status: s, projectName, check, layer
   const badge: StateBadge | null = !n ? null : worker && reachable ? { label: 'Live', variant: 'success' }
     : worker?.url ? { label: 'Going live', variant: 'info' } : !worker && n.offline ? { label: 'Offline', variant: 'default' } : null;
   useEffect(() => { if (n) onBadge(badge); }, [n, badge?.label]); // eslint-disable-line react-hooks/exhaustive-deps -- the label is the badge
+  const shown = current ? stateBadge(badge) : null; // where the site lives: its state in the Address field
 
   /** One op at a time; its error lands in the notice; the status is re-read either way. Resolves true when it worked. */
   async function run(name: string, fn: () => Promise<unknown>) {
@@ -208,10 +209,11 @@ export function CloudflarePublish({ client, status: s, projectName, check, layer
               options={n.accounts.map(a => ({ value: a.id, label: a.name }))} disabled={!!busy} showChevron />
           </Labeled>
         )}
-        {worker && address && reachable ? <Prop label="Address" value={bare(address)} icons={openIcon(address, 'Open site')} testId="publish-state" />
-          : worker?.url ? <Prop label="Address" value={bare(worker.url)} caption="Going live… about a minute" testId="publish-state" />
+        {/* the state in the field, before the link (owner 2026-11-30) */}
+        {worker && address && reachable ? <Prop label="Address" value={bare(address)} icons={<>{shown}{openIcon(address, 'Open site')}</>} testId="publish-state" />
+          : worker?.url ? <Prop label="Address" value={bare(worker.url)} icons={shown} caption="About a minute" testId="publish-state" />
           : worker ? <Prop label="Address" value={worker.name} caption="On Cloudflare" testId="publish-state" />
-          : n.offline ? <Prop label="Address" value={bare(n.offline)} caption="Offline" testId="publish-state" />
+          : n.offline ? <Prop label="Address" value={bare(n.offline)} icons={shown} testId="publish-state" />
           : <Prop label="Address" placeholder="Free address on workers.dev" testId="publish-state" />}
         {worker && account && (!domain ? <Prop label="Domain" actions={<Button variant="secondary" size="md" label="Get a domain" disabled={!!busy} onClick={() => setSearching(true)} />} />
           : <Prop label="Domain" value={domain.name} onOpen={busy ? undefined : toggleDomainMenu} icons={<>

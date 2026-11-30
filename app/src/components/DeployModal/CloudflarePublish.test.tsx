@@ -189,7 +189,8 @@ describe('CloudflarePublish (sheet 15–28)', () => {
     const onBadge = vi.fn();
     const c = fakeClient([S({ worker: { ...WORKER, reachable: false }, published: true }), LIVE]);
     open(c, status({ host: 'cloudflare' }), { onBadge });
-    expect(await screen.findByText('Going live… about a minute')).toBeTruthy();
+    expect(await screen.findByText('Going live')).toBeTruthy(); // the state in the Address field
+    expect(screen.getByText('About a minute')).toBeTruthy();
     expect(screen.queryByRole('button', { name: 'Open site' })).toBeNull();
     await waitFor(() => expect(onBadge).toHaveBeenLastCalledWith({ label: 'Going live', variant: 'info' }));
     await act(async () => { await vi.advanceTimersByTimeAsync(10_000); });
@@ -203,7 +204,8 @@ describe('CloudflarePublish (sheet 15–28)', () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     const c = fakeClient([S({ worker: { ...WORKER, reachable: false }, published: true })]);
     open(c, status({ host: 'cloudflare' }));
-    expect(await screen.findByText('Going live… about a minute')).toBeTruthy();
+    expect(await screen.findByText('Going live')).toBeTruthy(); // the state in the Address field
+    expect(screen.getByText('About a minute')).toBeTruthy();
     await act(async () => { await vi.advanceTimersByTimeAsync(10 * 60_000 + 10_000); });
     const calls = c.cloudflareStatus.mock.calls.length;
     await act(async () => { await vi.advanceTimersByTimeAsync(60_000); });

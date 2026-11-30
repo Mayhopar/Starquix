@@ -4,7 +4,7 @@
  *  polling. */
 import { Children, createContext, useContext, useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import { CheckIcon, ChevronDownIcon, CircleBigIcon, CircleDashedIcon, CloseIcon, LinkIcon } from '@/assets/icons';
-import { Button, cx, Field, InputGroup, Labeled, Menu, MenuItem, Modal, OperationNotice, Row, SkeletonText, Spinner, type RowSlotSpec } from '@/components/ui';
+import { Badge, Button, cx, Field, InputGroup, Labeled, Menu, MenuItem, Modal, OperationNotice, Row, SkeletonText, Spinner, type RowSlotSpec } from '@/components/ui';
 import type { GitClient, GitError, Host, TypeCheck } from '@/services/git/gitClient';
 
 const POLL_MS = 10_000;
@@ -223,6 +223,8 @@ export const act = (label: string, onClick: () => void, o: { disabled?: boolean;
   type: 'custom', unboxed: true,
   node: <Button variant="ghost" size="sm" label={label} title={o.title} disabled={o.disabled} loading={o.loading} onClick={onClick} />,
 });
+/** The site's state in its Address field, before the link (owner 2026-11-30): Live, Going live, Building, Build failed… */
+export const stateBadge = (b?: StateBadge | null) => (b ? <Badge variant={b.variant}>{b.label}</Badge> : null);
 /** The link icon in an address field: opens the address in the browser. */
 export const openIcon = (href: string, label: string) => (
   <Button variant="ghost" size="sm" iconOnly aria-label={label} title={label} icon={<LinkIcon className="w-4 h-4" />} onClick={() => open(href)} />

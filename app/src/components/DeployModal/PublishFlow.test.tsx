@@ -359,7 +359,8 @@ describe('PublishFlow — the two layers (the owner\'s drawing, 2026-11-29)', ()
 
   it('confetti for a GitHub host once its build of the push succeeds — not at the push', async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
-    const c = fakeClient(status({ ...REPO, host: 'netlify', changed: 1 }), {}, [D({ state: 'pending' }), D({ state: 'success', liveUrl: 'https://site.netlify.app' })]);
+    const c = fakeClient(status({ ...REPO, host: 'netlify', changed: 1 }), {}, // reads: open · after the push · the poll
+      [D({ state: 'pending' }), D({ state: 'pending' }), D({ state: 'success', liveUrl: 'https://site.netlify.app' })]);
     open(c);
     fireEvent.click(await enabled('Publish'));
     await waitFor(() => expect(c.publishChanges).toHaveBeenCalled());
