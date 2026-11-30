@@ -7,6 +7,7 @@ import { json, type Role, type Store } from './directory';
 import { githubApp } from './github-app';
 import { Repo, remoteHead, revert, type Remote } from './repo';
 import { chats, clip, type Button, type Chat, type Id, type Incoming } from './chat';
+import { slack } from './slack';
 import { telegram } from './telegram';
 
 /** A site on GitHub (plan M2.2): `repo` = owner/name, reached with Agent's GitHub App `installation`; `branch` = its main
@@ -397,9 +398,12 @@ async function gitHub(env: Env) {
   return app.tokens;
 }
 
+/** The chat apps this bot was set up with. */
+export const chatsFor = (env: Env) => chats(env.BOT_TOKEN ? telegram(env.BOT_TOKEN) : null, env.SLACK_BOT_TOKEN ? slack(env.SLACK_BOT_TOKEN) : null);
+
 export function realDeps(env: Env): SiteDeps {
   return {
-    chat: chats(env.BOT_TOKEN ? telegram(env.BOT_TOKEN) : null, null),
+    chat: chatsFor(env),
     remote: async cfg => ({ url: `https://github.com/${cfg.repo}.git`, token: await (await gitHub(env)).token(cfg.installation)
       .catch(e => { if (e?.code === 'no-access') app = null; throw e; }) }),
     clone: (remote, ref, depth) => Repo.clone(remote, ref, depth),

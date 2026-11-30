@@ -1,4 +1,5 @@
-import { describe, expect, it } from 'vitest';
+import { createHmac } from 'node:crypto';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import worker, { same, siteConfig } from './worker';
 
 const env = { WEBHOOK_SECRET: 'hook', ADMIN_SECRET: 'admin' } as any; // the DOs are never reached by these requests
@@ -55,5 +56,65 @@ describe('GitHub setup pages', () => {
     const manifest = JSON.parse(/value='([^']+)'/.exec(html)![1].replace(/&#39;/g, "'"));
     expect(manifest).toMatchObject({ public: false, redirect_url: 'https://bot.example/github/callback', setup_url: 'https://bot.example/github/installed',
       hook_attributes: { active: false }, default_permissions: { contents: 'write', metadata: 'read' } });
+  });
+});
+
+describe('Slack endpoints (F2, F5, F6)', () => {
+  const SECRET = '8f742231b10e8888abcd99yyyzzz85a5';
+  const now = () => Math.floor(Date.now() / 1000);
+  const signed = (path: string, body: string, ts = now(), secret = SECRET) => new Request(`https://bot.example${path}`, { method: 'POST', body, headers: {
+    'x-slack-request-timestamp': String(ts), 'x-slack-signature': `v0=${createHmac('sha256', secret).update(`v0:${ts}:${body}`).digest('hex')}` } });
+  /** A Directory that records what it is asked to route, and a ctx whose waitUntil work the test awaits. */
+  function world(secret: string | null = SECRET) {
+    const routed: any[] = []; const later: Promise<unknown>[] = [];
+    const dir = { idFromName: () => 'd', get: () => ({ fetch: async (url: string, init: RequestInit) => {
+      routed.push({ path: new URL(url).pathname, body: JSON.parse(String(init.body)) });
+      return Response.json({ kind: 'ignore' });
+    } }) };
+    vi.stubGlobal('fetch', async () => Response.json({ ok: true, user: { real_name: 'Ann Lee' } })); // Slack's users.info
+    return { routed, later, env: { ...env, DIRECTORY: dir, SLACK_SIGNING_SECRET: secret ?? undefined, SLACK_BOT_TOKEN: 'xoxb-1' },
+      ctx: { waitUntil: (p: Promise<unknown>) => void later.push(p) } };
+  }
+  afterEach(() => { vi.unstubAllGlobals(); });
+  const dm = JSON.stringify({ type: 'event_callback', event_id: 'Ev1', event: { type: 'message', channel_type: 'im', user: 'U7', channel: 'D7', text: 'Change the title' } });
+
+  it('a bad signature or an old timestamp is refused', async () => {
+    const w = world();
+    expect((await worker.fetch(signed('/slack/events', dm, now(), 'wrong'), w.env as any, w.ctx as any)).status).toBe(401);
+    expect((await worker.fetch(signed('/slack/events', dm, now() - 301), w.env as any, w.ctx as any)).status).toBe(401);
+    expect((await worker.fetch(signed('/slack/actions', 'payload=%7B%7D', now(), 'wrong'), w.env as any, w.ctx as any)).status).toBe(401);
+    expect(w.routed).toEqual([]);
+  });
+  it('a message is acknowledged at once and routed afterwards, with the sender’s name', async () => {
+    const w = world();
+    const r = await worker.fetch(signed('/slack/events', dm), w.env as any, w.ctx as any);
+    expect(r.status).toBe(200);
+    await Promise.all(w.later);
+    expect(w.routed[0]).toEqual({ path: '/route', body: { event: 'Ev1', user: 'U7', chat: 'D7', name: 'Ann Lee', text: 'Change the title', photos: [] } });
+  });
+  it('a button tap (form-encoded payload) is routed as a tap', async () => {
+    const w = world();
+    const payload = { type: 'block_actions', user: { id: 'U1' }, channel: { id: 'D1' }, response_url: 'https://hooks.slack.com/actions/x',
+      actions: [{ action_id: 'b0', value: 'p:abc:acme', action_ts: '1.2' }] };
+    const r = await worker.fetch(signed('/slack/actions', `payload=${encodeURIComponent(JSON.stringify(payload))}`), w.env as any, w.ctx as any);
+    expect(r.status).toBe(200);
+    await Promise.all(w.later);
+    expect(w.routed[0].body).toMatchObject({ user: 'U1', chat: 'D1', tap: { data: 'p:abc:acme' } });
+  });
+  it('the address check is answered; before the secret is known, only that', async () => {
+    const challenge = JSON.stringify({ type: 'url_verification', challenge: 'xyz' });
+    const w = world();
+    expect(await (await worker.fetch(signed('/slack/events', challenge), w.env as any, w.ctx as any)).text()).toBe('xyz');
+    const fresh = world(null); // Slack checks the address when the app is created, before Starquix has its signing secret
+    expect(await (await worker.fetch(signed('/slack/events', challenge, now(), 'any'), fresh.env as any, fresh.ctx as any)).text()).toBe('xyz');
+    expect((await worker.fetch(signed('/slack/events', dm, now(), 'any'), fresh.env as any, fresh.ctx as any)).status).toBe(401);
+  });
+  it('/slack/setup opens Slack’s create-app page with this bot’s manifest', async () => {
+    const r = await worker.fetch(new Request('https://bot.example/slack/setup'), env, {} as any);
+    expect(r.status).toBe(302);
+    const to = new URL(r.headers.get('location')!);
+    expect(`${to.origin}${to.pathname}`).toBe('https://api.slack.com/apps');
+    expect(to.searchParams.get('new_app')).toBe('1');
+    expect(JSON.parse(to.searchParams.get('manifest_json')!).settings.event_subscriptions.request_url).toBe('https://bot.example/slack/events');
   });
 });
