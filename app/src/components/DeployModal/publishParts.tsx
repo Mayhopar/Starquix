@@ -155,7 +155,7 @@ export function Layer({ name, on = true, step = 'idle', stateLabel, title, contr
   return (
     <div>
       <div className="group/layer">{/* one hover group: the account's Log out */}
-        <Row skeleton={skeleton} hover={false} right={right} className={cx('px-4', !!caption && 'pb-0', live && !!control && !caption && 'py-1')}
+        <Row skeleton={skeleton} hover={false} right={right} className={cx('pl-4 pr-6', !!caption && 'pb-0', live && !!control && !caption && 'py-1')}
           left={[{ type: 'icon', className: cx('mr-2.5', step === 'idle' ? 'text-text-disabled' : 'text-text-muted'),
             icon: <span role="img" aria-label={stateLabel ?? undefined} title={stateLabel ?? undefined} className="contents">{step === 'running' ? <Spinner />
               : step === 'done' ? <span className="flex w-4 h-4 items-center justify-center rounded-full bg-text-muted text-bg"><CheckIcon className={MARK} /></span>
