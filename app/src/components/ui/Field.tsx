@@ -232,8 +232,8 @@ export const Field = forwardRef<HTMLInputElement | HTMLSelectElement | HTMLTextA
             ))}
           </select>
           {chevron && (
-            <span aria-hidden className={cx('pointer-events-none absolute right-1 inset-y-0 flex items-center justify-center text-text-secondary', lg ? 'min-w-6' : 'w-4')}>
-              <ChevronDownIcon className="w-4 h-4 shrink-0" />
+            <span aria-hidden className={cx('pointer-events-none absolute right-0 mr-1 inset-y-0 flex items-center', lg ? 'min-w-6 justify-center' : 'w-4')}>
+              <FieldChevron />
             </span>
           )}
         </>) : (

@@ -49,7 +49,7 @@ describe('ui/Field', () => {
       expect(select).toHaveClass('flex-1', pad); // to the box's right edge, its text clear of the chevron (8px + the slot + 4px)
       const chevron = box.lastElementChild!;
       expect(chevron).not.toBe(select);
-      expect(chevron).toHaveClass('absolute', 'right-1', 'inset-y-0', 'pointer-events-none', slot);
+      expect(chevron).toHaveClass('absolute', 'right-0', 'mr-1', 'inset-y-0', 'pointer-events-none', slot); // 4px inside the edge, as main's one chevron
       unmount();
     }
   });
