@@ -1,9 +1,11 @@
 import { useRef, useState, useCallback, useEffect, memo, useSyncExternalStore } from 'react';
 import type { ElementRect } from './ViewportFrame';
 import { hoverRectStore } from './hoverRectStore';
+import { altKeyStore } from './altKeyStore';
 import type { GridGeometry } from '@/store/types';
 import { getTrackBoundaries, snapToNearestBoundary, computeSpanFromSize } from '@/utils/gridGeometry';
 import { Badge } from '@/components/ui/Badge';
+import { MeasureOverlay } from './MeasureOverlay';
 
 export type ResizeHandle = 'nw' | 'n' | 'ne' | 'e' | 'se' | 's' | 'sw' | 'w';
 type CornerHandle = 'nw' | 'ne' | 'se' | 'sw';
@@ -393,6 +395,7 @@ export const SelectionOverlay = memo(function SelectionOverlay({
   // Zero deps beyond startDragSession: reads selectedRect, scale, etc. from propsRef.
   const handleMoveMouseDown = useCallback(
     (e: React.MouseEvent) => {
+      if (e.button !== 0) return; // a right-click opens the layer menu instead
       e.preventDefault();
       e.stopPropagation();
 
@@ -433,6 +436,7 @@ export const SelectionOverlay = memo(function SelectionOverlay({
   // Handle flow drag -- initiates iframe-orchestrated drag after 8px threshold
   const handleFlowDragMouseDown = useCallback(
     (e: React.MouseEvent) => {
+      if (e.button !== 0) return; // a right-click opens the layer menu instead
       e.preventDefault();
       e.stopPropagation();
 
@@ -529,6 +533,7 @@ export const SelectionOverlay = memo(function SelectionOverlay({
   // updates re-render this small overlay only, never ViewportFrame.
   const hoveredInfo = useSyncExternalStore(hoverRectStore.subscribe, hoverRectStore.get);
   const hoveredRect = hoveredInfo?.rect ?? null;
+  const altDown = useSyncExternalStore(altKeyStore.subscribe, altKeyStore.get);
 
   const showHover = !isDragging
     && hoveredRect != null
@@ -617,6 +622,10 @@ export const SelectionOverlay = memo(function SelectionOverlay({
             </div>
           )}
         </div>
+      )}
+
+      {altDown && showHover && hoveredRect && selectedRect && (
+        <MeasureOverlay selected={selectedRect} hovered={hoveredRect} offset={containerOffset} />
       )}
     </>
   );

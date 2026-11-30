@@ -10,13 +10,15 @@ import React, { useState, useCallback, useRef, useMemo, useEffect } from 'react'
 import { findClass, setClass, parseClasses, cssColorToHex } from '../utils';
 import { getClassesByGroup, removeClassesByGroup } from '@/core/classes/properties';
 import { ColorPicker } from '../ColorPicker';
-import { Field, IconButton, Popover, OperationNotice, cx } from '@/components/ui';
+import { Field, FieldChevron, IconButton, Popover, Menu, MenuItem, OperationNotice, cx, type SelectOption } from '@/components/ui';
+import { resolveToClass, FONT_SIZE_SCALE } from '@/core/classes/vocabulary';
 import { familyToClass, classesToFamily, stripFontFamilyClasses, isSystemFontValue } from './fontFamilyClass';
 import { FontFamilySelect } from './FontFamilySelect';
 import { pickGoogleFont } from '@/services/googleFonts';
 import { isLocalProjectId } from '@/utils/localMode';
 import { pickLocalGoogleFont, uploadLocalFont, updateLocalCustomFont, LOCAL_FONT_NO_HEAD_WARNING } from '@/utils/localFonts';
 import { selectProjectFonts } from '@/store/fontSelectors';
+import { useSiteFonts } from '@/services/siteFonts';
 import { selectProjectId } from '@/store/selectors';
 import { useYjsValue, useDispatch } from '@/store/hooks';
 import { db, getAssetBlob } from '@/db';
@@ -35,22 +37,14 @@ import {
 } from '@/assets/icons';
 import type { ComputedStyles } from '../../../context/SelectionContext';
 import { useMixedValue, ownsGroups, type Owns } from '../multi/mixed';
+import { OPACITY_SUFFIX } from '../classPatterns';
 
 // ============================================================================
 // Constants
 // ============================================================================
 
-const FONT_SIZES = [
-  { label: 'xs', value: 'xs', px: 12 },
-  { label: 'sm', value: 'sm', px: 14 },
-  { label: 'base', value: 'base', px: 16 },
-  { label: 'lg', value: 'lg', px: 18 },
-  { label: 'xl', value: 'xl', px: 20 },
-  { label: '2xl', value: '2xl', px: 24 },
-  { label: '3xl', value: '3xl', px: 30 },
-  { label: '4xl', value: '4xl', px: 36 },
-  { label: '5xl', value: '5xl', px: 48 }
-];
+// The vocabulary's text-* scale, labelled by px size
+const FONT_SIZES = [...FONT_SIZE_SCALE].map(([px, value]) => ({ label: String(px), value }));
 
 const FONT_WEIGHTS = [
   { label: 'Thin', value: 'thin' },
@@ -130,7 +124,7 @@ const TEXT_SIZE = 'standalone:textSize';
 const parseFontSize = (classes: string): string =>
   getClassesByGroup(parseClasses(classes), TEXT_SIZE)[0]?.slice('text-'.length) ?? '';
 
-const TEXT_VAR_COLOR = /^text-\[(color:)?var\(--.+\)\]$/;
+const TEXT_VAR_COLOR = new RegExp(`^text-\\[(color:)?var\\(--.+\\)\\]${OPACITY_SUFFIX.source}`);
 
 // Which font-* token is the WEIGHT is the registry's call too (font-[var(--x)]
 // and font-[650] are weights, font-["Inter"] is a family).
@@ -139,27 +133,15 @@ const FONT_WEIGHT = 'standalone:fontWeight';
 const weightToken = (classes: string): string | undefined =>
   getClassesByGroup(parseClasses(classes), FONT_WEIGHT)[0];
 
-/** The select's value: a named weight, 'normal' for none, '' for an arbitrary one (it has no option). */
-const parseFontWeight = (classes: string): string => {
-  const token = weightToken(classes);
-  if (!token) return 'normal';
-  return token.startsWith('font-[') ? '' : token.slice('font-'.length);
-};
-
-/** What the select shows for an arbitrary weight: `--heavy` for font-[var(--heavy)], `650` for font-[650]. */
-const arbitraryWeightLabel = (classes: string): string | undefined => {
-  const token = weightToken(classes);
-  return token?.startsWith('font-[')
-    ? token.slice('font-['.length, -1).replace(/^number:/, '').replace(/^var\((.+)\)$/, '$1')
-    : undefined;
-};
+/** The weight token's suffix ('bold', '[650]', '[var(--heavy)]'); 'normal' for none. */
+const parseFontWeight = (classes: string): string => weightToken(classes)?.slice('font-'.length) ?? 'normal';
 
 /** Weight as the select reads it, with "no token" = the default (design C6: a missing token and an
  *  explicit default read the same); distinct arbitrary weights stay distinct. */
 const readWeight = (classes: string): string => weightToken(classes) ?? 'font-normal';
 
-const TEXT_NAMED_COLOR = /^text-(transparent|slate|gray|zinc|neutral|stone|red|orange|amber|yellow|lime|green|emerald|teal|cyan|sky|blue|indigo|violet|purple|fuchsia|pink|rose|white|black)(-\d+)?$/;
-const TEXT_HEX_COLOR = /^text-\[#[0-9a-fA-F]+\]$/;
+const TEXT_NAMED_COLOR = new RegExp(`^text-(transparent|slate|gray|zinc|neutral|stone|red|orange|amber|yellow|lime|green|emerald|teal|cyan|sky|blue|indigo|violet|purple|fuchsia|pink|rose|white|black)(-\\d+)?${OPACITY_SUFFIX.source}`);
+const TEXT_HEX_COLOR = new RegExp(`^text-\\[#[0-9a-fA-F]+\\]${OPACITY_SUFFIX.source}`);
 
 /** What each control's write owns: while ≥2 are selected, only these tokens change on every member
  *  (design §2 "each write declares what it owns"). Colour = exactly what its writer removes. */
@@ -253,6 +235,100 @@ const parseWhitespace = (classes: string): string => {
 };
 
 // ============================================================================
+// Preset or typed value (weight, size, line height, letter spacing)
+// ============================================================================
+
+/** What a field reads for a token suffix: its preset's label, else the arbitrary value as written
+ *  (`[1.35]` → 1.35; a variable `[var(--x)]` → --x, `[number:650]` → 650). */
+const presetText = (presets: SelectOption[], value: string) =>
+  presets.find(p => p.value === value)?.label
+    ?? value.replace(/^\[(.+)\]$/, '$1').replace(/^\w+:/, '').replace(/^var\((.+)\)$/, '$1');
+
+/** Typed text → the `prop` token's suffix via the vocabulary (a scale token when there is one: 16px → base, else
+ *  `[1.35]`, `[28px]`); null = not a value for this field. */
+const typed = (prop: string, re: RegExp, bareUnit: string, valid: (n: number) => boolean = () => true) => (text: string) => {
+  const m = text.match(re);
+  return m && valid(parseFloat(m[1])) ? resolveToClass(prop, parseFloat(m[1]), m[2] ?? bareUnit).slice(prop.length + 1) : null;
+};
+
+/** Per field: its presets, what a typed value writes, and how it reads a suffix when not as `presetText`.
+ *  A bare line height is CSS's multiplier. */
+const FIELDS: Record<string, { presets: SelectOption[]; write: (text: string) => string | null; read?: (value: string) => string }> = {
+  weight: { presets: FONT_WEIGHTS, write: typed('font', /^(\d+)$/, '', n => n >= 1 && n <= 1000) },
+  size: {
+    presets: FONT_SIZES,
+    write: typed('text', /^(\d*\.?\d+)(px|rem|em)?$/, 'px', n => n > 0),
+    read: (v: string) => presetText(FONT_SIZES, v).replace(/px$/, ''),
+  },
+  lineHeight: {
+    presets: LINE_HEIGHTS,
+    write: typed('leading', /^(\d*\.?\d+)(px|rem|em|%)?$/, ''),
+    read: (v: string) => (/^\d+$/.test(v) ? `${Number(v) * 4}px` : presetText(LINE_HEIGHTS, v)), // leading-6 = 1.5rem
+  },
+  letterSpacing: { presets: LETTER_SPACINGS, write: typed('tracking', /^(-?\d*\.?\d+)(px|rem|em)?$/, 'px') },
+};
+
+/** Pick a preset from the menu, or type any value: Enter / blur commits, Esc reverts, empty clears. */
+const PresetField: React.FC<{
+  field: (typeof FIELDS)[string];
+  /** The token's suffix ('snug', '[1.35]'), '' for none. */
+  value: string;
+  onChange: (value: string) => void;
+  mixed: boolean;
+  'aria-label': string;
+  icon?: React.ReactNode;
+  placeholder?: string;
+}> = ({ field, value, onChange, mixed, icon, placeholder, 'aria-label': ariaLabel }) => {
+  const [draft, setDraft] = useState<string | null>(null); // non-null while focused
+  const [open, setOpen] = useState(false);
+  const menuRef = useRef<HTMLButtonElement>(null);
+  const revert = useRef(false); // Esc: the blur it causes must not commit
+  const shown = field.read?.(value) ?? presetText(field.presets, value);
+  const commit = (text: string) => {
+    const t = text.trim();
+    if (t === shown) return;
+    const preset = field.presets.find(p => p.label.toLowerCase() === t.toLowerCase() || p.value === t);
+    const next = t === '' ? '' : preset ? preset.value : field.write(t);
+    if (next !== null) onChange(next);
+  };
+  return (
+    <>
+      <Field
+        icon={icon}
+        aria-label={ariaLabel}
+        mixed={mixed && draft === null}
+        value={draft ?? shown}
+        placeholder={placeholder}
+        onChange={setDraft}
+        onFocus={() => setDraft(mixed ? '' : shown)}
+        onKeyDown={(e) => {
+          if (e.key !== 'Enter' && e.key !== 'Escape') return;
+          revert.current = e.key === 'Escape';
+          e.currentTarget.blur(); // the blur commits
+        }}
+        onBlur={() => {
+          if (!revert.current && draft !== null) commit(draft);
+          revert.current = false;
+          setDraft(null);
+        }}
+        trailing={
+          <IconButton ref={menuRef} size="sm" aria-label={`${ariaLabel} options`} onClick={() => setOpen(!open)}
+            className="w-4 h-4 bg-transparent hover:bg-transparent">
+            <FieldChevron />
+          </IconButton>
+        }
+      />
+      <Menu isOpen={open} onClose={() => setOpen(false)} triggerRef={menuRef} placement="bottom-end">
+        {field.presets.map(p => (
+          <MenuItem key={p.value} label={p.label} selected={!mixed && p.value === value}
+            onSelect={() => { onChange(p.value); setOpen(false); }} />
+        ))}
+      </Menu>
+    </>
+  );
+};
+
+// ============================================================================
 // Three Dots Icon
 // ============================================================================
 
@@ -289,6 +365,7 @@ export const TypographyBlock: React.FC<TypographyBlockProps> = ({
   const dispatch = useDispatch();
   const projectId = useYjsValue(selectProjectId);
   const projectFonts = useYjsValue(selectProjectFonts);
+  const siteFonts = useSiteFonts(projectId || '');
   const [fontLoading, setFontLoading] = useState(false);
   const [fontError, setFontError] = useState<string | null>(null);
   const [fontNotice, setFontNotice] = useState<'apply' | 'preview' | 'stylesheet' | 'settings' | null>(null);
@@ -346,8 +423,7 @@ export const TypographyBlock: React.FC<TypographyBlockProps> = ({
   const {
     fontFamily,
     fontSize,
-    fontSizeDisplay,
-    fontSizeIsComputed,
+    fontSizePlaceholder,
     fontWeight,
     textColorClass,
     textColorComputedHex,
@@ -359,29 +435,8 @@ export const TypographyBlock: React.FC<TypographyBlockProps> = ({
     textOverflow,
     whitespace
   } = useMemo(() => {
-    const explicitFontSize = parseFontSize(classes);
+    // No size class: the field's placeholder is the size the element renders with.
     const computedFontSizePx = parsePxValue(computedStyles?.fontSize);
-
-    // Determine displayed font size
-    let fontSizeDisplay: number | null = null;
-    let fontSizeIsComputed = false;
-
-    if (explicitFontSize) {
-      // Has explicit class - find its px value
-      if (explicitFontSize.startsWith('[') && explicitFontSize.endsWith(']')) {
-        // Arbitrary value like [18px]
-        const match = explicitFontSize.match(/\[(\d+)px\]/);
-        fontSizeDisplay = match ? parseInt(match[1], 10) : null;
-      } else {
-        // Standard Tailwind size
-        const sizeEntry = FONT_SIZES.find(s => s.value === explicitFontSize);
-        fontSizeDisplay = sizeEntry?.px ?? null;
-      }
-    } else if (computedFontSizePx) {
-      // No explicit class - use computed value
-      fontSizeDisplay = Math.round(computedFontSizePx);
-      fontSizeIsComputed = true;
-    }
 
     // No explicit text-* color class → the element still renders a color
     // (inherited / UA default). Surface it as an "inherited" swatch instead of
@@ -391,9 +446,8 @@ export const TypographyBlock: React.FC<TypographyBlockProps> = ({
 
     return {
       fontFamily: parseFontFamily(classes),
-      fontSize: explicitFontSize,
-      fontSizeDisplay,
-      fontSizeIsComputed,
+      fontSize: parseFontSize(classes),
+      fontSizePlaceholder: computedFontSizePx ? String(Math.round(computedFontSizePx)) : 'Size',
       fontWeight: parseFontWeight(classes),
       textColorClass,
       textColorComputedHex,
@@ -422,6 +476,13 @@ export const TypographyBlock: React.FC<TypographyBlockProps> = ({
     whitespace: useMixedValue(parseWhitespace),
   };
 
+  // No family class: name the family the element renders with when the picker lists it
+  // (a generic or system stack stays "Default Font").
+  const inheritedFamily = useMemo(() => {
+    const first = (computedStyles?.fontFamily ?? '').split(',')[0].trim().replace(/^["']|["']$/g, '');
+    return projectFonts[first] || siteFonts.includes(first) ? first : '';
+  }, [computedStyles, projectFonts, siteFonts]);
+
   // Three-dots menu state (outside-click + Escape close handled by Popover)
   const [isMenuOpen, setIsMenuOpen] = useState(false);
   const buttonRef = useRef<HTMLButtonElement>(null);
@@ -439,8 +500,8 @@ export const TypographyBlock: React.FC<TypographyBlockProps> = ({
       return;
     }
 
-    // Already picked (google or custom) — just write the class.
-    if (projectFonts[value]) {
+    // Already picked (google or custom) or loaded by the site itself — just write the class.
+    if (projectFonts[value] || siteFonts.includes(value)) {
       onClassesChange(`${stripped} ${familyToClass(value)}`.trim(), OWNS.family);
       return;
     }
@@ -474,7 +535,7 @@ export const TypographyBlock: React.FC<TypographyBlockProps> = ({
     } finally {
       operation.finish();
     }
-  }, [classes, elementKey, onClassesChange, projectFonts, projectId, dispatch, isLocal]);
+  }, [classes, elementKey, onClassesChange, projectFonts, siteFonts, projectId, dispatch, isLocal]);
 
   const handleFontUpload = useCallback(async (file: File) => {
     const validationError = validateFontFile(file);
@@ -647,6 +708,8 @@ export const TypographyBlock: React.FC<TypographyBlockProps> = ({
           value={fontFamily}
           mixed={mixed.family}
           projectFonts={projectFonts}
+          siteFonts={siteFonts}
+          inherited={inheritedFamily}
           disabled={fontLoading}
           onChange={handleFontFamilyChange}
           onUploadClick={() => fontFileInputRef.current?.click()}
@@ -710,42 +773,41 @@ export const TypographyBlock: React.FC<TypographyBlockProps> = ({
 
       {/* Row 3: Weight + Size */}
       <div className="grid grid-cols-2 gap-1 mb-1">
-        <Field as="select"
+        <PresetField
+          field={FIELDS.weight}
           aria-label="Font weight"
           mixed={mixed.weight}
           value={fontWeight}
           onChange={handleFontWeightChange}
-          options={FONT_WEIGHTS}
-          placeholder={arbitraryWeightLabel(classes)}
         />
-        <Field as="select"
+        <PresetField
+          field={FIELDS.size}
           aria-label="Font size"
           mixed={mixed.size}
           value={fontSize}
           onChange={handleFontSizeChange}
-          options={FONT_SIZES.map(s => ({ value: s.value, label: String(s.px) }))}
-          placeholder={fontSizeDisplay ? String(fontSizeDisplay) : 'Size'}
+          placeholder={fontSizePlaceholder}
         />
       </div>
 
       {/* Row 4: Line Height + Letter Spacing (with icons) */}
       <div className="grid grid-cols-2 gap-1 mb-1">
-        <Field as="select"
+        <PresetField
+          field={FIELDS.lineHeight}
           icon={<LineHeightIcon className="w-4 h-4" />}
           aria-label="Line height"
           mixed={mixed.lineHeight}
           value={lineHeight}
           onChange={handleLineHeightChange}
-          options={LINE_HEIGHTS}
           placeholder="Auto"
         />
-        <Field as="select"
+        <PresetField
+          field={FIELDS.letterSpacing}
           icon={<LetterSpacingIcon className="w-4 h-4" />}
           aria-label="Letter spacing"
           mixed={mixed.letterSpacing}
           value={letterSpacing}
           onChange={handleLetterSpacingChange}
-          options={LETTER_SPACINGS}
           placeholder="0"
         />
       </div>

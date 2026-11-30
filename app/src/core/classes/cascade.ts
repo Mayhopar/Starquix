@@ -8,6 +8,10 @@ import type { Breakpoint, State, Theme, ClassStorage } from './types';
 import { BREAKPOINTS } from './types';
 import { getPropertyGroup } from './properties';
 import { cloneStorage } from './parser';
+import { SHORTHAND_FAMILIES } from './merge';
+
+/** A group and the longhand groups it also sets: a later slot's p-6 overrides an inherited py-0 / pt-0, as in CSS. */
+const withLonghands = (group: string): readonly string[] => [group, ...(SHORTHAND_FAMILIES[group] ?? [])];
 
 /**
  * Get the effective classes for a specific breakpoint, theme, and state,
@@ -34,44 +38,26 @@ export function getEffectiveClasses(
   theme: Theme,
   state: State
 ): string[] {
-  const result = new Map<string, string>(); // group -> class
-
-  // Get breakpoint index for cascade
-  const bpIndex = BREAKPOINTS.indexOf(breakpoint);
+  let result: string[] = [];
+  // A slot overrides the property groups it sets in the slots before it and keeps every token of its own: two tokens
+  // of one slot (ring-2 ring-blue-500, flex … hidden) are Tailwind's to order, never the editor's to drop (audit #2, #7).
+  const apply = (slot: string[]) => {
+    const groups = new Set(slot.flatMap(cls => withLonghands(getPropertyGroup(cls))));
+    result = [...result.filter(cls => !groups.has(getPropertyGroup(cls))), ...slot];
+  };
 
   // Apply cascade: smaller breakpoints first, then current
-  for (let i = 0; i <= bpIndex; i++) {
-    const bp = BREAKPOINTS[i];
-
-    // First apply light theme default state
-    for (const cls of storage[bp].light.default) {
-      result.set(getPropertyGroup(cls), cls);
-    }
-
-    // Then apply light theme target state (if not default)
-    if (state !== 'default') {
-      for (const cls of storage[bp].light[state]) {
-        result.set(getPropertyGroup(cls), cls);
-      }
-    }
-
+  for (const bp of BREAKPOINTS.slice(0, BREAKPOINTS.indexOf(breakpoint) + 1)) {
+    apply(storage[bp].light.default);
+    if (state !== 'default') apply(storage[bp].light[state]);
     // If dark theme, apply dark overrides
     if (theme === 'dark') {
-      // Apply dark theme default state
-      for (const cls of storage[bp].dark.default) {
-        result.set(getPropertyGroup(cls), cls);
-      }
-
-      // Then apply dark theme target state (if not default)
-      if (state !== 'default') {
-        for (const cls of storage[bp].dark[state]) {
-          result.set(getPropertyGroup(cls), cls);
-        }
-      }
+      apply(storage[bp].dark.default);
+      if (state !== 'default') apply(storage[bp].dark[state]);
     }
   }
 
-  return Array.from(result.values());
+  return result;
 }
 
 /**
@@ -96,23 +82,14 @@ export function computeSlotContent(
   tempStorage[breakpoint][theme][state] = [];
   const inherited = getEffectiveClasses(tempStorage, breakpoint, theme, state);
 
-  // Build map of inherited property groups
-  const inheritedByGroup = new Map<string, string>();
-  inherited.forEach(cls => {
-    inheritedByGroup.set(getPropertyGroup(cls), cls);
-  });
-
-  // Only store classes that differ from inherited
-  const toStore: string[] = [];
-  newEffectiveClasses.forEach(cls => {
+  // The slot stores a property group only when its tokens, longhands included, differ from the inherited ones (it then
+  // overrides them all): md p-6 over inherited `p-6 py-0` is stored, or py-0 would stay in force.
+  const groupTokens = (tokens: string[], group: string) => {
+    const family = withLonghands(group);
+    return tokens.filter(t => family.includes(getPropertyGroup(t))).sort().join(' ');
+  };
+  return newEffectiveClasses.filter(cls => {
     const group = getPropertyGroup(cls);
-    const inheritedCls = inheritedByGroup.get(group);
-    if (inheritedCls !== cls) {
-      // Different from inherited, or not inherited at all - store it
-      toStore.push(cls);
-    }
-    // If same as inherited, don't store (let inheritance work)
+    return groupTokens(newEffectiveClasses, group) !== groupTokens(inherited, group);
   });
-
-  return toStore;
 }

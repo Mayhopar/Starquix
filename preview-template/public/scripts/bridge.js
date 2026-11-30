@@ -1270,11 +1270,20 @@ IFrameBridge.prototype.updateAttribute = function(element, attr, value) {
     line.style.display = '';
   };
 
-  /** The next real sibling (drag chrome and the hidden dragged element
-   *  skipped); null when last. */
+  /** A sibling the slot can sit next to: real (not drag chrome, not the
+   *  dragged element) and with a box. A display:none or zero-size child
+   *  ("hidden md:block") is no drop target: its empty rect tied on the leading
+   *  edge wherever the pointer was, so drops landed at the top (audit #27). */
+  FlowDragManager.prototype._isSlotSibling = function(el) {
+    if (el === this._state.element || this._bridge.isEditorNode(el)) return false;
+    var r = el.getBoundingClientRect();
+    return r.width > 0 && r.height > 0;
+  };
+
+  /** The next drop-target sibling; null when last. */
   FlowDragManager.prototype._nextSibling = function(el) {
     var n = el.nextElementSibling;
-    while (n && (this._bridge.isEditorNode(n) || n === this._state.element)) n = n.nextElementSibling;
+    while (n && !this._isSlotSibling(n)) n = n.nextElementSibling;
     return n;
   };
 
@@ -1305,14 +1314,12 @@ IFrameBridge.prototype.updateAttribute = function(element, attr, value) {
     this._containers = null;
   };
 
-  /** A container's real children with their rects (drag chrome and the
-   *  dragged element skipped). */
+  /** A container's drop-target children with their rects. */
   FlowDragManager.prototype._childEntries = function(parent) {
     var entries = [];
     for (var i = 0; i < parent.children.length; i++) {
       var kid = parent.children[i];
-      if (kid === this._state.element || this._bridge.isEditorNode(kid)) continue;
-      entries.push({ el: kid, rect: kid.getBoundingClientRect() });
+      if (this._isSlotSibling(kid)) entries.push({ el: kid, rect: kid.getBoundingClientRect() });
     }
     return entries;
   };
@@ -1469,8 +1476,11 @@ IFrameBridge.prototype.updateAttribute = function(element, attr, value) {
     // Find insertion position among container's children
     var entries = this._childEntries(container.element);
     var targetRef = this._findInsertTarget(entries, x, y, container.axis);
-    var insertIndex = entries.length;
-    for (var i = 0; i < entries.length; i++) if (entries[i].el === targetRef) { insertIndex = i; break; }
+    // The host anchors by FILE order, where boxless children still count.
+    var insertIndex = 0;
+    for (var k = container.element.firstElementChild; k && k !== targetRef; k = k.nextElementSibling) {
+      if (k !== this._state.element && !this._bridge.isEditorNode(k)) insertIndex++;
+    }
 
     // Update insertion info (used by handleEnd)
     this._reparentTarget = {
@@ -1676,6 +1686,7 @@ IFrameBridge.prototype.updateAttribute = function(element, attr, value) {
     this.setupNavigationDetection();
     this.injectDesignModeStyles();
     this.armFixedRepaintOnResize();
+    this.watchFontFamilies();
     this.notifyReady();
   }
 
@@ -2282,6 +2293,7 @@ IFrameBridge.prototype.updateAttribute = function(element, attr, value) {
           predicted: this._predictedScan === true
         }
       });
+      this.reportFontFamilies();
       this._predictedScan = false;
 
       // Mark elements as ready and process any pending class updates
@@ -3349,7 +3361,8 @@ IFrameBridge.prototype.toggleDesignModeListeners = function(add) {
     }
 
     var element = document.elementFromPoint(payload.x, payload.y);
-    var target = element ? this.findEditableElement(element, true) : null;
+    // deep: Option-hover measuring targets the element right under the cursor (like ⌘-click)
+    var target = element ? this.findEditableElement(element, true, !!payload.deep) : null;
     if (!target) {
       this._clearHover();
       return;
@@ -4737,8 +4750,8 @@ IFrameBridge.prototype.handleSetMediaDemo = function(payload) {
     if (!key) return;
     var element = this.findElementByKey(key);
     if (!element) return;
-    // An element whose text is split by line breaks restores its markup, so
-    // the <br> comes back with the text (flat textContent would drop it).
+    // An element whose text holds inline markup restores that markup, so the
+    // <br>/<span> comes back with the text (flat textContent would drop it).
     if (this.originalMarkupByKey && this.originalMarkupByKey[key] !== undefined) {
       element.innerHTML = this.originalMarkupByKey[key];
     } else if (this.originalTextByKey[key] !== undefined) {
@@ -4763,9 +4776,9 @@ IFrameBridge.prototype.handleSetMediaDemo = function(payload) {
     this.savedSelectionRange = null;
     this.editingElement = element;
     this.originalTextContent = element.textContent;
-    if (key && this.hasLineBreakText(element)) {
-      // Line-break text commits as markup (see exitEditModeCleanup); keep the
-      // first-seen inner markup so an undo can put the <br> back on screen.
+    if (key && this.hasInlineMarkup(element)) {
+      // Such text commits as markup (see exitEditModeCleanup); keep the
+      // first-seen inner markup so an undo can put it back on screen.
       this.originalMarkupByKey = this.originalMarkupByKey || {};
       if (this.originalMarkupByKey[key] === undefined) this.originalMarkupByKey[key] = element.innerHTML;
     }
@@ -4781,7 +4794,8 @@ IFrameBridge.prototype.handleSetMediaDemo = function(payload) {
         this.originalTextByKey[key] = element.textContent;
       }
     }
-    element.contentEditable = 'true';
+    // Text, never structure: no ⌘B/⌘I/paste formatting the commit would drop (audit #38).
+    element.contentEditable = 'plaintext-only';
     // Seamless canvas Task 1.7: a restored draft (typed before a crash or a
     // document replacement). The baselines above stay the FILE text, so exit
     // reports the change and commits it.
@@ -4891,7 +4905,8 @@ IFrameBridge.prototype.handleSetMediaDemo = function(payload) {
   
   /**
    * Sanitize innerHTML by removing dangerous attributes from all elements.
-   * Removes: event handlers (onclick, onload, etc.), javascript: URLs, class attributes from links.
+   * Removes: event handlers (onclick, onload, etc.), javascript: URLs. A link's
+   * class stays: an edit keeps every link exactly as the source has it.
    * Returns sanitized HTML string.
    */
   IFrameBridge.prototype.sanitizeLinkHtml = function(innerHTML) {
@@ -4925,9 +4940,6 @@ IFrameBridge.prototype.handleSetMediaDemo = function(payload) {
 
     // Sanitize <a> tags specifically
     tempDiv.querySelectorAll('a').forEach(function(a) {
-      // Remove class attribute
-      a.removeAttribute('class');
-
       // Sanitize href - remove javascript: URLs
       var href = a.getAttribute('href');
       if (href) {
@@ -5010,7 +5022,7 @@ IFrameBridge.prototype.handleSetMediaDemo = function(payload) {
     }
 
     // Temporarily make element contentEditable if using saved range
-    var wasContentEditable = element.contentEditable === 'true';
+    var wasContentEditable = element.isContentEditable;
     if (!wasContentEditable) {
       element.contentEditable = 'true';
     }
@@ -5215,8 +5227,18 @@ IFrameBridge.prototype.handleSetMediaDemo = function(payload) {
   
   // Interpolated from bridge/globalShortcuts.ts — THE one list of bare-key
   // editor shortcuts. Never hardcode keys here; add them there.
-  var SQ_BARE_SHORTCUT_KEYS = ["v","a","t","s","b","r","o","l","p","1","2","3","4","5","6"];
+  var SQ_BARE_SHORTCUT_KEYS = ["v","a","t","r","o","l","p","1","2","3","4","5","6"];
   var SQ_SHIFTED_SHORTCUT_CODE = "Digit1";
+  var SQ_COMBO_SHORTCUT_KEYS = ["s","k","g","z","y","j","c","x","v","d","0","=","+","-","_"];
+  // bridge/shortcutKey.js verbatim: the frame reads a key exactly as the editor does.
+  var sqShortcutKey = function shortcutKey(e) {
+  var key = e.key.length === 1 ? e.key.toLowerCase() : e.key;
+  if (key.length !== 1 || /[a-z0-9]/.test(key) || e.altKey) return key;
+  var digit = /^Digit(\d)$/.exec(e.code);
+  if (digit) return digit[1];
+  var letter = /^Key([A-Z])$/.exec(e.code);
+  return letter && key.charCodeAt(0) > 127 ? letter[1].toLowerCase() : key;
+};
 
   IFrameBridge.prototype.setupEventListeners = function() {
     this.boundHandlers = {
@@ -5259,7 +5281,7 @@ IFrameBridge.prototype.handleSetMediaDemo = function(payload) {
     var hasModifier = event.metaKey || event.ctrlKey;
     var isForwardableKey = ['Tab', 'Enter', 'Escape', 'Backspace', 'Delete'].indexOf(event.key) !== -1;
     var isBareShortcut = !hasModifier && !event.shiftKey && !event.altKey &&
-      SQ_BARE_SHORTCUT_KEYS.indexOf(String(event.key).toLowerCase()) !== -1;
+      SQ_BARE_SHORTCUT_KEYS.indexOf(sqShortcutKey(event)) !== -1;
     // Shift+1 (zoom to fit) is the one SHIFTED bare shortcut; shifted Digit1
     // reports key '!' so it has to be matched on event.code.
     var isShiftedShortcut = !hasModifier && event.shiftKey && !event.altKey &&
@@ -5284,12 +5306,14 @@ IFrameBridge.prototype.handleSetMediaDemo = function(payload) {
         shiftKey: event.shiftKey,
         ctrlKey: event.ctrlKey,
         metaKey: event.metaKey,
-        altKey: event.altKey
+        altKey: event.altKey,
+        repeat: event.repeat
       }
     });
 
-    // Prevent default for forwardable keys and modifier combos
-    if (isForwardableKey || hasModifier) {
+    // Prevent default for forwardable keys and the combos the editor handles;
+    // any other combo (⌘W, ⌘Q, ⌘M, ⌘,) still reaches the app menu.
+    if (isForwardableKey || (hasModifier && SQ_COMBO_SHORTCUT_KEYS.indexOf(sqShortcutKey(event)) !== -1)) {
       event.preventDefault();
     }
   };
@@ -5448,6 +5472,8 @@ IFrameBridge.prototype.handleSetMediaDemo = function(payload) {
   };
 
   IFrameBridge.prototype.handleMouseDown = function(event) {
+    // Outside text editing a double-click selects or edits elements, never words (audit #40).
+    if (event.detail > 1 && !this.editingElement) event.preventDefault();
     this.mouseDownTarget = event.target;
     this.mouseDownPos = { x: event.clientX, y: event.clientY };
     this.isDragging = false;
@@ -5896,6 +5922,25 @@ IFrameBridge.prototype.updateFontsStyleSheet = function() {
     }
     style.textContent = resolved;
     this._lastFontsCss = resolved;
+  };
+
+// FONT_FAMILIES: every family this page declares (@font-face from any
+// stylesheet, loaded or not) — the font picker lists the site's own fonts.
+IFrameBridge.prototype.reportFontFamilies = function() {
+    // Chrome serializes a spaced family as a CSS string: "Open Sans". The editor dedupes.
+    var families = Array.from(document.fonts || [], function(face) {
+      return String(face.family || '').replace(/^\s*["']|["']\s*$/g, '').trim();
+    }).filter(Boolean);
+    this.sendToParent({ type: 'FONT_FAMILIES', payload: { fontFamilies: families } });
+  };
+
+// The CSS tab, a picked font and CSS HMR change only <head>, which scans ignore.
+IFrameBridge.prototype.watchFontFamilies = function() {
+    var self = this, timer = null;
+    new MutationObserver(function() {
+      clearTimeout(timer);
+      timer = setTimeout(function() { self.reportFontFamilies(); }, 300);
+    }).observe(document.head || document.documentElement, { childList: true, subtree: true, characterData: true });
   };
 
 
@@ -6404,16 +6449,19 @@ IFrameBridge.prototype.handlePickElementAtPoint = function(payload) {
   
 
 
-/** Text split by line breaks commits as markup (flat textContent would drop
- *  every <br>) — unless a link carrier already owns this element's markup. */
-IFrameBridge.prototype.hasLineBreakText = function(element) {
-    return !!element.querySelector('br, wbr') && !element.querySelector('a');
+/** Text holding elements (<br>, <span>, <a>…) commits as markup — flat
+ *  textContent would drop them (audit #3); the writer refuses any it cannot
+ *  write back. Editing is plaintext-only, so they are the ones that were there.
+ *  Outside local projects (WC) links keep their link carrier: an instance's
+ *  markup commit wipes its link overrides (cleanOrphanedLinkOverrides). */
+IFrameBridge.prototype.hasInlineMarkup = function(element) {
+    return element.children.length > 0 && (!!window.__SQ_LOCAL_MODE__ || !element.querySelector('a'));
 };
 
-/** Inner markup to commit for line-break text, bookkeeping attributes stripped;
+/** Inner markup to commit for such text, bookkeeping attributes stripped;
  *  null = plain text is exact. Rides the same markup channel links use. */
 IFrameBridge.prototype.editedInlineMarkup = function(element) {
-    return this.hasLineBreakText(element) ? this.sanitizeLinkHtml(this.cleanClone(element).innerHTML) : null;
+    return this.hasInlineMarkup(element) ? this.sanitizeLinkHtml(this.cleanClone(element).innerHTML) : null;
 };
 
 IFrameBridge.prototype.exitEditModeCleanup = function() {

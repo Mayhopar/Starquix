@@ -52,6 +52,7 @@ import { LINK_MARKUP_FIELD } from '@/store/sourceOverrideEntries';
 import { isLocalProjectId, findLocalProjectEntry } from '@/utils/localMode';
 import { deriveLockTier, lockLabel } from '@/components/DesignBar/lockTier';
 import { hoverRectStore } from './hoverRectStore';
+import { altKeyStore } from './altKeyStore';
 import { isGridRelevantSelection } from './gridRequestGate';
 import { BootCoverOverlay } from './BootCoverOverlay';
 import { SQ_BOUNDARY_PARAM } from '@/bridge/boundaryParam';
@@ -85,6 +86,7 @@ import type {
   KeyedRect,
 } from '@/bridge';
 import toast from 'react-hot-toast';
+import { layerMenu } from '@/components/Editor/layerMenuStore';
 import { useSourceTextPersistence, restoreSourceText } from '@/hooks/useSourceTextPersistence';
 import {
   useSourceClassesPersistence,
@@ -1744,6 +1746,26 @@ export function ViewportFrame({ breakpoint, scale = 1, isDragging = false, isDra
   onZoomRef.current = onZoom;
   onPanRef.current = onPan;
   scalePropsRef.current = scale;
+
+  // The overlay covering the iframe forwards hover only in AI-context mode or while Option is held
+  // (Option-hover measuring: `deep` = the element under the cursor, like ⌘-click). Pressing or
+  // releasing Option re-hovers / clears at the last pointer spot.
+  const lastPointerRef = useRef<{ clientX: number; clientY: number } | null>(null);
+  const forwardHover = useCallback((p: { clientX: number; clientY: number } | null) => {
+    const iframe = iframeRef.current;
+    if (!iframe?.contentWindow) return;
+    let payload: { x: number; y: number; deep?: true } | null = null;
+    if (p) {
+      const rect = iframe.getBoundingClientRect();
+      const s = scalePropsRef.current;
+      payload = { x: (p.clientX - rect.left) / s, y: (p.clientY - rect.top) / s };
+      if (!aiContextModeRef.current) payload.deep = true;
+    }
+    iframe.contentWindow.postMessage({ type: 'SIMULATE_HOVER', payload }, '*');
+  }, [iframeRef]);
+  useEffect(() => altKeyStore.subscribe(() => {
+    if (!aiContextModeRef.current) forwardHover(altKeyStore.get() ? lastPointerRef.current : null);
+  }), [forwardHover]);
   selectInContextRef.current = selectInContext;
   toggleInSelectionRef.current = toggleInSelection;
   patchSelectionRef.current = patchSelection;
@@ -2231,6 +2253,23 @@ export function ViewportFrame({ breakpoint, scale = 1, isDragging = false, isDra
     <div className="flex flex-col items-center">
       <div
         data-testid="editor-canvas"
+        onContextMenu={(e) => {
+          const iframe = iframeRef.current;
+          if (isPreview || isEditingText || !iframe) return;
+          e.preventDefault();
+          const frame = iframe.getBoundingClientRect();
+          const x = (e.clientX - frame.left) / scale;
+          const y = (e.clientY - frame.top) / scale;
+          const at = { x: e.clientX, y: e.clientY };
+          // Inside a selected layer: keep the (multi-)selection. Elsewhere: select by plain-click rules first.
+          const onSelection = [selectedKey, ...additionalSelections.map(a => a.key)].some(key => {
+            const r = key ? scannedElementsRef.current.find(el => el.key === key)?.rect : undefined;
+            return !!r && x >= r.left && x <= r.left + r.width && y >= r.top && y <= r.top + r.height;
+          });
+          if (onSelection) { layerMenu.open(at); return; }
+          layerMenu.arm(at);
+          iframe.contentWindow?.postMessage({ type: 'SIMULATE_CLICK', payload: { x, y } }, '*');
+        }}
         // task-116: no device frame in preview (D1) — the border/shadow would
         // hairline through behind the full-window iframe.
         className={`overflow-visible relative select-none ${!isIframeReady || isPreview ? '' : 'bg-bg shadow-flyout border border-stroke'}`}
@@ -2265,6 +2304,8 @@ export function ViewportFrame({ breakpoint, scale = 1, isDragging = false, isDra
           ref={overlayRef}
           className="absolute inset-0 z-[100] select-none" // ui-lint-line: overlay stacking order (above iframe, below slot chrome + selection)
           onMouseDown={(e) => {
+            // Right button: keep pointer events so the contextmenu lands here, not in the iframe.
+            if (e.button === 2) return;
             setOverlayPointerEvents(false);
 
             // Arm the restore FIRST, before any hit-testing. This overlay is also
@@ -2312,23 +2353,13 @@ export function ViewportFrame({ breakpoint, scale = 1, isDragging = false, isDra
 
           }}
           onMouseMove={(e) => {
-            if (!aiContextModeRef.current) return;
-            const iframe = iframeRef.current;
-            if (!iframe?.contentWindow) return;
-            const iframeRect = iframe.getBoundingClientRect();
-            iframe.contentWindow.postMessage({
-              type: 'SIMULATE_HOVER',
-              payload: {
-                x: (e.clientX - iframeRect.left) / scale,
-                y: (e.clientY - iframeRect.top) / scale,
-              }
-            }, '*');
+            lastPointerRef.current = { clientX: e.clientX, clientY: e.clientY };
+            altKeyStore.set(e.altKey); // mouse events carry Option too: heals a missed keyup
+            if (aiContextModeRef.current || e.altKey) forwardHover(lastPointerRef.current);
           }}
           onMouseLeave={() => {
-            if (!aiContextModeRef.current) return;
-            iframeRef.current?.contentWindow?.postMessage(
-              { type: 'SIMULATE_HOVER', payload: null }, '*'
-            );
+            lastPointerRef.current = null;
+            if (aiContextModeRef.current || altKeyStore.get()) forwardHover(null);
           }}
           style={{
             pointerEvents: !isIframeReady || isEditingText ? 'none' : 'auto',

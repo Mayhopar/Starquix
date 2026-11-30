@@ -18,17 +18,25 @@ import { PlusIcon, MinusIcon } from '@/assets/icons';
 export const ExpandableRow: React.FC<{
   title: string;
   defaultExpanded?: boolean;
+  /** The element sets a value this section shows: it opens, for each selection (`resetKey`) and when the value
+   *  appears. It never closes by itself when the value goes — the user may be mid-edit. */
+  hasValues?: boolean;
+  resetKey?: string | null;
   className?: string;
   /** Override tags rendered below the header, left-aligned */
   tags?: React.ReactNode;
   children: React.ReactNode;
-}> = ({ title, defaultExpanded = true, className, tags, children }) => {
-  const [expanded, setExpanded] = useState(defaultExpanded);
+}> = ({ title, defaultExpanded = true, hasValues = false, resetKey, className, tags, children }) => {
+  const [expanded, setExpanded] = useState(defaultExpanded || hasValues);
 
   // Sync with defaultExpanded when it changes (e.g., switching between text/non-text elements)
   useEffect(() => {
     setExpanded(defaultExpanded);
   }, [defaultExpanded]);
+  // After the sync above (effects run in order): a selection or edit with values opens the section.
+  useEffect(() => {
+    if (hasValues) setExpanded(true);
+  }, [hasValues, resetKey]);
 
   return (
     <div>

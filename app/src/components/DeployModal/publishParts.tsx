@@ -68,7 +68,7 @@ export function Window({ isOpen, onClose, title, closeButton = false, control, c
     <Button variant="ghost" size="lg" iconOnly aria-label="Close" title="Close" icon={<CloseIcon className="w-4 h-4" />} onClick={onClose} />) };
   const right = [...(control ? [control] : []), ...(closeButton ? [close] : [])];
   return (
-    <Modal isOpen={isOpen} onClose={onClose} size="md" className="relative flex flex-col overflow-hidden">
+    <Modal isOpen={isOpen} onClose={onClose} aria-label={title} size="md" className="relative flex flex-col overflow-hidden">
       <Row title={<span className="text-lg text-text">{view?.title ?? title}</span>} hover={false}
         className={cx('shrink-0 pr-2 border-b border-stroke', view ? 'pl-2' : 'pl-4', closeButton || view ? 'py-2' : 'py-3.5')} // 56px either way
         left={view ? [{ type: 'custom', unboxed: true, node: (

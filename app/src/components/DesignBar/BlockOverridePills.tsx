@@ -1,6 +1,7 @@
 import React, { useMemo, useCallback } from 'react';
 import { STATE_PREFIXES, THEME_PREFIXES, BREAKPOINT_PREFIXES } from '@/core/classes/constants';
 import { PrefixTag, type TagInfo, type TagCategory } from './PrefixTag';
+import { tokenHasVariant, VARIANT_LEAD } from './variantCell';
 
 const ALL_PREFIXES: { category: TagCategory; prefixes: readonly string[] }[] = [
   { category: 'breakpoint', prefixes: BREAKPOINT_PREFIXES },
@@ -25,12 +26,7 @@ export const BlockOverridePills: React.FC<BlockOverridePillsProps> = ({ classes,
 
     for (const { category, prefixes } of ALL_PREFIXES) {
       for (const prefix of prefixes) {
-        const prefixStr = prefix + ':';
-        const hasOverride = tokens.some(t => {
-          if (!t.includes(prefixStr)) return false;
-          const base = t.replace(/^(?:[\w-]+:)*/, '');
-          return blockPattern.test(base);
-        });
+        const hasOverride = tokens.some(t => tokenHasVariant(t, prefix) && blockPattern.test(t.replace(VARIANT_LEAD, '')));
         if (hasOverride) {
           found.push({ label: prefix, category, value: prefix });
         }
@@ -60,11 +56,12 @@ export const BlockOverridePills: React.FC<BlockOverridePillsProps> = ({ classes,
   );
 };
 
-/** Block-to-pattern mapping for override detection */
+/** Block-to-pattern mapping: the tokens each block shows (override pills, and the section opening on them).
+ *  z-index, corner radius, scale and `hidden` are Appearance's fields. */
 export const BLOCK_PATTERNS = {
-  position: /^(static|fixed|absolute|relative|sticky|top-|right-|bottom-|left-|inset-|z-)/,
-  appearance: /^(opacity-|visible|invisible|overflow-|cursor-|pointer-events-|select-)/,
-  layout: /^(flex|grid|block|inline|hidden|w-|h-|min-w-|min-h-|max-w-|max-h-|gap-|items-|justify-|self-|grow|shrink|basis-|order-|col-|row-|aspect-)/,
+  position: /^(static|fixed|absolute|relative|sticky|top-|right-|bottom-|left-|inset-)/,
+  appearance: /^(opacity-|visible|invisible|hidden|overflow-|cursor-|pointer-events-|select-|z-|rounded|scale-)/,
+  layout: /^(flex|grid|block|inline|w-|h-|min-w-|min-h-|max-w-|max-h-|gap-|items-|justify-|self-|grow|shrink|basis-|order-|col-|row-|aspect-)/,
   typography: /^(text-|font-|leading-|tracking-|decoration-|underline|overline|line-through|no-underline|uppercase|lowercase|capitalize|normal-case|truncate|whitespace-|break-|indent-)/,
   spacing: /^(p-|px-|py-|pt-|pr-|pb-|pl-|m-|mx-|my-|mt-|mr-|mb-|ml-|-m)/,
   fill: /^(bg-|from-|via-|to-|gradient-)/,
@@ -73,3 +70,8 @@ export const BLOCK_PATTERNS = {
   image: /^(object-|aspect-)/,
   link: /^(underline|no-underline|decoration-)/,
 } as const;
+
+/** The classes set a value the block shows — any value, 0 included (`p-0` is set, not the default). `!` and a
+ *  negative sign are the same property (`!p-4`, `-top-2`). */
+export const hasBlockClasses = (classes: string, blockPattern: RegExp): boolean =>
+  classes.split(/\s+/).some(token => token !== '' && blockPattern.test(token.replace(/^!?-?/, '')));

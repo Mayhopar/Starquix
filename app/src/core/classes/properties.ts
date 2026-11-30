@@ -13,6 +13,8 @@ import { PROPERTY_PREFIXES, STANDALONE_GROUPS, ARBITRARY_PATTERNS } from './cons
  * getPropertyGroup('bg-red-500')     // 'bg-'
  * getPropertyGroup('p-4')            // 'p-'
  * getPropertyGroup('min-w-full')     // 'min-w-'
+ * getPropertyGroup('-mt-4')          // 'mt-'
+ * getPropertyGroup('rounded-tl')     // 'rounded-tl-'
  * getPropertyGroup('relative')       // 'standalone:position'
  * getPropertyGroup('flex')           // 'standalone:display'
  * getPropertyGroup('border-[3px]')   // 'standalone:borderWidth'
@@ -33,9 +35,11 @@ export function getPropertyGroup(className: string): string {
     }
   }
 
-  // Check prefixes (already sorted by length, longest first)
+  // Check prefixes (already sorted by length, longest first). A negative utility sets its positive form's property
+  // (-mt-4 → mt-), and a bare default is its prefix's group (rounded-tl → rounded-tl-, not rounded-; shadow → shadow-).
+  const positive = className.startsWith('-') ? className.slice(1) : className;
   for (const prefix of PROPERTY_PREFIXES) {
-    if (className.startsWith(prefix)) {
+    if (positive.startsWith(prefix) || (prefix.length === positive.length + 1 && prefix.startsWith(positive))) {
       return prefix;
     }
   }
