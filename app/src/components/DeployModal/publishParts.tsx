@@ -2,7 +2,7 @@
  *  docs/plans/2026-10-21-publish-figma-ledger.md; Publish's two layers: the owner's drawing, 2026-11-29): the window shell,
  *  the body/footer layout, the layers with their items (label on top), the footer's confirms and status line, type errors,
  *  polling. */
-import { Children, createContext, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
+import { Children, createContext, useContext, useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import { CheckIcon, ChevronDownIcon, CircleBigIcon, CircleDashedIcon, CloseIcon, LinkIcon } from '@/assets/icons';
 import { Button, cx, Field, InputGroup, Labeled, Menu, MenuItem, Modal, OperationNotice, Row, SkeletonText, Spinner, type RowSlotSpec } from '@/components/ui';
 import type { GitClient, GitError, Host, TypeCheck } from '@/services/git/gitClient';
@@ -49,7 +49,7 @@ export function Window({ isOpen, onClose, title, closeButton = false, children }
   isOpen: boolean; onClose: () => void; title: string; closeButton?: boolean; children: ReactNode;
 }) {
   return (
-    <Modal isOpen={isOpen} onClose={onClose} size="md" className="flex flex-col overflow-hidden">
+    <Modal isOpen={isOpen} onClose={onClose} size="md" className="relative flex flex-col overflow-hidden">
       <Row title={<span className="text-lg text-text">{title}</span>} hover={false}
         className={cx('shrink-0 pl-4 pr-2 border-b border-stroke', closeButton ? 'py-2' : 'py-3.5')} // 56px either way
         right={closeButton ? [{ type: 'custom', unboxed: true, node: (
@@ -68,7 +68,7 @@ export function Cancel({ onClick, disabled = false }: { onClick?: () => void; di
  *  doesn't jump left"): Cancel and the primary, disabled, already in their loaded places. The primary is a placeholder
  *  like the skeleton rows (aria-hidden): the real one replaces it once the data is in. */
 export const LoadingFooter = ({ primary = 'Publish' }: { primary?: string }) => (
-  <><Spacer /><Cancel /><Button aria-hidden variant="primary" size="lg" label={primary} disabled /></>
+  <><Spacer /><Button aria-hidden variant="primary" size="lg" label={primary} disabled /></>
 );
 
 /** One view of a window: the body scrolls, the footer stays — the status line (or a question) on the left, the secondary
@@ -168,6 +168,31 @@ export function LoggedIn({ name, onLogOut, busy = false }: { name: string; onLog
         <MenuItem label="Log out" onSelect={() => { setOpen(false); onLogOut(); }} />
       </Menu>
     </span>
+  );
+}
+
+/** Confetti over the window when the site is published (owner 2026-11-30): `fire` counts bursts — a new value starts one,
+ *  ~2s, then gone. Kit colours, CSS only (theme.css .sq-confetti); none under reduced motion. Pieces are spread by a fixed
+ *  pattern (no randomness: the same burst every time). */
+const CONFETTI_COLORS = ['bg-btn-primary-fill-default', 'bg-accent', 'bg-success', 'bg-info', 'bg-warning', 'bg-error'];
+const CONFETTI = Array.from({ length: 48 }, (_, i) => ({ x: (i * 37) % 100, dx: ((i * 53) % 120) - 60, rot: ((i * 97) % 720) - 360,
+  delay: (i * 29) % 300, duration: 1400 + ((i * 61) % 700), color: CONFETTI_COLORS[i % CONFETTI_COLORS.length] }));
+export function Confetti({ fire }: { fire: number }) {
+  const [burst, setBurst] = useState(0);
+  useEffect(() => {
+    if (!fire || window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) return;
+    setBurst(fire);
+    const t = setTimeout(() => setBurst(0), 2400);
+    return () => clearTimeout(t);
+  }, [fire]);
+  if (!burst) return null;
+  return (
+    <div aria-hidden data-testid="confetti" className="pointer-events-none absolute inset-0 overflow-hidden">
+      {CONFETTI.map((p, i) => (
+        <span key={`${burst}-${i}`} className={cx('sq-confetti absolute w-1.5 h-2.5', p.color)}
+          style={{ left: `${p.x}%`, '--sq-dx': `${p.dx}px`, '--sq-rot': `${p.rot}deg`, animationDelay: `${p.delay}ms`, animationDuration: `${p.duration}ms` } as CSSProperties} />
+      ))}
+    </div>
   );
 }
 

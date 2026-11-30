@@ -309,3 +309,13 @@ svg[data-sq-icon]:is([width="16"], [class~="w-4"], [class~="size-4"]) .sq-g24 { 
   animation: sq-shimmer 1.6s linear infinite;
 }
 @media (prefers-reduced-motion: reduce) { .sq-text-shimmer { animation: none; background: none; color: var(--color-text-secondary); } }
+
+/* Confetti when a site is published (the Publish window, owner 2026-11-30): pieces fall from the top of the window, drift
+   (--sq-dx) and spin (--sq-rot), then fade; duration and delay come per piece. */
+@keyframes sq-confetti-fall {
+  from { top: -12px; transform: translateX(0) rotate(0deg); opacity: 1; }
+  80% { opacity: 1; }
+  to { top: 100%; transform: translateX(var(--sq-dx)) rotate(var(--sq-rot)); opacity: 0; }
+}
+.sq-confetti { animation: sq-confetti-fall 1.6s cubic-bezier(.2, .6, .4, 1) both; }
+@media (prefers-reduced-motion: reduce) { .sq-confetti { display: none; } }

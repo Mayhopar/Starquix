@@ -139,7 +139,7 @@ describe('PublishFlow — the two layers (the owner\'s drawing, 2026-11-29)', ()
     expect(items).toHaveClass('pl-12', 'pr-6', 'pt-2', 'gap-4');
     expect(await within(items).findByPlaceholderText('Free address on workers.dev')).toBeTruthy();
     expect(row('Push to GitHub').compareDocumentPosition(deploy) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    expect(await button('Cancel')).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Cancel' })).toBeNull(); // the window's ✕ closes (owner 2026-11-30)
     expect(await button('Publish to Cloudflare')).toBeTruthy();
     expect(screen.queryByText(/Vercel token/)).toBeNull();
   });
@@ -344,6 +344,30 @@ describe('PublishFlow — the two layers (the owner\'s drawing, 2026-11-29)', ()
 
   // Owner 2026-11-30: "first pushes to GitHub and then deploys to Cloudflare … once a step is complete it must show a check
   // mark … if something doesn't work, a cross, red".
+  it('owner 2026-11-30: confetti once the site is published — Cloudflare: the upload went through; not after a failed one', async () => {
+    const c = fakeClient(status({ changed: 1 }), { cloudflareAddress: vi.fn(async () => ({ url: '' })),
+      cloudflarePublish: vi.fn().mockRejectedValueOnce(new GitError('cloudflare', 'nope')).mockResolvedValue({ wrote: false }) });
+    open(c);
+    fireEvent.click(await enabled('Publish to Cloudflare'));
+    expect(await screen.findByText("Cloudflare didn't accept this.")).toBeTruthy();
+    expect(screen.queryByTestId('confetti')).toBeNull();
+    fireEvent.click(await enabled('Publish to Cloudflare'));
+    const confetti = await screen.findByTestId('confetti');
+    expect(confetti.querySelectorAll('.sq-confetti')).toHaveLength(48);
+    expect(confetti).toHaveClass('pointer-events-none', 'absolute', 'inset-0');
+  });
+
+  it('confetti for a GitHub host once its build of the push succeeds — not at the push', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const c = fakeClient(status({ ...REPO, host: 'netlify', changed: 1 }), {}, [D({ state: 'pending' }), D({ state: 'success', liveUrl: 'https://site.netlify.app' })]);
+    open(c);
+    fireEvent.click(await enabled('Publish'));
+    await waitFor(() => expect(c.publishChanges).toHaveBeenCalled());
+    expect(screen.queryByTestId('confetti')).toBeNull(); // pushed, still building
+    await act(async () => { await vi.advanceTimersByTimeAsync(10_000); }); // the poll reads success
+    expect(await screen.findByTestId('confetti')).toBeTruthy();
+  });
+
   describe('the steps while publishing (GitHub, then Cloudflare)', () => {
     const slot = (layer: string) => line(layer).querySelector('.sq-icon-slot') as HTMLElement;
     const state = (layer: string) => (within(line(layer)).queryByRole('status', { name: 'Loading' }) ? 'running'

@@ -50,9 +50,11 @@ interface Props {
   /** The merge note's way to Versions (ledger 37). */
   onOpenVersions: () => void;
   onBusy?: (busy: boolean) => void;
+  /** The upload went through: the site is published (confetti). */
+  onPublished?: () => void;
 }
 
-export function CloudflarePublish({ client, status: s, projectName, check, layers, current, stays, github = null, onBadge, onChanged, onOpenVersions, onBusy }: Props) {
+export function CloudflarePublish({ client, status: s, projectName, check, layers, current, stays, github = null, onBadge, onChanged, onOpenVersions, onBusy, onPublished }: Props) {
   const [n, setN] = useState<CloudflareStatus | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<GitError | null>(null);
@@ -105,6 +107,7 @@ export function CloudflarePublish({ client, status: s, projectName, check, layer
     const upload = async () => { await client.cloudflarePublish(projectName, st.worker ? stamp() : 'Publish site'); };
     if (github) { if (!(await github.publish(upload))) return; } else await upload();
     watch();
+    onPublished?.();
   }
   /** Ledger 1/38: the guard, then the first click signs in and carries on. */
   function publish(st: CloudflareStatus | null = n) {
@@ -187,7 +190,7 @@ export function CloudflarePublish({ client, status: s, projectName, check, layer
     {current && worker && <Button variant="ghost" size="lg" label="Unpublish" loading={busy === 'unpublish'} disabled={!!busy}
       onClick={() => void run('unpublish', client.cloudflareUnpublish)} />}
     {settling && !polling && !busy && <Button variant="ghost" size="lg" label="Check again" onClick={recheck} />}
-    <Cancel onClick={github?.cancel} />
+    {github?.cancel && <Cancel onClick={github.cancel} />}{/* only to cancel a repository switch: the ✕ closes the window */}
     {current && worker ? primary('Publish', !unpublished) : primary('Publish to Cloudflare')}
   </>);
 

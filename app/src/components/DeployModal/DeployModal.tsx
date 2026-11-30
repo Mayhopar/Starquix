@@ -43,7 +43,7 @@ export function DeployModal({ isOpen, onClose, doc, projectName, client, onOpenV
   }, [doc]);
 
   return (
-    <Window isOpen={isOpen} onClose={onClose} title="Publish">
+    <Window isOpen={isOpen} onClose={onClose} title="Publish" closeButton>{/* owner 2026-11-30: ✕ top right, no Cancel */}
       <PublishFlow client={client} projectName={projectName} check={cloudflareCheck} onOpenVersions={onOpenVersions} active={isOpen} />
     </Window>
   );

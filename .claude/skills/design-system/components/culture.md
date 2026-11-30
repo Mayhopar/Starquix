@@ -136,11 +136,11 @@ SearchSection (`SeoTextField`).
 ### Window (the Figma)
 Reuse the parts in `components/DeployModal/publishParts.tsx`; never re-draw them.
 ```tsx
-<Window isOpen onClose={close} title="Publish">{/* 56px header: the name (text-lg medium) only — no ✕ */}
+<Window isOpen onClose={close} title="Publish" closeButton>{/* 56px header: the name (text-lg medium) and a ✕ (owner 2026-11-30) */}
   <Pane footer={<>                       {/* 56px footer: pl-4 pr-2 py-2, a border-stroke rule (as subtle as Layers') */}
     <Status>{status}</Status>            {/* text-xs secondary on the 16px edge; empty = a spacer */}
     <Button variant="ghost" size="lg" label="Unpublish" onClick={askUnpublish} />
-    <Cancel />                           {/* secondary lg: closes the window (or cancels what's pending: onClick) */}
+    {pending && <Cancel onClick={undo} />} {/* only to cancel what's pending (a repository switch): the ✕ closes */}
     <Button variant="primary" size="lg" label="Publish" onClick={publish} />{/* 8px from the right edge */}
   </>}>
     <Layers>{/* the owner's drawing, 2026-11-29: 16px from the header, 16px apart, 24px above the footer */}
@@ -165,10 +165,10 @@ Reuse the parts in `components/DeployModal/publishParts.tsx`; never re-draw them
 - A form that is a whole sub-view puts its items in `<Form>` (16px edge, 16px apart). The footer keeps Back + the primary.
 - A choice the user must make to go on (Law 6: never a yes/no about a delete) is the same footer with
   `<FooterConfirm question="You have 2 unsaved changes…" actions={…} />` and its options.
-- No ✕ in a window header: the footer's
-  `Cancel` closes it — every view of the window has a footer, even while loading: `<LoadingFooter />` = Cancel + the
-  primary, disabled, in their loaded places, so nothing jumps when the data arrives. Esc and a click
-  outside also close. `Window closeButton` is only for a window not yet on this recipe (Versions).
+- The ✕ in the header closes a window (`Window closeButton`, owner 2026-11-30: "remove the Cancel button"); a footer's
+  `Cancel` only cancels something pending (a repository switch, a question). Every view of the window has a footer, even
+  while loading: `<LoadingFooter />` = the primary, disabled, in its loaded place, so nothing jumps when the data
+  arrives. Esc and a click outside also close.
 - A dense list inside a window (choose a repository, search results) stays panel-style: Row sm in a `Block`.
 
 ### Status, progress, failure, empty

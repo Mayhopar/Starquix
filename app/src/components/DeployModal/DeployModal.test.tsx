@@ -76,7 +76,7 @@ describe('DeployModal — the Publish window (S3/S4)', () => {
     expect(client.cloudflarePublish).not.toHaveBeenCalled();
   });
 
-  it('5. the header is the name only (no ⋯, no ✕ — the owner\'s Figma 2026-10-21/22); GitHub\'s account tops its layer: Log out → re-read → Log in; Cancel closes', async () => {
+  it('5. the header: the name and a ✕ (owner 2026-11-30: no Cancel); GitHub\'s account tops its layer: Log out → re-read → Log in; ✕ closes', async () => {
     const onClose = vi.fn();
     let user: { login: string } | null = { login: 'oleg' };
     const client = desktopClient({ status: vi.fn(async () => ({ ...STATUS, user, remote: 'https://github.com/oleg/site.git', github: { owner: 'oleg', repo: 'site' }, host: 'netlify' })),
@@ -88,12 +88,12 @@ describe('DeployModal — the Publish window (S3/S4)', () => {
     fireEvent.click(await screen.findByRole('menuitem', { name: 'Log out' }));
     await waitFor(() => expect(client.signOut).toHaveBeenCalled());
     expect(await screen.findByRole('button', { name: 'Log in' })).toBeTruthy(); // the sheet re-read
-    expect(screen.queryByRole('button', { name: 'Close' })).toBeNull();
-    fireEvent.click(screen.getByRole('button', { name: 'Cancel' })); // the footer's Cancel, next to Publish
+    expect(screen.queryByRole('button', { name: 'Cancel' })).toBeNull(); // the ✕ closes, top right
+    fireEvent.click(screen.getByRole('button', { name: 'Close' }));
     expect(onClose).toHaveBeenCalled();
   });
 
-  it('a window still loading can be left: its footer is already Cancel + Publish (disabled) — nothing jumps when it loads', async () => {
+  it('a window still loading can be left (the ✕); its footer already holds Publish (disabled) — nothing jumps when it loads', async () => {
     const onClose = vi.fn();
     render(<DeployModal isOpen onClose={onClose} doc={new Y.Doc()} projectName="p" client={desktopClient({ status: vi.fn(() => new Promise(() => {})) }) as never}
       onOpenVersions={() => {}} />);
@@ -101,7 +101,8 @@ describe('DeployModal — the Publish window (S3/S4)', () => {
     const placeholder = screen.getByText('Publish', { selector: 'button' }); // a placeholder, like the skeleton rows
     expect(placeholder).toBeDisabled();
     expect(placeholder).toHaveAttribute('aria-hidden', 'true');
-    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+    expect(screen.queryByRole('button', { name: 'Cancel' })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Close' }));
     expect(onClose).toHaveBeenCalled();
   });
 
