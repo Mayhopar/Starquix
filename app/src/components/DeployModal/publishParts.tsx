@@ -4,7 +4,7 @@
  *  polling. */
 import { createPortal } from 'react-dom';
 import { Children, createContext, useContext, useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
-import { ArrowUpRightIcon, CheckIcon, ChevronDownIcon, CircleBigIcon, CircleDashedIcon, CloseIcon, GlobeIcon } from '@/assets/icons';
+import { ArrowUpRightIcon, CheckIcon, ChevronDownIcon, CircleBigIcon, CircleDashedIcon, CloseIcon } from '@/assets/icons';
 import { Button, cx, Field, InputGroup, Labeled, Menu, MenuItem, Modal, OperationNotice, Row, SkeletonText, Spinner, type RowSlotSpec } from '@/components/ui';
 import type { GitClient, GitError, Host, TypeCheck } from '@/services/git/gitClient';
 
@@ -242,22 +242,22 @@ export const act = (label: string, onClick: () => void, o: { disabled?: boolean;
   type: 'custom', unboxed: true,
   node: <Button variant="ghost" size="sm" label={label} title={o.title} disabled={o.disabled} loading={o.loading} onClick={onClick} />,
 });
-/** The site's address as a row (owner 2026-11-30): a globe, the state in small words over the address — "Live at" /
- *  website-name.oleg.workers.dev, the words green while live — an open-in-new-tab button when it can be opened; `right`:
- *  Get a domain, or the domain's menu. `pending`: the kit spinner instead of the globe (going live, a domain setting up). */
+/** The site's address as a row (owner 2026-11-30): the state in small words over the address — "Live at" /
+ *  website-name.oleg.workers.dev, the words green while live — open-in-new-tab right beside the address; `pending`: the
+ *  kit spinner there instead (going live, a domain setting up); `right`: the domain's menu. */
 export function SiteRow({ title, address, href = null, live = false, pending = false, openLabel = 'Open site', right, testId = 'publish-state' }: {
   title: string; address: string; href?: string | null; live?: boolean; pending?: boolean; openLabel?: string; right?: ReactNode; testId?: string;
 }) {
   return (
     <div data-testid={testId}>
       <Row hover={false} className="px-0"
-        left={[pending ? { type: 'spinner' } : { type: 'icon', icon: <GlobeIcon className="w-4 h-4" />, className: live ? 'text-success' : undefined }]}
         eyebrow={<span className={live ? 'text-success' : undefined}>{title}</span>}
-        title={<span className="text-text">{address}</span>}
-        right={href || right ? [{ type: 'custom', unboxed: true, node: <div className="flex items-center gap-3">
-          {href && <Button variant="ghost" size="sm" iconOnly aria-label={openLabel} title={href} icon={<ArrowUpRightIcon className="w-4 h-4" />} onClick={() => open(href)} />}
-          {right}
-        </div> }] : undefined} />
+        title={<span className="flex items-center gap-1.5 min-w-0">
+          <span className="truncate text-text">{address}</span>
+          {pending ? <Spinner className="w-4 h-4 shrink-0" /> : href && <Button variant="link" size="sm" iconOnly aria-label={openLabel} title={href}
+            className="shrink-0 text-text-secondary hover:text-text" icon={<ArrowUpRightIcon className="w-4 h-4" />} onClick={() => open(href)} />}
+        </span>}
+        right={right ? [{ type: 'custom', unboxed: true, node: right }] : undefined} />
     </div>
   );
 }

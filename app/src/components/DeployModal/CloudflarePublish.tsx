@@ -183,9 +183,9 @@ export function CloudflarePublish({ client, status: s, projectName, check, layer
     unknown: { title: "Can't check", notice: { title: "Can't check the domain right now.", action: { label: 'Check again', onClick: recheck } } }, // review 6
   };
   const view = domain && DOMAIN[domain.state];
-  // No domain yet: Get a domain sits beside the address (owner 2026-11-30), no Domain item
+  // No domain yet: Get a domain under the address (owner 2026-11-30), no Domain item
   const getDomain = worker && account && !domain
-    ? <Button variant="secondary" size="md" label="Get a domain" disabled={!!busy} onClick={() => setSearching(true)} /> : null;
+    ? <Button variant="secondary" size="md" label="Get a domain" className="self-start" disabled={!!busy} onClick={() => setSearching(true)} /> : null;
   const toggleDomainMenu = () => setDomainMenu(o => !o);
   const domainMenuButton = <Button ref={menuRef} variant="ghost" size="sm" aria-label="Domain options" title="Domain options" disabled={!!busy}
     icon={<GearIcon className="w-4 h-4" />} iconRight={<ChevronDownIcon className="w-4 h-4" />} onClick={toggleDomainMenu} />;
@@ -216,11 +216,12 @@ export function CloudflarePublish({ client, status: s, projectName, check, layer
           </Labeled>
         )}
         {/* the site's address as a row (owner 2026-11-30): a globe, "Live at" over the address; Get a domain on its right */}
-        {worker && address && reachable ? <SiteRow title="Live at" address={bare(address)} href={address} live right={getDomain ?? (live ? domainMenuButton : undefined)} />
-          : worker?.url ? <SiteRow title="Going live at" address={bare(worker.url)} pending right={getDomain} /> // not answering yet: nothing to open
-          : worker ? <SiteRow title="On Cloudflare as" address={worker.name} right={getDomain} />
+        {worker && address && reachable ? <SiteRow title="Live at" address={bare(address)} href={address} live right={live ? domainMenuButton : undefined} />
+          : worker?.url ? <SiteRow title="Going live at" address={bare(worker.url)} pending /> // not answering yet: nothing to open
+          : worker ? <SiteRow title="On Cloudflare as" address={worker.name} />
           : n.offline ? <SiteRow title="Was live at" address={bare(n.offline)} />
           : <SiteRow title="Will be at" address="a free address on workers.dev" />}
+        {getDomain /* below the address (owner 2026-11-30) */}
         {worker && account && domain && !live && view && ( // a domain on its way: its own row, the state over its name, until it is live
           <SiteRow testId="domain-state" title={view.title} address={domain.name} pending={SETTLING.includes(domain.state)} right={domainMenuButton} />
         )}

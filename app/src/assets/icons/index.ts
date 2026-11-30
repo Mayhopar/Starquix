@@ -85,7 +85,6 @@ const FillIcon = icon('fill');
 const FixedWidthIcon = icon('fixed-width');
 const FrameIcon = icon('frame');
 const GearIcon = icon('gear');
-const GlobeIcon = icon('globe');
 const GapIcon = icon('gap');
 const GapXIcon = icon('gap-x');
 const GapXyIcon = icon('gap-xy');
@@ -231,7 +230,6 @@ export {
   FixedWidthIcon,
   FrameIcon,
   GearIcon,
-  GlobeIcon,
   GapIcon,
   GapXIcon,
   GapXyIcon,
