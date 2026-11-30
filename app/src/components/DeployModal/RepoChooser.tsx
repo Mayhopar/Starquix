@@ -4,8 +4,9 @@
  * without a repo, or Use another repository) and Versions (Back up) use it; they own the ops and the footer. The states are
  * ledger cases of docs/plans/2026-10-18-publish-into-existing-repo-design.md (E1–E6) and docs/plans/2026-10-14-github-publish-design.md (12–14).
  */
-import { useCallback, useEffect, useRef, useState } from 'react';
-import { Button, Field, InputGroup, Labeled, Row, SearchField, SegmentedControl } from '@/components/ui';
+import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
+import { ChevronDownIcon, PlusIcon } from '@/assets/icons';
+import { Button, Field, InputGroup, Labeled, Menu, MenuItem, Row, SearchField, SegmentedControl } from '@/components/ui';
 import { parseGitError, type GitClient, type GitError, type Host, type RepoPreview, type RepoSummary } from '@/services/git/gitClient';
 import { Block, Busy, ChoiceRow, destination, isDestination, noAccess, Notices, NoticeView, Pane, Prop, slug, Spacer, type Notice } from './publishParts';
 
@@ -87,11 +88,28 @@ export async function linkChosen(client: GitClient, { c, patch }: ChooserApi, ho
   return true;
 }
 
-/** The chosen repository as window form items (label on top; the parent lays them out 16px apart). New: Repository (name) +
- *  Use existing, a free name after a clash, Visibility. Existing: the repo + New / Change, what changes on GitHub (E4),
- *  Publish to (E6), the host clash (W5), not Astro (into 16). */
-export function RepoRows({ chooser, login, host, disabled, onUseHost }: {
-  chooser: ChooserApi; login: string; host: Host | null; disabled: boolean; onUseHost?: (h: Host) => void;
+/** What checking a picked repository can answer (into 6–13, 17–22, 31): main's sentence, the organization hint, gone, offline. */
+export function repoNotice(e: GitError, picked: RepoRef | null, login: string, retry: () => void, noticeFor: (e: GitError) => Notice): Notice {
+  if (e.code === 'repo-unsupported') return { title: e.message }; // 9/17–19: main's sentence
+  if (e.code === 'no-access') return noAccess(e, picked?.owner ?? '', login);
+  if (e.code === 'repo-gone') return { title: 'That repository is gone or you lost access.', detail: 'Pick another one.' }; // 22
+  if (e.code === 'offline') return { title: "You're offline.", detail: 'Checking a repository needs a connection.', action: { label: 'Retry', onClick: retry } };
+  return noticeFor(e);
+}
+const same = (a: RepoRef, b: RepoRef) => fullName(a).toLowerCase() === fullName(b).toLowerCase();
+
+/** The chosen repository as window form items (owner 2026-11-30): Repository and Branch side by side, as dropdowns — the
+ *  repositories with a "+ New repository" row on top (a new one's name is typed in the field), the default branch with a
+ *  "+ Create new branch" row (its name is typed in the field) — then Changes and Stays (E4); a new repository's free name
+ *  after a clash and Visibility; the host clash (W5), not Astro (into 16). "Find a repository…" opens the full list. */
+export function RepoRows({ client, chooser, login, branch, host, exclude = null, disabled, noticeFor, onUseHost }: {
+  client: GitClient; chooser: ChooserApi; login: string;
+  /** The branch you're on: what a new repository receives. */
+  branch: string;
+  host: Host | null;
+  /** Use another repository (R2): the one in use is not offered. */
+  exclude?: RepoRef | null;
+  disabled: boolean; noticeFor: (e: GitError) => Notice; onUseHost?: (h: Host) => void;
 }) {
   const { c, patch } = chooser;
   const p = existing(c);
@@ -102,26 +120,64 @@ export function RepoRows({ chooser, login, host, disabled, onUseHost }: {
     field.current?.focus({ preventScroll: true });
     field.current?.scrollIntoView?.({ block: 'center' });
   }, [isNew]);
+  const [repoMenu, setRepoMenu] = useState(false);
+  const [branchMenu, setBranchMenu] = useState(false);
+  const repoRef = useRef<HTMLButtonElement>(null);
+  const branchRef = useRef<HTMLButtonElement>(null);
+  const [repos, setRepos] = useState<RepoSummary[] | null>(null);
+  const [checking, setChecking] = useState<RepoRef | null>(null);
+  const [pickError, setPickError] = useState<{ ref: RepoRef; error: GitError } | null>(null);
+  const latest = useRef(0);
+
+  const toggleRepos = () => { setRepoMenu(o => !o); if (!repos) client.repos().then(setRepos, () => setRepos([])); };
+  /** A repository from the menu: checked (its preview), then it is the chosen one; only the newest pick's answer counts. */
+  const use = (r: RepoRef) => {
+    setRepoMenu(false);
+    const n = ++latest.current;
+    setChecking(r); setPickError(null);
+    client.inspectRepo(r.owner, r.repo).then(
+      pv => { if (n === latest.current) { setChecking(null); patch({ mode: 'existing', into: pv, toNew: false, branch: '' }); } },
+      e => { if (n === latest.current) { setChecking(null); setPickError({ ref: r, error: parseGitError(e) }); } });
+  };
+  const chevron = (ref: React.RefObject<HTMLButtonElement | null>, label: string, onClick: () => void) => (
+    <Button ref={ref} variant="ghost" size="sm" iconOnly aria-label={label} title={label} disabled={disabled} icon={<ChevronDownIcon className="w-4 h-4" />} onClick={onClick} />
+  );
+  const shown = (repos ?? []).filter(r => !(exclude && same(r, exclude)));
+  const repoItems = (
+    <Menu isOpen={repoMenu} onClose={() => setRepoMenu(false)} triggerRef={repoRef} placement="bottom-end">
+      <MenuItem icon={<PlusIcon className="w-4 h-4" />} label="New repository" selected={!p} onSelect={() => { setRepoMenu(false); setPickError(null); patch({ mode: 'new', into: null }); }} />
+      {!repos ? <MenuItem label="Loading your repositories…" disabled />
+        : shown.map(r => <MenuItem key={fullName(r)} label={fullName(r)} caption={r.private ? 'Private' : undefined} selected={!!p && same(p, r)} onSelect={() => use(r)} />)}
+      <MenuItem label="Find a repository…" onSelect={() => { setRepoMenu(false); patch({ listing: null }); }} />
+    </Menu>
+  );
+  const checkingCaption = checking ? `Checking ${fullName(checking)}…` : null;
+  const notices = (extra?: ReactNode) => (
+    <Notices flush>
+      {pickError && <NoticeView notice={repoNotice(pickError.error, pickError.ref, login, () => use(pickError.ref), noticeFor)} />}
+      {extra}
+    </Notices>
+  );
 
   if (!p) {
     const e = c.nameError;
     return (
       <>
-        <Labeled label="Repository" error={e?.message}>
-          <InputGroup layout="row" gap={2}>
+        <InputGroup layout="dual" gap={2}>
+          <Labeled label="Repository" error={e?.message} caption={checkingCaption}>
             <Field size="lg" value={c.name} onChange={v => patch({ name: v, nameError: null })} aria-label="Repository name" error={!!e} disabled={disabled}
-              className="flex-1" />
-            {/* case 12: a name that is taken by a repo of theirs opens the list with it picked */}
-            <Button variant="outline" size="md" label="Use existing" disabled={disabled}
-              onClick={() => patch({ listing: e?.taken ? { owner: login, repo: e.taken } : null, nameError: null })} />
-          </InputGroup>
-        </Labeled>
+              trailing={chevron(repoRef, 'Repository options', toggleRepos)} />
+          </Labeled>
+          <Prop label="Branch" value={branch} />{/* a new repository receives the branch you're on */}
+        </InputGroup>
+        {repoItems}
         {e?.suggestion && <Prop label="Free name" value={e.suggestion}
           actions={<Button variant="outline" size="md" label="Use it" disabled={disabled} onClick={() => patch({ name: e.suggestion!, nameError: null })} />} />}
         <Labeled label="Visibility">
           <InputGroup layout="row"><SegmentedControl size="lg" className="w-48" value={c.isPrivate ? 'private' : 'public'} onChange={v => patch({ isPrivate: v === 'private' })}
             options={[{ value: 'public', label: 'Public' }, { value: 'private', label: 'Private' }]} /></InputGroup>
         </Labeled>
+        {notices()}
       </>
     );
   }
@@ -133,36 +189,38 @@ export function RepoRows({ chooser, login, host, disabled, onUseHost }: {
     : p.changed + p.added + p.removedCount === 0 ? 'No files change'
     : `${p.changed.toLocaleString()} changed · ${p.added.toLocaleString()} new · ${p.removedCount.toLocaleString()} removed`;
   const history = p.empty ? '' : 'GitHub keeps the history.';
+  const toggleBranches = () => setBranchMenu(o => !o);
+  const branchCaption = isNew ? 'Goes live when you merge it on GitHub' : !host ? "The repository's default branch" : 'Goes live right away';
   return (
     <>
-      <Prop label="Repository" value={fullName(p)} caption={p.private ? 'Private' : 'Public'} actions={<>
-        <Button variant="outline" size="md" label="New" disabled={disabled} onClick={() => patch({ mode: 'new', into: null })} />
-        <Button variant="outline" size="md" label="Change" disabled={disabled} onClick={() => patch({ listing: p })} />
-      </>} />
+      <InputGroup layout="dual" gap={2}>
+        <Prop label="Repository" value={fullName(p)} caption={checkingCaption ?? (p.private ? 'Private' : 'Public')} onOpen={disabled ? undefined : toggleRepos}
+          icons={chevron(repoRef, 'Repository options', toggleRepos)} />
+        {isNew ? (
+          <Labeled label="Branch" caption={branchCaption}>
+            <Field size="lg" ref={field} value={c.branch} onChange={v => patch({ branch: v })} aria-label="Branch name" placeholder="starquix" disabled={disabled}
+              trailing={chevron(branchRef, 'Branch options', toggleBranches)} />
+          </Labeled>
+        ) : <Prop label="Branch" value={p.branch} caption={branchCaption} onOpen={disabled ? undefined : toggleBranches}
+          icons={chevron(branchRef, 'Branch options', toggleBranches)} />}
+      </InputGroup>
+      {repoItems}
+      <Menu isOpen={branchMenu} onClose={() => setBranchMenu(false)} triggerRef={branchRef} placement="bottom-end">
+        <MenuItem label={p.branch} selected={!isNew} onSelect={() => { setBranchMenu(false); patch({ toNew: false }); }} />
+        <MenuItem icon={<PlusIcon className="w-4 h-4" />} label="Create new branch" selected={isNew} disabled={!allowed}
+          caption={allowed ? undefined : `GitHub Pages only publishes ${p.branch}`} onSelect={() => { setBranchMenu(false); patch({ toNew: true }); }} />
+      </Menu>
       <Prop label="Changes" value={changes} testId="into-preview"
         tooltip={[history, p.removedCount ? `Removed:\n${p.removed.slice(0, 3).join('\n')}${more}` : ''].filter(Boolean).join('\n')} />
       {dropped && <Prop label="Leaves GitHub" value={dropped} tooltip="Hosts install and build these themselves." />}
       {p.kept.length > 0 && <Prop label="Stays" value={p.kept.join(', ')} tooltip="GitHub's own files" />}
-      <Labeled label="Publish to">
-        <div role="radiogroup" aria-label="Publish to">
-          <ChoiceRow title={p.branch} label={p.branch} checked={!isNew} onPick={() => patch({ toNew: false })} disabled={disabled}
-            meta={!host ? "The repository's default branch" : 'Goes live right away'} />
-          <ChoiceRow title="A new branch" label="A new branch" checked={isNew} onPick={() => patch({ toNew: true })} disabled={disabled || !allowed}
-            meta={allowed ? 'Goes live when you merge it on GitHub' : `GitHub Pages only publishes ${p.branch}`} />
-        </div>
-      </Labeled>
-      {isNew && (
-        <Labeled label="Branch name">
-          <Field size="lg" ref={field} value={c.branch} onChange={v => patch({ branch: v })} aria-label="Branch name" placeholder="starquix" disabled={disabled} />
-        </Labeled>
-      )}
-      <Notices flush>
+      {notices(<>
         {clash && isDestination(host) && ( // W5: the pick stands until the nudge is taken
           <NoticeView notice={{ title: `${destination(clash).title} already deploys ${p.repo}.`, detail: `${destination(host).title} would be a second site.`,
             action: { label: `Use ${destination(clash).title} instead`, onClick: () => onUseHost?.(clash) } }} />
         )}
         {!p.astro && <NoticeView notice={{ title: `${p.repo} isn't an Astro site.`, detail: 'Publishing replaces its files with this site.' }} />}
-      </Notices>
+      </>)}
     </>
   );
 }
@@ -206,19 +264,13 @@ export function RepoList({ client, login, initial, exclude = null, noticeFor, on
   }, [client]);
   useEffect(() => { if (initial) pick(initial); }, []); // eslint-disable-line react-hooks/exhaustive-deps -- once, on open
 
-  const notice = (e: GitError, retry: () => void): Notice => {
-    if (e.code === 'repo-unsupported') return { title: e.message }; // 9/17–19: main's sentence
-    if (e.code === 'no-access') return noAccess(e, picked?.owner ?? '', login);
-    if (e.code === 'repo-gone') return { title: 'That repository is gone or you lost access.', detail: 'Pick another one.' }; // 22
-    if (e.code === 'offline') return { title: "You're offline.", detail: 'Checking a repository needs a connection.', action: { label: 'Retry', onClick: retry } };
-    return noticeFor(e);
-  };
+  const notice = (e: GitError, retry: () => void): Notice => repoNotice(e, picked, login, retry, noticeFor);
   const q = query.trim();
-  const same = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
-  const inUse = !!exclude && same(q, fullName(exclude));
-  const shown = (repos ?? []).filter(r => fullName(r).toLowerCase().includes(q.toLowerCase()) && !(exclude && same(fullName(r), fullName(exclude))));
+  const sameName = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
+  const inUse = !!exclude && sameName(q, fullName(exclude));
+  const shown = (repos ?? []).filter(r => fullName(r).toLowerCase().includes(q.toLowerCase()) && !(exclude && same(r, exclude)));
   // 8: a full owner/name the list doesn't show (more than 100 repos, or not listed) is checked like any other.
-  const typed = /^[\w.-]+\/[\w.-]+$/.test(q) && !inUse && !shown.some(r => same(fullName(r), q)) ? q : null;
+  const typed = /^[\w.-]+\/[\w.-]+$/.test(q) && !inUse && !shown.some(r => sameName(fullName(r), q)) ? q : null;
   return (
     <Pane footer={<>
       <Button variant="ghost" size="lg" label="Back" onClick={onBack} />
@@ -238,7 +290,7 @@ export function RepoList({ client, login, initial, exclude = null, noticeFor, on
           : (
             <div role="radiogroup" aria-label="Your repositories">
               {shown.map(r => (
-                <ChoiceRow key={fullName(r)} title={fullName(r)} label={fullName(r)} checked={!!picked && same(fullName(picked), fullName(r))}
+                <ChoiceRow key={fullName(r)} title={fullName(r)} label={fullName(r)} checked={!!picked && same(picked, r)}
                   onPick={() => pick(r)} meta={`Pushed ${pushedOn(r.pushedAt)}`} badge={r.private ? { label: 'Private', variant: 'default' } : null} />
               ))}
               {!shown.length && <Row size="sm" className="px-2" hover={false}

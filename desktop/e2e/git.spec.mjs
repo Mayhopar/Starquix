@@ -153,12 +153,13 @@ test('G3: publish into an existing repo — the project goes on top of its histo
 
     await openWindow(page, 'Versions');
     await page.getByRole('button', { name: 'Back up', exact: true }).click();
-    await page.getByRole('button', { name: 'Use existing' }).click();
+    await page.getByRole('button', { name: 'Repository options' }).click(); // the Repository dropdown → the full list
+    await page.getByRole('menuitem', { name: 'Find a repository…' }).click();
     await page.getByRole('radio', { name: 'e2e/my-site' }).click();
     await page.getByRole('button', { name: 'Use my-site' }).click(); // enabled once the preview is in
     // The stub's REST tree is empty (main.mjs), so the counts say "all new"; the git result below is the real check.
     await expect(page.getByTestId('into-preview').getByRole('textbox')).toHaveValue(/0 removed/); // the Changes field (Figma 2026-10-21)
-    await expect(page.getByRole('radio', { name: 'main' })).toBeChecked(); // Publish to: the default branch
+    await expect(page.getByRole('textbox', { name: 'Branch' })).toHaveValue('main'); // the Branch dropdown: the default branch
     await page.getByRole('button', { name: 'Back up into my-site' }).click();
     await expect(page.getByText('· Up to date')).toBeVisible({ timeout: 60_000 });
 

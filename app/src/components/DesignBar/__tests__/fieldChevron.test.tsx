@@ -15,7 +15,7 @@ describe('one dropdown chevron', () => {
 
   it('the Field select chevron is 16px in text-secondary, 4px inside its 1px-bordered box', () => {
     expect(canonical?.split(' ')).toEqual(expect.arrayContaining(['w-4', 'h-4', 'text-text-secondary']));
-    expect(chevron(select).parentElement!.className).toMatch(/\bmr-1\b/);
+    expect(chevron(select).parentElement!.className).toMatch(/\bright-1\b/); // laid over the select (the whole box opens it), 4px inside the edge
     expect(select.querySelector('.border-input-stroke')!.className).toMatch(/\bborder\b/);
   });
 

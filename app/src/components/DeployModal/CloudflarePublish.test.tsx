@@ -1,6 +1,6 @@
 // Ledger case numbers: docs/plans/2026-10-16-cloudflare-one-click-design.md; "sheet N": docs/plans/2026-10-20-publish-sheet-design.md
 import { describe, it, expect, vi, afterEach, beforeEach } from 'vitest';
-import { render, screen, fireEvent, waitFor, act } from '@testing-library/react';
+import { render, screen, fireEvent, waitFor, act, within } from '@testing-library/react';
 import React from 'react';
 
 vi.mock('@/assets/icons', () => {
@@ -13,6 +13,7 @@ const seo = vi.hoisted(() => ({ ensureSiteAddress: vi.fn(async (_url: string) =>
 vi.mock('@/store/seo/seoFiles', () => seo);
 
 import { CloudflarePublish } from './CloudflarePublish';
+import { LoggedIn, Window } from './publishParts';
 import { GitError, type CloudflareStatus, type GitClient, type GitStatus } from '@/services/git/gitClient';
 
 const ACCOUNT = { id: 'acc1', name: 'Mine' };
@@ -40,11 +41,12 @@ function fakeClient(states: CloudflareStatus[], over: Record<string, unknown> = 
   return c as unknown as GitClient & { log: string[] } & Record<string, ReturnType<typeof vi.fn>>;
 }
 const check = vi.fn(async () => {});
-interface Extra { onChanged?: () => void; onOpenVersions?: () => void; onBadge?: (b: unknown) => void; stays?: string | null }
+interface Extra { onChanged?: () => void; onOpenVersions?: () => void; onBadge?: (b: unknown) => void; stays?: string | null; window?: boolean }
 /** `s.host === 'cloudflare'` = Cloudflare is where the site lives (the parent passes `current`). */
 function open(client: GitClient, s: GitStatus = status(), x: Extra = {}) {
-  return render(<CloudflarePublish client={client} status={s} projectName="My Site" check={check} list={g => <div>the list{g}</div>} current={s.host === 'cloudflare'}
-    stays={x.stays ?? null} onBadge={x.onBadge ?? (() => {})} onChanged={x.onChanged ?? (() => {})} onOpenVersions={x.onOpenVersions ?? (() => {})} />);
+  const view = <CloudflarePublish client={client} status={s} projectName="My Site" check={check} layers={(g, account) => <div>the list{account}{g}</div>} current={s.host === 'cloudflare'}
+    stays={x.stays ?? null} onBadge={x.onBadge ?? (() => {})} onChanged={x.onChanged ?? (() => {})} onOpenVersions={x.onOpenVersions ?? (() => {})} />;
+  return render(x.window ? <Window isOpen onClose={() => {}} title="Publish" closeButton>{view}</Window> : view);
 }
 const enabled = async (name: string) => {
   const b = await screen.findByRole('button', { name }) as HTMLButtonElement;
@@ -53,44 +55,49 @@ const enabled = async (name: string) => {
 };
 /** The Address item: its label + helper text, and the field's value or placeholder (Figma 2026-10-21: values live in fields). */
 const address = () => { const el = screen.getByTestId('publish-state'); const f = el.querySelector('input'); return `${el.textContent} ${f?.value ?? ''} ${f?.placeholder ?? ''}`; };
-const domainMenu = async () => fireEvent.click(await screen.findByRole('button', { name: 'Domain options' }));
+const domainMenu = async () => fireEvent.click(await screen.findByRole('button', { name: 'Manage' }));
 let browser: ReturnType<typeof vi.spyOn>;
 beforeEach(() => { browser = vi.spyOn(window, 'open').mockImplementation(() => null); });
 afterEach(() => { vi.useRealTimers(); check.mockReset(); check.mockImplementation(async () => {}); browser.mockRestore(); });
 const opened = () => browser.mock.calls.map(c => c[0]);
 
 describe('CloudflarePublish (sheet 15–28)', () => {
-  it('48. the first read pending → its items in their loading state (Address, Account: label bars over field boxes), no "Loading…" row', async () => {
+  it('48. the first read pending → its items in their loading state (Address: a label bar over a field box; the account is the subline), no "Loading…" row', async () => {
     open(fakeClient([S()], { cloudflareStatus: vi.fn(() => new Promise(() => {})) }));
     const loading = await screen.findByRole('status', { name: 'Loading Cloudflare' });
-    expect(loading.querySelectorAll('.animate-pulse.h-8')).toHaveLength(2); // two 32px field boxes
+    expect(loading.querySelectorAll('.animate-pulse.h-8')).toHaveLength(1); // the 32px field box
     expect(screen.getByText('Address')).toHaveClass('text-transparent');
     expect(screen.queryByText('Loading…')).toBeNull();
   });
 
-  it('15/1. never connected: ONE click → the guard, the sign-in window, then the publish; the list stays on top', async () => {
+  it('15/1. never connected: Log in first (the primary; Publish waits), then Publish → the guard, the upload (owner 2026-11-30)', async () => {
     const c = fakeClient([S({ connected: false, account: null }), S(), LIVE]);
     open(c);
     expect(await screen.findByText('the list')).toBeTruthy();
-    expect(await screen.findByPlaceholderText('Free address on workers.dev')).toBeTruthy();
-    fireEvent.click(await screen.findByRole('button', { name: 'Publish to Cloudflare' }));
+    expect(await screen.findByText('a free address on workers.dev')).toBeTruthy(); // "Will be at" over it
+    expect(await screen.findByRole('button', { name: 'Publish to Cloudflare' })).toBeDisabled(); // logged out: you can't deploy yet
+    const logIn = screen.getByRole('button', { name: 'Log in' });
+    expect(logIn).toHaveClass('bg-btn-primary-fill-default');
+    fireEvent.click(logIn);
+    fireEvent.click(await enabled('Publish to Cloudflare'));
     await waitFor(() => expect(c.log).toEqual(['connect', 'publish:"My Site","Publish site"']));
     expect(check).toHaveBeenCalledTimes(1);
-    expect(await screen.findByDisplayValue('my-site.oleg.workers.dev')).toBeTruthy();
+    expect(await screen.findByText('my-site.oleg.workers.dev')).toBeTruthy();
   });
 
   it('16/2. closing the sign-in window is a choice: no notice, nothing published', async () => {
     const c = fakeClient([S({ connected: false, account: null })], { cloudflareConnect: vi.fn(async () => { throw new GitError('cancelled', 'Cancelled'); }) });
     open(c);
-    fireEvent.click(await screen.findByRole('button', { name: 'Publish to Cloudflare' }));
-    await enabled('Publish to Cloudflare');
+    fireEvent.click(await screen.findByRole('button', { name: 'Log in' }));
+    await enabled('Log in');
+    expect(screen.getByRole('button', { name: 'Publish to Cloudflare' })).toBeDisabled();
     expect(c.cloudflarePublish).not.toHaveBeenCalled();
     expect(screen.queryByText("That didn't work.")).toBeNull();
   });
 
   it('25/38. the Export guard refuses → its curated copy, nothing signed in or published', async () => {
     check.mockImplementation(async () => { throw new GitError('refused', 'Unpushed component instance edits would be missing.', { detail: 'Push or reset them.' }); });
-    const c = fakeClient([S({ connected: false, account: null })]);
+    const c = fakeClient([S()]);
     open(c);
     fireEvent.click(await screen.findByRole('button', { name: 'Publish to Cloudflare' }));
     expect(await screen.findByText('Unpushed component instance edits would be missing.')).toBeTruthy();
@@ -112,23 +119,22 @@ describe('CloudflarePublish (sheet 15–28)', () => {
 
   it('17/11. several accounts: the select asks once; the waiting publish then continues by itself', async () => {
     const two = [ACCOUNT, { id: 'acc2', name: 'Work' }];
-    // Reads: open · after the sign-in · the run's closing re-read · the pick's closing re-read · the continued publish's read · after it.
-    const c = fakeClient([S({ connected: false, account: null }), S({ account: null, accounts: two }), S({ account: null, accounts: two }),
+    // Reads: open · the publish run's closing re-read · the pick's closing re-read · the continued publish's read · after it.
+    const c = fakeClient([S({ account: null, accounts: two }), S({ account: null, accounts: two }),
       S({ account: two[1] }), S({ account: two[1] }), LIVE]);
     open(c);
-    fireEvent.click(await screen.findByRole('button', { name: 'Publish to Cloudflare' }));
+    fireEvent.click(await enabled('Publish to Cloudflare'));
     expect(await screen.findByText('Choose the Cloudflare account to publish to.')).toBeTruthy();
     expect(c.cloudflarePublish).not.toHaveBeenCalled();
     fireEvent.change(screen.getByLabelText('Cloudflare account'), { target: { value: 'acc2' } });
-    await waitFor(() => expect(c.log).toEqual(['connect', 'account:"acc2"', 'publish:"My Site","Publish site"']));
+    await waitFor(() => expect(c.log).toEqual(['account:"acc2"', 'publish:"My Site","Publish site"']));
   });
 
   it('17. a failed account pick keeps its notice (no publish behind it)', async () => {
     const two = [ACCOUNT, { id: 'acc2', name: 'Work' }];
-    const c = fakeClient([S({ connected: false, account: null }), S({ account: null, accounts: two })],
+    const c = fakeClient([S({ account: null, accounts: two })],
       { cloudflareAccount: vi.fn(async () => { throw new GitError('offline', 'You are offline'); }) });
     open(c);
-    fireEvent.click(await screen.findByRole('button', { name: 'Publish to Cloudflare' }));
     fireEvent.change(await screen.findByLabelText('Cloudflare account'), { target: { value: 'acc2' } });
     expect(await screen.findByText("You're offline.")).toBeTruthy();
     expect(c.cloudflarePublish).not.toHaveBeenCalled();
@@ -137,10 +143,10 @@ describe('CloudflarePublish (sheet 15–28)', () => {
   it('19. live: the address (↗ opens it), the account, Everything is published, Publish disabled, Get a domain; the badge is Live', async () => {
     const onBadge = vi.fn();
     open(fakeClient([LIVE]), status({ host: 'cloudflare' }), { onBadge });
-    expect(await screen.findByDisplayValue('my-site.oleg.workers.dev')).toBeTruthy();
-    expect(screen.getByDisplayValue('Mine')).toBeTruthy(); // the account, with Log out
-    expect(screen.getByRole('button', { name: 'Log out' })).toBeTruthy();
-    fireEvent.click(screen.getByRole('button', { name: 'Open site' }));
+    expect(await screen.findByText('my-site.oleg.workers.dev')).toBeTruthy();
+    expect(screen.getByText('as Mine')).toBeTruthy(); // the account, with Log out
+    expect(screen.getByRole('button', { name: 'Account options' })).toBeTruthy(); // its chevron opens Log out
+    fireEvent.click(screen.getByRole('button', { name: 'my-site.oleg.workers.dev' })); // the address is the link
     expect(opened()).toEqual(['https://my-site.oleg.workers.dev']);
     expect(screen.getByText('Everything is published')).toBeTruthy();
     expect((screen.getByRole('button', { name: 'Publish' }) as HTMLButtonElement).disabled).toBe(true);
@@ -151,10 +157,11 @@ describe('CloudflarePublish (sheet 15–28)', () => {
   it('5. the account is an item (no ⋯ menu — the owner\'s Figma): its name + Log out → disconnect, then the re-read drops it', async () => {
     const c = fakeClient([LIVE, S({ connected: false, account: null, worker: WORKER, published: true })]);
     open(c, status({ host: 'cloudflare' }));
-    expect(await screen.findByDisplayValue('Mine')).toBeTruthy();
-    fireEvent.click(await enabled('Log out'));
+    expect(await screen.findByText('as Mine')).toBeTruthy();
+    fireEvent.click(await enabled('Account options'));
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'Log out' }));
     await waitFor(() => expect(c.log).toContain('disconnect'));
-    await waitFor(() => expect(screen.queryByDisplayValue('Mine')).toBeNull());
+    await waitFor(() => expect(screen.queryByText('as Mine')).toBeNull());
   });
 
   it('35/36. changed files or a version after the last publish → unpublished; Publish publishes under "Update site"', async () => {
@@ -184,11 +191,11 @@ describe('CloudflarePublish (sheet 15–28)', () => {
     const onBadge = vi.fn();
     const c = fakeClient([S({ worker: { ...WORKER, reachable: false }, published: true }), LIVE]);
     open(c, status({ host: 'cloudflare' }), { onBadge });
-    expect(await screen.findByText('Going live… about a minute')).toBeTruthy();
-    expect(screen.queryByRole('button', { name: 'Open site' })).toBeNull();
+    expect(await screen.findByText('Going live at')).toBeTruthy(); // the row's title over the address (the circle spins)
+    expect(screen.queryByRole('button', { name: 'my-site.oleg.workers.dev' })).toBeNull(); // not answering yet: plain text
     await waitFor(() => expect(onBadge).toHaveBeenLastCalledWith({ label: 'Going live', variant: 'info' }));
     await act(async () => { await vi.advanceTimersByTimeAsync(10_000); });
-    await waitFor(() => expect(screen.getByRole('button', { name: 'Open site' })).toBeTruthy());
+    await waitFor(() => expect(screen.getByRole('button', { name: 'my-site.oleg.workers.dev' })).toBeTruthy());
     const calls = c.cloudflareStatus.mock.calls.length;
     await act(async () => { await vi.advanceTimersByTimeAsync(30_000); });
     expect(c.cloudflareStatus.mock.calls.length).toBe(calls);
@@ -198,7 +205,7 @@ describe('CloudflarePublish (sheet 15–28)', () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     const c = fakeClient([S({ worker: { ...WORKER, reachable: false }, published: true })]);
     open(c, status({ host: 'cloudflare' }));
-    expect(await screen.findByText('Going live… about a minute')).toBeTruthy();
+    expect(await screen.findByText('Going live at')).toBeTruthy(); // the row's title over the address (the circle spins)
     await act(async () => { await vi.advanceTimersByTimeAsync(10 * 60_000 + 10_000); });
     const calls = c.cloudflareStatus.mock.calls.length;
     await act(async () => { await vi.advanceTimersByTimeAsync(60_000); });
@@ -248,24 +255,24 @@ describe('CloudflarePublish (sheet 15–28)', () => {
     expect(await screen.findByText("Cloudflare isn't answering.")).toBeTruthy();
     expect(screen.getByText('the list')).toBeTruthy(); // other destinations stay pickable
     fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
-    expect(await screen.findByDisplayValue('my-site.oleg.workers.dev')).toBeTruthy();
+    expect(await screen.findByText('my-site.oleg.workers.dev')).toBeTruthy();
     view.unmount();
     const out = fakeClient([LIVE], { cloudflareStatus: vi.fn().mockRejectedValueOnce(new GitError('cloudflare-signed-out', 'x')).mockResolvedValue(LIVE) });
     open(out, status({ host: 'cloudflare' }));
     expect(await screen.findByText('Connect Cloudflare again.')).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'Connect Cloudflare' }));
-    expect(await screen.findByDisplayValue('my-site.oleg.workers.dev')).toBeTruthy();
+    expect(await screen.findByText('my-site.oleg.workers.dev')).toBeTruthy();
   });
 
   it('25/9/6/5. no account granted → Allow + Connect; not set up in this build / no keychain → their own copy', async () => {
     const c = fakeClient([S({ connected: false, account: null })], { cloudflareConnect: vi.fn()
       .mockRejectedValueOnce(new GitError('no-account', 'x')).mockRejectedValueOnce(new GitError('not-configured', 'x')).mockRejectedValueOnce(new GitError('no-keychain', 'x')) });
     open(c);
-    fireEvent.click(await screen.findByRole('button', { name: 'Publish to Cloudflare' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Log in' }));
     expect(await screen.findByText('Allow Starquix on a Cloudflare account.')).toBeTruthy();
-    fireEvent.click(await enabled('Publish to Cloudflare'));
+    fireEvent.click(await enabled('Log in'));
     expect(await screen.findByText('Cloudflare sign-in is not set up in this build.')).toBeTruthy();
-    fireEvent.click(await enabled('Publish to Cloudflare'));
+    fireEvent.click(await enabled('Log in'));
     expect(await screen.findByText('No system keychain to keep the Cloudflare sign-in.')).toBeTruthy();
   });
 
@@ -280,15 +287,37 @@ describe('CloudflarePublish (sheet 15–28)', () => {
 });
 
 describe('CloudflarePublish — the domain (sheet 21–23)', () => {
+  // docs/plans/2026-11-30-domain-before-publish-ledger.md (owner 2026-11-30: "Allow buying first")
+  it('nothing published yet: Get a domain on the "Will be at" row opens the search (ledger 1)', async () => {
+    open(fakeClient([S()]), status());
+    fireEvent.click(await enabled('Get a domain'));
+    expect(await screen.findByLabelText('Domain name')).toBeTruthy();
+  });
+
+  it('a domain bought before the first publish: "Will be at bakery.com" (waiting), its state while registering; Manage, no Get a domain (ledger 6)', async () => {
+    const pre = (state: 'waiting' | 'registering') => S({ domain: { name: 'bakery.com', state, sentTo: null } });
+    const view = open(fakeClient([pre('waiting')]), status());
+    await waitFor(() => expect(address()).toContain('Will be atbakery.com'));
+    expect(screen.getByRole('button', { name: 'Manage' })).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Get a domain' })).toBeNull();
+    expect(screen.queryByTestId('domain-state')).toBeNull(); // one row: the site's
+    view.unmount();
+    open(fakeClient([pre('registering')]), status());
+    await waitFor(() => expect(address()).toContain('Registeringbakery.com'));
+  });
+
   it('23/49. Get a domain is a sub-view (the list leaves); Back returns and re-reads', async () => {
     const c = fakeClient([LIVE]);
-    open(c, status({ host: 'cloudflare' }));
+    open(c, status({ host: 'cloudflare' }), { window: true });
     fireEvent.click(await screen.findByRole('button', { name: 'Get a domain' }));
     expect(await screen.findByLabelText('Domain name')).toBeTruthy();
     expect(screen.queryByText('the list')).toBeNull();
+    expect(screen.getByText('Buy a domain')).toBeTruthy(); // the window's header (owner 2026-11-30)
     const reads = c.cloudflareStatus.mock.calls.length;
-    fireEvent.click(screen.getByRole('button', { name: 'Back' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Back' })); // the header's arrow
     expect(await screen.findByRole('button', { name: 'Get a domain' })).toBeTruthy();
+    expect(screen.queryByText('Buy a domain')).toBeNull(); // the header is the window's again
+    expect(screen.queryByRole('button', { name: 'Back' })).toBeNull();
     await waitFor(() => expect(c.cloudflareStatus.mock.calls.length).toBeGreaterThan(reads));
   });
 
@@ -311,12 +340,14 @@ describe('CloudflarePublish — the domain (sheet 21–23)', () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     const c = fakeClient([domain('setting-up'), domain('https'), domain('live')]);
     open(c, status({ host: 'cloudflare' }));
-    expect(await screen.findByText('Setting up')).toBeTruthy();
+    expect(within(await screen.findByTestId('domain-state')).getByText('Setting up')).toBeTruthy(); // the domain's own row
+    expect(screen.getByTestId('domain-state').textContent).toContain('bakery.com');
     expect(address()).toContain('my-site.oleg.workers.dev');
     await act(async () => { await vi.advanceTimersByTimeAsync(10_000); });
-    expect(await screen.findByText('Setting up HTTPS')).toBeTruthy();
+    expect(await screen.findByText('Setting up HTTPS for')).toBeTruthy();
     await act(async () => { await vi.advanceTimersByTimeAsync(10_000); });
     await waitFor(() => expect(address()).toContain('bakery.com'));
+    expect(screen.queryByTestId('domain-state')).toBeNull(); // live: the site's row carries it
     await domainMenu();
     fireEvent.click(await screen.findByText('Manage on Cloudflare'));
     expect(opened()).toEqual(['https://dash.cloudflare.com/acc1/domains/registrations']);
@@ -397,8 +428,8 @@ describe('CloudflarePublish — Unpublish (U1–U5, sheet 24)', () => {
     open(c, status({ host: 'cloudflare' }), { onBadge });
     fireEvent.click(await screen.findByRole('button', { name: 'Unpublish' }));
     await waitFor(() => expect(c.log).toEqual(['unpublish']));
-    expect(await screen.findByDisplayValue('my-site.oleg.workers.dev')).toBeTruthy();
-    expect(address()).toContain('Offline');
+    expect(await screen.findByText('my-site.oleg.workers.dev')).toBeTruthy();
+    expect(address()).toContain('Was live at');
     expect(screen.getByRole('button', { name: 'Publish to Cloudflare' })).toBeTruthy();
     await waitFor(() => expect(onBadge).toHaveBeenLastCalledWith({ label: 'Offline', variant: 'default' }));
   });
@@ -408,6 +439,16 @@ describe('CloudflarePublish — Unpublish (U1–U5, sheet 24)', () => {
     open(c, status({ host: 'cloudflare' }));
     fireEvent.click(await screen.findByRole('button', { name: 'Unpublish' }));
     expect(await screen.findByText("Cloudflare didn't accept this.")).toBeTruthy();
-    expect(screen.getByDisplayValue('my-site.oleg.workers.dev')).toBeTruthy();
+    expect(screen.getByText('my-site.oleg.workers.dev')).toBeTruthy();
+  });
+});
+
+describe('LoggedIn (owner 2026-11-30: the Cloudflare account was too long)', () => {
+  it('drops "\'s Account" and puts … in the middle of an email; the full name on hover', () => {
+    render(<LoggedIn name="pat.example.user@example.com's Account" onLogOut={() => {}} />);
+    const name = screen.getByText('as pat.exam…@example.com');
+    expect(name).toHaveAttribute('title', "pat.example.user@example.com's Account");
+    render(<LoggedIn name="Mayhopar" onLogOut={() => {}} />);
+    expect(screen.getByText('as Mayhopar')).toBeTruthy(); // a short name stays as it is
   });
 });

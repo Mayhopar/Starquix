@@ -30,8 +30,8 @@
 
   /* === TEXT === */
   --color-text:                         light-dark(var(--color-stone-800), var(--color-stone-200));         /* Text/Default */
-  --color-text-muted:                   light-dark(var(--color-stone-600), var(--color-stone-400));         /* Active/Secondary */
-  --color-text-muted-hover:             light-dark(var(--color-stone-700), var(--color-stone-300));         /* Active/Secondary Hover */
+  --color-text-muted:                   light-dark(var(--color-stone-700), var(--color-stone-300));         /* Active/Secondary — one step nearer Text (owner 2026-11-30; Figma: 600 / 400) */
+  --color-text-muted-hover:             light-dark(var(--color-stone-800), var(--color-stone-200));         /* Active/Secondary Hover — moved with it (Figma: 700 / 300) */
   --color-text-secondary:               var(--color-stone-500);                                             /* Text/Secondary */
   --color-text-disabled:                light-dark(var(--color-stone-300), var(--color-stone-700));         /* Text/Disabled */
 
@@ -55,6 +55,7 @@
   --color-warning-subtle:               color-mix(in srgb, var(--color-amber-500) 15%, transparent);
   --color-info-subtle:                  color-mix(in srgb, var(--color-blue-500) 15%, transparent);
   --color-accent:                       var(--color-blue-400);                                              /* active toggles, expanded indicators */
+  --color-toggle-knob:                  light-dark(var(--color-stone-50), var(--color-white));               /* the toggle's knob: white in dark (owner 2026-11-30) */
   --color-accent-strong:                var(--color-blue-500);                                              /* focus rings, drop indicators */
 
   /* === BUTTONS — named after the Figma variables Buttons/{Style}/{Fill|Text}/{State} (page 95:13). Layer and content
@@ -85,8 +86,9 @@
          stay outlined on the surface. Dark (owner 2026-10-22): half a step LIGHTER than the surface, stone-750, with
          Stroke/Darker as the edge (Stroke/Default is stone-750 too and would vanish into the fill). === */
   --color-input-fill:                   light-dark(var(--color-bg-contrast), var(--color-stone-750));
-  --color-input-fill-window:            light-dark(transparent, var(--color-input-fill));
+  --color-input-fill-window:            transparent;                                                         /* owner 2026-11-30: no fill in a window, both modes — the outline is the field */
   --color-input-stroke:                 light-dark(var(--color-stroke), var(--color-stroke-darker));
+  --color-input-stroke-hover:           light-dark(var(--color-stroke-darker), var(--color-stone-600));       /* a field lit on hover / focus (owner 2026-11-30) */
 
   /* === CANVAS OVERLAYS === */
   --color-overlay-selection:            var(--color-yellow-500);
@@ -290,3 +292,23 @@ svg[data-sq-icon]:is([width="16"], [class~="w-4"], [class~="size-4"]) .sq-g24 { 
 .sq-icon-slot.sq-icon-size-16 > svg[data-sq-icon] .sq-g24 { display: none; }
 .sq-icon-slot:is(.sq-icon-size-20, .sq-icon-size-24) > svg[data-sq-icon] .sq-g16 { display: none; }
 .sq-icon-slot:is(.sq-icon-size-20, .sq-icon-size-24) > svg[data-sq-icon] .sq-g24 { display: inline; }
+
+/* The kit Spinner (owner 2026-11-30): a 2px ring whose stroke fades around the circle, from the line's colour to nothing —
+   a conic gradient masked to a ring; it turns with animate-spin. */
+.sq-spinner {
+  background: conic-gradient(from 0deg, transparent, currentColor);
+  -webkit-mask: radial-gradient(farthest-side, transparent calc(100% - 2px), black calc(100% - 2px));
+  mask: radial-gradient(farthest-side, transparent calc(100% - 2px), black calc(100% - 2px));
+}
+/* Work in progress said in words (a window footer's status while it publishes, owner 2026-11-30): a lighter band sweeps the
+   dimmed text from left to right, like a skeleton's pulse. */
+@keyframes sq-shimmer { from { background-position: 100% 0; } to { background-position: 0% 0; } }
+.sq-text-shimmer {
+  background: linear-gradient(90deg, var(--color-text-secondary) 40%, var(--color-text) 50%, var(--color-text-secondary) 60%);
+  background-size: 300% 100%;
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  animation: sq-shimmer 1.6s linear infinite;
+}
+@media (prefers-reduced-motion: reduce) { .sq-text-shimmer { animation: none; background: none; color: var(--color-text-secondary); } }

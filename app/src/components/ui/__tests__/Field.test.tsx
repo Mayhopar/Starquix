@@ -40,6 +40,27 @@ describe('ui/Field', () => {
     expect(onChange).toHaveBeenCalledWith('y');
   });
 
+  it('select: the whole field opens it — the select spans the box, its chevron lies over it and lets clicks through (owner 2026-11-29)', () => {
+    for (const [size, pad, slot] of [['lg', 'pr-9', 'min-w-6'], ['md', 'pr-7', 'w-4'], ['sm', 'pr-7', 'w-4']] as const) {
+      const { unmount } = render(<Field as="select" size={size} value="x" onChange={() => {}} aria-label="Pick" options={[{ value: 'x', label: 'X' }]} />);
+      const select = screen.getByLabelText('Pick');
+      const box = select.parentElement!;
+      expect(box).toHaveClass('relative');
+      expect(select).toHaveClass('flex-1', pad); // to the box's right edge, its text clear of the chevron (8px + the slot + 4px)
+      const chevron = box.lastElementChild!;
+      expect(chevron).not.toBe(select);
+      expect(chevron).toHaveClass('absolute', 'right-1', 'inset-y-0', 'pointer-events-none', slot);
+      unmount();
+    }
+  });
+
+  it('hovered or focused, a field lights a little: its edge, and a window field\'s dimmed value turns ink (owner 2026-11-30)', () => {
+    render(<Field size="lg" value="oleg/site" onChange={() => {}} aria-label="Repo" />);
+    const input = screen.getByLabelText('Repo');
+    expect(input.parentElement).toHaveClass('group/field', 'hover:border-input-stroke-hover', 'focus-within:border-input-stroke-hover');
+    expect(input).toHaveClass('text-text-muted', 'transition-colors', 'group-hover/field:text-text', 'group-focus-within/field:text-text'); // eased, not a jump
+  });
+
   it('error string renders border + message', () => {
     const { container } = render(<Field value="v" onChange={() => {}} error="Taken" />);
     expect(screen.getByText('Taken')).toBeInTheDocument();

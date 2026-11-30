@@ -1,8 +1,8 @@
 // src/components/DeployModal/DeployModal.tsx
 /**
  * The Publish window (desktop, docs/plans/2026-10-20-publish-sheet-design.md S3/S4, drawn as the owner's Figma —
- * docs/plans/2026-10-21-publish-figma-ledger.md): one sheet (PublishFlow) — the destination list, the picked destination's
- * items under its row (its account among them: Log in / Log out), one footer. Versions is its own window
+ * docs/plans/2026-10-21-publish-figma-ledger.md; the owner's drawing, 2026-11-29): one sheet (PublishFlow) — two layers, Push to
+ * GitHub and Deploy to <host>, each with its items under its row (their accounts among them: Log in / Log out), one footer. Versions is its own window
  * (VersionPanel.VersionsWindow); a notice's "Open Versions" swaps them.
  */
 import { awaitProjectFiles } from '@/services/durableEdits/sourceMaterialization';
@@ -43,7 +43,7 @@ export function DeployModal({ isOpen, onClose, doc, projectName, client, onOpenV
   }, [doc]);
 
   return (
-    <Window isOpen={isOpen} onClose={onClose} title="Publish">
+    <Window isOpen={isOpen} onClose={onClose} title="Publish" closeButton>{/* owner 2026-11-30: ✕ top right, no Cancel */}
       <PublishFlow client={client} projectName={projectName} check={cloudflareCheck} onOpenVersions={onOpenVersions} active={isOpen} />
     </Window>
   );

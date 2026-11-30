@@ -22,8 +22,8 @@ values the lines hold.
 | Background/Selected | `bg-bg-selected` | #e7e5e4 | stone-700 @ 50% |
 | Text/Default | `text-text` | #292524 | #e7e5e4 |
 | Text/Secondary | `text-text-secondary` | #78716c | #78716c |
-| Active/Secondary | `text-text-muted` | #57534e | #a8a29e |
-| Active/Secondary Hover | `text-text-muted-hover` | #44403c | #d6d3d1 |
+| Active/Secondary | `text-text-muted` | #44403c (stone-700) | #d6d3d1 (stone-300) — one step nearer Text than the Figma's #57534e / #a8a29e (owner 2026-11-30) |
+| Active/Secondary Hover | `text-text-muted-hover` | #292524 (stone-800) | #e7e5e4 (stone-200) — moved with it |
 | Text/Disabled | `text-text-disabled` | #d6d3d1 | #44403c |
 | Text/Error · Stroke/Error | `text-error` · `border-error` | #ef4444 | #ef4444 |
 | Stroke/Default | `border-stroke` | #e7e5e4 | #363230 |
@@ -35,7 +35,7 @@ variables join with the Toggle atom.
 
 Inputs (ours; override: in dark mode an input's fill is half a step lighter than the surface, never darker):
 `bg-input-fill` (panel fields, radios, inline edits, icon buttons in fields: #ffffff / Dark #363230) ·
-`bg-input-fill-window` (Field lg: transparent / Dark #363230) · `border-input-stroke` (Stroke/Default / Dark #44403c).
+`bg-input-fill-window` (Field lg: transparent, both modes) · `border-input-stroke` (Stroke/Default / Dark #44403c) · `border-input-stroke-hover` (a field hovered / focused: stone-300 / Dark stone-600).
 
 Ours (no Figma variable): `bg-input-editing` `border-stroke-component` (purple) · `dynamic` (yellow) ·
 `slot` (cyan) identities.
@@ -57,7 +57,7 @@ Values are the Figma's Tailwind steps in both modes (Primary's fill + hover stay
 
 ## Semantic (green/amber/red/blue-500 aliases)
 `success` `warning` `error` `info` + `-subtle` bg variants (15% color-mix) ·
-`accent` (blue-400, toggles/expanded) · `accent-strong` (blue-500, focus rings & drop indicators) ·
+`accent` (blue-400, toggles/expanded) · `toggle-knob` (the toggle's knob: stone-50 / Dark white) · `accent-strong` (blue-500, focus rings & drop indicators) ·
 `dynamic` (amber-500 light / amber-400 dark — dynamic-content identity: blog/database/
 layout/page-template/content-bound. NOT for warnings — that's `warning`. Predicate:
 `isDynamicComponent`/`buildDynamicComponentIndex` in `store/folderManifest.ts`.) ·

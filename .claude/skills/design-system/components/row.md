@@ -9,6 +9,7 @@ Collections/Database), DesignBar section headers, SEO rows, menu-ish rows.
 ```tsx
 <Row
   title caption rightText                 // title: ReactNode
+  eyebrow                                 // a small xs line above the title: what it is ("Live at" over an address)
   left={[{type:'chevron', expanded, onToggle}, {type:'icon', icon:<X/>}]}
   right={[{type:'toggle', value, onChange}, {type:'custom', node, unboxed:true, showOnHover:true}]}
   size="md|sm"                            // md h-10/h-14, sm h-8/h-12; tree rows: className="h-7"
@@ -32,7 +33,7 @@ A list that is still loading renders ITS OWN rows — same props, plus `skeleton
   transparent) — pass the real or a typical title, never a width;
 - the row is not interactive and is `aria-hidden`: wrap the list in `role="status"` + an `aria-label`.
 When the rows depend on data that isn't there yet, declare the loading rows next to the real ones with typical
-content (their words are invisible; only the bar widths show). Examples: `DestinationList skeleton`
+content (their words are invisible; only the bar widths show). Examples: `Layer skeleton`
 (`DeployModal/publishParts.tsx`), the repository list (`RepoChooser.tsx`), `VersionsSkeleton` (`VersionPanel.tsx`);
 fields: `Prop skeleton` (field.md).
 

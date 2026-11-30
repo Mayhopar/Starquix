@@ -96,8 +96,10 @@ Never use `p-5`/`p-6`/`gap-5`+ anywhere, and in panels never `p-4`/`gap-4`/`spac
 9. **Choices unfold in place (windows).** A pick-one list is option rows (radio + name). The picked option's settings sit
    right under its row, indented to its label (48px). Never put a separate settings block below the list, and never a
    highlight band: the radio's dot shows the pick.
-10. **Accounts live where they are used.** A destination's account is one of its items ("GitHub": Log in, or the name +
-    Log out). Never a ⋯ account menu in a header.
+10. **Accounts live where they are used.** A section's account sits on its line, right after its name (and its field):
+    "Push to GitHub **as oleg**", "Deploy to [Cloudflare ⌄] **as oleg**" (`LoggedIn`, dimmed, the line's type); its chevron,
+    shown on hover, opens a `Menu` with Log out (owner 2026-11-29, his drawing). Logged out, nothing on the line; Log in is the first item when it gates
+    the window. No label, no field: an identity is a fact, not an input. Never a ⋯ account menu in a header or a value's menu.
 
 ## Recipes (copy them, don't improvise)
 
@@ -134,36 +136,43 @@ SearchSection (`SeoTextField`).
 ### Window (the Figma)
 Reuse the parts in `components/DeployModal/publishParts.tsx`; never re-draw them.
 ```tsx
-<Window isOpen onClose={close} title="Publish">{/* 56px header: the name (text-lg medium) only — no ✕ */}
+<Window isOpen onClose={close} title="Publish" closeButton>{/* 56px header: the name (text-lg medium) and a ✕ (owner 2026-11-30) */}
   <Pane footer={<>                       {/* 56px footer: pl-4 pr-2 py-2, a border-stroke rule (as subtle as Layers') */}
     <Status>{status}</Status>            {/* text-xs secondary on the 16px edge; empty = a spacer */}
     <Button variant="ghost" size="lg" label="Unpublish" onClick={askUnpublish} />
-    <Cancel />                           {/* secondary lg: closes the window (or cancels what's pending: onClick) */}
+    {pending && <Cancel onClick={undo} />} {/* only to cancel what's pending (a repository switch): the ✕ closes */}
     <Button variant="primary" size="lg" label="Publish" onClick={publish} />{/* 8px from the right edge */}
   </>}>
-    <DestinationList pick={pick} onPick={setPick} current={host} badge={badge} disabled={busy}>
-      {/* the picked option's items: 48px in, 24px from the right, 16px apart */}
-      <Prop label="Address" value={bare(url)} icons={openIcon(url, 'Open site')} />
-      <Prop label="Repository" value="acme/site" onOpen={toggleMenu}
-        icons={<Button ref={menuRef} variant="ghost" size="sm" iconOnly aria-label="Repository options"
-          icon={<ChevronDownIcon className="w-4 h-4" />} onClick={toggleMenu} />} />
-      <Prop label="GitHub" actions={<Button variant="primary" size="md" label="Log in" onClick={signIn} />} />{/* signed out: the live primary */}
-      <Notices flush>{notice && <NoticeView notice={notice} />}</Notices>
-    </DestinationList>
+    <Layers>{/* the owner's drawing, 2026-11-29: 16px from the header, 16px apart, 24px above the footer */}
+      <Layer name="GitHub" on={on} title="Push to GitHub"{/* "… as oleg"; off: "… Recommended" — a word on the line, not a sentence */}
+        account={on ? user && <LoggedIn name={user} onLogOut={logOut} /> : <span className="font-normal text-text-secondary">(Recommended)</span>}
+        right={[{ type: 'toggle', value: on, onChange: setOn, labels: ['Off', 'On'], 'aria-label': 'Push to GitHub' }]}>
+        {/* the layer's items: 48px in, 24px from the right, 8px below, 16px apart */}
+        <Button variant="primary" size="md" label="Log in" onClick={signIn} />{/* logged out: the live primary */}
+      </Layer>
+      <Layer name="Cloudflare" title="Deploy to" control={<Field as="select" size="lg" aria-label="Deploy to" … />}
+        account={cfUser && <LoggedIn name={cfUser} onLogOut={cfLogOut} />}>{/* "Deploy to [Cloudflare ⌄] as oleg" */}
+        <Prop label="Address" value={bare(url)} icons={openIcon(url, 'Open site')} />
+        <Notices flush>{notice && <NoticeView notice={notice} />}</Notices>
+      </Layer>
+    </Layers>
   </Pane>
 </Window>
 ```
 - An editable setting is `<Labeled label="Repository" error={e}>` around `<InputGroup layout="row" gap={2}>` with
   `<Field size="lg" className="flex-1" …/>` and the field's outline md buttons.
 - A value with no field (only an action) is `<Prop label="Domain" actions={<Button variant="outline" size="md" …/>} />`.
-- A form that is a whole sub-view puts its items in `<Form>` (16px edge, 16px apart). The footer keeps Back + the primary.
+- A sub-view of a window (Buy a domain) calls `useWindowView(title, onBack, backDisabled)`: the header shows its title
+  after a ← back arrow while it shows (owner 2026-11-30) — never a Back in the footer. Its items go in `<Form>` (16px
+  edge, 16px apart); its footer keeps its primary, or its one `Status` line.
 - A choice the user must make to go on (Law 6: never a yes/no about a delete) is the same footer with
   `<FooterConfirm question="You have 2 unsaved changes…" actions={…} />` and its options.
-- No ✕ in a window header: the footer's
-  `Cancel` closes it — every view of the window has a footer, even while loading: `<LoadingFooter />` = Cancel + the
-  primary, disabled, in their loaded places, so nothing jumps when the data arrives. Esc and a click
-  outside also close. `Window closeButton` is only for a window not yet on this recipe (Versions).
-- A dense list inside a window (choose a repository, search results) stays panel-style: Row sm in a `Block`.
+- The ✕ in the header closes a window (`Window closeButton`, owner 2026-11-30: "remove the Cancel button"); a footer's
+  `Cancel` only cancels something pending (a repository switch, a question). Every view of the window has a footer, even
+  while loading: `<LoadingFooter />` = the primary, disabled, in its loaded place, so nothing jumps when the data
+  arrives. Esc and a click outside also close.
+- A dense list inside a window (choose a repository) stays panel-style: Row sm in a `Block`. Results to act on (Buy a
+  domain) use the window's 40px rows: Row md `h-10 py-0`, md buttons (owner 2026-11-30: "these are tiny").
 
 ### Status, progress, failure, empty
 - Loading (a window's first read, a list fetching, a form reading its values): the same atoms in their `skeleton`

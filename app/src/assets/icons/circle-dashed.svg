@@ -1,0 +1,8 @@
+<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1" stroke-linecap="round" stroke-linejoin="round" data-sq-icon="circle-dashed">
+  <g class="sq-g16">
+    <circle cx="8" cy="8" r="7" stroke-width="2" stroke-linecap="butt" stroke-dasharray="3 2.498" stroke-dashoffset="1.5"/>
+  </g>
+  <g class="sq-g24" transform="scale(.8)">
+    <circle cx="10" cy="10" r="8.75" stroke-width="2.5" stroke-linecap="butt" stroke-dasharray="3.75 3.122" stroke-dashoffset="1.875"/>
+  </g>
+</svg>
