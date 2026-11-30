@@ -353,8 +353,9 @@ describe('PublishFlow — the two layers (the owner\'s drawing, 2026-11-29)', ()
     expect(screen.queryByTestId('confetti')).toBeNull();
     fireEvent.click(await enabled('Publish to Cloudflare'));
     const confetti = await screen.findByTestId('confetti');
-    expect(confetti.querySelectorAll('.sq-confetti')).toHaveLength(48);
-    expect(confetti).toHaveClass('pointer-events-none', 'absolute', 'inset-0');
+    expect(confetti.querySelectorAll('.sq-confetti-y')).toHaveLength(36); // a burst from the Publish button
+    expect(confetti).toHaveClass('pointer-events-none', 'fixed', 'inset-0', 'z-modal'); // above the window: its edge never cuts it
+    expect(confetti.parentElement).toBe(document.body);
   });
 
   it('confetti for a GitHub host once its build of the push succeeds — not at the push', async () => {

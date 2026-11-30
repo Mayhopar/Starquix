@@ -2,6 +2,7 @@
  *  docs/plans/2026-10-21-publish-figma-ledger.md; Publish's two layers: the owner's drawing, 2026-11-29): the window shell,
  *  the body/footer layout, the layers with their items (label on top), the footer's confirms and status line, type errors,
  *  polling. */
+import { createPortal } from 'react-dom';
 import { Children, createContext, useContext, useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import { CheckIcon, ChevronDownIcon, CircleBigIcon, CircleDashedIcon, CloseIcon, LinkIcon } from '@/assets/icons';
 import { Badge, Button, cx, Field, InputGroup, Labeled, Menu, MenuItem, Modal, OperationNotice, Row, SkeletonText, Spinner, type RowSlotSpec } from '@/components/ui';
@@ -171,28 +172,43 @@ export function LoggedIn({ name, onLogOut, busy = false }: { name: string; onLog
   );
 }
 
-/** Confetti over the window when the site is published (owner 2026-11-30): `fire` counts bursts — a new value starts one,
- *  ~2s, then gone. Kit colours, CSS only (theme.css .sq-confetti); none under reduced motion. Pieces are spread by a fixed
- *  pattern (no randomness: the same burst every time). */
-const CONFETTI_COLORS = ['bg-btn-primary-fill-default', 'bg-accent', 'bg-success', 'bg-info', 'bg-warning', 'bg-error'];
-const CONFETTI = Array.from({ length: 48 }, (_, i) => ({ x: (i * 37) % 100, dx: ((i * 53) % 120) - 60, rot: ((i * 97) % 720) - 360,
-  delay: (i * 29) % 300, duration: 1400 + ((i * 61) % 700), color: CONFETTI_COLORS[i % CONFETTI_COLORS.length] }));
+/** Confetti when the site is published (owner 2026-11-30): a small burst that pops from the footer's Publish button, arcs
+ *  up and falls with gravity, the pieces tumbling — dots, strips and squares in the brand yellow, ink and stone. It draws
+ *  above the window (a portal), so the window's edge never cuts it; ~1.7s, then gone; none under reduced motion. `fire`
+ *  counts bursts: a new value starts one. A fixed pattern, no randomness: the same burst every time. */
+const CONFETTI_SHAPES = ['w-1.5 h-1.5 rounded-full', 'w-1 h-3', 'w-2 h-2', 'w-1 h-2.5'];
+const CONFETTI_COLORS = ['bg-btn-primary-fill-default', 'bg-text', 'bg-text-muted', 'bg-btn-primary-fill-hover'];
+const CONFETTI = Array.from({ length: 36 }, (_, i) => ({
+  x: -300 + ((i * 47) % 380), up: -(140 + ((i * 71) % 180)), fall: 80 + ((i * 53) % 200), rot: ((i * 97) % 1080) - 540,
+  delay: (i * 13) % 120, duration: 1300 + ((i * 37) % 400),
+  shape: CONFETTI_SHAPES[i % CONFETTI_SHAPES.length], color: CONFETTI_COLORS[(i * 7) % CONFETTI_COLORS.length],
+}));
 export function Confetti({ fire }: { fire: number }) {
-  const [burst, setBurst] = useState(0);
+  const anchor = useRef<HTMLSpanElement>(null);
+  const [burst, setBurst] = useState<{ id: number; x: number; y: number } | null>(null);
   useEffect(() => {
     if (!fire || window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) return;
-    setBurst(fire);
-    const t = setTimeout(() => setBurst(0), 2400);
+    const box = (anchor.current?.closest('[role="dialog"]') ?? document.body).getBoundingClientRect();
+    setBurst({ id: fire, x: box.right - 72, y: box.bottom - 28 }); // the footer's primary button, bottom right
+    const t = setTimeout(() => setBurst(null), 1900);
     return () => clearTimeout(t);
   }, [fire]);
-  if (!burst) return null;
   return (
-    <div aria-hidden data-testid="confetti" className="pointer-events-none absolute inset-0 overflow-hidden">
-      {CONFETTI.map((p, i) => (
-        <span key={`${burst}-${i}`} className={cx('sq-confetti absolute w-1.5 h-2.5', p.color)}
-          style={{ left: `${p.x}%`, '--sq-dx': `${p.dx}px`, '--sq-rot': `${p.rot}deg`, animationDelay: `${p.delay}ms`, animationDuration: `${p.duration}ms` } as CSSProperties} />
-      ))}
-    </div>
+    <>
+      <span ref={anchor} hidden />
+      {burst && createPortal(
+        <div aria-hidden data-testid="confetti" className="pointer-events-none fixed inset-0 z-modal overflow-hidden">
+          {CONFETTI.map((p, i) => {
+            const timing = { animationDelay: `${p.delay}ms`, animationDuration: `${p.duration}ms` };
+            return (
+              <span key={`${burst.id}-${i}`} className="sq-confetti-x absolute" style={{ left: burst.x, top: burst.y, '--sq-x': `${p.x}px`, ...timing } as CSSProperties}>
+                <span className={cx('sq-confetti-y block', p.shape, p.color)}
+                  style={{ '--sq-up': `${p.up}px`, '--sq-fall': `${p.fall}px`, '--sq-rot': `${p.rot}deg`, ...timing } as CSSProperties} />
+              </span>
+            );
+          })}
+        </div>, document.body)}
+    </>
   );
 }
 
