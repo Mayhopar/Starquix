@@ -57,6 +57,7 @@ export function PublishFlow({ client, projectName, check, onOpenVersions, active
   const [ghWanted, setGhWanted] = useState(false); // Push to GitHub turned on (a linked repository keeps it on)
   const [branches, setBranches] = useState<string[]>([]);
   const [pendingSwitch, setPendingSwitch] = useState<string | null>(null); // a Branch pick waiting on unsaved changes
+  const [phase, setPhase] = useState<'github' | 'deploy' | null>(null); // the publish step running now: its circle spins
   const [repoMenu, setRepoMenu] = useState(false);
   const menuRef = useRef<HTMLButtonElement>(null);
   const [siteMenu, setSiteMenu] = useState(false);
@@ -138,7 +139,8 @@ export function PublishFlow({ client, projectName, check, onOpenVersions, active
   };
   /** Publish to the picked GitHub destination: a new or chosen repo first (R4: the old one is left only now), else the linked
    *  one; the host is set when it changes (53); main saves the pending edits and pushes (P3). */
-  const publish = (anyway = false) => run('publish', async () => {
+  const publish = (anyway = false) => run('publish', () => { setPhase('github'); return publishToGitHub(anyway).finally(() => setPhase(null)); }, reset);
+  const publishToGitHub = async (anyway: boolean) => {
     if (!(await typesPass(anyway))) return false;
     // GitHub Pages knows its address before the push: the live one, else the owner's github.io (Astro's `site` is the origin).
     const owner = (choosing ? chosenRef(chooser.c, s?.user?.login ?? '') : gh)?.owner;
@@ -152,7 +154,7 @@ export function PublishFlow({ client, projectName, check, onOpenVersions, active
     if (!current) await client.setHost(pick, stamp());
     await client.publishChanges(stamp());
     pushed();
-  }, reset);
+  };
 
   // Every error → its copy and the one action that recovers from it.
   const into = chooser.c.mode === 'existing' ? chooser.c.into : null;
@@ -312,14 +314,18 @@ export function PublishFlow({ client, projectName, check, onOpenVersions, active
       : repository}
   </>);
   const badge = pick !== host ? null : host === 'cloudflare' ? cfBadge : ghBadge; // the picked host's state, when it is where the site lives
-  const layers = (items: ReactNode, account?: ReactNode) => (
+  // The circles (owner 2026-11-30): spinning while their step runs, filled with a check once it went out.
+  const ghStep = phase === 'github' ? 'running' : linked ? 'done' : 'idle';
+  const deployStep = (cfDeploying: boolean) => (phase === 'deploy' || cfDeploying || (pick === host && ghBadge?.label === 'Building') ? 'running'
+    : pick === host && (host === 'cloudflare' ? !!cfBadge && cfBadge.label !== 'Offline' : linked) ? 'done' : 'idle');
+  const layers = (items: ReactNode, account?: ReactNode, cfDeploying = false) => (
     <Layers>
-      <Layer name="GitHub" on={ghOn} done={linked} title="Push to GitHub" account={ghAccount} caption={ghOn ? undefined : RECOMMEND}
+      <Layer name="GitHub" on={ghOn} step={ghStep} title="Push to GitHub" account={ghAccount} caption={ghOn ? undefined : RECOMMEND}
         right={[{ type: 'toggle', value: ghOn, onChange: pushToGitHub, labels: ['Off', 'On'], 'aria-label': 'Push to GitHub', disabled: locked || s.merging }]}>
         {github}
         {pick === 'cloudflare' && error && <NoticeView notice={noticeFor(error)} />}
       </Layer>
-      <Layer name={info.title} done={pick === host && (host === 'cloudflare' ? !!cfBadge && cfBadge.label !== 'Offline' : linked)} title="Deploy to" account={account} right={badge ? [{ type: 'badge', label: badge.label, variant: badge.variant }] : undefined}
+      <Layer name={info.title} step={deployStep(cfDeploying)} title="Deploy to" account={account} right={badge ? [{ type: 'badge', label: badge.label, variant: badge.variant }] : undefined}
         control={<Field as="select" size="lg" value={pick} onChange={v => choose(v as Destination)} aria-label="Deploy to" disabled={locked}
           options={DESTINATIONS.map(d => ({ value: d.value, label: d.title }))} />}>
         {items}
@@ -340,11 +346,15 @@ export function PublishFlow({ client, projectName, check, onOpenVersions, active
       // "Try again" (moved) belongs to the GitHub hosts' publish: here Publish is the retry
       noticeFor: e => (e.code === 'moved' ? { ...noticeFor(e), action: undefined } : noticeFor(e)),
       publish: async upload => {
-        if (!choosing) { await upload(); await client.push(); return true; }
-        if (!(await linkFirst(null))) return false;
-        reset();
-        await upload();
-        return true;
+        const up = async () => { setPhase('deploy'); await upload(); };
+        try {
+          if (!choosing) { await up(); setPhase('github'); await client.push(); return true; }
+          setPhase('github');
+          if (!(await linkFirst(null))) return false;
+          reset();
+          await up();
+          return true;
+        } finally { setPhase(null); }
       },
     };
     return (

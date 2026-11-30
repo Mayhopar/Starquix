@@ -218,6 +218,42 @@ describe('PublishFlow — the two layers (the owner\'s drawing, 2026-11-29)', ()
     await waitFor(() => expect(within(line('Push to GitHub')).getByTestId('account').textContent).toBe('as oleg'));
   });
 
+  it('owner 2026-11-30: the circles — dimmed until the step went out, the kit Spinner while it runs, filled with a check once done', async () => {
+    const slot = (layer: string) => line(layer).querySelector('.sq-icon-slot') as HTMLElement;
+    const spinning = (layer: string) => !!within(line(layer)).queryByRole('status', { name: 'Loading' });
+    const done = (layer: string) => !!slot(layer).querySelector('[data-icon="CheckIcon"]');
+    // nothing published: both dimmed
+    const first = open(fakeClient(status({ changed: 1 })));
+    await screen.findByPlaceholderText('Free address on workers.dev');
+    expect(slot('Push to GitHub')).toHaveClass('text-text-disabled');
+    expect(slot('Deploy to')).toHaveClass('text-text-disabled');
+    first.unmount();
+    // a Cloudflare upload running: Deploy spins, then it is live: filled + check
+    let upload!: () => void;
+    const c = fakeClient(status({ changed: 1 }), { cloudflareAddress: vi.fn(async () => ({ url: '' })),
+      cloudflarePublish: vi.fn(() => new Promise<void>(r => { upload = r; })) });
+    open(c);
+    fireEvent.click(await enabled('Publish to Cloudflare'));
+    await waitFor(() => expect(spinning('Deploy to')).toBe(true));
+    expect(spinning('Push to GitHub')).toBe(false);
+    c.cloudflareStatus.mockResolvedValue(CF_LIVE); c.set(status({ host: 'cloudflare' }));
+    await act(async () => { upload(); });
+    await waitFor(() => expect(done('Deploy to')).toBe(true));
+    expect(slot('Deploy to').querySelector('.rounded-full')).toHaveClass('bg-text-muted', 'text-bg');
+  });
+
+  it('a GitHub host: GitHub spins while pushing, then a linked repository is done', async () => {
+    let push!: () => void;
+    const c = fakeClient(status({ ...REPO, host: 'netlify', changed: 1 }), { publishChanges: vi.fn(() => new Promise(r => { push = () => r({ wrote: false }); })) });
+    open(c);
+    const slot = (layer: string) => line(layer).querySelector('.sq-icon-slot') as HTMLElement;
+    await waitFor(() => expect(slot('Push to GitHub').querySelector('[data-icon="CheckIcon"]')).toBeTruthy()); // linked
+    fireEvent.click(await enabled('Publish'));
+    await waitFor(() => expect(within(line('Push to GitHub')).queryByRole('status', { name: 'Loading' })).toBeTruthy());
+    await act(async () => { push(); });
+    await waitFor(() => expect(within(line('Push to GitHub')).queryByRole('status', { name: 'Loading' })).toBeNull());
+  });
+
   it('Branch = the branch you\'re on: a clean pick switches', async () => {
     const c = fakeClient(status({ ...REPO, host: 'cloudflare' }), { cloudflareStatus: vi.fn(async () => CF_LIVE) });
     open(c);

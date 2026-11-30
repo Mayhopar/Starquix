@@ -3,8 +3,8 @@
  *  the body/footer layout, the layers with their items (label on top), the footer's confirms and status line, type errors,
  *  polling. */
 import { Children, createContext, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
-import { ChevronDownIcon, CircleBigIcon, CircleDashedIcon, CloseIcon, LinkIcon } from '@/assets/icons';
-import { Button, cx, Field, InputGroup, Labeled, Menu, MenuItem, Modal, OperationNotice, Row, SkeletonText, type RowSlotSpec } from '@/components/ui';
+import { CheckIcon, ChevronDownIcon, CircleBigIcon, CircleDashedIcon, CloseIcon, LinkIcon } from '@/assets/icons';
+import { Button, cx, Field, InputGroup, Labeled, Menu, MenuItem, Modal, OperationNotice, Row, SkeletonText, Spinner, type RowSlotSpec } from '@/components/ui';
 import type { GitClient, GitError, Host, TypeCheck } from '@/services/git/gitClient';
 
 const POLL_MS = 10_000;
@@ -120,10 +120,11 @@ export const Layers = ({ skeleton = false, children }: { skeleton?: boolean; chi
  *  owner's drawing, 2026-11-29: "Push to GitHub as oleg", "Deploy to [Cloudflare] as oleg"), `right` (a toggle, a badge)
  *  on the same line; the subline under it (`caption`) — and the layer's items right under it: 48px in, 24px from the right,
  *  8px below, 16px apart (`<name> settings`). `skeleton`: the row's loading state (a typical title; items may be skeletons). */
-export function Layer({ name, on = true, done = false, title, control, account, caption, right, skeleton = false, children }: {
+export function Layer({ name, on = true, step = 'idle', title, control, account, caption, right, skeleton = false, children }: {
   name: string; on?: boolean;
-  /** The step has gone out (GitHub: a repository linked; Deploy: the site is live there) — until then its circle looks disabled. */
-  done?: boolean;
+  /** Its circle (owner 2026-11-30): idle = dimmed (disabled) until the step has gone out; running = the kit Spinner while it
+   *  runs (pushing, uploading, building); done = filled, with a check (GitHub: a repository linked; Deploy: live there). */
+  step?: 'idle' | 'running' | 'done';
   title: string; control?: ReactNode; account?: ReactNode; caption?: ReactNode; right?: RowSlotSpec[];
   skeleton?: boolean; children?: ReactNode;
 }) {
@@ -132,8 +133,10 @@ export function Layer({ name, on = true, done = false, title, control, account, 
     <div>
       <div className="group/layer">{/* one hover group: the account's Log out */}
         <Row skeleton={skeleton} hover={false} right={right} className={cx('px-4', !!caption && 'pb-0', live && !!control && !caption && 'py-1')}
-          left={[{ type: 'icon', className: cx('mr-2.5', done ? 'text-text-muted' : 'text-text-disabled'), // 2px circles (owner 2026-11-30)
-            icon: on ? <CircleBigIcon className="w-4 h-4" /> : <CircleDashedIcon className="w-4 h-4" /> }]}
+          left={[{ type: 'icon', className: cx('mr-2.5', step === 'idle' ? 'text-text-disabled' : 'text-text-muted'),
+            icon: step === 'running' ? <Spinner />
+              : step === 'done' ? <span className="flex w-4 h-4 items-center justify-center rounded-full bg-text-muted text-bg"><CheckIcon className="w-4 h-4" /></span>
+              : on ? <CircleBigIcon className="w-4 h-4" /> : <CircleDashedIcon className="w-4 h-4" /> }]}
           title={live && control ? ( // a field in the line: 8px either side of it; the name medium, the account regular (owner 2026-11-29)
             <span className={cx('flex items-center gap-2', on ? 'text-text' : 'text-text-secondary')}><span className="text-sm-medium">{title}</span>{control}{account}</span>
           ) : <span className={on ? 'text-text' : 'text-text-secondary'}><span className="text-sm-medium">{title}</span>{live && account && <> {account}</>}</span>} />
