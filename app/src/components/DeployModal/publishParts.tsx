@@ -110,6 +110,7 @@ export function ChoiceRow({ title, meta, badge, checked, onPick, label, disabled
   );
 }
 
+export type StepState = 'idle' | 'running' | 'done' | 'failed';
 /** The Publish window's layers (the owner's drawing, 2026-11-29): Push to GitHub, then Deploy to — 16px from the header,
  *  16px apart, 24px above the footer. `skeleton`: the window's first read is pending (the layers in their loading state). */
 export const Layers = ({ skeleton = false, children }: { skeleton?: boolean; children: ReactNode }) => (
@@ -123,8 +124,9 @@ export const Layers = ({ skeleton = false, children }: { skeleton?: boolean; chi
 export function Layer({ name, on = true, step = 'idle', title, control, account, caption, right, skeleton = false, children }: {
   name: string; on?: boolean;
   /** Its circle (owner 2026-11-30): idle = dimmed (disabled) until the step has gone out; running = the kit Spinner while it
-   *  runs (pushing, uploading, building); done = filled, with a check (GitHub: a repository linked; Deploy: live there). */
-  step?: 'idle' | 'running' | 'done';
+   *  runs (pushing, uploading, building); done = filled, with a check (GitHub: a repository linked; Deploy: live there);
+   *  failed = filled red, with a cross. */
+  step?: StepState;
   title: string; control?: ReactNode; account?: ReactNode; caption?: ReactNode; right?: RowSlotSpec[];
   skeleton?: boolean; children?: ReactNode;
 }) {
@@ -136,6 +138,7 @@ export function Layer({ name, on = true, step = 'idle', title, control, account,
           left={[{ type: 'icon', className: cx('mr-2.5', step === 'idle' ? 'text-text-disabled' : 'text-text-muted'),
             icon: step === 'running' ? <Spinner />
               : step === 'done' ? <span className="flex w-4 h-4 items-center justify-center rounded-full bg-text-muted text-bg"><CheckIcon className="w-4 h-4" /></span>
+              : step === 'failed' ? <span className="flex w-4 h-4 items-center justify-center rounded-full bg-error text-bg"><CloseIcon className="w-4 h-4" /></span>
               : on ? <CircleBigIcon className="w-4 h-4" /> : <CircleDashedIcon className="w-4 h-4" /> }]}
           title={live && control ? ( // a field in the line: 8px either side of it; the name medium, the account regular (owner 2026-11-29)
             <span className={cx('flex items-center gap-2', on ? 'text-text' : 'text-text-secondary')}><span className="text-sm-medium">{title}</span>{control}{account}</span>

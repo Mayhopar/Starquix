@@ -37,7 +37,7 @@ interface Props {
   /** The Export guard (unpushed instance edits) — runs before anything signs in or builds (ledger 38). */
   check: () => Promise<void>;
   /** The window's layers; Cloudflare's items go under Deploy to, its account on that row's line. */
-  layers: (items: ReactNode, account?: ReactNode, deploying?: boolean) => ReactNode;
+  layers: (items: ReactNode, account?: ReactNode, deploy?: 'running' | 'failed' | null) => ReactNode;
   /** Cloudflare is where the site lives (host = cloudflare). */
   current: boolean;
   /** What stays when Publish moves the site here ("GitHub Pages stays online."). */
@@ -58,6 +58,7 @@ export function CloudflarePublish({ client, status: s, projectName, check, layer
   const [error, setError] = useState<GitError | null>(null);
   const [waiting, setWaiting] = useState(false); // ledger 11: a publish waits on the account pick
   const [searching, setSearching] = useState(false); // Get a domain is open
+  const [publishFailed, setPublishFailed] = useState(false); // the last publish stopped on an error
   const [domainMenu, setDomainMenu] = useState(false);
   const menuRef = useRef<HTMLButtonElement>(null);
   const [since, setSince] = useState(() => Date.now());
@@ -81,9 +82,11 @@ export function CloudflarePublish({ client, status: s, projectName, check, layer
   /** One op at a time; its error lands in the notice; the status is re-read either way. Resolves true when it worked. */
   async function run(name: string, fn: () => Promise<unknown>) {
     setBusy(name); setError(null);
+    if (name === 'publish') setPublishFailed(false);
     let ok = false;
     try { await fn(); ok = true; } catch (e) {
       const g = parseGitError(e);
+      if (name === 'publish' && g.code !== 'choose-account' && g.code !== 'cancelled') setPublishFailed(true); // Deploy's circle: a red cross
       if (g.code === 'choose-account') setWaiting(true); // the re-read shows the account select
       else if (g.code !== 'cancelled') setError(g); // ledger 2: closing the window is a choice
     } finally {
@@ -216,8 +219,9 @@ export function CloudflarePublish({ client, status: s, projectName, check, layer
         </Notices>
       </>, account && ( // the account (case 5): "Deploy to [Cloudflare] as Oleg" once logged in (owner 2026-11-29), Log out on hover
         <LoggedIn name={account.name} busy={!!busy} onLogOut={() => void run('signOut', client.cloudflareDisconnect)} />),
-      // Deploy's circle spins while it uploads (with GitHub on, PublishFlow marks the upload itself) and while it goes live
-      (busy === 'publish' && !github) || settling)}
+      // Deploy's circle: spinning while it uploads and while it goes live, a red cross when it failed (with GitHub on,
+      // PublishFlow tracks the upload as a step of its own)
+      (busy === 'publish' && !github) || settling ? 'running' : publishFailed && !github ? 'failed' : null)}
       <Menu isOpen={domainMenu} onClose={() => setDomainMenu(false)} triggerRef={menuRef} placement="bottom-end">
         {live && account && <MenuItem label="Manage on Cloudflare" onSelect={closeMenu(() => open(dash(account.id, 'domains/registrations')))} />}
         {domain?.state !== 'registering' && ( // ledger 66 / review 5: never stuck on one domain (while money is in flight: wait)

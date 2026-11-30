@@ -325,12 +325,12 @@ describe('PublishFlow — the two layers (the owner\'s drawing, 2026-11-29)', ()
     expect(await screen.findByText('GitHub Pages stays online.')).toBeTruthy();
   });
 
-  it('Cloudflare + GitHub, linked: Publish uploads, then pushes the version', async () => {
+  it('Cloudflare + GitHub, linked: Publish saves the edits as a version and pushes them, then uploads (the circles\' order)', async () => {
     const c = fakeClient(status({ ...REPO, host: 'cloudflare', changed: 1 }), { cloudflareStatus: vi.fn(async () => CF_LIVE),
       cloudflareAddress: vi.fn(async () => ({ url: 'https://my-site.oleg.workers.dev' })) });
     open(c);
     fireEvent.click(await enabled('Publish'));
-    await waitFor(() => expect(c.log).toEqual([expect.stringMatching(/^cloudflarePublish:My Site,Update site · /), 'push']));
+    await waitFor(() => expect(c.log).toEqual([expect.stringMatching(/^save:Update site · /), 'push', expect.stringMatching(/^cloudflarePublish:My Site,Update site · /)]));
   });
 
   it('Cloudflare + GitHub, linked, nothing to upload but versions to push → Publish stays live and pushes', async () => {
@@ -339,7 +339,63 @@ describe('PublishFlow — the two layers (the owner\'s drawing, 2026-11-29)', ()
     open(c);
     expect(await screen.findByText('Unpublished changes')).toBeTruthy();
     fireEvent.click(await enabled('Publish'));
-    await waitFor(() => expect(c.log.at(-1)).toBe('push'));
+    await waitFor(() => expect(c.log).toEqual(['push', expect.stringMatching(/^cloudflarePublish:/)])); // nothing to save: push, then upload
+  });
+
+  // Owner 2026-11-30: "first pushes to GitHub and then deploys to Cloudflare … once a step is complete it must show a check
+  // mark … if something doesn't work, a cross, red".
+  describe('the steps while publishing (GitHub, then Cloudflare)', () => {
+    const slot = (layer: string) => line(layer).querySelector('.sq-icon-slot') as HTMLElement;
+    const state = (layer: string) => (within(line(layer)).queryByRole('status', { name: 'Loading' }) ? 'running'
+      : slot(layer).querySelector('[data-icon="CheckIcon"]') ? 'done' : slot(layer).querySelector('[data-icon="CloseIcon"]') ? 'failed' : 'idle');
+    const setup = (over: Record<string, unknown> = {}) => fakeClient(status({ ...REPO, host: 'cloudflare', changed: 1 }), {
+      cloudflareStatus: vi.fn(async () => CF), cloudflareAddress: vi.fn(async () => ({ url: '' })), ...over });
+
+    it('GitHub spins → its check while Cloudflare spins → both checks', async () => {
+      let push!: () => void; let upload!: () => void;
+      const c = setup({ push: vi.fn(() => new Promise<void>(r => { push = r; })), cloudflarePublish: vi.fn(() => new Promise<void>(r => { upload = r; })) });
+      open(c);
+      fireEvent.click(await enabled('Publish to Cloudflare'));
+      await waitFor(() => expect(state('Push to GitHub')).toBe('running'));
+      expect(state('Deploy to')).toBe('idle');
+      await act(async () => { push(); });
+      await waitFor(() => expect(state('Deploy to')).toBe('running'));
+      expect(state('Push to GitHub')).toBe('done'); // not back to a bare circle while Cloudflare runs
+      c.cloudflareStatus.mockResolvedValue(CF_LIVE); c.set(status({ ...REPO, host: 'cloudflare' }));
+      await act(async () => { upload(); });
+      await waitFor(() => expect(state('Deploy to')).toBe('done'));
+      expect(state('Push to GitHub')).toBe('done');
+    });
+
+    it('a push GitHub refuses: GitHub shows a red cross, Cloudflare never starts', async () => {
+      const c = setup({ push: vi.fn(async () => { throw new GitError('push-refused', 'protected branch', { branch: 'main' }); }) });
+      open(c);
+      fireEvent.click(await enabled('Publish to Cloudflare'));
+      await waitFor(() => expect(state('Push to GitHub')).toBe('failed'));
+      expect(slot('Push to GitHub').querySelector('.rounded-full')).toHaveClass('bg-error', 'text-bg');
+      expect(state('Deploy to')).toBe('idle');
+      expect(c.cloudflarePublish).not.toHaveBeenCalled();
+      expect(await screen.findByText('GitHub refused the update to main.')).toBeTruthy();
+    });
+
+    it('an upload Cloudflare refuses: GitHub keeps its check, Cloudflare shows a red cross; the next publish starts clean', async () => {
+      const c = setup({ cloudflarePublish: vi.fn().mockRejectedValueOnce(new GitError('cloudflare', 'nope')).mockResolvedValue({ wrote: false }) });
+      open(c);
+      fireEvent.click(await enabled('Publish to Cloudflare'));
+      await waitFor(() => expect(state('Deploy to')).toBe('failed'));
+      expect(state('Push to GitHub')).toBe('done');
+      fireEvent.click(await enabled('Publish to Cloudflare'));
+      await waitFor(() => expect(state('Deploy to')).not.toBe('failed'));
+    });
+
+    it('Cloudflare alone (GitHub off): a failed upload is a red cross on Deploy', async () => {
+      const c = fakeClient(status({ changed: 1 }), { cloudflareAddress: vi.fn(async () => ({ url: '' })),
+        cloudflarePublish: vi.fn(async () => { throw new GitError('cloudflare', 'nope'); }) });
+      open(c);
+      fireEvent.click(await enabled('Publish to Cloudflare'));
+      await waitFor(() => expect(state('Deploy to')).toBe('failed'));
+      expect(state('Push to GitHub')).toBe('idle');
+    });
   });
 
   it('Cloudflare + GitHub, no repository yet: Publish creates it first (it saves and pushes, no host), then uploads; a taken name stops before the upload', async () => {

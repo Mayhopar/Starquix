@@ -19,7 +19,7 @@ import { CloudflarePublish, type GitHubStep } from './CloudflarePublish';
 import { chooserLabel, chooserNote, chooserReady, chosenRef, linkChosen, RepoList, RepoRows, useChooser } from './RepoChooser';
 import { bare, Block, Cancel, destination, DESTINATIONS, Layer, Layers, LoadingFooter, isDestination, LoggedIn, noAccess, Notices, NoticeView, open,
   openIcon, adoptSiteAddress, Pane, Prop, stamp, Status, SwitchConfirm, TypeErrors, useAdoptSiteAddress, usePoll, WATCH_MS, type Destination,
-  type Notice, type StateBadge } from './publishParts';
+  type Notice, type StateBadge, type StepState } from './publishParts';
 
 const SILENT_MS = 120_000; // case 22: Actions disabled / out of minutes
 /** Site ledger 8: a long branch name is shortened where it labels a value or an action (the action's tooltip has it whole). */
@@ -57,7 +57,9 @@ export function PublishFlow({ client, projectName, check, onOpenVersions, active
   const [ghWanted, setGhWanted] = useState(false); // Push to GitHub turned on (a linked repository keeps it on)
   const [branches, setBranches] = useState<string[]>([]);
   const [pendingSwitch, setPendingSwitch] = useState<string | null>(null); // a Branch pick waiting on unsaved changes
-  const [phase, setPhase] = useState<'github' | 'deploy' | null>(null); // the publish step running now: its circle spins
+  // This publish's steps (owner 2026-11-30): running → done (a check) → the next one runs; failed = a red cross. Kept until the
+  // status says the same (a re-read drops what it can tell itself) or the user changes the setup.
+  const [progress, setProgress] = useState<{ github?: StepState; deploy?: StepState }>({});
   const [repoMenu, setRepoMenu] = useState(false);
   const menuRef = useRef<HTMLButtonElement>(null);
   const [siteMenu, setSiteMenu] = useState(false);
@@ -88,6 +90,10 @@ export function PublishFlow({ client, projectName, check, onOpenVersions, active
   }, [client]);
   useEffect(() => { if (active) refresh().catch(e => setError(parseGitError(e))); }, [active, refresh]);
 
+  // A status re-read (only at an op's end: ops run one at a time) tells done / building itself — linked, live, Building —
+  // so those go; a failure stays until the next publish or a change of setup.
+  const keepFailed = (v?: StepState) => (v === 'failed' ? v : undefined);
+  useEffect(() => { setProgress(p => ({ github: keepFailed(p.github), deploy: keepFailed(p.deploy) })); }, [s]);
   const host = s?.host ?? null;
   const current = pick === host;
   const gh = s?.github ?? null;
@@ -139,7 +145,14 @@ export function PublishFlow({ client, projectName, check, onOpenVersions, active
   };
   /** Publish to the picked GitHub destination: a new or chosen repo first (R4: the old one is left only now), else the linked
    *  one; the host is set when it changes (53); main saves the pending edits and pushes (P3). */
-  const publish = (anyway = false) => run('publish', () => { setPhase('github'); return publishToGitHub(anyway).finally(() => setPhase(null)); }, reset);
+  const publish = (anyway = false) => run('publish', async () => {
+    setProgress({ github: 'running', deploy: 'idle' }); // Deploy waits its turn, dimmed
+    try {
+      const r = await publishToGitHub(anyway);
+      setProgress(r === false ? {} : { github: 'done', deploy: 'running' }); // pushed: the host builds it
+      return r;
+    } catch (e) { setProgress({ github: 'failed' }); throw e; }
+  }, reset);
   const publishToGitHub = async (anyway: boolean) => {
     if (!(await typesPass(anyway))) return false;
     // GitHub Pages knows its address before the push: the live one, else the owner's github.io (Astro's `site` is the origin).
@@ -275,13 +288,13 @@ export function PublishFlow({ client, projectName, check, onOpenVersions, active
   /** Push to GitHub (the toggle): on → Log in, then the repository; off → only Cloudflare publishes without GitHub, and a
    *  linked repository is disconnected at once (R9: it stays on GitHub; turning this on connects it again). */
   const pushToGitHub = (on: boolean) => {
-    setError(null); setTypeErrors(null); setPendingSwitch(null); setGhWanted(on);
+    setError(null); setTypeErrors(null); setPendingSwitch(null); setGhWanted(on); setProgress({});
     if (on) return;
     reset();
     setPick('cloudflare');
     if (linked) void run('disconnect', client.disconnect);
   };
-  const choose = (d: Destination) => { setPick(d); setError(null); setTypeErrors(null); setSwitching(false); if (d !== 'cloudflare') setGhWanted(true); };
+  const choose = (d: Destination) => { setPick(d); setError(null); setTypeErrors(null); setSwitching(false); setProgress({}); if (d !== 'cloudflare') setGhWanted(true); };
   /** The Branch dropdown = the branch you're on (what Publish pushes): unsaved changes ask first, as in Versions. */
   const switchTo = (b: string) => {
     if (b === s.branch) return;
@@ -316,17 +329,18 @@ export function PublishFlow({ client, projectName, check, onOpenVersions, active
   </>);
   const badge = pick !== host ? null : host === 'cloudflare' ? cfBadge : ghBadge; // the picked host's state, when it is where the site lives
   // The circles (owner 2026-11-30): spinning while their step runs, filled with a check once it went out.
-  const ghStep = phase === 'github' ? 'running' : linked ? 'done' : 'idle';
-  const deployStep = (cfDeploying: boolean) => (phase === 'deploy' || cfDeploying || (pick === host && ghBadge?.label === 'Building') ? 'running'
-    : pick === host && (host === 'cloudflare' ? !!cfBadge && cfBadge.label !== 'Offline' : linked) ? 'done' : 'idle');
-  const layers = (items: ReactNode, account?: ReactNode, cfDeploying = false) => (
+  const ghStep: StepState = progress.github ?? (linked ? 'done' : 'idle');
+  const deployStep = (cf: 'running' | 'failed' | null): StepState => progress.deploy ?? cf
+    ?? (pick !== host ? 'idle' : ghBadge?.label === 'Building' ? 'running' : ghBadge?.label === 'Build failed' ? 'failed'
+      : (host === 'cloudflare' ? !!cfBadge && cfBadge.label !== 'Offline' : linked) ? 'done' : 'idle');
+  const layers = (items: ReactNode, account?: ReactNode, cf: 'running' | 'failed' | null = null) => (
     <Layers>
       <Layer name="GitHub" on={ghOn} step={ghStep} title="Push to GitHub" account={ghOn ? ghAccount : RECOMMENDED}
         right={[{ type: 'toggle', value: ghOn, onChange: pushToGitHub, labels: ['Off', 'On'], 'aria-label': 'Push to GitHub', disabled: locked || s.merging }]}>
         {github}
         {pick === 'cloudflare' && error && <NoticeView notice={noticeFor(error)} />}
       </Layer>
-      <Layer name={info.title} step={deployStep(cfDeploying)} title="Deploy to" account={account} right={badge ? [{ type: 'badge', label: badge.label, variant: badge.variant }] : undefined}
+      <Layer name={info.title} step={deployStep(cf)} title="Deploy to" account={account} right={badge ? [{ type: 'badge', label: badge.label, variant: badge.variant }] : undefined}
         control={<Field as="select" size="lg" value={pick} onChange={v => choose(v as Destination)} aria-label="Deploy to" disabled={locked}
           options={DESTINATIONS.map(d => ({ value: d.value, label: d.title }))} />}>
         {items}
@@ -346,16 +360,23 @@ export function PublishFlow({ client, projectName, check, onOpenVersions, active
       ready, due: choosing || s.ahead > 0, note: ghNote, cancel: switching ? cancelSwitch : undefined, confirm,
       // "Try again" (moved) belongs to the GitHub hosts' publish: here Publish is the retry
       noticeFor: e => (e.code === 'moved' ? { ...noticeFor(e), action: undefined } : noticeFor(e)),
+      // GitHub first, then Cloudflare (owner 2026-11-30: the circles' order): a repository still to choose is linked (it saves
+      // and pushes), a linked one gets the edits saved as a version and pushed; then the upload.
       publish: async upload => {
-        const up = async () => { setPhase('deploy'); await upload(); };
+        setProgress({ github: 'running', deploy: 'idle' }); // Deploy waits its turn, dimmed
         try {
-          if (!choosing) { await up(); setPhase('github'); await client.push(); return true; }
-          setPhase('github');
-          if (!(await linkFirst(null))) return false;
-          reset();
-          await up();
-          return true;
-        } finally { setPhase(null); }
+          if (choosing) {
+            if (!(await linkFirst(null))) { setProgress({}); return false; }
+            reset();
+          } else {
+            if (s.changed) await client.save(stamp());
+            await client.push();
+          }
+        } catch (e) { setProgress({ github: 'failed' }); throw e; }
+        setProgress({ github: 'done', deploy: 'running' });
+        try { await upload(); } catch (e) { setProgress({ github: 'done', deploy: 'failed' }); throw e; }
+        setProgress({ github: 'done', deploy: 'done' });
+        return true;
       },
     };
     return (
