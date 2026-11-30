@@ -1,4 +1,5 @@
 // Test-only fakes: Durable Object storage and the Site's dependencies.
+import type { Button, Id } from '../chat';
 import type { RepoLike, SiteConfig, SiteDeps } from '../site';
 
 export function memStore() {
@@ -22,12 +23,12 @@ export function fakeWorld() {
   const refs: Record<string, string> = { main: 'base0' };
   const parents: Record<string, string> = {};
   const markers: Record<string, string> = {};
-  const sent: Array<{ chat: number; text: string; buttons?: Array<{ text: string; callback_data: string }> }> = [];
-  const photos: Array<{ chat: number; caption: string; buttons?: Array<{ text: string; callback_data: string }> }> = [];
+  const sent: Array<{ chat: Id; text: string; buttons?: Button[] | Button[][] }> = [];
+  const photos: Array<{ chat: Id; caption: string; buttons?: Button[] | Button[][] }> = [];
   const answers: Array<{ id: string; text?: string }> = [];
   const clones: Array<{ ref: string; depth?: number }> = [];
   const commits: string[] = [];
-  let owner: { chat: number; name: string } | null = { chat: 999, name: 'Jane' };
+  let owner: { chat: Id; name: string } | null = { chat: 999, name: 'Jane' };
   let clock = Date.parse('2026-11-22T10:00:00Z'); let n = 0;
   let agent: SiteDeps['agent'] = async o => { await o.repo.write('src/pages/index.astro', 'new'); return { summary: 'Title changed.', tokens: 10 }; };
 
@@ -46,10 +47,10 @@ export function fakeWorld() {
   const isAncestor = (a: string, c: string): boolean => c === a || (!!parents[c] && isAncestor(a, parents[c]));
 
   const deps: SiteDeps = {
-    tg: {
+    chat: {
       send: async (chat, text, buttons) => { sent.push({ chat, text, buttons }); },
       photo: async (chat, _png, caption, buttons) => { photos.push({ chat, caption, buttons }); },
-      answer: async (id, text) => { answers.push({ id, text }); },
+      answer: async (_chat, id, text) => { answers.push({ id, text }); },
       typing: async () => {},
       file: async () => new Uint8Array([1, 2, 3]),
     },

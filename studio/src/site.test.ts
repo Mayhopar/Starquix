@@ -1,12 +1,14 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import { BudgetError } from './agent';
 import { BUILD_MS, POLL_MS, Site, previewUrl, type State } from './site';
+import { fromTelegram } from './telegram';
 import { CFG, fakeWorld, memStore } from './test/fakes';
 
 const CLIENT = 42; const OWNER = 999; // fakeWorld's owner is { chat: 999, name: 'Jane' }
+// Telegram updates through the Telegram adapter: the Site only reads the chat-neutral shape (T2).
 const msg = (text: string, extra: Record<string, unknown> = {}, chat = CLIENT) =>
-  ({ message: { chat: { id: chat }, from: { id: chat, first_name: 'Ann' }, text, ...extra } });
-const tap = (data: string, chat = OWNER) => ({ callback_query: { id: 'cb', data, from: { id: chat }, message: { chat: { id: chat } } } });
+  fromTelegram({ update_id: 1, message: { chat: { id: chat }, from: { id: chat, first_name: 'Ann' }, text, ...extra } })!;
+const tap = (data: string, chat = OWNER) => fromTelegram({ update_id: 1, callback_query: { id: 'cb', data, from: { id: chat }, message: { chat: { id: chat } } } })!;
 const ownerTap = (data: string) => site.update(tap(data), false, 'owner');
 const id = (commit: string) => `${commit.slice(0, 12)}:acme`; // button data: <action>:<sha12>:<site>
 
@@ -77,7 +79,7 @@ describe('Site', () => {
     expect((await state()).kind).toBe('publishing');
     w.markers[CFG.liveUrl] = commit;
     await site.alarm();
-    expect(w.sent.find(s => s.chat === OWNER && s.text.startsWith('Live'))).toMatchObject({ text: 'Live ✅ https://acme.com', buttons: [{ text: 'Undo', callback_data: `u:${id(commit)}` }] });
+    expect(w.sent.find(s => s.chat === OWNER && s.text.startsWith('Live'))).toMatchObject({ text: 'Live ✅ https://acme.com', buttons: [{ text: 'Undo', data: `u:${id(commit)}` }] });
     expect(w.sent.find(s => s.chat === CLIENT && s.text.startsWith('Live'))).toEqual({ chat: CLIENT, text: 'Live ✅ https://acme.com', buttons: undefined });
     expect(await state()).toEqual({ kind: 'idle', live: { commit, chat: OWNER } });
 
@@ -295,16 +297,16 @@ describe('Site: owner and client', () => {
   it('B1 the owner asks: the preview comes to the owner with Publish and Change something', async () => {
     const commit = await preview('owner');
     expect(w.photos).toEqual([{ chat: OWNER, caption: expect.stringContaining('https://c-r1-'), buttons: [
-      { text: 'Publish', callback_data: `p:${id(commit)}` }, { text: 'Change something', callback_data: `c:${id(commit)}` }] }]);
+      { text: 'Publish', data: `p:${id(commit)}` }, { text: 'Change something', data: `c:${id(commit)}` }] }]);
   });
 
   it('B2 a client asks: the client gets Change something; the owner gets Publish and Discard', async () => {
     const commit = await preview();
     const client = w.photos.find(p => p.chat === CLIENT)!; const owner = w.photos.find(p => p.chat === OWNER)!;
     expect(client.caption).toContain('Sent to Jane for approval.');
-    expect(client.buttons).toEqual([{ text: 'Change something', callback_data: `c:${id(commit)}` }]);
+    expect(client.buttons).toEqual([{ text: 'Change something', data: `c:${id(commit)}` }]);
     expect(owner.caption).toMatch(/^Ann asked: “Change the title”/);
-    expect(owner.buttons).toEqual([{ text: 'Publish', callback_data: `p:${id(commit)}` }, { text: 'Discard', callback_data: `d:${id(commit)}` }]);
+    expect(owner.buttons).toEqual([{ text: 'Publish', data: `p:${id(commit)}` }, { text: 'Discard', data: `d:${id(commit)}` }]);
   });
 
   it('B5 the owner discards a client draft: the client is told, nothing changes', async () => {
@@ -329,7 +331,7 @@ describe('Site: owner and client', () => {
     const commit = await preview();
     await site.update(msg('Add a footer link', {}, OWNER), false, 'owner');
     expect(w.sent.at(-1)).toMatchObject({ chat: OWNER, text: expect.stringContaining("Ann's draft is waiting for you"),
-      buttons: [{ text: 'Publish', callback_data: `p:${id(commit)}` }, { text: 'Discard', callback_data: `d:${id(commit)}` }] });
+      buttons: [{ text: 'Publish', data: `p:${id(commit)}` }, { text: 'Discard', data: `d:${id(commit)}` }] });
     expect(await store.get('queue')).toHaveLength(1);
     await ownerTap(`d:${id(commit)}`);
     expect(await state()).toMatchObject({ kind: 'working', change: { chat: OWNER, role: 'owner', requests: ['Add a footer link'] } });

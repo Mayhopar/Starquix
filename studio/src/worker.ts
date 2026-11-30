@@ -2,7 +2,8 @@
 import { json } from './directory';
 import { GITHUB_HEADERS } from './github-app';
 import type { Env as SiteEnv, SiteConfig } from './site';
-import { telegram } from './telegram';
+import { chats, type Incoming } from './chat';
+import { fromTelegram, telegram } from './telegram';
 
 export { Directory } from './directory';
 export { Site } from './site';
@@ -36,6 +37,15 @@ export function siteConfig(b: any): SiteConfig | string {
   if (typeof b.clients !== 'boolean') return 'clients must be true or false';
   return { id: b.id, name: b.name, repo: b.repo, branch: b.branch ?? 'main', installation: b.installation, liveUrl: b.liveUrl.replace(/\/+$/, ''),
     previewHost: b.previewHost, clients: b.clients };
+}
+
+/** One message from any chat app: the Directory decides who may talk to which site, the Site does the change. */
+async function deliver(env: Env, msg: Incoming) {
+  const route = await post(directory(env), '/route', msg);
+  const chat = chats(env.BOT_TOKEN ? telegram(env.BOT_TOKEN) : null, null);
+  if (route.callback) await chat.answer(msg.chat, route.callback).catch(() => {});
+  if (route.kind === 'reply') await chat.send(route.chat, route.text, route.buttons);
+  if (route.kind === 'site') await post(site(env, route.site), '/update', { msg: route.msg ?? msg, paired: !!route.paired, role: route.role });
 }
 
 const html = (body: string, status = 200) => new Response(`<!doctype html><meta charset=utf-8><title>Starquix Agent</title><body style="font:16px system-ui;margin:48px;max-width:560px">${body}`,
@@ -78,14 +88,8 @@ export default {
     const url = new URL(req.url);
     if (req.method === 'POST' && url.pathname === '/tg') {
       if (!same(req.headers.get('x-telegram-bot-api-secret-token'), env.WEBHOOK_SECRET)) return new Response('forbidden', { status: 403 });
-      const update = await req.json().catch(() => null);
-      try {
-        const route = await post(directory(env), '/route', update);
-        const tg = telegram(env.BOT_TOKEN);
-        if (route.callback) await tg.answer(route.callback).catch(() => {});
-        if (route.kind === 'reply') await tg.send(route.chat, route.text, route.buttons);
-        if (route.kind === 'site') await post(site(env, route.site), '/update', { update: route.update ?? update, paired: !!route.paired, role: route.role });
-      } catch (e: any) { console.error('[studio webhook]', e?.stack ?? e); } // 200 anyway: the update id is recorded, a retry would be dropped
+      const msg = fromTelegram(await req.json().catch(() => null));
+      try { if (msg) await deliver(env, msg); } catch (e: any) { console.error('[studio webhook]', e?.stack ?? e); } // 200 anyway: the update id is recorded, a retry would be dropped
       return new Response('ok');
     }
     if (req.method === 'GET' && url.pathname.startsWith('/github/')) return (await githubPages(env, url)) ?? new Response('not found', { status: 404 });

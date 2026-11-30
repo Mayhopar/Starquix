@@ -1,11 +1,12 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import { Directory, PRIVATE } from './directory';
+import { fromTelegram } from './telegram';
 import { memStore } from './test/fakes';
 
 let store: ReturnType<typeof memStore>; let dir: Directory; let now = 0; let id = 0;
 const OWNER_ID = 1;
-const msg = (from: number, text: string) => ({ update_id: ++id, message: { chat: { id: from }, from: { id: from }, text } });
-const tap = (from: number, data: string) => ({ update_id: ++id, callback_query: { id: `cb${id}`, data, from: { id: from }, message: { chat: { id: from } } } });
+const msg = (from: number, text: string) => fromTelegram({ update_id: ++id, message: { chat: { id: from }, from: { id: from }, text } })!;
+const tap = (from: number, data: string) => fromTelegram({ update_id: ++id, callback_query: { id: `cb${id}`, data, from: { id: from }, message: { chat: { id: from } } } })!;
 const call = (path: string, body: unknown = {}) =>
   dir.fetch(new Request(`https://do${path}`, { method: 'POST', body: JSON.stringify(body) })).then(r => r.json() as Promise<any>);
 const site = (sid: string, name: string, clients: boolean) => call('/site', { id: sid, name, clients });
@@ -18,6 +19,14 @@ describe('Directory: the owner', () => {
     const { code } = await call('/owner-code', { name: '  Jane  ' });
     expect(await dir.route(msg(OWNER_ID, `/start ${code}`))).toMatchObject({ kind: 'reply', chat: OWNER_ID, text: expect.stringContaining("You're the owner") });
     expect(await call('/owner')).toEqual({ owner: { user: OWNER_ID, chat: OWNER_ID, name: 'Jane' } });
+  });
+  it('F3 on Slack the owner sends the code itself; replies go to that DM', async () => {
+    const { code } = await call('/owner-code', { name: 'Jane' });
+    const dm = { event: 'Ev1', user: 'U1', chat: 'D1', name: 'Jane D', text: code, photos: [], start: code };
+    expect(await dir.route(dm)).toEqual({ kind: 'reply', chat: 'D1', text: "You're the owner. Write to me to change any of your sites." });
+    expect(await call('/owner')).toEqual({ owner: { user: 'U1', chat: 'D1', name: 'Jane' } });
+    await site('acme', 'Acme', true);
+    expect(await dir.route({ ...dm, event: 'Ev2', text: 'Change the title', start: undefined })).toEqual({ kind: 'site', site: 'acme', role: 'owner' });
   });
   it('D21 the owner name is required and at most 40 characters', async () => {
     expect(await call('/owner-code', { name: '   ' })).toEqual({ error: 'name required' });
@@ -42,8 +51,8 @@ describe('Directory: the owner', () => {
     await owner(); await site('beta', 'Beta', false); await site('acme', 'Acme', false);
     const m = msg(OWNER_ID, 'Change the title');
     expect(await dir.route(m)).toEqual({ kind: 'reply', chat: OWNER_ID, text: 'Which site?',
-      buttons: [[{ text: 'Acme', callback_data: 's:acme' }], [{ text: 'Beta', callback_data: 's:beta' }]] });
-    expect(await dir.route(tap(OWNER_ID, 's:beta'))).toMatchObject({ kind: 'site', site: 'beta', role: 'owner', update: m, callback: expect.any(String) });
+      buttons: [[{ text: 'Acme', data: 's:acme' }], [{ text: 'Beta', data: 's:beta' }]] });
+    expect(await dir.route(tap(OWNER_ID, 's:beta'))).toMatchObject({ kind: 'site', site: 'beta', role: 'owner', msg: m, callback: expect.any(String) });
     expect(await dir.route(msg(OWNER_ID, 'And the footer'))).toEqual({ kind: 'site', site: 'beta', role: 'owner' });
   });
   it('A10 "/site" asks again; a pick with nothing kept just confirms', async () => {
@@ -115,6 +124,13 @@ describe('Directory: strangers, retries, setup order', () => {
     const u = msg(5, 'hi');
     expect((await dir.route(u)).kind).toBe('reply');
     expect(await dir.route(u)).toEqual({ kind: 'ignore' });
+  });
+  it('F6 a repeated Slack event id is dropped; Telegram ids keep their own order', async () => {
+    const slackMsg = { event: 'Ev1', user: 'U5', chat: 'D5', name: '', text: 'hi', photos: [] };
+    expect((await dir.route(slackMsg)).kind).toBe('reply');
+    expect(await dir.route(slackMsg)).toEqual({ kind: 'ignore' });
+    expect((await dir.route({ ...slackMsg, event: 'Ev2' })).kind).toBe('reply');
+    expect((await dir.route(msg(5, 'hi'))).kind).toBe('reply');
   });
   it('A21 clients cannot be turned on before an owner exists', async () => {
     expect(await site('acme', 'Acme', true)).toEqual({ error: 'register as owner first' });

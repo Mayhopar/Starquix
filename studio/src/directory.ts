@@ -1,7 +1,7 @@
 // One per user: the owner, the sites and who may talk to them, invite codes, update dedupe
 // (docs/plans/2026-11-29-junior-ledger.md, section A). Access is decided here; the change flow is the Site's.
-// setWebhook uses max_connections 1, so update ids arrive in order and "≤ the last seen" means a Telegram retry.
-import type { Button } from './telegram';
+// Messages arrive in the chat-neutral shape (chat.ts), from Telegram or Slack.
+import type { Button, Id, Incoming } from './chat';
 
 export interface Store {
   get<T = unknown>(key: string): Promise<T | undefined>;
@@ -9,11 +9,11 @@ export interface Store {
   delete(key: string): Promise<boolean>;
 }
 export type Role = 'owner' | 'client';
-export interface Owner { user: number; chat: number; name: string }
+export interface Owner { user: Id; chat: Id; name: string }
 export interface SiteEntry { name: string; clients: boolean }
 export type Route = { kind: 'ignore' }
-  | { kind: 'reply'; chat: number; text: string; buttons?: Button[][]; callback?: string }
-  | { kind: 'site'; site: string; role: Role; paired?: boolean; update?: unknown; callback?: string };
+  | { kind: 'reply'; chat: Id; text: string; buttons?: Button[][]; callback?: string }
+  | { kind: 'site'; site: string; role: Role; paired?: boolean; msg?: Incoming; callback?: string };
 export const OWNER = '__owner';
 // Searching the bot and pressing Start sends a bare /start: point people at the link that carries their code.
 export const PRIVATE = 'This bot is private. Open the link your web studio sent you.';
@@ -31,7 +31,8 @@ const SETUP_MS = 3600_000; // a GitHub setup link (Allow access in the app) work
 /** Agent's own GitHub App (spike J-S3): made from a manifest on the owner's account, installed on their repositories. */
 export interface GitHubApp { id: number; slug: string; pem: string; owner: string }
 const NAME_MAX = 40;
-const MAX_BUTTONS = 100; // Telegram's inline keyboard limit
+const MAX_BUTTONS = 100; // Telegram's inline keyboard limit (Slack takes 100 in 4 rows of 25)
+const RECENT = 200; // Slack event ids kept to spot its retries
 
 export const json = (v: unknown, status = 200) => new Response(JSON.stringify(v), { status, headers: { 'content-type': 'application/json' } });
 const sha256 = async (s: string) => [...new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(s)))]
@@ -102,22 +103,26 @@ export class Directory {
     return { ok: true };
   }
 
-  async route(update: any): Promise<Route> {
-    const id = Number(update?.update_id);
-    if (!Number.isFinite(id) || id <= ((await this.store.get<number>('maxUpdate')) ?? -1)) return { kind: 'ignore' };
-    await this.store.put('maxUpdate', id);
-    const msg = update.message; const cb = update.callback_query;
-    const from = msg?.from?.id ?? cb?.from?.id; const chat = msg?.chat?.id ?? cb?.message?.chat?.id;
-    if (from == null || chat == null) return { kind: 'ignore' };
-
-    const start = typeof msg?.text === 'string' && /^\/start\s+(\S+)/.exec(msg.text);
-    if (start) return this.pair(start[1], from, chat);
+  async route(m: Incoming): Promise<Route> {
+    if (await this.seen(m.event)) return { kind: 'ignore' };
+    if (m.start) return this.pair(m.start, m.user, m.chat);
     const owner = await this.store.get<Owner>('owner');
-    if (owner?.user === from) return this.fromOwner(update, chat); // A18: checked before client pairings
-    return this.fromClient(update, from, chat, owner);
+    if (owner?.user === m.user) return this.fromOwner(m); // A18: checked before client pairings
+    return this.fromClient(m, owner);
   }
 
-  private async pair(code: string, from: number, chat: number): Promise<Route> {
+  /** A retry (A20, F6). Telegram ids arrive in order (setWebhook max_connections 1): ≤ the last seen. Slack's have no order. */
+  private async seen(event: number | string) {
+    if (typeof event === 'number') {
+      if (!Number.isFinite(event) || event <= ((await this.store.get<number>('maxUpdate')) ?? -1)) return true;
+      await this.store.put('maxUpdate', event); return false;
+    }
+    const recent = (await this.store.get<string[]>('recentEvents')) ?? [];
+    if (!event || recent.includes(event)) return true;
+    await this.store.put('recentEvents', [...recent.slice(1 - RECENT), event]); return false;
+  }
+
+  private async pair(code: string, from: Id, chat: Id): Promise<Route> {
     const key = `code:${await sha256(code)}`;
     const hit = await this.store.get<{ site: string; expires: number }>(key);
     if (!hit || hit.expires < this.now()) return { kind: 'reply', chat, text: TEXT.expired };
@@ -131,34 +136,34 @@ export class Directory {
     return { kind: 'site', site: hit.site, role: 'client', paired: true };
   }
 
-  private async fromOwner(update: any, chat: number): Promise<Route> {
-    const sites = await this.sites();
-    const cb = update.callback_query;
-    if (cb) {
-      const data = String(cb.data ?? ''); const sid = siteOf(data);
+  private async fromOwner(m: Incoming): Promise<Route> {
+    const sites = await this.sites(); const { chat, tap } = m;
+    if (tap) {
+      const sid = siteOf(tap.data);
       if (!sites[sid]) return { kind: 'ignore' };
-      if (!data.startsWith('s:')) return { kind: 'site', site: sid, role: 'owner' };
+      if (!tap.data.startsWith('s:')) return { kind: 'site', site: sid, role: 'owner' };
       await this.store.put('ownerSite', sid);
-      const kept = await this.store.get('kept'); await this.store.delete('kept');
-      return kept ? { kind: 'site', site: sid, role: 'owner', update: kept, callback: cb.id }
-        : { kind: 'reply', chat, text: TEXT.picked(sites[sid].name), callback: cb.id };
+      const kept = await this.store.get<Incoming>('kept'); await this.store.delete('kept');
+      // kept?.photos: a message kept before T2 (a raw Telegram update) is dropped, not misread
+      return kept?.photos ? { kind: 'site', site: sid, role: 'owner', msg: kept, callback: tap.id }
+        : { kind: 'reply', chat, text: TEXT.picked(sites[sid].name), callback: tap.id };
     }
     const ids = Object.keys(sites).sort((a, b) => sites[a].name.localeCompare(sites[b].name));
     if (!ids.length) return { kind: 'reply', chat, text: TEXT.noSites };
-    const ask = /^\/site\b/i.test(String(update.message?.text ?? '').trim());
+    const ask = /^\/site\b/i.test(m.text);
     if (!ask && ids.length === 1) return { kind: 'site', site: ids[0], role: 'owner' };
     const picked = await this.store.get<string>('ownerSite');
     if (!ask && picked && sites[picked]) return { kind: 'site', site: picked, role: 'owner' };
-    if (ask) await this.store.delete('kept'); else await this.store.put('kept', update); // A8: never retype
-    return { kind: 'reply', chat, text: TEXT.which, buttons: ids.slice(0, MAX_BUTTONS).map(sid => [{ text: sites[sid].name, callback_data: `s:${sid}` }]) };
+    if (ask) await this.store.delete('kept'); else await this.store.put('kept', m); // A8: never retype
+    return { kind: 'reply', chat, text: TEXT.which, buttons: ids.slice(0, MAX_BUTTONS).map(sid => [{ text: sites[sid].name, data: `s:${sid}` }]) };
   }
 
-  private async fromClient(update: any, from: number, chat: number, owner?: Owner): Promise<Route> {
-    const cb = update.callback_query;
-    const sid = await this.store.get<string>(`user:${from}`);
-    if (!sid) return cb ? { kind: 'ignore' } : { kind: 'reply', chat, text: PRIVATE };
+  private async fromClient(m: Incoming, owner?: Owner): Promise<Route> {
+    const { chat, tap } = m;
+    const sid = await this.store.get<string>(`user:${m.user}`);
+    if (!sid) return tap ? { kind: 'ignore' } : { kind: 'reply', chat, text: PRIVATE };
     const site = (await this.sites())[sid];
-    if (cb) return site?.clients && siteOf(String(cb.data ?? '')) === sid ? { kind: 'site', site: sid, role: 'client' } : { kind: 'ignore' }; // A19
+    if (tap) return site?.clients && siteOf(tap.data) === sid ? { kind: 'site', site: sid, role: 'client' } : { kind: 'ignore' }; // A19
     if (!site) return { kind: 'reply', chat, text: TEXT.gone };
     if (!site.clients) return { kind: 'reply', chat, text: TEXT.direct(site.name, owner?.name ?? 'the owner') };
     return { kind: 'site', site: sid, role: 'client' };

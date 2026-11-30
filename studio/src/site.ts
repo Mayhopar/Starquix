@@ -6,29 +6,30 @@ import { BudgetError, runAgent, type AgentResult, type Ai } from './agent';
 import { json, type Role, type Store } from './directory';
 import { githubApp } from './github-app';
 import { Repo, remoteHead, revert, type Remote } from './repo';
-import { clip, telegram, type Button, type Telegram } from './telegram';
+import { chats, clip, type Button, type Chat, type Id, type Incoming } from './chat';
+import { telegram } from './telegram';
 
 /** A site on GitHub (plan M2.2): `repo` = owner/name, reached with Agent's GitHub App `installation`; `branch` = its main
  *  branch, read when the site is registered (C3) — drafts start there, Publish moves it. Cloudflare builds every branch
  *  from GitHub: a draft's preview is `<branch>-<previewHost>` (Workers preview alias = the branch). */
 export interface SiteConfig { id: string; name: string; repo: string; branch: string; installation: number; liveUrl: string; previewHost: string; clients: boolean }
 /** Who asked: replies go to `chat`, `role` decides the buttons, `name` is shown to the owner and in the commit. */
-interface Asker { chat: number; role: Role; name: string }
+interface Asker { chat: Id; role: Role; name: string }
 interface Change extends Asker { requests: string[]; photos: string[]; allPhotos: string[]; branch: string; base?: string; commit?: string; url?: string; summary?: string }
-type Live = { commit: string; chat: number }; // chat: the owner's
+type Live = { commit: string; chat: Id }; // chat: the owner's
 export type State =
   | { kind: 'idle'; live?: Live }
   | { kind: 'working'; change: Change }
   | { kind: 'building'; change: Change; since: number }
   | { kind: 'preview'; change: Change }
-  | { kind: 'publishing'; change: Change; since: number; pushed: boolean; owner: number }
+  | { kind: 'publishing'; change: Change; since: number; pushed: boolean; owner: Id }
   | { kind: 'undoing'; live: Live; since: number; revert?: string };
 interface Msg extends Asker { text: string; photos: string[] }
 
 export interface RepoLike { head: string; branch(name: string): Promise<void>; read(path: string): Promise<Uint8Array | null>;
   write(path: string, data: string | Uint8Array): Promise<void>; commit(message: string): Promise<string | null>; push(remoteRef: string, force?: boolean): Promise<void> }
 export interface SiteDeps {
-  tg: Pick<Telegram, 'send' | 'photo' | 'answer' | 'typing' | 'file'>;
+  chat: Chat;
   remote(cfg: SiteConfig): Promise<Remote>;
   clone(remote: Remote, ref: string, depth?: number): Promise<RepoLike>;
   remoteHead(remote: Remote, branch: string): Promise<string | null>;
@@ -37,12 +38,14 @@ export interface SiteDeps {
   /** The site's /sq-build.txt (the commit its last build was made from), or null. */
   marker(url: string): Promise<string | null>;
   screenshot(url: string): Promise<Uint8Array | null>;
-  owner(): Promise<{ chat: number; name: string } | null>;
+  owner(): Promise<{ chat: Id; name: string } | null>;
   now(): number;
   random(): string;
 }
 export interface Env {
-  AI: Ai; BOT_TOKEN: string; MODEL: string; DAILY_TOKENS?: string;
+  AI: Ai; MODEL: string; DAILY_TOKENS?: string;
+  /** The chat apps set up (at least one): Telegram's bot token, Slack's bot token (xoxb-…). */
+  BOT_TOKEN?: string; SLACK_BOT_TOKEN?: string;
   BROWSER: { quickAction(action: 'screenshot', o: { url: string; gotoOptions?: { waitUntil?: string; timeout?: number } }): Promise<Response> };
   DIRECTORY: DurableObjectNamespace;
 }
@@ -87,11 +90,11 @@ const TEXT = {
 };
 /** Where the owner fixes Agent's GitHub access (C1). */
 const GITHUB_ACCESS = 'https://github.com/settings/installations';
-const btn = (text: string, action: 'p' | 'c' | 'd' | 'u', commit: string, site: string): Button => ({ text, callback_data: `${action}:${short(commit)}:${site}` });
+const btn = (text: string, action: 'p' | 'c' | 'd' | 'u', commit: string, site: string): Button => ({ text, data: `${action}:${short(commit)}:${site}` });
 /** The owner's choice on a client's draft. */
 const approve = (commit: string, site: string) => [btn('Publish', 'p', commit, site), btn('Discard', 'd', commit, site)];
 /** Whether `chat` asked for the open change. */
-const mine = (s: State, chat: number) => 'change' in s && s.change.chat === chat;
+const mine = (s: State, chat: Id) => 'change' in s && s.change.chat === chat;
 
 /** UNVERIFIED (spike S3): Workers Previews document `<preview-name>-<worker>.<subdomain>.workers.dev`; we assume the
  *  preview name is the branch name (ours are already DNS-safe: `c-` + 10 hex). */
@@ -120,7 +123,7 @@ export class Site {
     const path = new URL(req.url).pathname;
     const body: any = await req.json().catch(() => ({}));
     if (path === '/config') { await this.store.put('config', body); return json({ ok: true }); }
-    if (path === '/update') { await this.update(body.update, !!body.paired, body.role); return json({ ok: true }); }
+    if (path === '/update') { await this.update(body.msg, !!body.paired, body.role); return json({ ok: true }); }
     if (path === '/off') { await this.off(); return json({ ok: true }); }
     if (path === '/state') return json({ state: await this.state(), queue: (await this.store.get('queue')) ?? [], alarm: await this.store.getAlarm() });
     return json({ error: 'not found' }, 404);
@@ -135,39 +138,34 @@ export class Site {
   private set = (s: State) => this.store.put('state', s);
   private soon = (ms = 0) => this.store.setAlarm(this.deps.now() + ms);
 
-  async update(update: any, paired: boolean, role: Role = 'client') { // client by default: least privilege
-    const tg = this.deps.tg;
-    if (update?.callback_query) return this.button(update.callback_query, role);
-    const m = update?.message; if (!m) return;
-    const chat = m.chat.id as number;
-    const hello = async () => tg.send(chat, role === 'owner' ? TEXT.helloOwner((await this.cfg()).name) : TEXT.helloClient((await this.cfg()).name, await this.ownerName()));
+  async update(m: Incoming, paired: boolean, role: Role = 'client') { // client by default: least privilege
+    const say = this.deps.chat; const { chat, text, photos } = m;
+    if (m.tap) return this.button(m.tap, chat, role);
+    const hello = async () => say.send(chat, role === 'owner' ? TEXT.helloOwner((await this.cfg()).name) : TEXT.helloClient((await this.cfg()).name, await this.ownerName()));
     if (paired) return void (await hello());
-    const text = String(m.text ?? m.caption ?? '').trim();
-    const photos = m.photo?.length ? [m.photo.at(-1).file_id as string] : []; // Telegram lists sizes small → large
     if (text === '/start') return void (await hello());
     if (/^(\/cancel|start over)$/i.test(text)) return this.cancel(chat, role);
-    if (!text && !photos.length) return void (await tg.send(chat, TEXT.textOnly));
-    const name = role === 'owner' ? await this.ownerName()
-      : clip([m.from?.first_name, m.from?.last_name].filter(Boolean).join(' ').trim(), 40) || 'Your client';
+    if (!text && !photos.length) return void (await say.send(chat, TEXT.textOnly));
+    const name = role === 'owner' ? await this.ownerName() : clip(m.name.trim(), 40) || 'Your client';
     await this.message({ chat, role, name, text: text || 'Use the attached photo.', photos });
   }
   private ownerName = async () => (await this.deps.owner())?.name ?? 'the owner';
 
   private async message(msg: Msg) {
-    const s = await this.state(); const tg = this.deps.tg;
+    const s = await this.state(); const say = this.deps.chat;
     if (s.kind === 'idle') {
       await this.set({ kind: 'working', change: { chat: msg.chat, role: msg.role, name: msg.name, requests: [msg.text], photos: msg.photos, allPhotos: msg.photos, branch: `c-${this.deps.random()}` } });
-      await this.soon(); await tg.send(msg.chat, TEXT.onIt); return;
+      await this.soon(); await say.send(msg.chat, TEXT.onIt); return;
     }
     if (s.kind === 'preview' && mine(s, msg.chat)) { // a follow-up joins the asker's own draft
       const c = s.change;
       await this.set({ kind: 'working', change: { ...c, requests: [...c.requests, msg.text], photos: msg.photos, allPhotos: [...c.allPhotos, ...msg.photos] } });
-      await this.soon(); await tg.send(msg.chat, TEXT.again); return;
+      await this.soon(); await say.send(msg.chat, TEXT.again); return;
     }
     await this.store.put('queue', [...((await this.store.get<Msg[]>('queue')) ?? []), msg]);
     if ((await this.store.getAlarm()) == null) await this.soon(); // never stuck: a busy state always has its alarm
     const [text, buttons] = await this.waitReply(s, msg);
-    await tg.send(msg.chat, text, buttons);
+    await say.send(msg.chat, text, buttons);
   }
 
   /** What someone hears while the site is busy (B7–B9). Only the owner and the asker may hear another person's request. */
@@ -180,42 +178,42 @@ export class Site {
     return [TEXT.otherBusy]; // B8
   }
 
-  private async cancel(chat: number, role: Role) {
-    const s = await this.state(); const tg = this.deps.tg;
+  private async cancel(chat: Id, role: Role) {
+    const s = await this.state(); const say = this.deps.chat;
     if (s.kind === 'preview' && mine(s, chat)) { // your own draft (B10)
       await this.set({ kind: 'idle' });
-      await tg.send(chat, TEXT.dropped);
+      await say.send(chat, TEXT.dropped);
       const owner = s.change.role === 'client' ? await this.deps.owner() : null;
-      if (owner) await tg.send(owner.chat, TEXT.clientDropped(s.change.name));
+      if (owner) await say.send(owner.chat, TEXT.clientDropped(s.change.name));
       return this.next();
     }
-    if ('change' in s && !mine(s, chat) && role === 'client') return void (await tg.send(chat, TEXT.notYours)); // B11
-    if (s.kind === 'preview') return void (await tg.send(chat, TEXT.useDiscard(s.change.name))); // the owner on a client's draft
-    if (s.kind !== 'idle') return void (await tg.send(chat, TEXT.busy));
-    await tg.send(chat, TEXT.dropped);
+    if ('change' in s && !mine(s, chat) && role === 'client') return void (await say.send(chat, TEXT.notYours)); // B11
+    if (s.kind === 'preview') return void (await say.send(chat, TEXT.useDiscard(s.change.name))); // the owner on a client's draft
+    if (s.kind !== 'idle') return void (await say.send(chat, TEXT.busy));
+    await say.send(chat, TEXT.dropped);
   }
 
-  private async button(cb: any, role: Role) {
-    const [action, sha] = String(cb.data ?? '').split(':');
-    const chat = cb.message?.chat?.id as number; const s = await this.state(); const tg = this.deps.tg;
-    if (role !== 'owner' && ['p', 'u', 'd'].includes(action)) return void (await tg.answer(cb.id, TEXT.onlyOwner(await this.ownerName()))); // B6
+  private async button(tap: { id: string; data: string }, chat: Id, role: Role) {
+    const [action, sha] = tap.data.split(':');
+    const s = await this.state(); const answer = (text?: string) => this.deps.chat.answer(chat, tap.id, text); const say = this.deps.chat;
+    if (role !== 'owner' && ['p', 'u', 'd'].includes(action)) return void (await answer(TEXT.onlyOwner(await this.ownerName()))); // B6
     const matches = s.kind === 'preview' && !!sha && !!s.change.commit?.startsWith(sha);
     if (action === 'p' && matches) {
       await this.set({ kind: 'publishing', change: s.change, since: this.deps.now(), pushed: false, owner: chat });
-      await this.soon(); return void (await tg.answer(cb.id, 'Publishing…'));
+      await this.soon(); return void (await answer('Publishing…'));
     }
     if (action === 'd' && matches) { // B5
       await this.set({ kind: 'idle' });
-      await tg.answer(cb.id, 'Dropped.');
-      if (s.change.chat !== chat) await tg.send(s.change.chat, TEXT.discarded(await this.ownerName()));
+      await answer('Dropped.');
+      if (s.change.chat !== chat) await say.send(s.change.chat, TEXT.discarded(await this.ownerName()));
       return this.next();
     }
-    if (action === 'c' && matches && s.change.chat === chat) { await tg.answer(cb.id); return void (await tg.send(chat, TEXT.whatChange)); }
+    if (action === 'c' && matches && s.change.chat === chat) { await answer(); return void (await say.send(chat, TEXT.whatChange)); }
     if (action === 'u' && s.kind === 'idle' && s.live && !!sha && s.live.commit.startsWith(sha)) {
       await this.set({ kind: 'undoing', live: { ...s.live, chat }, since: this.deps.now() });
-      await this.soon(); return void (await tg.answer(cb.id, TEXT.undoing));
+      await this.soon(); return void (await answer(TEXT.undoing));
     }
-    await tg.answer(cb.id, action === 'u' ? TEXT.noUndo : TEXT.outdated);
+    await answer(action === 'u' ? TEXT.noUndo : TEXT.outdated);
   }
 
   async alarm() {
@@ -234,7 +232,7 @@ export class Site {
         : e?.code === 'no-access' ? [TEXT.noAccess, `Agent can't reach the repository (${e.message}). Check its GitHub access: ${GITHUB_ACCESS}`]
         : [TEXT.failed(live), `${s.kind} failed: ${e?.message ?? e}`];
       // C9: only the owner can lift a branch protection (Publish and Undo are theirs); the draft or live site stays as it was
-      if (e?.code === 'protected') await this.deps.tg.send(s.kind === 'undoing' ? s.live.chat : (s as { owner: number }).owner, TEXT.protected(e.branch)).catch(() => {});
+      if (e?.code === 'protected') await this.deps.chat.send(s.kind === 'undoing' ? s.live.chat : (s as { owner: Id }).owner, TEXT.protected(e.branch)).catch(() => {});
       else if (who) await this.trouble(who.chat, who.role, text, reason, s).catch(() => {});
       // Never stuck: back to the last stable state (the preview stays usable when there was one).
       await this.set(live ? { kind: 'idle', live: { commit: s.change.commit!, chat: s.owner } }
@@ -255,28 +253,28 @@ export class Site {
   private async work(change: Change) {
     const d = this.deps; const cfg = await this.cfg();
     if (!(await this.spend(0))) throw new BudgetError('Daily AI budget used up');
-    await d.tg.typing(change.chat);
+    await d.chat.typing(change.chat);
     const remote = await d.remote(cfg);
     const repo = await d.clone(remote, change.commit ? change.branch : cfg.branch); // a follow-up continues its draft
     if (!change.commit) { change.base = repo.head; await repo.branch(change.branch); }
     const photos: string[] = [];
     for (const id of change.photos) {
       const path = `public/uploads/${new Date(d.now()).toISOString().slice(0, 10)}-${d.random()}.jpg`;
-      await repo.write(path, await d.tg.file(id)); photos.push(path);
+      await repo.write(path, await d.chat.file(change.chat, id)); photos.push(path);
     }
     const rulesBytes = await repo.read('AGENTS.md');
     const result = await d.agent({ repo, rules: rulesBytes && new TextDecoder().decode(rulesBytes), requests: change.requests, photos, spend: n => this.spend(n) });
     const commit = await repo.commit(`${change.requests.at(-1)!.slice(0, 72)}\n\nAsked by ${change.name} via Agent`); // B17
     if (!commit) { // nothing changed: the agent answered or asked something
       // The model can't send links: attach the draft preview, else the live site ("show me the site" asks for exactly this).
-      await d.tg.send(change.chat, `${result.summary}\n\n${change.url ? `Draft preview: ${change.url}` : `Your site: ${cfg.liveUrl}`}`);
+      await d.chat.send(change.chat, `${result.summary}\n\n${change.url ? `Draft preview: ${change.url}` : `Your site: ${cfg.liveUrl}`}`);
       await this.set(change.commit ? { kind: 'preview', change: { ...change, photos: [], requests: change.requests.slice(0, -1) } } : { kind: 'idle' });
       return this.next();
     }
     await repo.push(change.branch, true); // our own draft branch
     await this.set({ kind: 'building', change: { ...change, photos: [], commit, url: undefined, summary: result.summary }, since: d.now() });
     await this.soon(POLL_MS);
-    await d.tg.send(change.chat, `${result.summary}\n\n${TEXT.building}`);
+    await d.chat.send(change.chat, `${result.summary}\n\n${TEXT.building}`);
   }
 
   private async building(s: Extract<State, { kind: 'building' }>) {
@@ -285,7 +283,7 @@ export class Site {
     if (sameCommit(await d.marker(url), c.commit!)) {
       const commit = c.commit!; const caption = `${c.summary ?? 'Here is the preview.'}\n\n${url}`;
       const shot = await d.screenshot(url);
-      const show = (chat: number, text: string, buttons: Button[]) => (shot ? d.tg.photo(chat, shot, text, buttons) : d.tg.send(chat, text, buttons));
+      const show = (chat: Id, text: string, buttons: Button[]) => (shot ? d.chat.photo(chat, shot, text, buttons) : d.chat.send(chat, text, buttons));
       const change = btn('Change something', 'c', commit, cfg.id);
       if (c.role === 'owner') await show(c.chat, caption, [btn('Publish', 'p', commit, cfg.id), change]);
       else {
@@ -317,16 +315,16 @@ export class Site {
         // One combined request: on a fresh main none of the earlier follow-ups are done yet.
         const all = c.requests.length > 1 ? c.requests.map((r, i) => `${i + 1}. ${r}`).join('\n') : c.requests[0];
         await this.set({ kind: 'working', change: { chat: c.chat, role: c.role, name: c.name, requests: [all], photos: c.allPhotos, allPhotos: c.allPhotos, branch: `c-${d.random()}` } });
-        await this.soon(); return void (await d.tg.send(s.owner, TEXT.moved));
+        await this.soon(); return void (await d.chat.send(s.owner, TEXT.moved));
       }
       await this.set({ ...s, pushed: true, since: d.now() });
       await this.soon(POLL_MS);
-      return void (await d.tg.send(s.owner, TEXT.publishing));
+      return void (await d.chat.send(s.owner, TEXT.publishing));
     }
     if (sameCommit(await d.marker(cfg.liveUrl), c.commit!)) {
       const live = `Live ✅ ${cfg.liveUrl}`;
-      await d.tg.send(s.owner, live, [btn('Undo', 'u', c.commit!, cfg.id)]);
-      if (c.chat !== s.owner) await d.tg.send(c.chat, live);
+      await d.chat.send(s.owner, live, [btn('Undo', 'u', c.commit!, cfg.id)]);
+      if (c.chat !== s.owner) await d.chat.send(c.chat, live);
       await this.set({ kind: 'idle', live: { commit: c.commit!, chat: s.owner } });
       return this.next();
     }
@@ -344,13 +342,13 @@ export class Site {
       let oid: string;
       try { oid = await d.revert(await d.remote(cfg), s.live.commit, cfg.branch); } catch (e: any) {
         if (e?.code !== 'moved') throw e;
-        await d.tg.send(s.live.chat, TEXT.cantUndo); await this.set({ kind: 'idle' }); return this.next();
+        await d.chat.send(s.live.chat, TEXT.cantUndo); await this.set({ kind: 'idle' }); return this.next();
       }
       await this.set({ ...s, revert: oid, since: d.now() });
       await this.soon(POLL_MS); return;
     }
     if (sameCommit(await d.marker(cfg.liveUrl), s.revert)) {
-      await d.tg.send(s.live.chat, TEXT.undone); await this.set({ kind: 'idle' }); return this.next();
+      await d.chat.send(s.live.chat, TEXT.undone); await this.set({ kind: 'idle' }); return this.next();
     }
     if (d.now() - s.since > BUILD_MS) {
       await this.trouble(s.live.chat, 'owner', TEXT.slowLive, `undo commit ${short(s.revert)} not live after ${BUILD_MS / 60_000} min`, s);
@@ -369,21 +367,21 @@ export class Site {
   }
 
   /** The asker hears `text`; the owner hears what went wrong — in one message when the owner is the asker (B12, B13). */
-  private async trouble(chat: number, role: Role, text: string, reason: string, s: State) {
-    const tg = this.deps.tg; const cfg = await this.store.get<SiteConfig>('config');
+  private async trouble(chat: Id, role: Role, text: string, reason: string, s: State) {
+    const say = this.deps.chat; const cfg = await this.store.get<SiteConfig>('config');
     const c = 'change' in s ? s.change : null;
     const report = [`⚠️ ${cfg?.name ?? 'A site'}: ${reason}`, c && `Request: ${c.requests.at(-1)}`, c && `Branch: ${c.branch}`].filter(Boolean).join('\n');
-    if (role === 'owner') return void (await tg.send(chat, `${text}\n\n${report}`));
+    if (role === 'owner') return void (await say.send(chat, `${text}\n\n${report}`));
     const owner = await this.deps.owner();
-    await tg.send(chat, `${text} ${TEXT.told(owner?.name ?? 'the owner')}`);
-    if (owner) await tg.send(owner.chat, report);
+    await say.send(chat, `${text} ${TEXT.told(owner?.name ?? 'the owner')}`);
+    if (owner) await say.send(owner.chat, report);
   }
 
   /** Agent turned off for this site (B20): the asker hears it; a publish already pushed still goes live. */
   private async off() {
     const s = await this.state();
     const c = 'change' in s ? s.change : null;
-    if (c && !(s.kind === 'publishing' && s.pushed)) await this.deps.tg.send(c.chat, TEXT.off).catch(() => {});
+    if (c && !(s.kind === 'publishing' && s.pushed)) await this.deps.chat.send(c.chat, TEXT.off).catch(() => {});
     await this.store.put('queue', []);
     await this.set({ kind: 'idle' });
   }
@@ -401,7 +399,7 @@ async function gitHub(env: Env) {
 
 export function realDeps(env: Env): SiteDeps {
   return {
-    tg: telegram(env.BOT_TOKEN),
+    chat: chats(env.BOT_TOKEN ? telegram(env.BOT_TOKEN) : null, null),
     remote: async cfg => ({ url: `https://github.com/${cfg.repo}.git`, token: await (await gitHub(env)).token(cfg.installation)
       .catch(e => { if (e?.code === 'no-access') app = null; throw e; }) }),
     clone: (remote, ref, depth) => Repo.clone(remote, ref, depth),
