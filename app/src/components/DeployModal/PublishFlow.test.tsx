@@ -806,7 +806,7 @@ describe('PublishFlow — the current GitHub destination (sheet 43–64)', () =>
     open(fakeClient(status({ ...REPO, host: 'pages' }), {}, [D({ state: 'success', url: 'https://github.com/oleg/site/actions/runs/1', liveUrl: 'https://oleg.github.io/site/' })]));
     expect(await screen.findByText('oleg.github.io/site')).toBeTruthy();
     expect(screen.getByRole('img', { name: 'Live' })).toBeTruthy();
-    await click('Open site');
+    await click('oleg.github.io/site'); // the address is the link
     expect(opened()).toEqual(['https://oleg.github.io/site/']);
     expect(status$()).toBe('Everything is published');
     expect((await button('Publish')).disabled).toBe(true);

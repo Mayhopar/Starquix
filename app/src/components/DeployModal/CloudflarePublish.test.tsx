@@ -53,7 +53,7 @@ const enabled = async (name: string) => {
 };
 /** The Address item: its label + helper text, and the field's value or placeholder (Figma 2026-10-21: values live in fields). */
 const address = () => { const el = screen.getByTestId('publish-state'); const f = el.querySelector('input'); return `${el.textContent} ${f?.value ?? ''} ${f?.placeholder ?? ''}`; };
-const domainMenu = async () => fireEvent.click(await screen.findByRole('button', { name: 'Domain options' }));
+const domainMenu = async () => fireEvent.click(await screen.findByRole('button', { name: 'Domain' }));
 let browser: ReturnType<typeof vi.spyOn>;
 beforeEach(() => { browser = vi.spyOn(window, 'open').mockImplementation(() => null); });
 afterEach(() => { vi.useRealTimers(); check.mockReset(); check.mockImplementation(async () => {}); browser.mockRestore(); });
@@ -144,7 +144,7 @@ describe('CloudflarePublish (sheet 15–28)', () => {
     expect(await screen.findByText('my-site.oleg.workers.dev')).toBeTruthy();
     expect(screen.getByText('as Mine')).toBeTruthy(); // the account, with Log out
     expect(screen.getByRole('button', { name: 'Account options' })).toBeTruthy(); // its chevron opens Log out
-    fireEvent.click(screen.getByRole('button', { name: 'Open site' }));
+    fireEvent.click(screen.getByRole('button', { name: 'my-site.oleg.workers.dev' })); // the address is the link
     expect(opened()).toEqual(['https://my-site.oleg.workers.dev']);
     expect(screen.getByText('Everything is published')).toBeTruthy();
     expect((screen.getByRole('button', { name: 'Publish' }) as HTMLButtonElement).disabled).toBe(true);
@@ -190,10 +190,10 @@ describe('CloudflarePublish (sheet 15–28)', () => {
     const c = fakeClient([S({ worker: { ...WORKER, reachable: false }, published: true }), LIVE]);
     open(c, status({ host: 'cloudflare' }), { onBadge });
     expect(await screen.findByText('Going live at')).toBeTruthy(); // the row's title over the address (the circle spins)
-    expect(screen.queryByRole('button', { name: 'Open site' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'my-site.oleg.workers.dev' })).toBeNull(); // not answering yet: plain text
     await waitFor(() => expect(onBadge).toHaveBeenLastCalledWith({ label: 'Going live', variant: 'info' }));
     await act(async () => { await vi.advanceTimersByTimeAsync(10_000); });
-    await waitFor(() => expect(screen.getByRole('button', { name: 'Open site' })).toBeTruthy());
+    await waitFor(() => expect(screen.getByRole('button', { name: 'my-site.oleg.workers.dev' })).toBeTruthy());
     const calls = c.cloudflareStatus.mock.calls.length;
     await act(async () => { await vi.advanceTimersByTimeAsync(30_000); });
     expect(c.cloudflareStatus.mock.calls.length).toBe(calls);

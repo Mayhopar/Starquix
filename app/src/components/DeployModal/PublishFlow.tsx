@@ -263,7 +263,7 @@ export function PublishFlow({ client, projectName, check, onOpenVersions, active
   const up = live && state === 'success';
   const address = liveUrl ? <SiteRow title="Live at" address={bare(liveUrl)} href={liveUrl} live />
     : live && state === 'success' && deploy?.url && pick !== 'pages' // case 28: the host reports success, no address known
-      ? <SiteRow title={`Live on ${info.title}`} address="its address is on the deploy page" href={deploy.url} live openLabel="View deploy" />
+      ? <SiteRow title={`Live on ${info.title}`} address="View deploy" href={deploy.url} live />
     : live && predicted ? <SiteRow title={up ? 'Live at' : 'Will be at'} address={predicted} href={`https://${predicted}`} live={up} />
     : <SiteRow title="Will be at" address={predicted ?? (live ? 'its address after the first build' : `a free address on ${info.free}`)} />;
   const workflow = pick === 'pages' ? (choosing ? into?.pagesWorkflow : s.pagesWorkflow) ?? null : null; // into 37: the repo's own

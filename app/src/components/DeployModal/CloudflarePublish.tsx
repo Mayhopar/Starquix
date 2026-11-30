@@ -187,7 +187,7 @@ export function CloudflarePublish({ client, status: s, projectName, check, layer
   const getDomain = worker && account && !domain
     ? <Button variant="secondary" size="md" label="Get a domain" className="self-start" disabled={!!busy} onClick={() => setSearching(true)} /> : null;
   const toggleDomainMenu = () => setDomainMenu(o => !o);
-  const domainMenuButton = <Button ref={menuRef} variant="ghost" size="sm" aria-label="Domain options" title="Domain options" disabled={!!busy}
+  const domainMenuButton = <Button ref={menuRef} variant="secondary" size="md" label="Domain" disabled={!!busy}
     icon={<GearIcon className="w-4 h-4" />} iconRight={<ChevronDownIcon className="w-4 h-4" />} onClick={toggleDomainMenu} />;
   const closeMenu = (fn: () => void) => () => { setDomainMenu(false); fn(); };
 

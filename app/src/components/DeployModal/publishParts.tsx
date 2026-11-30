@@ -243,19 +243,20 @@ export const act = (label: string, onClick: () => void, o: { disabled?: boolean;
   node: <Button variant="ghost" size="sm" label={label} title={o.title} disabled={o.disabled} loading={o.loading} onClick={onClick} />,
 });
 /** The site's address as a row (owner 2026-11-30): the state in small words over the address — "Live at" /
- *  website-name.oleg.workers.dev, the words green while live — open-in-new-tab right beside the address; `pending`: the
- *  kit spinner there instead (going live, a domain setting up); `right`: the domain's menu. */
-export function SiteRow({ title, address, href = null, live = false, pending = false, openLabel = 'Open site', right, testId = 'publish-state' }: {
-  title: string; address: string; href?: string | null; live?: boolean; pending?: boolean; openLabel?: string; right?: ReactNode; testId?: string;
+ *  website-name.oleg.workers.dev, the words green while live — the address a link (↗) that opens it; `pending`: the kit
+ *  spinner beside it (going live, a domain setting up); `right`: the domain's menu. */
+export function SiteRow({ title, address, href = null, live = false, pending = false, right, testId = 'publish-state' }: {
+  title: string; address: string; href?: string | null; live?: boolean; pending?: boolean; right?: ReactNode; testId?: string;
 }) {
+  const text = <span className="truncate">{address}</span>;
   return (
     <div data-testid={testId}>
       <Row hover={false} className="px-0"
         eyebrow={<span className={live ? 'text-success' : undefined}>{title}</span>}
-        title={<span className="flex items-center gap-1.5 min-w-0">
-          <span className="truncate text-text">{address}</span>
-          {pending ? <Spinner className="w-4 h-4 shrink-0" /> : href && <Button variant="link" size="sm" iconOnly aria-label={openLabel} title={href}
-            className="shrink-0 text-text-secondary hover:text-text" icon={<ArrowUpRightIcon className="w-4 h-4" />} onClick={() => open(href)} />}
+        title={<span className="flex items-center gap-1.5 min-w-0 text-text">
+          {href ? <Button variant="link" size="sm" title={href} className="h-5 min-w-0 gap-1.5 text-sm text-text" onClick={() => open(href)}
+            iconRight={<ArrowUpRightIcon className="w-4 h-4 shrink-0 text-text-secondary" />}>{text}</Button> : text}
+          {pending && <Spinner className="w-4 h-4 shrink-0" />}
         </span>}
         right={right ? [{ type: 'custom', unboxed: true, node: right }] : undefined} />
     </div>
