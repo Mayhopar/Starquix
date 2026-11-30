@@ -190,7 +190,7 @@ export function renderSlot(spec: SlotSpec, size: SlotSize = 'md'): React.ReactNo
           >
             <span
               className={cx(
-                'absolute top-0.5 w-3 h-3 rounded-full bg-bg transition-[left]',
+                'absolute top-0.5 w-3 h-3 rounded-full bg-toggle-knob transition-[left]',
                 spec.value ? 'left-3.5' : 'left-0.5',
               )}
             />

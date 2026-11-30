@@ -51,7 +51,7 @@ Values are the Figma's Tailwind steps in both modes (Primary's fill + hover stay
 
 ## Semantic (green/amber/red/blue-500 aliases)
 `success` `warning` `error` `info` + `-subtle` bg variants (15% color-mix) ·
-`accent` (blue-400, toggles/expanded) · `accent-strong` (blue-500, focus rings & drop indicators) ·
+`accent` (blue-400, toggles/expanded) · `toggle-knob` (the toggle's knob: stone-50 / Dark white) · `accent-strong` (blue-500, focus rings & drop indicators) ·
 `dynamic` (amber-500 light / amber-400 dark — dynamic-content identity: blog/database/
 layout/page-template/content-bound. NOT for warnings — that's `warning`. Predicate:
 `isDynamicComponent`/`buildDynamicComponentIndex` in `store/folderManifest.ts`.) ·

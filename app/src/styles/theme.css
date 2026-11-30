@@ -54,6 +54,7 @@
   --color-warning-subtle:               color-mix(in srgb, var(--color-amber-500) 15%, transparent);
   --color-info-subtle:                  color-mix(in srgb, var(--color-blue-500) 15%, transparent);
   --color-accent:                       var(--color-blue-400);                                              /* active toggles, expanded indicators */
+  --color-toggle-knob:                  light-dark(var(--color-stone-50), var(--color-white));               /* the toggle's knob: white in dark (owner 2026-11-30) */
   --color-accent-strong:                var(--color-blue-500);                                              /* focus rings, drop indicators */
 
   /* === BUTTONS — named after the Figma variables Buttons/{Style}/{Fill|Text}/{State} (page 95:13). Layer and content

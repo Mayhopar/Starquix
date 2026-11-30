@@ -63,6 +63,7 @@ describe('ui/Row', () => {
     expect([...pair.children].map(c => c.textContent)).toEqual(['Off', '', 'On']);
     for (const w of [screen.getByText('Off'), screen.getByText('On')]) expect(w).toHaveClass('text-3xs', 'text-text-secondary');
     fireEvent.click(sw);
+    expect(sw.querySelector('span')).toHaveClass('bg-toggle-knob'); // white in dark (owner 2026-11-30)
     expect(onChange).toHaveBeenCalledWith(true);
     render(<Row skeleton title="Push" right={[{ type: 'toggle', value: false, labels: ['Off', 'On'] }]} />, { container });
     expect(screen.getAllByText('On').at(-1)).toHaveClass('text-transparent', 'animate-pulse'); // the loading row keeps the words' width

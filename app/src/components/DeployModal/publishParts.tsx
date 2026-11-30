@@ -133,7 +133,7 @@ export function Layer({ name, on = true, done = false, title, control, account, 
       <div className="group/layer">{/* one hover group: the account's Log out */}
         <Row skeleton={skeleton} hover={false} right={right} className={cx('px-4', !!caption && 'pb-0', live && !!control && !caption && 'py-1')}
           left={[{ type: 'icon', className: cx('mr-2.5', done ? 'text-text-muted' : 'text-text-disabled'), // 2px circles (owner 2026-11-30)
-            icon: on ? <CircleBigIcon className="w-4 h-4 stroke-2" /> : <CircleDashedIcon className="w-4 h-4 stroke-2" /> }]}
+            icon: on ? <CircleBigIcon className="w-4 h-4" /> : <CircleDashedIcon className="w-4 h-4" /> }]}
           title={live && control ? ( // a field in the line: 8px either side of it; the name medium, the account regular (owner 2026-11-29)
             <span className={cx('flex items-center gap-2', on ? 'text-text' : 'text-text-secondary')}><span className="text-sm-medium">{title}</span>{control}{account}</span>
           ) : <span className={on ? 'text-text' : 'text-text-secondary'}><span className="text-sm-medium">{title}</span>{live && account && <> {account}</>}</span>} />
