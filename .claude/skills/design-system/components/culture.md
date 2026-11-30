@@ -97,8 +97,8 @@ Never use `p-5`/`p-6`/`gap-5`+ anywhere, and in panels never `p-4`/`gap-4`/`spac
    right under its row, indented to its label (48px). Never put a separate settings block below the list, and never a
    highlight band: the radio's dot shows the pick.
 10. **Accounts live where they are used.** A section's account sits on its line, right after its name (and its field):
-    "Push to GitHub **as oleg**", "Deploy to [Cloudflare ⌄] **as oleg**" (`LoggedIn`, dimmed, the line's type), Log out right
-    after it on hover (owner 2026-11-29, his drawing). Logged out, nothing on the line; Log in is the first item when it gates
+    "Push to GitHub **as oleg**", "Deploy to [Cloudflare ⌄] **as oleg**" (`LoggedIn`, dimmed, the line's type); its chevron,
+    shown on hover, opens a `Menu` with Log out (owner 2026-11-29, his drawing). Logged out, nothing on the line; Log in is the first item when it gates
     the window. No label, no field: an identity is a fact, not an input. Never a ⋯ account menu in a header or a value's menu.
 
 ## Recipes (copy them, don't improvise)

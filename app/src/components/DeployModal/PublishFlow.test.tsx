@@ -172,24 +172,27 @@ describe('PublishFlow — the two layers (the owner\'s drawing, 2026-11-29)', ()
     expect(screen.queryByRole('menuitem', { name: /Log out/ })).toBeNull();
   });
 
-  it('owner 2026-11-29 (his drawing): the account is on the layer\'s line — "Push to GitHub as oleg", "Deploy to [Cloudflare] as Mine"; Log out after it on hover', async () => {
+  it('owner 2026-11-29 (his drawing): the account is on the layer\'s line — "Push to GitHub as oleg", "Deploy to [Cloudflare] as Mine"; its chevron (on hover) opens Log out', async () => {
     const c = fakeClient(status({ ...REPO, host: 'cloudflare' }), { cloudflareStatus: vi.fn(async () => CF_LIVE) });
     open(c);
     await screen.findByText('as Mine');
     const account = (layer: string) => within(line(layer)).getByTestId('account');
-    expect(account('Push to GitHub').textContent).toBe('as olegLog out');
-    expect(account('Deploy to').textContent).toBe('as MineLog out');
+    expect(account('Push to GitHub').textContent).toBe('as oleg');
+    expect(account('Deploy to').textContent).toBe('as Mine');
     expect(account('Push to GitHub')).toHaveClass('text-text-secondary');
     expect(account('Push to GitHub')).not.toHaveClass('text-sm-medium'); // "as oleg" regular
     expect(screen.getByText('Deploy to')).toHaveClass('text-sm-medium');
     expect(line('Deploy to').textContent).toMatch(/^Deploy to.*as Mine/); // after the host field
-    const out = within(account('Push to GitHub')).getByRole('button', { name: 'Log out' });
-    expect(out).toHaveClass('text-text', 'text-sm', 'opacity-0', 'group-hover/layer:opacity-100', 'focus-visible:opacity-100'); // ink, the line's size, on hover
-    expect(out).not.toHaveClass('text-btn-primary-fill-default'); // not the link's yellow
-    expect(screen.getByRole('group', { name: 'GitHub settings' }).textContent).not.toContain('Log out'); // not an item
-    fireEvent.click(out);
+    expect(screen.queryByRole('button', { name: 'Log out' })).toBeNull(); // Log out is in the menu, not on the line
+    const chevron = within(account('Push to GitHub')).getByRole('button', { name: 'Account options' });
+    expect(chevron).toHaveClass('opacity-0', 'group-hover/layer:opacity-100', 'focus-visible:opacity-100'); // shown on hover
+    expect(chevron).toHaveClass('translate-y-0.5'); // centered on the lowercase letters
+    fireEvent.click(chevron);
+    expect(chevron).not.toHaveClass('opacity-0'); // stays while its menu is open
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'Log out' })); // the kit's Menu rows
     await waitFor(() => expect(c.signOut).toHaveBeenCalled());
-    fireEvent.click(within(account('Deploy to')).getByRole('button', { name: 'Log out' }));
+    fireEvent.click(within(account('Deploy to')).getByRole('button', { name: 'Account options' }));
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'Log out' }));
     await waitFor(() => expect(c.log).toContain('cloudflareDisconnect'));
   });
 
@@ -211,7 +214,7 @@ describe('PublishFlow — the two layers (the owner\'s drawing, 2026-11-29)', ()
     expect(await within(gh).findByText('Enter this code on GitHub')).toBeTruthy();
     expect((within(gh).getByLabelText('GitHub code') as HTMLInputElement).value).toBe('ABCD-1234');
     await act(async () => { release(); });
-    await waitFor(() => expect(within(line('Push to GitHub')).getByTestId('account').textContent).toBe('as olegLog out'));
+    await waitFor(() => expect(within(line('Push to GitHub')).getByTestId('account').textContent).toBe('as oleg'));
   });
 
   it('Branch = the branch you\'re on: a clean pick switches', async () => {

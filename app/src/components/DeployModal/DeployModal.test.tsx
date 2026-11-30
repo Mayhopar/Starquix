@@ -84,7 +84,8 @@ describe('DeployModal — the Publish window (S3/S4)', () => {
     render(<DeployModal isOpen onClose={onClose} doc={new Y.Doc()} projectName="p" client={client as never} onOpenVersions={() => {}} />);
     expect(screen.queryByRole('button', { name: 'Accounts' })).toBeNull();
     expect(await screen.findByText('as oleg')).toBeTruthy();
-    fireEvent.click(screen.getByRole('button', { name: 'Log out' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Account options' }));
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'Log out' }));
     await waitFor(() => expect(client.signOut).toHaveBeenCalled());
     expect(await screen.findByRole('button', { name: 'Log in' })).toBeTruthy(); // the sheet re-read
     expect(screen.queryByRole('button', { name: 'Close' })).toBeNull();
@@ -114,7 +115,7 @@ describe('DeployModal — the Publish window (S3/S4)', () => {
     await waitFor(() => expect(publish).toBeEnabled());
     fireEvent.click(publish);
     await waitFor(() => expect(client.publishChanges).toHaveBeenCalled());
-    expect(screen.getByRole('button', { name: 'Log out' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Account options' })).toBeDisabled();
     expect(screen.getByRole('combobox', { name: 'Deploy to' })).toBeDisabled();
     expect(screen.getByRole('switch', { name: 'Push to GitHub' })).toBeDisabled();
     release();

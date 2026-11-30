@@ -139,7 +139,7 @@ describe('CloudflarePublish (sheet 15–28)', () => {
     open(fakeClient([LIVE]), status({ host: 'cloudflare' }), { onBadge });
     expect(await screen.findByDisplayValue('my-site.oleg.workers.dev')).toBeTruthy();
     expect(screen.getByText('as Mine')).toBeTruthy(); // the account, with Log out
-    expect(screen.getByRole('button', { name: 'Log out' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Account options' })).toBeTruthy(); // its chevron opens Log out
     fireEvent.click(screen.getByRole('button', { name: 'Open site' }));
     expect(opened()).toEqual(['https://my-site.oleg.workers.dev']);
     expect(screen.getByText('Everything is published')).toBeTruthy();
@@ -152,7 +152,8 @@ describe('CloudflarePublish (sheet 15–28)', () => {
     const c = fakeClient([LIVE, S({ connected: false, account: null, worker: WORKER, published: true })]);
     open(c, status({ host: 'cloudflare' }));
     expect(await screen.findByText('as Mine')).toBeTruthy();
-    fireEvent.click(await enabled('Log out'));
+    fireEvent.click(await enabled('Account options'));
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'Log out' }));
     await waitFor(() => expect(c.log).toContain('disconnect'));
     await waitFor(() => expect(screen.queryByText('as Mine')).toBeNull());
   });

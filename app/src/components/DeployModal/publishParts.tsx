@@ -2,9 +2,9 @@
  *  docs/plans/2026-10-21-publish-figma-ledger.md; Publish's two layers: the owner's drawing, 2026-11-29): the window shell,
  *  the body/footer layout, the layers with their items (label on top), the footer's confirms and status line, type errors,
  *  polling. */
-import { Children, createContext, useContext, useEffect, useRef, type ReactNode } from 'react';
-import { CircleBigIcon, CircleDashedIcon, CloseIcon, LinkIcon } from '@/assets/icons';
-import { Button, cx, Field, InputGroup, Labeled, Modal, OperationNotice, Row, SkeletonText, type RowSlotSpec } from '@/components/ui';
+import { Children, createContext, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
+import { ChevronDownIcon, CircleBigIcon, CircleDashedIcon, CloseIcon, LinkIcon } from '@/assets/icons';
+import { Button, cx, Field, InputGroup, Labeled, Menu, MenuItem, Modal, OperationNotice, Row, SkeletonText, type RowSlotSpec } from '@/components/ui';
 import type { GitClient, GitError, Host, TypeCheck } from '@/services/git/gitClient';
 
 const POLL_MS = 10_000;
@@ -142,14 +142,24 @@ export function Layer({ name, on = true, title, control, account, caption, right
   );
 }
 
-/** A layer's account, on its line (the owner's drawing, 2026-11-29): "as oleg", dimmed, in the line's type; Log out right
- *  after it in ink, the same type — quiet, not the link's yellow — while the layer is hovered (or the link has keyboard focus). */
-export const LoggedIn = ({ name, onLogOut, busy = false }: { name: string; onLogOut: () => void; busy?: boolean }) => (
-  <span data-testid="account" className="inline-flex items-center gap-2 text-text-secondary">
-    <span>as {name}</span>
-    <Button variant="link" size="lg" label="Log out" disabled={busy} onClick={onLogOut} className="text-text opacity-0 group-hover/layer:opacity-100 focus-visible:opacity-100" />
-  </span>
-);
+/** A layer's account, on its line (the owner's drawing, 2026-11-29): "as oleg", dimmed, in the line's type; its chevron —
+ *  shown while the layer is hovered, focused or the menu is open — opens a Menu with Log out (the kit's rows). */
+export function LoggedIn({ name, onLogOut, busy = false }: { name: string; onLogOut: () => void; busy?: boolean }) {
+  const [open, setOpen] = useState(false);
+  const ref = useRef<HTMLButtonElement>(null);
+  return (
+    <span data-testid="account" className="inline-flex items-center gap-1 text-text-secondary">
+      <span>as {name}</span>
+      <Button ref={ref} variant="link" size="md" iconOnly aria-label="Account options" title="Account options" aria-haspopup="menu" aria-expanded={open}
+        disabled={busy} icon={<ChevronDownIcon className="w-4 h-4" />} onClick={() => setOpen(o => !o)}
+        // 2px down: centered on the lowercase letters ("as oleg"), not the line box (measured 2026-11-30: 1.7px high)
+        className={cx('translate-y-0.5 text-text-secondary hover:text-text', !open && 'opacity-0 group-hover/layer:opacity-100 focus-visible:opacity-100')} />
+      <Menu isOpen={open} onClose={() => setOpen(false)} triggerRef={ref} placement="bottom-start">
+        <MenuItem label="Log out" onSelect={() => { setOpen(false); onLogOut(); }} />
+      </Menu>
+    </span>
+  );
+}
 
 const noop = () => {};
 /** An item of a window form (the Figma Input): the label on top; a read-only value — or a placeholder — with its icon
