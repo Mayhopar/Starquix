@@ -130,3 +130,36 @@ test('C1/C3: nothing published → Publish to Cloudflare (one click) → built l
     await fs.rm(temp, { recursive: true, force: true, maxRetries: 10 });
   }
 });
+
+// docs/plans/2026-11-30-domain-before-publish-ledger.md (owner 2026-11-30: "Allow buying first")
+test('a domain before the first publish: Get a domain → Buy → "Will be at" it, nothing attached → Publish → the site is live on it', async ({}, info) => {
+  const temp = await fs.mkdtemp(path.join(os.tmpdir(), 'sq-cloudflare-e2e-'));
+  const api = await fakeCloudflare();
+  let app;
+  try {
+    let page; ({ app, page } = await launch({ ...setupEnv(temp), SQ_CLOUDFLARE_TEST_API: api.url }));
+    const id = await importFixture(page, 'Cloudflare Domain First');
+    await expect(preview(page).getByRole('heading', { name: 'Release fixture' })).toBeVisible({ timeout: BOOT });
+
+    await page.getByRole('button', { name: 'Settings', exact: true }).click();
+    await page.getByTitle('Publish', { exact: true }).click();
+    await page.getByRole('button', { name: 'Get a domain' }).click(); // nothing published yet
+    await page.getByLabel('Domain name').fill('bakery-e2e');
+    await page.getByLabel('Domain name').press('Enter');
+    await page.getByRole('button', { name: 'Buy $10.44' }).click();
+    await expect(page.getByTestId('publish-state')).toContainText(/Will be at\s*bakery-e2e\.com/, { timeout: 30_000 });
+    expect(api.got.registrations).toEqual([{ domain_name: 'bakery-e2e.com', years: 1, auto_renew: false }]);
+    expect(api.got.attached).toEqual([]); // no Worker yet: nothing to attach to
+
+    await page.getByRole('button', { name: 'Publish to Cloudflare' }).click();
+    await expect(page.getByTestId('publish-state')).toContainText(/Live at\s*bakery-e2e\.com/, { timeout: 120_000 }); // the poll attached it
+    expect(api.got.attached.map(d => d.hostname)).toEqual(['bakery-e2e.com', 'www.bakery-e2e.com']);
+    expect((await git('-C', path.join(temp, 'projects', id), 'config', 'starquix.cloudflareDomain')).trim()).toBe('bakery-e2e.com');
+  } catch (error) {
+    await fail(app, temp, info, error);
+  } finally {
+    await app?.close();
+    await api.close();
+    await fs.rm(temp, { recursive: true, force: true, maxRetries: 10 });
+  }
+});

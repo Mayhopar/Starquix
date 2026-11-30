@@ -58,7 +58,9 @@ async function cloudflareWorker(cf, engine, account, name) {
   const confirmed = !!(there && tag && there.tag === tag);
   if (!worker) {
     worker = freeName(new Set(scripts.map(s => s.name)), siteSlug(name));
-    for (const k of [CF.tag, CF.published, CF.domain, CF.attached, CF.probe]) await engine.setConfig(k, undefined);
+    // A domain bought for this account before the first publish (account recorded, no Worker yet) stays: it goes live on it
+    const bought = !(await engine.config(CF.worker)) && await engine.config(CF.account) === account.id;
+    for (const k of [CF.tag, CF.published, ...(bought ? [] : [CF.domain]), CF.attached, CF.probe]) await engine.setConfig(k, undefined);
     await engine.setConfig(CF.account, account.id); await engine.setConfig(CF.worker, worker);
   } else if (!confirmed) await engine.setConfig(CF.tag, undefined); // recreated / adopted: untagged until it is complete
   return { worker, there, tag, confirmed };
@@ -149,6 +151,20 @@ async function domainState(ctx, engine, account, worker, probe) {
   catch (e) { if (e.code === 'domain-conflict') return out('conflict'); throw e; }
   await engine.setConfig(CF.attached, 'true');
   return out('https');
+}
+
+/** A domain bought before the first publish: its registration, else waiting for that publish (nothing to attach to yet). */
+async function waitingDomain(ctx, engine, account) {
+  const name = await engine.config(CF.domain);
+  if (!name) return null;
+  const out = (state, sentTo = null) => ({ name, state, sentTo });
+  try {
+    const reg = await ctx.cloudflare.registration(account, name);
+    if (REGISTERING.includes(reg?.state)) return out('registering');
+    if (reg?.state === 'action_required') return out('confirm-email', reg.sentTo);
+    if (reg?.state === 'failed') return out('failed');
+    return out('waiting');
+  } catch (e) { if (e.code === 'cloudflare-signed-out') throw e; return out('unknown'); }
 }
 
 async function currentUser(ctx) {
@@ -383,7 +399,7 @@ const OPS = {
   async cloudflareAddress(ctx, engine, a) {
     const name = str(a.name, 'site name', 1000);
     const cf = ctx.cloudflare; const account = await signedInAccount(cf);
-    const domain = await ownWorker(engine, account) && await engine.config(CF.domain);
+    const domain = await engine.config(CF.account) === account.id && await engine.config(CF.domain); // also bought before the first publish
     if (domain) return { url: `https://${domain}` };
     const { worker } = await cloudflareWorker(cf, engine, account, name);
     const key = `cf-sub:${account.id}`;
@@ -412,7 +428,8 @@ const OPS = {
     if (!account) return { ...none, connected: true, accounts: await cf.accounts() }; // 11: the picker
     const [owner, name, at, head, probe, offline] = await Promise.all([engine.config(CF.account), engine.config(CF.worker), engine.config(CF.published),
       engine.tip('HEAD'), engine.config(CF.probe), engine.config(CF.offline)]);
-    if (owner !== account.id || !name) return { ...none, connected: true, account }; // 15
+    if (owner !== account.id) return { ...none, connected: true, account }; // 15
+    if (!name) return { ...none, connected: true, account, domain: await waitingDomain(ctx, engine, account.id) }; // bought before publishing
     const sub = await cached(ctx, `cf-sub:${account.id}`, () => cf.subdomain(account.id));
     const url = sub ? `https://${name}.${sub}.workers.dev` : null;
     if (offline === 'true') return { ...none, connected: true, account, offline: url }; // U3: "Publish again" brings it back here
@@ -433,8 +450,10 @@ const OPS = {
       || !/^[A-Z]{3}$/.test(a.currency) || typeof a.autoRenew !== 'boolean')) throw fail('invalid', 'Invalid price');
     const cf = ctx.cloudflare; const account = await signedInAccount(cf);
     const worker = await ownWorker(engine, account);
-    if (!worker) throw fail('invalid', 'Publish to Cloudflare first');
+    // Never published: buy now, the first publish puts the site on it; published on another account: refused before a charge
+    if (!worker && await engine.config(CF.worker)) throw fail('invalid', 'Publish to this Cloudflare account first');
     const state = buying ? await cf.buy(account.id, a.domain, { price: a.price, currency: a.currency }, a.autoRenew) : 'succeeded';
+    if (!worker) { await engine.setConfig(CF.account, account.id); await engine.setConfig(CF.domain, a.domain); return { state }; }
     await engine.setConfig(CF.domain, a.domain); await engine.setConfig(CF.attached, undefined);
     // Review 3a: once bought (or taken over), a failing attach is the poll's job (58) — never a "failed purchase".
     if (state === 'succeeded' && await cf.attach(account.id, worker, a.domain).catch(() => 'pending') === 'attached') await engine.setConfig(CF.attached, 'true');

@@ -389,16 +389,52 @@ it('C8. cloudflareDomain: Buy carries the shown price + currency + auto-renew; w
   expect(cf.log.at(-1)).toBe(`attach:${await cfg(owned, 'starquix.cloudflareWorker')}:mine.dev`); // 45: its own Worker (my-site-xxxx)
 });
 
-it('69. cloudflareDomain validates the domain, price and currency, and needs a published Worker in this account', async () => {
-  const cf = fakeCloudflare(); const ctx = cfCtx(cf); const dir = await tmp();
-  await rejectsWith(runGitOp(ctx, dir, 'cloudflareDomain', { domain: 'bakery.com' }), 'invalid'); // nothing published
+it('69. cloudflareDomain validates the domain, price and currency; a site published on another account is refused before any charge', async () => {
+  const cf = fakeCloudflare(); const ctx = cfCtx(cf);
   const site = await published(cf, ctx);
+  cf.state.account = { id: 'a2', name: 'Two' }; // domain-before-publish ledger 4
+  await rejectsWith(runGitOp(ctx, site, 'cloudflareDomain', { domain: 'bakery.com', price: '10.44', currency: 'USD', autoRenew: false }), 'invalid');
+  cf.state.account = { id: 'a1', name: 'Mine' };
   for (const bad of [{ domain: 'Bakery.com' }, { domain: 'bäkery.com' }, { domain: 'bakery' }, { domain: '-x.com' }, { domain: 'x'.repeat(250) + '.com' },
     { domain: 'bakery.com', price: '10,44', currency: 'USD' }, { domain: 'bakery.com', price: '10.44', currency: 'usd' },
     { domain: 'bakery.com', price: '10.44' }, { domain: 'bakery.com', price: '10.44', currency: 'USD', autoRenew: 'yes' }]) {
     await rejectsWith(runGitOp(ctx, site, 'cloudflareDomain', bad), 'invalid');
   }
   expect(cf.log.filter(l => l.startsWith('buy:') || l.startsWith('attach:'))).toEqual([]);
+});
+
+// docs/plans/2026-11-30-domain-before-publish-ledger.md (owner 2026-11-30: "Allow buying first")
+it('a domain before the first publish: bought and recorded, no attach; registering → waiting; the address is it; the first publish keeps it and the poll attaches it', async () => {
+  const cf = fakeCloudflare(); const ctx = cfCtx(cf); const dir = await tmp(); await fsp.writeFile(path.join(dir, 'a'), '1');
+  const status = () => runGitOp(ctx, dir, 'cloudflareStatus');
+  cf.state.buyState = 'in_progress';
+  expect(await runGitOp(ctx, dir, 'cloudflareDomain', { domain: 'bakery.com', price: '10.44', currency: 'USD', autoRenew: false })).toEqual({ state: 'in_progress' });
+  expect(cf.log).toEqual(['buy:bakery.com:10.44:USD:false']); // 2: no Worker yet, nothing to attach to
+  expect(await cfg(dir, 'starquix.cloudflareAccount')).toBe('a1');
+  expect(await cfg(dir, 'starquix.cloudflareWorker')).toBeNull();
+  cf.state.registration = { state: 'in_progress', action: null, sentTo: null };
+  expect(await status()).toMatchObject({ worker: null, published: false, domain: { name: 'bakery.com', state: 'registering', sentTo: null } }); // 5
+  cf.state.registration = { state: 'succeeded', action: null, sentTo: null };
+  expect((await status()).domain).toEqual({ name: 'bakery.com', state: 'waiting', sentTo: null });
+  expect(await runGitOp(ctx, dir, 'cloudflareAddress', { name: 'My Site' })).toEqual({ url: 'https://bakery.com' }); // 7
+  await runGitOp(ctx, dir, 'cloudflarePublish', PUBLISH());
+  expect(await cfg(dir, 'starquix.cloudflareDomain')).toBe('bakery.com'); // 8: kept
+  expect((await status()).domain).toMatchObject({ name: 'bakery.com', state: 'https' }); // the poll attached it (58)
+  expect(cf.domains.get('bakery.com')).toBe(await cfg(dir, 'starquix.cloudflareWorker'));
+  expect((await status()).domain).toMatchObject({ state: 'live' });
+
+  const owned = await tmp();
+  await runGitOp(ctx, owned, 'cloudflareDomain', { domain: 'mine.dev' }); // 3: already theirs → never a purchase
+  expect(cf.log.filter(l => l.startsWith('buy:'))).toHaveLength(1);
+  expect((await runGitOp(ctx, owned, 'cloudflareStatus')).domain).toMatchObject({ name: 'mine.dev', state: 'waiting' });
+  await runGitOp(ctx, owned, 'cloudflareDomain', { domain: null }); // 10: forget
+  expect((await runGitOp(ctx, owned, 'cloudflareStatus')).domain).toBe(null);
+
+  const moved = await tmp(); await fsp.writeFile(path.join(moved, 'a'), '1');
+  await runGitOp(ctx, moved, 'cloudflareDomain', { domain: 'other.com' });
+  cf.state.account = { id: 'a2', name: 'Two' }; // 12: published on another account → that domain is not its
+  await runGitOp(ctx, moved, 'cloudflarePublish', PUBLISH());
+  expect(await cfg(moved, 'starquix.cloudflareDomain')).toBeNull();
 });
 
 it('53–62. domain states: registering → confirm-email → setting-up (re-attached by the poll) → https → live; detached after live is never re-attached; failed; conflict; forget', async () => {

@@ -287,11 +287,23 @@ describe('CloudflarePublish (sheet 15–28)', () => {
 });
 
 describe('CloudflarePublish — the domain (sheet 21–23)', () => {
-  it('nothing published yet: Get a domain shows, disabled — a domain needs the site on Cloudflare first (owner 2026-11-30)', async () => {
+  // docs/plans/2026-11-30-domain-before-publish-ledger.md (owner 2026-11-30: "Allow buying first")
+  it('nothing published yet: Get a domain on the "Will be at" row opens the search (ledger 1)', async () => {
     open(fakeClient([S()]), status());
-    const get = await screen.findByRole('button', { name: 'Get a domain' });
-    expect(get).toBeDisabled();
-    expect(get.closest('[title]')).toHaveAttribute('title', 'Publish first, then get a domain'); // the hint on hover
+    fireEvent.click(await enabled('Get a domain'));
+    expect(await screen.findByLabelText('Domain name')).toBeTruthy();
+  });
+
+  it('a domain bought before the first publish: "Will be at bakery.com" (waiting), its state while registering; Manage, no Get a domain (ledger 6)', async () => {
+    const pre = (state: 'waiting' | 'registering') => S({ domain: { name: 'bakery.com', state, sentTo: null } });
+    const view = open(fakeClient([pre('waiting')]), status());
+    await waitFor(() => expect(address()).toContain('Will be atbakery.com'));
+    expect(screen.getByRole('button', { name: 'Manage' })).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Get a domain' })).toBeNull();
+    expect(screen.queryByTestId('domain-state')).toBeNull(); // one row: the site's
+    view.unmount();
+    open(fakeClient([pre('registering')]), status());
+    await waitFor(() => expect(address()).toContain('Registeringbakery.com'));
   });
 
   it('23/49. Get a domain is a sub-view (the list leaves); Back returns and re-reads', async () => {

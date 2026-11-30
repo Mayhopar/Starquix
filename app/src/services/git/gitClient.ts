@@ -82,7 +82,8 @@ export interface DeployStatus { state: 'success' | 'pending' | 'failure' | 'none
 export interface CloudflareAccount { id: string; name: string }
 /** registering → confirm-email → setting-up → https → live; failed / conflict / detached need the user (ledger 53–62);
  *  unknown = Cloudflare could not be asked right now (the site stays usable). */
-export type DomainState = 'registering' | 'confirm-email' | 'setting-up' | 'https' | 'live' | 'failed' | 'conflict' | 'detached' | 'unknown';
+/** `waiting`: bought before the first publish — it goes live with it (docs/plans/2026-11-30-domain-before-publish-ledger.md). */
+export type DomainState = 'registering' | 'confirm-email' | 'setting-up' | 'https' | 'live' | 'failed' | 'conflict' | 'detached' | 'unknown' | 'waiting';
 export interface CloudflareStatus {
   connected: boolean; account: CloudflareAccount | null;
   /** Filled only while no account is chosen (the picker). */
