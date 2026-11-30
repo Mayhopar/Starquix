@@ -5,7 +5,7 @@
 import { createPortal } from 'react-dom';
 import { Children, createContext, useContext, useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import { CheckIcon, ChevronDownIcon, CircleBigIcon, CircleDashedIcon, CloseIcon, LinkIcon } from '@/assets/icons';
-import { Badge, Button, cx, Field, InputGroup, Labeled, Menu, MenuItem, Modal, OperationNotice, Row, SkeletonText, Spinner, type RowSlotSpec } from '@/components/ui';
+import { Button, cx, Field, InputGroup, Labeled, Menu, MenuItem, Modal, OperationNotice, Row, SkeletonText, Spinner, type RowSlotSpec } from '@/components/ui';
 import type { GitClient, GitError, Host, TypeCheck } from '@/services/git/gitClient';
 
 const POLL_MS = 10_000;
@@ -122,12 +122,15 @@ export const Layers = ({ skeleton = false, children }: { skeleton?: boolean; chi
  *  owner's drawing, 2026-11-29: "Push to GitHub as oleg", "Deploy to [Cloudflare] as oleg"; or a dimmed word: "Recommended"), `right` (a toggle, a badge)
  *  on the same line; the subline under it (`caption`) — and the layer's items right under it: 48px in, 24px from the right,
  *  8px below, 16px apart (`<name> settings`). `skeleton`: the row's loading state (a typical title; items may be skeletons). */
-export function Layer({ name, on = true, step = 'idle', title, control, account, caption, right, skeleton = false, children }: {
+export function Layer({ name, on = true, step = 'idle', stateLabel, title, control, account, caption, right, skeleton = false, children }: {
   name: string; on?: boolean;
   /** Its circle (owner 2026-11-30): idle = dimmed (disabled) until the step has gone out; running = the kit Spinner while it
    *  runs (pushing, uploading, building); done = filled, with a check (GitHub: a repository linked; Deploy: live there);
    *  failed = filled red, with a cross. */
   step?: StepState;
+  /** The site's state in words (Live, Building, Going live, Build failed, Waiting, Offline): the circle's name and its
+   *  tooltip — the circle alone shows it (owner 2026-11-30: "circle only"). */
+  stateLabel?: string | null;
   title: string; control?: ReactNode; account?: ReactNode; caption?: ReactNode; right?: RowSlotSpec[];
   skeleton?: boolean; children?: ReactNode;
 }) {
@@ -137,10 +140,10 @@ export function Layer({ name, on = true, step = 'idle', title, control, account,
       <div className="group/layer">{/* one hover group: the account's Log out */}
         <Row skeleton={skeleton} hover={false} right={right} className={cx('px-4', !!caption && 'pb-0', live && !!control && !caption && 'py-1')}
           left={[{ type: 'icon', className: cx('mr-2.5', step === 'idle' ? 'text-text-disabled' : 'text-text-muted'),
-            icon: step === 'running' ? <Spinner />
+            icon: <span role="img" aria-label={stateLabel ?? undefined} title={stateLabel ?? undefined} className="contents">{step === 'running' ? <Spinner />
               : step === 'done' ? <span className="flex w-4 h-4 items-center justify-center rounded-full bg-text-muted text-bg"><CheckIcon className="w-4 h-4" /></span>
               : step === 'failed' ? <span className="flex w-4 h-4 items-center justify-center rounded-full bg-error text-bg"><CloseIcon className="w-4 h-4" /></span>
-              : on ? <CircleBigIcon className="w-4 h-4" /> : <CircleDashedIcon className="w-4 h-4" /> }]}
+              : on ? <CircleBigIcon className="w-4 h-4" /> : <CircleDashedIcon className="w-4 h-4" />}</span> }]}
           title={live && control ? ( // a field in the line: 8px either side of it; the name medium, the account regular (owner 2026-11-29)
             <span className={cx('flex items-center gap-2', on ? 'text-text' : 'text-text-secondary')}><span className="text-sm-medium">{title}</span>{control}{account}</span>
           ) : <span className={on ? 'text-text' : 'text-text-secondary'}><span className="text-sm-medium">{title}</span>{live && account && <> {account}</>}</span>} />
@@ -239,8 +242,6 @@ export const act = (label: string, onClick: () => void, o: { disabled?: boolean;
   type: 'custom', unboxed: true,
   node: <Button variant="ghost" size="sm" label={label} title={o.title} disabled={o.disabled} loading={o.loading} onClick={onClick} />,
 });
-/** The site's state in its Address field, before the link (owner 2026-11-30): Live, Going live, Building, Build failed… */
-export const stateBadge = (b?: StateBadge | null) => (b ? <Badge variant={b.variant}>{b.label}</Badge> : null);
 /** The link icon in an address field: opens the address in the browser. */
 export const openIcon = (href: string, label: string) => (
   <Button variant="ghost" size="sm" iconOnly aria-label={label} title={label} icon={<LinkIcon className="w-4 h-4" />} onClick={() => open(href)} />

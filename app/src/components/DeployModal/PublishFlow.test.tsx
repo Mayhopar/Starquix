@@ -255,6 +255,14 @@ describe('PublishFlow — the two layers (the owner\'s drawing, 2026-11-29)', ()
     expect(slot('Deploy to').querySelector('.rounded-full')).toHaveClass('bg-text-muted', 'text-bg');
   });
 
+  it('owner 2026-11-30 ("circle only"): the site\'s state is the Deploy circle — its name and tooltip; no badge in the Address field', async () => {
+    open(fakeClient(status({ ...REPO, host: 'pages' }), {}, [D({ state: 'success', liveUrl: 'https://oleg.github.io/site/' })]));
+    const circle = await screen.findByRole('img', { name: 'Live' });
+    expect(circle).toHaveAttribute('title', 'Live');
+    expect(circle.querySelector('[data-icon="CheckIcon"]')).toBeTruthy();
+    expect(within(screen.getByTestId('publish-state')).queryByText('Live')).toBeNull();
+  });
+
   it('a GitHub host: GitHub spins while pushing, then a linked repository is done', async () => {
     let push!: () => void;
     const c = fakeClient(status({ ...REPO, host: 'netlify', changed: 1 }), { publishChanges: vi.fn(() => new Promise(r => { push = () => r({ wrote: false }); })) });
@@ -458,14 +466,14 @@ describe('PublishFlow — the two layers (the owner\'s drawing, 2026-11-29)', ()
   it('11/12. picking another destination writes nothing: its rows, "Publish to <Host>", what stays; picking back = the live rows', async () => {
     const c = fakeClient(status({ ...REPO, host: 'pages' }), {}, [D({ state: 'success', liveUrl: 'https://oleg.github.io/site/' })]);
     open(c);
-    expect(await screen.findByText('Live')).toBeTruthy();
+    expect(await screen.findByRole('img', { name: 'Live' })).toBeTruthy();
     await pick('Netlify');
     expect(await button('Publish to Netlify')).toBeTruthy();
     expect(status$()).toBe('GitHub Pages stays online.');
     expect(address()).toContain('Free address on netlify.app');
-    expect(screen.queryByText('Live')).toBeNull(); // the badge is the picked host's: the footer says what stays
+    expect(screen.queryByRole('img', { name: 'Live' })).toBeNull(); // the Deploy circle shows the picked host's state: the footer says what stays
     await pick('GitHub Pages');
-    expect(screen.getByText('Live')).toBeTruthy();
+    expect(screen.getByRole('img', { name: 'Live' })).toBeTruthy();
     expect(await button('Publish')).toBeTruthy();
     expect(address()).toContain('oleg.github.io/site');
     expect(c.log).toEqual([]);
@@ -487,9 +495,9 @@ describe('PublishFlow — the two layers (the owner\'s drawing, 2026-11-29)', ()
       const view = open(client);
       clients.set(view, client);
       await screen.findByTestId('publish-state');
-      if (badge) expect(await screen.findByText(badge)).toBeTruthy();
+      if (badge) expect(await screen.findByRole('img', { name: badge })).toBeTruthy();
       else await waitFor(() => expect(c0(view).deployStatus).toHaveBeenCalled());
-      for (const other of ['Building', 'Build failed', 'Waiting', 'Live'].filter(b => b !== badge)) expect(screen.queryByText(other)).toBeNull();
+      for (const other of ['Building', 'Build failed', 'Waiting', 'Live'].filter(b => b !== badge)) expect(screen.queryByRole('img', { name: other })).toBeNull();
       view.unmount();
     }
   });
@@ -797,7 +805,7 @@ describe('PublishFlow — the current GitHub destination (sheet 43–64)', () =>
   it('44/51. live on Pages: the address (↗ opens it), Live, "Everything is published", Publish disabled', async () => {
     open(fakeClient(status({ ...REPO, host: 'pages' }), {}, [D({ state: 'success', url: 'https://github.com/oleg/site/actions/runs/1', liveUrl: 'https://oleg.github.io/site/' })]));
     expect(await screen.findByDisplayValue('oleg.github.io/site')).toBeTruthy();
-    expect(screen.getByText('Live')).toBeTruthy();
+    expect(screen.getByRole('img', { name: 'Live' })).toBeTruthy();
     await click('Open site');
     expect(opened()).toEqual(['https://oleg.github.io/site/']);
     expect(status$()).toBe('Everything is published');
@@ -865,7 +873,7 @@ describe('PublishFlow — the current GitHub destination (sheet 43–64)', () =>
 
   it('45. Netlify, nothing deployed yet → Waiting + "Connect" opens their import page (the steps in the tooltip)', async () => {
     open(fakeClient(status({ ...REPO, host: 'netlify' })));
-    expect(await screen.findByText('Waiting')).toBeTruthy();
+    expect(await screen.findByRole('img', { name: 'Waiting' })).toBeTruthy();
     expect(screen.getByText('Not connected yet')).toBeTruthy();
     expect(screen.getByTitle('On Netlify, choose GitHub, then pick oleg/site. Build settings are detected.')).toBeTruthy();
     await click('Connect');
@@ -897,7 +905,7 @@ describe('PublishFlow — the current GitHub destination (sheet 43–64)', () =>
     expect(screen.queryByRole('button', { name: 'Log in' })).toBeNull();
     await waitFor(() => expect(c.deployStatus).toHaveBeenCalled());
     expect(c.log).toEqual([]); // no setHost · publishChanges · publish
-    expect(screen.queryByText('Building')).toBeNull(); // GitHub reports no build for this version (state none)
+    expect(screen.queryByRole('img', { name: 'Building' })).toBeNull(); // GitHub reports no build for this version (state none)
     expect(await screen.findByText('Everything is published')).toBeTruthy();
     expect(await button('Publish')).toBeDisabled();
   });
@@ -906,9 +914,9 @@ describe('PublishFlow — the current GitHub destination (sheet 43–64)', () =>
     vi.useFakeTimers({ shouldAdvanceTime: true });
     const c = fakeClient(status({ ...REPO, host: 'pages' }), {}, [D({ state: 'pending', liveUrl: 'https://oleg.github.io/site/' }), D({ state: 'success', liveUrl: 'https://oleg.github.io/site/' })]);
     open(c);
-    expect(await screen.findByText('Building')).toBeTruthy();
+    expect(await screen.findByRole('img', { name: 'Building' })).toBeTruthy();
     await act(async () => { await vi.advanceTimersByTimeAsync(10_000); });
-    await waitFor(() => expect(screen.getByText('Live')).toBeTruthy());
+    await waitFor(() => expect(screen.getByRole('img', { name: 'Live' })).toBeTruthy());
     const calls = c.deployStatus.mock.calls.length;
     await act(async () => { await vi.advanceTimersByTimeAsync(30_000); });
     expect(c.deployStatus.mock.calls.length).toBe(calls);
@@ -918,7 +926,7 @@ describe('PublishFlow — the current GitHub destination (sheet 43–64)', () =>
     vi.useFakeTimers({ shouldAdvanceTime: true });
     const c = fakeClient(status({ ...REPO, host: 'netlify' }));
     open(c);
-    expect(await screen.findByText('Waiting')).toBeTruthy();
+    expect(await screen.findByRole('img', { name: 'Waiting' })).toBeTruthy();
     await act(async () => { await vi.advanceTimersByTimeAsync(10 * 60_000 + 10_000); });
     const calls = c.deployStatus.mock.calls.length;
     await act(async () => { await vi.advanceTimersByTimeAsync(60_000); });
@@ -935,7 +943,7 @@ describe('PublishFlow — the current GitHub destination (sheet 43–64)', () =>
     vi.useFakeTimers({ shouldAdvanceTime: true });
     open(fakeClient(status({ ...REPO, host: 'pages', changed: 1 })));
     fireEvent.click(await enabled('Publish'));
-    expect(await screen.findByText('Building')).toBeTruthy(); // the push, before GitHub registers its run
+    expect(await screen.findByRole('img', { name: 'Building' })).toBeTruthy(); // the push, before GitHub registers its run
     await act(async () => { await vi.advanceTimersByTimeAsync(130_000); });
     expect(await screen.findByText("GitHub hasn't started the build yet.")).toBeTruthy();
     await click('Open Actions');
@@ -963,7 +971,7 @@ describe('PublishFlow — the Pages site branch (B4, site ledger)', () => {
   // Owner, 2026-10-20, trying the build on personal-site (on debugging = default = site): "can't select anything".
   it('site 1. the field always says which branch the site shows; with nothing to switch its menu has only that one, checked', async () => {
     open(fakeClient(status({ ...REPO, host: 'pages' }), {}, [D({ state: 'success' })]));
-    expect(await screen.findByText('Live')).toBeTruthy();
+    expect(await screen.findByRole('img', { name: 'Live' })).toBeTruthy();
     const row = screen.getByTestId('site-branch');
     expect(text(row)).toContain('Site branch');
     expect(text(row)).toContain('main');
@@ -975,7 +983,7 @@ describe('PublishFlow — the Pages site branch (B4, site ledger)', () => {
     open(c);
     const row = await screen.findByTestId('site-branch');
     expect(text(row)).toContain('main');
-    expect(screen.queryByText('Building')).toBeNull();
+    expect(screen.queryByRole('img', { name: 'Building' })).toBeNull();
     await showOnSite('redesign');
     await waitFor(() => expect(c.log).toEqual([expect.stringMatching(/^pagesBranch:redesign,Update site · /)]));
   });

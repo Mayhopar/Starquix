@@ -17,7 +17,7 @@ import { GitHubSignIn } from '@/components/VersionPanel/GitHubSignIn';
 import { GitError, parseGitError, type DeployStatus, type GitClient, type GitStatus, type Host, type TypeCheck } from '@/services/git/gitClient';
 import { CloudflarePublish, type GitHubStep } from './CloudflarePublish';
 import { chooserLabel, chooserNote, chooserReady, chosenRef, linkChosen, RepoList, RepoRows, useChooser } from './RepoChooser';
-import { bare, Block, Cancel, Confetti, stateBadge, destination, DESTINATIONS, Layer, Layers, LoadingFooter, isDestination, LoggedIn, noAccess, Notices, NoticeView, open,
+import { bare, Block, Cancel, Confetti, destination, DESTINATIONS, Layer, Layers, LoadingFooter, isDestination, LoggedIn, noAccess, Notices, NoticeView, open,
   openIcon, adoptSiteAddress, Pane, Prop, stamp, Status, SwitchConfirm, TypeErrors, useAdoptSiteAddress, usePoll, WATCH_MS, type Destination,
   type Notice, type StateBadge, type StepState } from './publishParts';
 
@@ -259,12 +259,11 @@ export function PublishFlow({ client, projectName, check, onOpenVersions, active
   const ref = choosing ? (signedIn ? chosenRef(chooser.c, login) : null) : gh;
   const liveUrl = live ? deploy?.liveUrl ?? null : null;
   const predicted = pick === 'pages' && ref ? pagesAddress(ref.owner, ref.repo) : null; // GitHub Pages' address is known up front
-  const hostBadge = pick === host ? stateBadge(ghBadge) : null; // the state in the Address field, before the link (owner 2026-11-30)
-  const address = liveUrl ? <Prop label="Address" value={bare(liveUrl)} icons={<>{hostBadge}{openIcon(liveUrl, 'Open site')}</>} testId="publish-state" />
+  const address = liveUrl ? <Prop label="Address" value={bare(liveUrl)} icons={openIcon(liveUrl, 'Open site')} testId="publish-state" />
     : live && state === 'success' && deploy?.url && pick !== 'pages' // case 28: the host reports success, no address known
-      ? <Prop label="Address" placeholder={`On ${info.title}`} icons={<>{hostBadge}{openIcon(deploy.url, 'View deploy')}</>} testId="publish-state" />
-    : live && predicted ? <Prop label="Address" value={predicted} icons={<>{hostBadge}{openIcon(`https://${predicted}`, 'Open site')}</>} testId="publish-state" />
-    : <Prop label="Address" testId="publish-state" icons={hostBadge ?? undefined} placeholder={predicted ?? (live ? 'After the first build' : `Free address on ${info.free}`)} />;
+      ? <Prop label="Address" placeholder={`On ${info.title}`} icons={openIcon(deploy.url, 'View deploy')} testId="publish-state" />
+    : live && predicted ? <Prop label="Address" value={predicted} icons={openIcon(`https://${predicted}`, 'Open site')} testId="publish-state" />
+    : <Prop label="Address" testId="publish-state" placeholder={predicted ?? (live ? 'After the first build' : `Free address on ${info.free}`)} />;
   const workflow = pick === 'pages' ? (choosing ? into?.pagesWorkflow : s.pagesWorkflow) ?? null : null; // into 37: the repo's own
   const pr = gh && main && s.branch !== main ? `https://github.com/${gh.owner}/${gh.repo}/compare/${main}...${s.branch}?expand=1` : null; // E6/53
   // The site branch (B4, site ledger 1–8, 48): Starquix's own Pages workflow, always shown (owner 2026-10-20: "can't select
@@ -337,9 +336,11 @@ export function PublishFlow({ client, projectName, check, onOpenVersions, active
   </>);
   // The circles (owner 2026-11-30): spinning while their step runs, filled with a check once it went out.
   const ghStep: StepState = progress.github ?? (linked ? 'done' : 'idle');
-  const deployStep = (cf: 'running' | 'failed' | null): StepState => progress.deploy ?? cf
-    ?? (pick !== host ? 'idle' : ghBadge?.label === 'Building' ? 'running' : ghBadge?.label === 'Build failed' ? 'failed'
-      : (host === 'cloudflare' ? !!cfBadge && cfBadge.label !== 'Offline' : linked) ? 'done' : 'idle');
+  // The Deploy circle shows the site's state (owner 2026-11-30: "circle only"): Live = done, Building / Going live = running,
+  // Build failed = failed, else (Waiting, Offline, nothing yet) dimmed; the words are its name and tooltip.
+  const hostState = pick !== host ? null : host === 'cloudflare' ? cfBadge : ghBadge;
+  const STATE_STEP: Record<string, StepState> = { Live: 'done', Building: 'running', 'Going live': 'running', 'Build failed': 'failed' };
+  const deployStep = (cf: 'running' | 'failed' | null): StepState => progress.deploy ?? cf ?? (hostState && STATE_STEP[hostState.label]) ?? 'idle';
   const layers = (items: ReactNode, account?: ReactNode, cf: 'running' | 'failed' | null = null) => (
     <Layers>
       <Layer name="GitHub" on={ghOn} step={ghStep} title="Push to GitHub" account={ghOn ? ghAccount : RECOMMENDED}
@@ -347,7 +348,7 @@ export function PublishFlow({ client, projectName, check, onOpenVersions, active
         {github}
         {pick === 'cloudflare' && error && <NoticeView notice={noticeFor(error)} />}
       </Layer>
-      <Layer name={info.title} step={deployStep(cf)} title="Deploy to" account={account}
+      <Layer name={info.title} step={deployStep(cf)} stateLabel={hostState?.label} title="Deploy to" account={account}
         control={<Field as="select" size="lg" value={pick} onChange={v => choose(v as Destination)} aria-label="Deploy to" disabled={locked}
           options={DESTINATIONS.map(d => ({ value: d.value, label: d.title }))} />}>
         {items}
