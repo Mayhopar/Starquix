@@ -185,7 +185,8 @@ describe('PublishFlow — the two layers (the owner\'s drawing, 2026-11-29)', ()
     expect(line('Deploy to').textContent).toMatch(/^Deploy to.*as Mine/); // after the host field
     expect(screen.queryByRole('button', { name: 'Log out' })).toBeNull(); // Log out is in the menu, not on the line
     const chevron = within(account('Push to GitHub')).getByRole('button', { name: 'Account options' });
-    expect(chevron).toHaveClass('opacity-0', 'group-hover/layer:opacity-100', 'focus-visible:opacity-100'); // shown on hover
+    expect(account('Push to GitHub')).toHaveClass('group/account');
+    expect(chevron).toHaveClass('opacity-0', 'group-hover/account:opacity-100', 'focus-visible:opacity-100'); // shown only while "as oleg" is hovered
     expect(chevron).toHaveClass('translate-y-0.5'); // centered on the lowercase letters
     fireEvent.click(chevron);
     expect(chevron).not.toHaveClass('opacity-0'); // stays while its menu is open
