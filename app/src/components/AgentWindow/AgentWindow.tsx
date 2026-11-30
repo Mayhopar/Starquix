@@ -10,7 +10,7 @@ import { useEffect, useState, type ReactNode } from 'react';
 import { dash } from '@/components/DeployModal/CloudflareDomain';
 import { Badge, Button, Field, Labeled, OperationNotice, type RowSlotSpec } from '@/components/ui';
 import { parseGitError, type CloudflareStatus, type GitClient, type GitStatus } from '@/services/git/gitClient';
-import { Layer, Layers, LoggedIn, open, Pane, slug, Status, Window, type StepState } from '@/components/DeployModal/publishParts';
+import { Layer, Layers, LoggedIn, open, Pane, Prop, slug, Status, Window, type StepState } from '@/components/DeployModal/publishParts';
 import { GitHubSignIn } from '@/components/VersionPanel/GitHubSignIn';
 
 const STEPS = ['cloudflare', 'telegram', 'github', 'install', 'access', 'builds', 'start'] as const;
@@ -19,7 +19,9 @@ type Step = typeof STEPS[number];
 const TOKEN = /^\d{6,}:[\w-]{30,}$/;
 type Site = { id: string; account: string; worker: string; repo: string; liveUrl: string };
 /** shortcut: per-project state in localStorage (the token only while it's typed; the installed bot's copy is in agent.bin). */
-interface Saved { on: boolean; token: string; bot?: { token: string; name: string | null }; site?: Site; opened?: boolean; cloudflareOpened?: boolean; kicked?: boolean }
+interface Saved { on: boolean; token: string; bot?: { token: string; name: string | null }; site?: Site; opened?: boolean; cloudflareOpened?: boolean; kicked?: boolean;
+  /** Clients may ask too (their drafts come to the owner with Publish / Discard); `invite` = the link to send one. */
+  clients?: boolean; invite?: string | null }
 const OFF: Saved = { on: false, token: '' };
 const key = (projectId: string) => `sq-agent-setup:${projectId}`; // setup v2: a fresh start after the one-form prototype
 const load = (projectId: string): Saved => {
@@ -65,6 +67,7 @@ export function AgentWindow({ isOpen, onClose, client, projectId, projectName }:
   const [busy, setBusy] = useState<{ step: Step; status: string } | null>(null);
   const [error, setError] = useState<{ step: Step; message: string } | null>(null);
   const [waitingGitHub, setWaitingGitHub] = useState(false);
+  const [copied, setCopied] = useState(false);
   const update = (patch: Partial<Saved>) => setSaved(s => ({ ...s, ...patch }));
   useEffect(() => { localStorage.setItem(key(projectId), JSON.stringify(saved)); }, [projectId, saved]);
   const readCf = () => client.cloudflareStatus().then(setCf, () => setCf(null));
@@ -135,6 +138,10 @@ export function AgentWindow({ isOpen, onClose, client, projectId, projectName }:
     check(); const t = setInterval(check, 10_000);
     return () => clearInterval(t);
   }, [isOpen, on, site, built]); // eslint-disable-line react-hooks/exhaustive-deps
+  const setClients = (v: boolean) => run('start', v ? 'Making a link for your client…' : 'Turning clients off…', async () => {
+    const r = await client.agentSite(projectName, v); update({ clients: v, invite: r.invite });
+  });
+  const copyInvite = () => void navigator.clipboard?.writeText(saved.invite ?? '').then(() => { setCopied(true); setTimeout(() => setCopied(false), 1500); }).catch(() => {});
   const openTelegram = () => { open(saved.opened || !agent?.link ? `https://t.me/${botName}` : agent.link); update({ opened: true }); };
   const primary = (label: string, onClick: () => void, s: Step) => (
     <div><Button variant="primary" size="md" label={label} loading={busy?.step === s} disabled={!!busy && busy.step !== s} onClick={onClick} /></div>
@@ -215,6 +222,18 @@ export function AgentWindow({ isOpen, onClose, client, projectId, projectName }:
             caption={asks('start') ? 'Press Start in Telegram: that makes you the owner.' : undefined}>
             {asks('start') && primary('Open Telegram', openTelegram, 'start')}
           </Layer>
+
+          {!current && (
+            <Layer name="Client" on={on && !!saved.clients} title="Allow client to ask Agent for changes"
+              right={on ? [toggle(!!saved.clients, 'Allow client to ask Agent for changes', v => void setClients(v))] : undefined}
+              caption={on && saved.clients ? 'Their changes come to you in Telegram: nothing goes live until you tap Publish.' : undefined}>
+              {on && saved.clients && saved.invite && (
+                <Prop label="Send this link to your client" value={saved.invite} caption="It works once: your client opens it in Telegram and presses Start."
+                  actions={<Button variant="outline" size="md" label={copied ? 'Copied' : 'Copy'} onClick={copyInvite} />} />
+              )}
+              {problem('start')}
+            </Layer>
+          )}
 
         </Layers>
       </Pane>

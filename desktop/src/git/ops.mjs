@@ -495,7 +495,7 @@ const OPS = {
    *  GitHub app installed. Cloudflare will build it from GitHub, so its config names the project's Worker and serves dist/;
    *  preview URLs go on (a draft's preview is `<branch>-<worker>.<sub>.workers.dev`). */
   async agentSite(ctx, engine, a) {
-    const name = str(a.name, 'site name', 1000);
+    const name = str(a.name, 'site name', 1000); const clients = a.clients === true;
     const cf = ctx.cloudflare;
     const [account, remote, { installation }] = await Promise.all([signedInAccount(cf), engine.remote(), ctx.agent.github()]);
     const worker = await ownWorker(engine, account);
@@ -516,9 +516,11 @@ const OPS = {
     await cf.enableWorkersDev(account.id, worker, true);
     const id = worker.slice(0, 48).replace(/-+$/, '');
     const liveUrl = domain ? `https://${domain}` : `https://${worker}.${sub}.workers.dev`;
-    await ctx.agent.addSite({ id, name, repo: `${gh.owner}/${gh.repo}`, branch, installation, liveUrl,
-      previewHost: `${worker}.${sub}.workers.dev`, clients: false });
-    return { id, account: account.id, worker, repo: `${gh.owner}/${gh.repo}`, liveUrl, wrote };
+    // clients on: the bot answers with a one-time code — the link the owner sends their client (A15, D16)
+    const { code } = await ctx.agent.addSite({ id, name, repo: `${gh.owner}/${gh.repo}`, branch, installation, liveUrl,
+      previewHost: `${worker}.${sub}.workers.dev`, clients });
+    const bot = code && (await ctx.agent.status())?.bot;
+    return { id, account: account.id, worker, repo: `${gh.owner}/${gh.repo}`, liveUrl, wrote, invite: bot ? `https://t.me/${bot}?start=${code}` : null };
   },
 };
 export const GIT_OPS = Object.keys(OPS);

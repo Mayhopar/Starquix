@@ -31,7 +31,7 @@ function world(over: { cf?: boolean; user?: boolean; repo?: boolean; installed?:
     agentConnect: vi.fn(async () => { w.link = LINK; return { link: LINK }; }),
     agentGitHub: vi.fn(async () => ({ app: w.installation ? 'starquix-agent-abc' : null, installation: w.installation ? 42 : null })),
     agentGitHubStart: vi.fn(async () => ({ url: 'https://starquix-agent.oleg.workers.dev/github/setup?state=S' })),
-    agentSite: vi.fn(async () => SITE),
+    agentSite: vi.fn(async (_n: string, clients?: boolean) => ({ ...SITE, invite: clients ? 'https://t.me/acme_bot?start=CLIENTCODE' : null })),
     agentBuilt: vi.fn(async () => ({ commit: w.built ? 'abc123' : null })),
     agentKick: vi.fn(async () => ({ wrote: false })),
   };
@@ -115,6 +115,18 @@ describe('Agent setup wizard (prototype)', () => {
     expect(opened).toHaveBeenLastCalledWith(LINK, '_blank', 'noopener,noreferrer');
     expect(await screen.findByText(/Agent is set up/)).toBeInTheDocument();
   }, 20_000);
+
+  it('once set up, the client switch makes a one-time link to send; off takes it back', async () => {
+    seed({ ...CHECKED, site: SITE, opened: true });
+    const { client } = world({ installed: true, installation: true, built: true });
+    open(client);
+    fireEvent.click(await screen.findByRole('switch', { name: 'Allow client to ask Agent for changes' }));
+    expect(await screen.findByDisplayValue('https://t.me/acme_bot?start=CLIENTCODE')).toBeInTheDocument();
+    expect(client.agentSite).toHaveBeenLastCalledWith('Acme Site', true);
+    fireEvent.click(screen.getByRole('switch', { name: 'Allow client to ask Agent for changes' }));
+    await waitFor(() => expect(client.agentSite).toHaveBeenLastCalledWith('Acme Site', false));
+    await waitFor(() => expect(screen.queryByDisplayValue(/CLIENTCODE/)).toBeNull());
+  });
 
   it('a step that fails says why under it and can be run again', async () => {
     seed(CHECKED);

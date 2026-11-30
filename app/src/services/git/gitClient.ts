@@ -186,7 +186,9 @@ export function createGitClient(projectId: string, deps: GitDeps = desktopDeps) 
     /** Allow access is done once there is an installation. */
     agentGitHub: () => run<{ app: string | null; installation: number | null }>('agentGitHub'),
     /** Connects this project to Agent; `wrote` = its Cloudflare build config was added (and pushed). */
-    agentSite: (name: string) => run<{ id: string; account: string; worker: string; repo: string; liveUrl: string; wrote: boolean }>('agentSite', { name }),
+    /** `clients`: a client may ask too; then `invite` is the one-time link to send them. */
+    agentSite: (name: string, clients = false) =>
+      run<{ id: string; account: string; worker: string; repo: string; liveUrl: string; wrote: boolean; invite: string | null }>('agentSite', { name, clients }),
     /** The commit Cloudflare last built `url` from, or null before its first build. */
     agentBuilt: (url: string) => run<{ commit: string | null }>('agentBuilt', { url }),
     /** Starts Cloudflare's first build: a version pushed to GitHub (empty if nothing changed). */
