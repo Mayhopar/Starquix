@@ -6,7 +6,7 @@
  */
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { ChevronDownIcon } from '@/assets/icons';
-import { Badge, Button, Field, Labeled, Menu, MenuItem } from '@/components/ui';
+import { Badge, Button, Field, InputGroup, Labeled, Menu, MenuItem } from '@/components/ui';
 import { GitError, parseGitError, type CloudflareStatus, type DomainState, type GitClient, type GitErrorCode, type GitStatus } from '@/services/git/gitClient';
 import { CloudflareDomain, dash } from './CloudflareDomain';
 import { bare, Cancel, LoadingFooter, LoggedIn, Notices, NoticeView, open, openIcon, Pane, Prop, stamp, Status, usePoll, useReportBusy, WATCH_MS,
@@ -137,7 +137,7 @@ export function CloudflarePublish({ client, status: s, projectName, check, layer
   };
   const notice = error && (NOTICE[error.code]?.(error) ?? github?.noticeFor(error) ?? { title: "That didn't work.", detail: error.message });
   const primary = (label: string, disabled = false) => (
-    <Button variant="primary" size="lg" label={label} loading={busy === 'publish'} disabled={!!busy || s.merging || disabled || (!!github && !github.ready)}
+    <Button variant="primary" size="lg" label={label} loading={busy === 'publish'} disabled={!!busy || s.merging || disabled || !n?.connected || (!!github && !github.ready)}
       onClick={() => publish()} />
   );
 
@@ -194,6 +194,11 @@ export function CloudflarePublish({ client, status: s, projectName, check, layer
   return (
     <Pane footer={footer}>
       {layers(<>
+        {!n.connected && ( // logged out (owner 2026-11-30: "it shows I can still deploy"): Log in first — the gating primary (outline
+          // while GitHub's own Log in gates), Publish waits disabled
+          <InputGroup layout="row" gap={2}><Button variant={github && !github.ready ? 'outline' : 'primary'} size="md" label="Log in"
+            loading={busy === 'connect'} disabled={!!busy} onClick={connect.onClick} /></InputGroup>
+        )}
         {n.connected && !account && ( // ledger 11: several accounts — asked once (app-wide); a waiting publish continues
           <Labeled label="Account">
             <Field as="select" size="lg" value="" onChange={id => { if (id) void choose(id); }} aria-label="Cloudflare account" placeholder="Choose an account"

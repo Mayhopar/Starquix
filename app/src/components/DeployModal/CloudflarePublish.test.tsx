@@ -68,12 +68,16 @@ describe('CloudflarePublish (sheet 15–28)', () => {
     expect(screen.queryByText('Loading…')).toBeNull();
   });
 
-  it('15/1. never connected: ONE click → the guard, the sign-in window, then the publish; the list stays on top', async () => {
+  it('15/1. never connected: Log in first (the primary; Publish waits), then Publish → the guard, the upload (owner 2026-11-30)', async () => {
     const c = fakeClient([S({ connected: false, account: null }), S(), LIVE]);
     open(c);
     expect(await screen.findByText('the list')).toBeTruthy();
     expect(await screen.findByPlaceholderText('Free address on workers.dev')).toBeTruthy();
-    fireEvent.click(await screen.findByRole('button', { name: 'Publish to Cloudflare' }));
+    expect(await screen.findByRole('button', { name: 'Publish to Cloudflare' })).toBeDisabled(); // logged out: you can't deploy yet
+    const logIn = screen.getByRole('button', { name: 'Log in' });
+    expect(logIn).toHaveClass('bg-btn-primary-fill-default');
+    fireEvent.click(logIn);
+    fireEvent.click(await enabled('Publish to Cloudflare'));
     await waitFor(() => expect(c.log).toEqual(['connect', 'publish:"My Site","Publish site"']));
     expect(check).toHaveBeenCalledTimes(1);
     expect(await screen.findByDisplayValue('my-site.oleg.workers.dev')).toBeTruthy();
@@ -82,15 +86,16 @@ describe('CloudflarePublish (sheet 15–28)', () => {
   it('16/2. closing the sign-in window is a choice: no notice, nothing published', async () => {
     const c = fakeClient([S({ connected: false, account: null })], { cloudflareConnect: vi.fn(async () => { throw new GitError('cancelled', 'Cancelled'); }) });
     open(c);
-    fireEvent.click(await screen.findByRole('button', { name: 'Publish to Cloudflare' }));
-    await enabled('Publish to Cloudflare');
+    fireEvent.click(await screen.findByRole('button', { name: 'Log in' }));
+    await enabled('Log in');
+    expect(screen.getByRole('button', { name: 'Publish to Cloudflare' })).toBeDisabled();
     expect(c.cloudflarePublish).not.toHaveBeenCalled();
     expect(screen.queryByText("That didn't work.")).toBeNull();
   });
 
   it('25/38. the Export guard refuses → its curated copy, nothing signed in or published', async () => {
     check.mockImplementation(async () => { throw new GitError('refused', 'Unpushed component instance edits would be missing.', { detail: 'Push or reset them.' }); });
-    const c = fakeClient([S({ connected: false, account: null })]);
+    const c = fakeClient([S()]);
     open(c);
     fireEvent.click(await screen.findByRole('button', { name: 'Publish to Cloudflare' }));
     expect(await screen.findByText('Unpushed component instance edits would be missing.')).toBeTruthy();
@@ -112,23 +117,22 @@ describe('CloudflarePublish (sheet 15–28)', () => {
 
   it('17/11. several accounts: the select asks once; the waiting publish then continues by itself', async () => {
     const two = [ACCOUNT, { id: 'acc2', name: 'Work' }];
-    // Reads: open · after the sign-in · the run's closing re-read · the pick's closing re-read · the continued publish's read · after it.
-    const c = fakeClient([S({ connected: false, account: null }), S({ account: null, accounts: two }), S({ account: null, accounts: two }),
+    // Reads: open · the publish run's closing re-read · the pick's closing re-read · the continued publish's read · after it.
+    const c = fakeClient([S({ account: null, accounts: two }), S({ account: null, accounts: two }),
       S({ account: two[1] }), S({ account: two[1] }), LIVE]);
     open(c);
-    fireEvent.click(await screen.findByRole('button', { name: 'Publish to Cloudflare' }));
+    fireEvent.click(await enabled('Publish to Cloudflare'));
     expect(await screen.findByText('Choose the Cloudflare account to publish to.')).toBeTruthy();
     expect(c.cloudflarePublish).not.toHaveBeenCalled();
     fireEvent.change(screen.getByLabelText('Cloudflare account'), { target: { value: 'acc2' } });
-    await waitFor(() => expect(c.log).toEqual(['connect', 'account:"acc2"', 'publish:"My Site","Publish site"']));
+    await waitFor(() => expect(c.log).toEqual(['account:"acc2"', 'publish:"My Site","Publish site"']));
   });
 
   it('17. a failed account pick keeps its notice (no publish behind it)', async () => {
     const two = [ACCOUNT, { id: 'acc2', name: 'Work' }];
-    const c = fakeClient([S({ connected: false, account: null }), S({ account: null, accounts: two })],
+    const c = fakeClient([S({ account: null, accounts: two })],
       { cloudflareAccount: vi.fn(async () => { throw new GitError('offline', 'You are offline'); }) });
     open(c);
-    fireEvent.click(await screen.findByRole('button', { name: 'Publish to Cloudflare' }));
     fireEvent.change(await screen.findByLabelText('Cloudflare account'), { target: { value: 'acc2' } });
     expect(await screen.findByText("You're offline.")).toBeTruthy();
     expect(c.cloudflarePublish).not.toHaveBeenCalled();
@@ -262,11 +266,11 @@ describe('CloudflarePublish (sheet 15–28)', () => {
     const c = fakeClient([S({ connected: false, account: null })], { cloudflareConnect: vi.fn()
       .mockRejectedValueOnce(new GitError('no-account', 'x')).mockRejectedValueOnce(new GitError('not-configured', 'x')).mockRejectedValueOnce(new GitError('no-keychain', 'x')) });
     open(c);
-    fireEvent.click(await screen.findByRole('button', { name: 'Publish to Cloudflare' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Log in' }));
     expect(await screen.findByText('Allow Starquix on a Cloudflare account.')).toBeTruthy();
-    fireEvent.click(await enabled('Publish to Cloudflare'));
+    fireEvent.click(await enabled('Log in'));
     expect(await screen.findByText('Cloudflare sign-in is not set up in this build.')).toBeTruthy();
-    fireEvent.click(await enabled('Publish to Cloudflare'));
+    fireEvent.click(await enabled('Log in'));
     expect(await screen.findByText('No system keychain to keep the Cloudflare sign-in.')).toBeTruthy();
   });
 
