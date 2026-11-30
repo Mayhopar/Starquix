@@ -310,7 +310,8 @@ export function PublishFlow({ client, projectName, check, onOpenVersions, active
   const github = ghOn && (<>
     {!signedIn && <GitHubSignIn labeled label={null} client={client} onSignedIn={() => void refresh()} />}
     {signedIn && choosing
-      ? <RepoRows chooser={chooser} login={login} host={ghHost} disabled={locked} onUseHost={h => { if (isDestination(h)) choose(h); }} />
+      ? <RepoRows client={client} chooser={chooser} login={login} branch={s.branch} host={ghHost} exclude={switching ? gh : null} disabled={locked}
+          noticeFor={noticeFor} onUseHost={h => { if (isDestination(h)) choose(h); }} />
       : repository}
   </>);
   const badge = pick !== host ? null : host === 'cloudflare' ? cfBadge : ghBadge; // the picked host's state, when it is where the site lives

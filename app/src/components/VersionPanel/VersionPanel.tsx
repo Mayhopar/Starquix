@@ -147,7 +147,7 @@ export function VersionPanel({ client, projectName, active = true, epoch = 0, on
       </>}>
         <Form>
           {!s.user ? <GitHubSignIn labeled client={client} onSignedIn={() => void reload()} />
-            : <RepoRows chooser={chooser} login={login} host={null} disabled={!!busy} />}
+            : <RepoRows client={client} chooser={chooser} login={login} branch={s.branch} host={null} disabled={!!busy} noticeFor={copyFor} />}
           <Notices flush>{errorNotice}</Notices>
         </Form>
       </Pane>

@@ -71,6 +71,15 @@ const radio = (name: string) => screen.getByRole('radio', { name }) as HTMLInput
 const hostField = () => screen.getByRole('combobox', { name: 'Deploy to' }) as HTMLSelectElement;
 const picked = () => hostField().value;
 const gitHub = () => screen.getByRole('switch', { name: 'Push to GitHub' });
+/** The Repository dropdown (owner 2026-11-30): its rows, or "Find a repository…" — the full list (sub-view). */
+const repoMenu = async (item: string) => {
+  fireEvent.click(await screen.findByRole('button', { name: 'Repository options' }));
+  fireEvent.click(await screen.findByRole('menuitem', { name: item }));
+};
+const branchMenu = async (item: string) => {
+  fireEvent.click(await screen.findByRole('button', { name: 'Branch options' }));
+  fireEvent.click(await screen.findByRole('menuitem', { name: item }));
+};
 const status$ = () => screen.getByTestId('unpublished').textContent;
 /** An item's text: its label + helper, and its fields' values / placeholders (Figma 2026-10-21: values live in fields). */
 const text = (el: HTMLElement) => [el.textContent, ...[...el.querySelectorAll('input')].flatMap(i => [i.value, i.placeholder])].join(' ');
@@ -148,12 +157,16 @@ describe('PublishFlow — the two layers (the owner\'s drawing, 2026-11-29)', ()
     expect(picked()).toBe('cloudflare'); // turning GitHub on keeps the host
   });
 
-  it('GitHub on, signed in, no repository yet → the repository rows (name · Use existing · Visibility); the account is the subline', async () => {
+  it('GitHub on, signed in, no repository yet → Repository (a new one\'s name, its dropdown) and Branch side by side · Visibility', async () => {
     open(fakeClient(status()));
     fireEvent.click(await screen.findByRole('switch', { name: 'Push to GitHub' }));
     const items = screen.getByRole('group', { name: 'GitHub settings' });
     expect((within(items).getByLabelText('Repository name') as HTMLInputElement).value).toBe('my-site');
-    expect(within(items).getByRole('button', { name: 'Use existing' })).toBeTruthy();
+    expect(within(items).getByLabelText('Repository name').closest('.grid')).toHaveClass('grid-cols-2'); // Repository · Branch
+    expect(within(items).getByLabelText('Branch')).toHaveValue('main'); // a new repository receives the branch you're on
+    fireEvent.click(within(items).getByRole('button', { name: 'Repository options' }));
+    await waitFor(() => expect(screen.getAllByRole('menuitem').map(r => r.textContent)).toEqual(['New repository', 'oleg/site', 'acme/docsPrivate', 'Find a repository…']));
+    expect(screen.getAllByRole('menuitem')[0].querySelector('[data-icon="PlusIcon"]')).toBeTruthy(); // "+ New repository" looks different, and is the pick
     expect(within(items).queryByRole('button', { name: 'Log out' })).toBeNull();
     expect(within(line('Push to GitHub')).getByText('as oleg')).toBeTruthy();
   });
@@ -455,7 +468,7 @@ describe('PublishFlow — a GitHub destination without a repository (sheet 29–
     await waitFor(() => expect(c.log[0]).toBe('publish:my-site,true,Publish site'));
   });
 
-  it('33. name taken → the field says so + a free name + "Use existing" opens the list with it picked; invalid → GitHub\'s sentence', async () => {
+  it('33. name taken → the field says so + a free name; the taken repo is in the Repository dropdown; invalid → GitHub\'s sentence', async () => {
     const c = fakeClient(status(), { publish: vi.fn()
       .mockRejectedValueOnce(new GitError('name-taken', 'taken', { suggestion: 'my-site-2' }))
       .mockRejectedValueOnce(new GitError('invalid', 'Names can only contain letters.')) });
@@ -472,9 +485,10 @@ describe('PublishFlow — a GitHub destination without a repository (sheet 29–
     fireEvent.change(screen.getByLabelText('Repository name'), { target: { value: 'site' } });
     await click('Publish to Vercel');
     expect(await screen.findByText('site already exists')).toBeTruthy();
-    await click('Use existing');
+    await repoMenu('oleg/site'); // the taken one is in the dropdown: picked and checked in place
     await waitFor(() => expect(c.inspectRepo).toHaveBeenCalledWith('oleg', 'site'));
-    expect(radio('oleg/site').checked).toBe(true);
+    expect(await screen.findByDisplayValue('oleg/site')).toBeTruthy();
+    expect(screen.getByTestId('into-preview')).toBeTruthy();
   });
 
   it('37. Pages refused after the repo exists (private, free plan) → Make public & retry → public, Pages on', async () => {
@@ -510,7 +524,7 @@ describe('PublishFlow — an existing repository (sheet 38–42)', () => {
   async function existing(c: GitClient, host = 'Vercel', onOpenVersions?: () => void) {
     open(c, onOpenVersions);
     await pick(host);
-    await click('Use existing');
+    await repoMenu('Find a repository…');
   }
   const use = async (repo = 'site') => fireEvent.click(await enabled(`Use ${repo}`));
 
@@ -530,7 +544,7 @@ describe('PublishFlow — an existing repository (sheet 38–42)', () => {
     expect(screen.getByDisplayValue('node_modules/ (15,554 files)')).toBeTruthy();
     expect(screen.getByDisplayValue('.astro/, .gitignore, .vscode/')).toBeTruthy();
     expect(screen.queryByLabelText('Repository name')).toBeNull();
-    expect(radio('main').checked).toBe(true);
+    expect(screen.getByLabelText('Branch')).toHaveValue('main'); // the Branch dropdown: the default branch
     await click('Publish into site');
     await waitFor(() => expect(c.log).toEqual(['publishInto:oleg,site,Publish site', expect.stringMatching(/^setHost:vercel,Update site · /)]));
   });
@@ -570,10 +584,11 @@ describe('PublishFlow — an existing repository (sheet 38–42)', () => {
   it('38/7/10. none you can push to → says so; a failed list → notice + Retry', async () => {
     const view = render(<PublishFlow client={fakeClient(status(), { repos: vi.fn(async () => []) })} projectName="My Site" check={check} onOpenVersions={() => {}} />);
     await pick('Vercel');
-    await click('Use existing');
+    await repoMenu('Find a repository…');
     expect(await screen.findByText('No repositories you can publish into.')).toBeTruthy();
     view.unmount();
-    const c = fakeClient(status(), { repos: vi.fn().mockRejectedValueOnce(new GitError('offline', 'You are offline')).mockResolvedValue(REPOS) });
+    const c = fakeClient(status(), { repos: vi.fn().mockRejectedValueOnce(new GitError('offline', 'You are offline')) // the dropdown's read
+      .mockRejectedValueOnce(new GitError('offline', 'You are offline')).mockResolvedValue(REPOS) });
     await existing(c);
     expect(await screen.findByText("You're offline.")).toBeTruthy();
     await click('Retry');
@@ -603,7 +618,7 @@ describe('PublishFlow — an existing repository (sheet 38–42)', () => {
     await pick('oleg/site');
     await use();
     expect(text(screen.getByTestId('into-preview'))).toContain('Empty: your site becomes its first version');
-    await click('Change');
+    await repoMenu('Find a repository…');
     fireEvent.click(await screen.findByRole('radio', { name: 'acme/docs' }));
     await use('docs');
     expect(await screen.findByText("docs isn't an Astro site.")).toBeTruthy();
@@ -663,13 +678,16 @@ describe('PublishFlow — an existing repository (sheet 38–42)', () => {
     await pick('oleg/site');
     await use();
     expect(screen.getByText('Goes live right away')).toBeTruthy();
-    await pick('A new branch');
+    await branchMenu('Create new branch');
     expect(document.activeElement).toBe(screen.getByLabelText('Branch name'));
     expect((await button('Publish to a new branch')).disabled).toBe(true);
     fireEvent.change(screen.getByLabelText('Branch name'), { target: { value: ' starquix ' } });
     await pick('GitHub Pages'); // E6/56: Pages publishes the live branch only
-    expect(screen.getByText('GitHub Pages only publishes main')).toBeTruthy();
-    expect(radio('A new branch').disabled).toBe(true);
+    fireEvent.click(screen.getByRole('button', { name: 'Branch options' }));
+    const create = await screen.findByRole('menuitem', { name: /Create new branch/ });
+    expect(create).toHaveAttribute('aria-disabled', 'true');
+    expect(create.textContent).toContain('GitHub Pages only publishes main');
+    fireEvent.click(screen.getByRole('button', { name: 'Branch options' })); // closed, the new branch kept for another host
     expect(await button('Publish into site')).toBeTruthy();
     await pick('Netlify');
     await click('Publish to starquix');
@@ -971,7 +989,7 @@ describe('PublishFlow — another repository / Disconnect (R1–R11, sheet 56–
     expect(screen.queryByLabelText('Repository name')).toBeNull();
     await menu();
     fireEvent.click(await screen.findByText('Use another repository'));
-    await click('Use existing');
+    await repoMenu('Find a repository…');
     expect(await screen.findByRole('radio', { name: 'acme/docs' })).toBeTruthy();
     expect(screen.queryByRole('radio', { name: 'oleg/site' })).toBeNull(); // R2: not the one in use
     await click('Back');
@@ -986,7 +1004,7 @@ describe('PublishFlow — another repository / Disconnect (R1–R11, sheet 56–
     fireEvent.click(await screen.findByText('Use another repository'));
     await click('Publish to GitHub Pages');
     expect(await screen.findByText("You're offline.")).toBeTruthy();
-    expect(screen.queryByRole('button', { name: 'Repository options' })).toBeNull();
+    expect(screen.queryByDisplayValue('oleg/site')).toBeNull(); // the linked repository is gone
     expect(screen.getByLabelText('Repository name')).toBeTruthy();
   });
 

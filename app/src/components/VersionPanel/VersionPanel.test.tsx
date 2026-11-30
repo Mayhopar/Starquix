@@ -95,7 +95,8 @@ describe('VersionPanel (the Versions window, sheet 65–77)', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'Back up' }));
     fireEvent.click(screen.getByRole('button', { name: 'Back up to GitHub' }));
     expect(await screen.findByText('my-site already exists')).toBeTruthy();
-    fireEvent.click(screen.getByRole('button', { name: 'Use existing' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Repository options' }));
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'Find a repository…' }));
     fireEvent.click(await screen.findByRole('radio', { name: 'oleg/site' }));
     const use = await screen.findByRole('button', { name: 'Use site' });
     await waitFor(() => expect(use).toBeEnabled());
