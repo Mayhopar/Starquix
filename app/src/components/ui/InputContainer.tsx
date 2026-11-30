@@ -44,9 +44,10 @@ export const InputContainer: React.FC<InputContainerProps> = ({
   return (
     <div
       className={cx(
-        'flex items-center rounded-inner bg-input-fill border border-input-stroke min-w-0 overflow-hidden',
+        // group/field: hovered or focused, the field lights a little — its edge, and a window field's value (owner 2026-11-30)
+        'group/field flex items-center rounded-inner bg-input-fill border border-input-stroke min-w-0 overflow-hidden transition-colors',
         styles.box,
-        error && 'border-error',
+        error ? 'border-error' : 'hover:border-input-stroke-hover focus-within:border-input-stroke-hover',
         disabled && 'opacity-50 pointer-events-none',
         className,
       )}

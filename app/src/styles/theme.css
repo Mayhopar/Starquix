@@ -87,6 +87,7 @@
   --color-input-fill:                   light-dark(var(--color-bg-contrast), var(--color-stone-750));
   --color-input-fill-window:            transparent;                                                         /* owner 2026-11-30: no fill in a window, both modes — the outline is the field */
   --color-input-stroke:                 light-dark(var(--color-stroke), var(--color-stroke-darker));
+  --color-input-stroke-hover:           light-dark(var(--color-stroke-darker), var(--color-stone-600));       /* a field lit on hover / focus (owner 2026-11-30) */
 
   /* === CANVAS OVERLAYS === */
   --color-overlay-selection:            var(--color-yellow-500);

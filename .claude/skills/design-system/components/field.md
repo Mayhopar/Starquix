@@ -36,6 +36,7 @@
 - `Labeled` frames ANY control (Field, Button, SegmentedControl, an InputGroup of them); it passes `title`/`data-testid`
   through. Never hand-write a label `<span>` above a control.
 - `size="sm"`/`"md"` (24/28px, filled `bg-input-fill`: white in Light, #363230 in Dark) stay the panel fields.
+- Hovered or focused, a field lights a little: its edge `border-input-stroke-hover`, and a window field's dimmed value (`text-text-muted`) turns `text-text` — like rows.
 - Every field's edge is `border-input-stroke` (Light = Stroke/Default; Dark = Stroke/Darker #44403c — Stroke/Default is
   #363230 in Dark, the fill's own color). Field-looking triggers (the font and color pickers, the text-align group,
   radios, icon buttons inside fields, the SegmentedControl track) use the same two tokens — never `bg-bg-contrast`. A

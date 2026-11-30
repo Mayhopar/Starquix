@@ -52,6 +52,13 @@ describe('ui/Field', () => {
     }
   });
 
+  it('hovered or focused, a field lights a little: its edge, and a window field\'s dimmed value turns ink (owner 2026-11-30)', () => {
+    render(<Field size="lg" value="oleg/site" onChange={() => {}} aria-label="Repo" />);
+    const input = screen.getByLabelText('Repo');
+    expect(input.parentElement).toHaveClass('group/field', 'hover:border-input-stroke-hover', 'focus-within:border-input-stroke-hover');
+    expect(input).toHaveClass('text-text-muted', 'group-hover/field:text-text', 'group-focus-within/field:text-text');
+  });
+
   it('error string renders border + message', () => {
     const { container } = render(<Field value="v" onChange={() => {}} error="Taken" />);
     expect(screen.getByText('Taken')).toBeInTheDocument();
