@@ -140,7 +140,7 @@ export function Layer({ name, on = true, step = 'idle', stateLabel, title, contr
   name: string; on?: boolean;
   /** Its circle (owner 2026-11-30): idle = dimmed (disabled) until the step has gone out; running = the kit Spinner while it
    *  runs (pushing, uploading, building); done = filled, with a check (GitHub: a repository linked; Deploy: live there);
-   *  failed = filled red, with a cross. */
+   *  failed = filled red, with a cross. The marks are 2px like the circle (owner 2026-11-30): `!` beats the icons' unlayered 1px. */
   step?: StepState;
   /** The site's state in words (Live, Building, Going live, Build failed, Waiting, Offline): the circle's name and its
    *  tooltip — the circle alone shows it (owner 2026-11-30: "circle only"). */
@@ -155,8 +155,8 @@ export function Layer({ name, on = true, step = 'idle', stateLabel, title, contr
         <Row skeleton={skeleton} hover={false} right={right} className={cx('px-4', !!caption && 'pb-0', live && !!control && !caption && 'py-1')}
           left={[{ type: 'icon', className: cx('mr-2.5', step === 'idle' ? 'text-text-disabled' : 'text-text-muted'),
             icon: <span role="img" aria-label={stateLabel ?? undefined} title={stateLabel ?? undefined} className="contents">{step === 'running' ? <Spinner />
-              : step === 'done' ? <span className="flex w-4 h-4 items-center justify-center rounded-full bg-text-muted text-bg"><CheckIcon className="w-4 h-4" /></span>
-              : step === 'failed' ? <span className="flex w-4 h-4 items-center justify-center rounded-full bg-error text-bg"><CloseIcon className="w-4 h-4" /></span>
+              : step === 'done' ? <span className="flex w-4 h-4 items-center justify-center rounded-full bg-text-muted text-bg"><CheckIcon className="w-4 h-4 stroke-2!" /></span>
+              : step === 'failed' ? <span className="flex w-4 h-4 items-center justify-center rounded-full bg-error text-bg"><CloseIcon className="w-4 h-4 stroke-2!" /></span>
               : on ? <CircleBigIcon className="w-4 h-4" /> : <CircleDashedIcon className="w-4 h-4" />}</span> }]}
           title={live && control ? ( // a field in the line: 8px either side of it; the name medium, the account regular (owner 2026-11-29)
             <span className={cx('flex items-center gap-2', on ? 'text-text' : 'text-text-secondary')}><span className="text-sm-medium">{title}</span>{control}{account}</span>
