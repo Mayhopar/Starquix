@@ -12,6 +12,7 @@ import { Badge, Button, Field, Labeled, OperationNotice, type RowSlotSpec } from
 import { parseGitError, type CloudflareStatus, type GitClient, type GitStatus } from '@/services/git/gitClient';
 import { Layer, Layers, LoggedIn, open, Pane, Prop, slug, Status, Window, type StepState } from '@/components/DeployModal/publishParts';
 import { GitHubSignIn } from '@/components/VersionPanel/GitHubSignIn';
+import headerImage from '@/assets/images/windows/agent.webp';
 
 const STEPS = ['cloudflare', 'telegram', 'github', 'install', 'access', 'builds', 'start'] as const;
 type Step = typeof STEPS[number];
@@ -153,7 +154,7 @@ export function AgentWindow({ isOpen, onClose, client, projectId, projectName }:
     : current === 'builds' && saved.cloudflareOpened ? <Status>Every step is saved: you can close this window and come back.</Status>
     : !current ? <Status>Agent is set up. Write to @{botName} in Telegram.</Status> : null;
   return (
-    <Window isOpen={isOpen} onClose={onClose} title="Agent" closeButton control={toggle(on, 'Agent for this site', v => update({ on: v }))}>
+    <Window isOpen={isOpen} onClose={onClose} title="Agent" closeButton image={headerImage} imagePosition="center 65%" control={toggle(on, 'Agent for this site', v => update({ on: v }))}>
       <Pane footer={status ?? undefined}>
         <Layers>
           <Layer name="Cloudflare" on={on} step={step('cloudflare')} title="Cloudflare"
