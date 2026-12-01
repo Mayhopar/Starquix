@@ -74,7 +74,8 @@ export function Window({ isOpen, onClose, title, closeButton = false, closeDisab
   const right = [...(control ? [control] : []), ...(closeInRow ? [close] : [])];
   const header = (
     <Row title={<span className={image ? 'text-image-title text-text-on-image' : 'text-lg text-text'}>{view?.title ?? title}</span>} hover={false}
-      className={cx('shrink-0 pr-2', !image && 'border-b border-stroke', view ? 'pl-2' : 'pl-4', right.length || view ? 'py-2' : 'py-3.5')} // 56px either way
+      className={cx('shrink-0 pr-2', !image && 'border-b border-stroke', view ? 'pl-2' : 'pl-4', right.length || view ? 'py-2' : 'py-3.5', // 56px either way
+        image && '[&_.text-text-secondary]:text-text-on-image')} // no dimmed type on a picture: the switch's Off/On turn white (Agent)
       left={view ? [{ type: 'custom', unboxed: true, node: (
         <Button variant="ghost" size="lg" iconOnly aria-label="Back" title="Back" className={onImage} disabled={view.backDisabled} icon={<ArrowLeftIcon className="w-4 h-4" />} onClick={view.back} />) }] : undefined}
       right={right.length ? right : undefined} />
