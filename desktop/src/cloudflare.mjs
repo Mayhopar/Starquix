@@ -21,8 +21,8 @@ const EARLY_MS = 60_000; // ledger 7: refresh a minute before expiry
 const GET_MS = 30_000; // a hung read must not hold the project's op lane (the poll is a GET)
 const fail = (code, message, extra) => Object.assign(new Error(message), { code }, extra);
 // Assets-only Worker (wrangler's "static assets upload only" metadata); Astro's 404.html answers unknown paths.
-const ASSET_CONFIG = { html_handling: 'auto-trailing-slash', not_found_handling: '404-page' };
-const COMPATIBILITY_DATE = '2026-09-01';
+export const ASSET_CONFIG = { html_handling: 'auto-trailing-slash', not_found_handling: '404-page' };
+export const COMPATIBILITY_DATE = '2026-09-01';
 const seg = v => encodeURIComponent(v);
 const send = (method, body) => ({ method, headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
 const suffix = () => randomUUID().slice(0, 4);
@@ -174,7 +174,8 @@ export function createCloudflare({ fetch: rawFetch = globalThis.fetch, store, cr
     form.set('metadata', JSON.stringify({ assets: { jwt: done, config: ASSET_CONFIG }, compatibility_date: COMPATIBILITY_DATE }));
     return (await call(`/accounts/${seg(a)}/workers/scripts/${seg(name)}`, { method: 'PUT', body: form })).body.result?.tag ?? null;
   }
-  const enableWorkersDev = (a, name) => call(`/accounts/${seg(a)}/workers/scripts/${seg(name)}/subdomain`, send('POST', { enabled: true, previews_enabled: false }));
+  /** `previews`: the Worker's preview URLs too (Agent: Cloudflare builds every branch, a draft is `<branch>-<worker>.…`). */
+  const enableWorkersDev = (a, name, previews = false) => call(`/accounts/${seg(a)}/workers/scripts/${seg(name)}/subdomain`, send('POST', { enabled: true, previews_enabled: previews }));
   /** The account's <sub>.workers.dev; null = none yet (a new account, ledger 19): only a not-found answer (404 / code
    *  10007, as wrangler reads it) — an empty answer must never lead to createSubdomain (an account-wide rename). */
   async function subdomain(a) {

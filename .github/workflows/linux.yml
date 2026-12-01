@@ -57,6 +57,7 @@ jobs:
         run: |
           npm run deps --prefix desktop
           npm run mcp --prefix desktop
+          npm run agent --prefix desktop # the Agent bot (studio/), bundled into the app
       - name: Desktop unit tests
         run: npm test --prefix desktop
       # Only a complete build is packaged: a skipped editor/deps step must never ship a half-empty package.

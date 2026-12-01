@@ -13,6 +13,7 @@ import { createAuth } from './git/auth.mjs';
 import { createGithub } from './git/github.mjs';
 import { createPages } from './git/pages.mjs';
 import { createCloudflare } from './cloudflare.mjs';
+import { createAgent } from './agent.mjs';
 import { buildSite, checkSite } from './site-build.mjs';
 import { ACCOUNT_OPS, createGitContext, runGitOp } from './git/ops.mjs';
 import { createInstance, prepareSpare, closeSpare } from './supervisor.mjs';
@@ -197,7 +198,9 @@ const git = testRemote
       repo: async (_owner, name) => ({ owner: 'e2e', repo: name, cloneUrl: `${testRemote}/${name}.git`, htmlUrl: '', defaultBranch: 'main',
         private: false, archived: false, push: true, size: 1, hasPages: false }),
       tree: async () => ({ truncated: false, entries: [] }), text: async () => null, deployedBy: async () => null } })
-  : createGitContext({ auth: gitAuth, github, http: gitHttp, pages: createPages({ github }), cloudflare, build: buildSite, typeCheck: checkSite });
+  : createGitContext({ auth: gitAuth, github, http: gitHttp, pages: createPages({ github }), cloudflare, build: buildSite, typeCheck: checkSite,
+    agent: createAgent({ cloudflare, store: fileStore('agent.bin'), crypto: keychain, // the bot travels with the app (npm run agent)
+      bundle: () => fsp.readFile(app.isPackaged ? path.join(resources, 'agent/worker.js') : path.resolve(here, '../agent/worker.js')) }) });
 handle('git', (id, lease, op, args) => {
   sessions.get(id, lease); // only the editor document that owns the open project
   const run = () => runGitOp(git, projectDirFor(projectsRoot, id), op, args);

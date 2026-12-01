@@ -29,6 +29,7 @@ import {
   MoonIcon,
   PlusLargeIcon,
   RedoIcon,
+  RobotIcon,
   RocketIcon,
   HistoryIcon,
   ServerIcon,
@@ -63,6 +64,8 @@ type Props = {
   onDeploy: () => void;
   /** Versions + GitHub panel; omitted off desktop (no project folder to version). */
   onVersions?: () => void;
+  /** The Agent window (prototype, owner 2026-11-30: in the Settings bar, after Publish); omitted off desktop. */
+  onAgent?: () => void;
   /** Back to the projects list — 🏠 at the bar's left (owner 2026-11-11; it was the sidebar's top-left). */
   onHome?: () => void;
   /** No page canvas on screen (variables/post editor, Content/Database tab):
@@ -284,7 +287,7 @@ function useSwitchMotion<T>(target: T, nothingShown?: React.RefObject<boolean>):
 
 // --- Main component ---
 
-export function Footer({ projectId, onOpenModal, addOpen = false, onCloseAdd, onExport, isExporting = false, onDeploy, onVersions, onHome, hideTools = false, componentLibrary = [], getCurrentPageFile }: Props): React.ReactElement {
+export function Footer({ projectId, onOpenModal, addOpen = false, onCloseAdd, onExport, isExporting = false, onDeploy, onVersions, onAgent, onHome, hideTools = false, componentLibrary = [], getCurrentPageFile }: Props): React.ReactElement {
   // Flyouts (ui/Popover) keep clear of this bar: publish the height it covers
   // at the bottom of the window as --sq-chrome-bottom (+ an 8px breath).
   const footerRef = useRef<HTMLElement>(null);
@@ -1020,6 +1023,7 @@ export function Footer({ projectId, onOpenModal, addOpen = false, onCloseAdd, on
                 title="Publish"
                 icon={<RocketIcon className="w-6 h-6" />}
               />
+              {onAgent && <FooterButton onClick={onAgent} title="Agent" testId="agent-button" icon={<RobotIcon className="w-6 h-6" />} />}
               <Divider />
               <FooterButton
                 onClick={() => setTheme(isDark ? 'light' : 'dark')}

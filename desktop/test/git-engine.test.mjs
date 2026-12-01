@@ -30,6 +30,13 @@ it('save with no changes is refused', async () => {
   await expect(engine.save('two', author)).rejects.toThrow('Nothing to save');
 });
 
+it('allowEmpty saves a version with nothing changed (it only has to start a host build)', async () => {
+  const dir = await tmp(); const engine = createEngine(dir);
+  await fsp.writeFile(path.join(dir, 'a.txt'), 'a'); await engine.save('one', author);
+  await engine.save('two', author, { allowEmpty: true });
+  expect((await engine.history()).map(v => v.message.trim())).toEqual(['two', 'one']);
+});
+
 it('deleted files are recorded in the version', async () => {
   const dir = await tmp(); await fsp.writeFile(path.join(dir, 'a'), '1'); await fsp.writeFile(path.join(dir, 'b'), '2');
   const engine = createEngine(dir); await engine.save('one', author);

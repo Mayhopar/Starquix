@@ -1,17 +1,28 @@
 // The one git entry point the IPC handler calls: explicit op allowlist, per-op argument
 // validation, and errors encoded for the IPC boundary (Electron forwards only `message`).
+import fsp from 'node:fs/promises';
+import path from 'node:path';
 import { branchName, createEngine } from './engine.mjs';
 import { commitAuthor } from './auth.mjs';
 import { parseRemote } from './github.mjs';
 import { lfs, partition } from './into.mjs';
 import { deploysPages, ownPagesWorkflow, PAGES_WORKFLOW, pagesFilesCurrent, writePagesFiles } from './pages.mjs';
-import { freeName, pageHash, siteSlug } from '../cloudflare.mjs';
+import { ASSET_CONFIG, COMPATIBILITY_DATE, freeName, pageHash, siteSlug } from '../cloudflare.mjs';
+import { siteGuide } from '../agent-guide.mjs';
 
 const fail = (code, message, extra) => Object.assign(new Error(message), { code }, extra);
 const str = (v, name, max = 200) => {
   if (typeof v !== 'string' || !v.trim() || v.length > max) throw fail('invalid', `Invalid ${name}`);
   return v.trim();
 };
+// The site's config for Cloudflare's builds — as studio/cli/lib.mjs siteWrangler, proven live 2026-11-22: an assets-only
+// Worker like an app publish; every build stamps the commit it was built from in /sq-build.txt (`git rev-parse HEAD` first:
+// a first build saw WORKERS_CI_COMMIT_SHA = "main"), so Agent knows when a preview or the live site is up; `previews`:
+// `wrangler preview` (the preview builds' command) refuses a config without it.
+const BUILD_COMMAND = 'npm run build && node -e "let s=\'\';try{s=require(\'node:child_process\').execSync(\'git rev-parse HEAD\').toString().trim()}catch{}require(\'node:fs\').writeFileSync(\'dist/sq-build.txt\',s||process.env.WORKERS_CI_COMMIT_SHA||\'local\')"';
+const siteWrangler = worker => `${JSON.stringify({ name: worker, compatibility_date: COMPATIBILITY_DATE, assets: { directory: './dist', ...ASSET_CONFIG },
+  build: { command: BUILD_COMMAND }, workers_dev: true, preview_urls: true, previews: {} }, null, 2)}\n`;
+const httpsUrl = v => { if (typeof v !== 'string' || !/^https:\/\/[^\s/]+$/.test(v)) throw fail('invalid', 'Invalid address'); return v; };
 const oid = v => { if (typeof v !== 'string' || !/^[0-9a-f]{40}$/.test(v)) throw fail('invalid', 'Invalid version id'); return v; };
 const OFFLINE = ['ENOTFOUND', 'ECONNREFUSED', 'ECONNRESET', 'ETIMEDOUT', 'EAI_AGAIN', 'ENETUNREACH'];
 // Publish hosts (docs/plans/2026-10-14-github-publish-design.md); the choice lives in the repo's .git/config.
@@ -39,8 +50,8 @@ export function encodeError(e) {
 }
 
 /** Process-wide sign-in state (one GitHub account per app, not per project). */
-export function createGitContext({ auth, github, http, pages, cloudflare, build, typeCheck }) {
-  const ctx = { auth, github, http, pages, cloudflare, build, typeCheck, user: null, signIn: null, cache: new Map(), reached: new Set() };
+export function createGitContext({ auth, github, http, pages, cloudflare, build, typeCheck, agent }) {
+  const ctx = { auth, github, http, pages, cloudflare, build, typeCheck, agent, user: null, signIn: null, cache: new Map(), reached: new Set() };
   ctx.onAuth = async () => {
     const t = await auth.token();
     return t ? { username: t, password: 'x-oauth-basic' } : { cancel: true };
@@ -472,11 +483,58 @@ const OPS = {
   cloudflareConnect: ctx => ctx.cloudflare.connect(),
   cloudflareAccount: (ctx, _engine, a) => ctx.cloudflare.chooseAccount(str(a.id, 'account', 64)),
   cloudflareDisconnect: ctx => ctx.cloudflare.signOut(),
+  // Agent (prototype, agent.mjs): one bot per Cloudflare account, so none of these reads the project
+  agentStatus: ctx => ctx.agent.status(),
+  agentDeploy: async (ctx, _engine, a) => ctx.agent.deploy((await signedInAccount(ctx.cloudflare)).id, str(a.token, 'token', 200)),
+  agentConnect: (ctx, _engine, a) => ctx.agent.connect(str(a.name, 'name', 64)),
+  agentGitHubStart: ctx => ctx.agent.githubStart(),
+  agentGitHub: ctx => ctx.agent.github(),
+  agentBuilt: async (ctx, _engine, a) => ({ commit: await ctx.agent.built(httpsUrl(a.url)) }),
+  /** "I've connected it" (wizard step 6): Cloudflare builds on the next push to main, so start its first build from here
+   *  — a version (empty if nothing changed) pushed to GitHub. */
+  async agentKick(ctx, engine) {
+    await engine.save("Start Cloudflare's first build (Agent)", commitAuthor(await currentUser(ctx).catch(() => null)), { allowEmpty: true });
+    await engine.push();
+    return { wrote: false };
+  },
+  /** Connect this project to Agent (prototype; plan M4.6): it must be published on Cloudflare and on GitHub, with Agent's
+   *  GitHub app installed. Cloudflare will build it from GitHub, so its config names the project's Worker and serves dist/;
+   *  preview URLs go on (a draft's preview is `<branch>-<worker>.<sub>.workers.dev`). */
+  async agentSite(ctx, engine, a) {
+    const name = str(a.name, 'site name', 1000); const clients = a.clients === true;
+    const cf = ctx.cloudflare;
+    const [account, remote, { installation }] = await Promise.all([signedInAccount(cf), engine.remote(), ctx.agent.github()]);
+    const worker = await ownWorker(engine, account);
+    if (!worker) throw fail('invalid', 'Publish this site to Cloudflare first');
+    const gh = parseRemote(remote);
+    if (!gh) throw fail('invalid', 'Put this site on GitHub first');
+    if (!installation) throw fail('invalid', 'Allow Agent on GitHub first');
+    const [sub, branch, domain] = await Promise.all([cached(ctx, `cf-sub:${account.id}`, () => cf.subdomain(account.id)),
+      liveBranch(ctx, gh), engine.config(CF.domain)]);
+    // What Agent needs in the repo, written once and pushed in one version: Cloudflare's build config (the same Worker
+    // settings an app publish uploads, so both serve the site alike) and the site guide Agent reads before every change.
+    const missing = async f => !(await fsp.access(path.join(engine.dir, f)).then(() => true, () => false));
+    const add = { 'wrangler.jsonc': await missing('wrangler.jsonc') && siteWrangler(worker), 'AGENTS.md': await missing('AGENTS.md') && await siteGuide(engine.dir, name) };
+    const wrote = Object.values(add).some(Boolean);
+    if (wrote) {
+      for (const [f, text] of Object.entries(add)) if (text) await fsp.writeFile(path.join(engine.dir, f), text);
+      await engine.save('Let Agent edit this site: Cloudflare build config and site guide', commitAuthor(await currentUser(ctx).catch(() => null)));
+      await engine.push();
+    }
+    await cf.enableWorkersDev(account.id, worker, true);
+    const id = worker.slice(0, 48).replace(/-+$/, '');
+    const liveUrl = domain ? `https://${domain}` : `https://${worker}.${sub}.workers.dev`;
+    // clients on: the bot answers with a one-time code — the link the owner sends their client (A15, D16)
+    const { code } = await ctx.agent.addSite({ id, name, repo: `${gh.owner}/${gh.repo}`, branch, installation, liveUrl,
+      previewHost: `${worker}.${sub}.workers.dev`, clients });
+    const bot = code && (await ctx.agent.status())?.bot;
+    return { id, account: account.id, worker, repo: `${gh.owner}/${gh.repo}`, liveUrl, wrote, invite: bot ? `https://t.me/${bot}?start=${code}` : null };
+  },
 };
 export const GIT_OPS = Object.keys(OPS);
 /** Account ops never read the project tree and may wait minutes (device flow, the Cloudflare window): no project lane. */
 export const ACCOUNT_OPS = new Set(['signIn', 'signInWait', 'signInCancel', 'signOut', 'user', 'repos',
-  'cloudflareConnect', 'cloudflareAccount', 'cloudflareSearch', 'cloudflareDisconnect']);
+  'cloudflareConnect', 'cloudflareAccount', 'cloudflareSearch', 'cloudflareDisconnect', 'agentStatus', 'agentDeploy', 'agentConnect', 'agentGitHubStart', 'agentGitHub', 'agentBuilt']);
 
 export async function runGitOp(ctx, dir, op, args) {
   if (!Object.hasOwn(OPS, op)) throw encodeError(fail('invalid', `Unknown git op: ${op}`));

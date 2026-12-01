@@ -75,6 +75,7 @@ jobs:
           npm run build --workspace=app
           npm run deps --prefix desktop
           npm run mcp --prefix desktop
+          npm run agent --prefix desktop # the Agent bot (studio/), bundled into the app
       - name: Desktop unit tests
         run: npm test --prefix desktop
       - name: Build, sign + notarize + staple the app, sign the dmg

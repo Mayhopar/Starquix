@@ -1,0 +1,21 @@
+// The studio agent: one Worker per builder, serving every client site (docs/plans/2026-11-22-telegram-studio-design.md).
+{
+  "name": "starquix-studio",
+  "main": "src/worker.ts",
+  "compatibility_date": "2026-09-01",
+  "compatibility_flags": ["nodejs_compat", "global_fetch_strictly_public"], // Buffer for isomorphic-git; public fetch so the
+  // agent can read its own account's workers.dev sites (same-zone Worker fetches otherwise fail with error 1042)
+  "limits": { "cpu_ms": 300000 }, // git pack/unpack + SHA-1 are CPU work; Paid allows up to 5 min
+  "ai": { "binding": "AI" },
+  "browser": { "binding": "BROWSER" }, // unverified key name for Browser Run (formerly Browser Rendering)
+  "durable_objects": {
+    "bindings": [
+      { "name": "SITE", "class_name": "Site" },
+      { "name": "DIRECTORY", "class_name": "Directory" }
+    ]
+  },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Site", "Directory"] }],
+  "observability": { "enabled": true }, // Workers Logs: the agent's errors are visible after the fact
+  "vars": { "MODEL": "@cf/zai-org/glm-5.3", "DAILY_TOKENS": "2000000" }
+  // secrets (set by `starquix-studio init`): BOT_TOKEN, WEBHOOK_SECRET, ADMIN_SECRET
+}

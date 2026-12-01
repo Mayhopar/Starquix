@@ -1,5 +1,5 @@
 /**
- * GitHub device-flow sign-in (D2), shared by Versions and Publish: Sign in with GitHub → the code + Open GitHub + Cancel in the
+ * GitHub device-flow sign-in (D2), shared by Versions, Publish and Agent: Sign in with GitHub → the code + Open GitHub + Cancel in the
  * same place; errors in a notice (docs/plans/2026-10-14-github-publish-design.md cases 7–10). Versions draws it as one row;
  * a window (`labeled`) as a form item — "GitHub" on top, Log in; in Publish without the label (its layer's subline says "Not logged in").
  * Signed out, a window's decision (Publish, Back up) is disabled until GitHub is reached, so Log in — then Open GitHub — is the
@@ -22,7 +22,7 @@ const FINAL = new Set<GitError['code']>(['not-configured', 'no-keychain']);
 
 interface Props {
   client: GitClient; onSignedIn: () => void; labeled?: boolean;
-  /** `labeled`: the label over Log in; null = none (a Publish layer's subline already says "Not logged in"). */
+  /** `labeled`: the label over Log in; null = none (a Publish or Agent layer: the layer's line names GitHub). */
   label?: string | null;
 }
 

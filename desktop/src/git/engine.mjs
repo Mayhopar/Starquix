@@ -94,10 +94,11 @@ export function createEngine(dir, { http, onAuth } = {}) {
     return { initialized: was, branch: await git.currentBranch(base) ?? 'main', changed: rows.length,
       files: rows.map(([f]) => f), ...(m => ({ merging: !!m, conflicts: m?.files ?? null }))(await mergeState()) };
   }
-  async function save(message, author) {
+  /** `allowEmpty`: a version even with nothing changed (a push that only has to start a host's build). */
+  async function save(message, author, { allowEmpty = false } = {}) {
     await assertNotMerging();
     const rows = await changedRows();
-    if (!rows.length) throw fail('nothing', 'Nothing to save');
+    if (!rows.length && !allowEmpty) throw fail('nothing', 'Nothing to save');
     for (const [filepath, , workdir] of rows) {
       if (workdir === 0) await git.remove({ ...base, filepath }); else await git.add({ ...base, filepath });
     }
