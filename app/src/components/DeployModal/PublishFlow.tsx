@@ -31,6 +31,8 @@ const pagesAddress = (owner: string, repo: string) => {
   const root = `${owner.toLowerCase()}.github.io`;
   return repo.toLowerCase() === root ? root : `${root}/${repo}`;
 };
+/** GitHub has newer versions / a merge of them is open: the status shows it (`newer`), so it is never kept as an op's error. */
+const newerError = (e: GitError) => e.code === 'behind' || e.code === 'merging';
 const RECOMMENDED = <span className="font-normal text-text-secondary">(Recommended)</span>; // on the line while GitHub is off (owner 2026-11-30)
 
 interface Props {
@@ -88,7 +90,12 @@ export function PublishFlow({ client, projectName, check, onOpenVersions, active
     if (builds) setDeploy(d ?? null);
     return next;
   }, [client]);
-  useEffect(() => { if (active) refresh().catch(e => setError(parseGitError(e))); }, [active, refresh]);
+  // GitHub's newer versions (s.behind) are known only after a fetch: the window shows its first read at once, then fetches.
+  useEffect(() => {
+    if (!active) return;
+    refresh().then(n => { if (n.remote) return client.refresh().then(c => setS(p => p && { ...p, ...c })); }, e => setError(parseGitError(e)))
+      .catch(() => {}); // the fetch failed (offline, signed out): nothing to say until an op needs GitHub
+  }, [active, refresh, client]);
 
   // A status re-read (only at an op's end: ops run one at a time) tells done / building itself — linked, live, Building —
   // so those go; a failure stays until the next publish or a change of setup.
@@ -113,7 +120,7 @@ export function PublishFlow({ client, projectName, check, onOpenVersions, active
   async function run(name: string, fn: () => Promise<unknown>, done?: () => void) {
     setBusy(name); setError(null); setTypeErrors(null);
     let ok = false;
-    try { ok = (await fn()) !== false; } catch (e) { setError(parseGitError(e)); }
+    try { ok = (await fn()) !== false; } catch (e) { const g = parseGitError(e); if (!newerError(g)) setError(g); }
     finally {
       await refresh().catch(() => {});
       if (ok) done?.();
@@ -176,10 +183,6 @@ export function PublishFlow({ client, projectName, check, onOpenVersions, active
     'signed-out': () => ({ title: 'Sign in to GitHub again.', detail: 'Use an account that can push to this repository.',
       action: { label: 'Sign in again', onClick: () => void run('signOut', client.signOut) } }),
     'repo-gone': () => ({ title: 'The GitHub repository is gone or you lost access.', action: { label: 'Publish again', onClick: () => void run('disconnect', client.disconnect) } }),
-    behind: () => ({ title: 'GitHub has newer changes.', detail: 'Get them first, then publish.', action: { label: 'Get latest', busy: busy === 'pull',
-      onClick: () => void run('pull', async () => { if ((await client.pull()).conflicts.length) throw new GitError('merging', 'Conflicts'); }) } }),
-    merging: () => ({ title: 'Some files changed both here and on GitHub.', detail: 'Pick which version to keep in Versions.',
-      action: { label: 'Resolve in Versions', onClick: onOpenVersions } }),
     'pages-unavailable': e => ({ title: 'GitHub Pages needs a public repository on the free plan.', // case 17
       detail: 'Making the repository public also makes its code and history public.', // into 40: an existing repo has history
       action: { label: 'Make public & retry', busy: busy === 'public', onClick: () => void run('public', async () => {
@@ -275,11 +278,19 @@ export function PublishFlow({ client, projectName, check, onOpenVersions, active
       icons={<Button ref={siteRef} variant="ghost" size="sm" iconOnly aria-label="Site branch options" title="Site branch options"
         disabled={!!busy || s.merging} icon={<ChevronDownIcon className="w-4 h-4" />} onClick={toggleSiteMenu} />} />
   );
-  const shown = error ?? (s.merging ? new GitError('merging', 'Merge in progress') : null); // case 34
-  const notice = shown && noticeFor(shown);
+  // GitHub has versions the project doesn't (cases 34/61/62): the status says so (fetched on open; a refused push fetches),
+  // so it is GitHub's item — one line in ink (not a dimmed label), its action 4px under it (owner 2026-12-01), the gating
+  // primary (Law 5): Publish waits. Get latest's conflicts open a merge (s.merging).
+  const ghLine = (text: string, action: ReactNode) => <div className="flex flex-col items-start gap-1"><span className="text-xs text-text">{text}</span>{action}</div>;
+  const newer = s.merging ? ghLine('Some files changed both here and on GitHub',
+      <Button variant="primary" size="md" label="Resolve in Versions" onClick={onOpenVersions} />)
+    : linked && !switching && s.behind > 0 ? ghLine(`GitHub has ${s.behind} newer version${s.behind === 1 ? '' : 's'}`,
+      <Button variant="primary" size="md" label="Get latest" loading={busy === 'pull'} disabled={!!busy} onClick={() => void run('pull', client.pull)} />)
+    : null;
+  const notice = error && noticeFor(error);
   const unpublished = s.changed > 0 || s.ahead > 0 || s.pagesStale; // case 48: a stale Pages setup is repaired by publishing
   const ghHost = pick === 'cloudflare' ? null : pick; // Cloudflare links a repository the Back up way: no host
-  const ready = signedIn && (!choosing || chooserReady(chooser.c, ghHost));
+  const ready = signedIn && (!choosing || chooserReady(chooser.c, ghHost)) && !newer; // Law 5: Get latest first, Publish waits
   const ghNote = (choosing && chooserNote(chooser.c, ghHost)) || (switching && gh ? `${gh.owner}/${gh.repo} stays on GitHub as it is.` : null); // R3
   const status = checking ? 'Checking the site…' : busy === 'publish' ? 'Pushing to GitHub…' : ghNote || (live ? (unpublished ? 'Unpublished changes' : 'Everything is published') : stays);
   const close = (fn: () => void) => () => { setRepoMenu(false); fn(); };
@@ -341,7 +352,8 @@ export function PublishFlow({ client, projectName, check, onOpenVersions, active
       <Layer name="GitHub" on={ghOn} step={ghStep} title="Push to GitHub" account={ghOn ? ghAccount : RECOMMENDED}
         right={[{ type: 'toggle', value: ghOn, onChange: pushToGitHub, labels: ['Off', 'On'], 'aria-label': 'Push to GitHub', disabled: locked || s.merging }]}>
         {github}
-        {pick === 'cloudflare' && error && <NoticeView notice={noticeFor(error)} />}
+        {newer}
+        {pick === 'cloudflare' && notice && <NoticeView notice={notice} />}
       </Layer>
       <Layer name={info.title} step={deployStep(cf)} stateLabel={hostState?.label} title={ghOn ? 'Then deploy to' : 'Deploy to'} account={account}
         control={<Field as="select" size="lg" value={pick} onChange={v => choose(v as Destination)} aria-label="Deploy to" disabled={locked}
@@ -375,7 +387,7 @@ export function PublishFlow({ client, projectName, check, onOpenVersions, active
             if (s.changed) await client.save(stamp());
             await client.push();
           }
-        } catch (e) { setProgress({ github: 'failed' }); throw e; }
+        } catch (e) { setProgress({ github: 'failed' }); if (newerError(parseGitError(e))) return false; throw e; } // GitHub's layer says so
         setProgress({ github: 'done', deploy: 'running' });
         try { await upload(); } catch (e) { setProgress({ github: 'done', deploy: 'failed' }); throw e; }
         setProgress({ github: 'done', deploy: 'done' });
@@ -384,7 +396,7 @@ export function PublishFlow({ client, projectName, check, onOpenVersions, active
     };
     return (
       <CloudflarePublish client={client} status={s} projectName={projectName} check={check} layers={layers} current={host === 'cloudflare'}
-        stays={stays} github={step} onBadge={setCfBadge} onChanged={() => void refresh().catch(() => {})} onOpenVersions={onOpenVersions} onBusy={setCfBusy} />
+        stays={stays} github={step} onBadge={setCfBadge} onChanged={() => void refresh().catch(() => {})} onBusy={setCfBusy} />
     );
   }
 
@@ -398,7 +410,7 @@ export function PublishFlow({ client, projectName, check, onOpenVersions, active
       {/* R2: while switching repositories, Cancel keeps the repo; otherwise it closes the window */}
       {switching && <Cancel disabled={!!busy} onClick={cancelSwitch} />}{/* only to cancel a repository switch: the ✕ closes the window */}
       <Button variant="primary" size="lg" label={choosing ? chooserLabel(chooser.c, pick) : current ? 'Publish' : `Publish to ${info.title}`}
-        loading={busy === 'publish'} disabled={!!busy || !ready || s.merging || (live && !switching && !unpublished)} onClick={() => void publish()} />
+        loading={busy === 'publish'} disabled={!!busy || !ready || (live && !switching && !unpublished)} onClick={() => void publish()} />
     </>)}>
       {layers(<>
         {live && state === 'none' && info.connectUrl && gh && ( // 26/27: connect the repository once on the host (its account: first)

@@ -41,11 +41,11 @@ function fakeClient(states: CloudflareStatus[], over: Record<string, unknown> = 
   return c as unknown as GitClient & { log: string[] } & Record<string, ReturnType<typeof vi.fn>>;
 }
 const check = vi.fn(async () => {});
-interface Extra { onChanged?: () => void; onOpenVersions?: () => void; onBadge?: (b: unknown) => void; stays?: string | null; window?: boolean }
+interface Extra { onChanged?: () => void; onBadge?: (b: unknown) => void; stays?: string | null; window?: boolean }
 /** `s.host === 'cloudflare'` = Cloudflare is where the site lives (the parent passes `current`). */
 function open(client: GitClient, s: GitStatus = status(), x: Extra = {}) {
   const view = <CloudflarePublish client={client} status={s} projectName="My Site" check={check} layers={(g, account) => <div>the list{account}{g}</div>} current={s.host === 'cloudflare'}
-    stays={x.stays ?? null} onBadge={x.onBadge ?? (() => {})} onChanged={x.onChanged ?? (() => {})} onOpenVersions={x.onOpenVersions ?? (() => {})} />;
+    stays={x.stays ?? null} onBadge={x.onBadge ?? (() => {})} onChanged={x.onChanged ?? (() => {})} />;
   return render(x.window ? <Window isOpen onClose={() => {}} title="Publish" closeButton>{view}</Window> : view);
 }
 const enabled = async (name: string) => {
@@ -276,13 +276,10 @@ describe('CloudflarePublish (sheet 15–28)', () => {
     expect(await screen.findByText('No system keychain to keep the Cloudflare sign-in.')).toBeTruthy();
   });
 
-  it('26/37. a merge in progress blocks Publish and says where to finish it', async () => {
-    const onOpenVersions = vi.fn();
-    open(fakeClient([LIVE]), status({ host: 'cloudflare', changed: 1, merging: true }), { onOpenVersions });
-    expect(await screen.findByText('Finish the merge in Versions, then publish.')).toBeTruthy();
-    expect((screen.getByRole('button', { name: 'Publish' }) as HTMLButtonElement).disabled).toBe(true);
-    fireEvent.click(screen.getByRole('button', { name: 'Open Versions' }));
-    expect(onOpenVersions).toHaveBeenCalled();
+  it('26/37. a merge in progress blocks Publish (GitHub\'s layer says where to finish it: PublishFlow)', async () => {
+    open(fakeClient([LIVE]), status({ host: 'cloudflare', changed: 1, merging: true }));
+    await waitFor(() => expect((screen.getByRole('button', { name: 'Publish' }) as HTMLButtonElement).disabled).toBe(true));
+    expect(screen.queryByText('Some files changed both here and on GitHub')).toBeNull();
   });
 });
 

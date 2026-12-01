@@ -26,7 +26,7 @@ const STATUS = { initialized: true, branch: 'main', changed: 0, files: [], mergi
 const CF = { connected: true, account: { id: 'a', name: 'A' }, accounts: [], worker: null, published: false, domain: null, offline: null };
 function desktopClient(over: Record<string, unknown> = {}) {
   return {
-    status: vi.fn(async () => STATUS), history: vi.fn(async () => []), branches: vi.fn(async () => ['main']),
+    status: vi.fn(async () => STATUS), refresh: vi.fn(async () => ({ ahead: 0, behind: 0 })), history: vi.fn(async () => []), branches: vi.fn(async () => ['main']),
     cloudflareStatus: vi.fn(async () => CF), cloudflarePublish: vi.fn(async () => ({ wrote: false })),
     user: vi.fn(async () => null), signOut: vi.fn(async () => {}), cloudflareDisconnect: vi.fn(async () => {}),
     publishChanges: vi.fn(async () => ({ wrote: false })), typeCheck: vi.fn(async () => ({ ran: false, errors: [], total: 0 })),
