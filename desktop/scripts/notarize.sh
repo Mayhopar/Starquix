@@ -3,7 +3,7 @@
 #   zsh desktop/scripts/notarize.sh <apple-id-email>
 # 1. Saves the notarytool profile "starquix-notary" once — needs an app-specific password
 #    (account.apple.com → Sign-In and Security → App-Specific Passwords).
-# 2. Builds the editor, runtime deps and MCP; packs, signs (Developer ID), notarizes and staples the app.
+# 2. Builds the editor, runtime deps, MCP and the Agent bot (studio/); packs, signs (Developer ID), notarizes and staples the app.
 # 3. Signs, notarizes and staples the dmg; checks Gatekeeper on both.
 # Output: desktop/dist/signed/ — never desktop/dist/mac-arm64, which MCP relays may be running. Log: dist/signed/notarize.log
 set -e
@@ -28,8 +28,8 @@ V=$(node -p "require('./package.json').version")
 DMG="dist/signed/Starquix-$V-arm64.dmg"
 APP="dist/signed/mac-arm64/Starquix.app"
 
-step "build editor, runtime deps, mcp"
-npm run editor && npm run deps && npm run mcp
+step "build editor, runtime deps, mcp, agent"
+npm run editor && npm run deps && npm run mcp && npm run agent
 step "pack + sign + notarize + staple app ($V, $IDENTITY)"
 CSC_NAME="$IDENTITY" APPLE_KEYCHAIN_PROFILE="$PROFILE" npx electron-builder --mac --arm64 -c.directories.output=dist/signed
 # app/public/fonts + app/public/videos are local-only assets: never in a release
