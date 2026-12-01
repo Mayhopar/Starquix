@@ -1,11 +1,11 @@
 // src/components/ImportProjectModal.tsx
 // "Import project": copy an Astro folder in as a files-truth project.
-// A name field + confirm (like the old theme upload window), but a folder pick
-// needs a webkitdirectory input, which ui/Dropzone does not expose.
+// The Window recipe (culture.md): a folder + a name, Import in the footer, ✕ closes. A folder pick needs a
+// webkitdirectory input, which ui/Dropzone does not expose.
 // Desktop only (experiment): a website URL instead of a folder — captured by the desktop app (services/wpImport).
 import React, { useCallback, useRef, useState } from 'react';
-import { Button, Field, Modal, OperationNotice, Row } from '@/components/ui';
-import { CloseIcon } from '@/assets/icons';
+import { Button, Field, Labeled, OperationNotice, Row } from '@/components/ui';
+import { Block, Form, Pane, Prop, Status, Window } from '@/components/DeployModal/publishParts';
 import { entriesFromFileList } from '@/services/projectImport/processFolder';
 import { isSkippedDir, stripPickedFolderPaths } from '@/services/projectImport/importValidation';
 import { importFilesTruthProject } from '@/services/projectImport/createFilesTruthProject';
@@ -13,6 +13,7 @@ import { importFeedback } from '@/services/projectImport/importFeedback';
 import { capturedOf, desktopWpImport, importFailure, importFromUrl, importMinutes, normalizeSiteUrl, pagesTaken, progressLabel, type ImportProgress, type PageGroup } from '@/services/wpImport/importFromUrl';
 import { plural } from '@/utils/plural';
 import type { IssueCopy } from '@/utils/operationIssue';
+import headerImage from '@/assets/images/windows/import.webp';
 
 interface ImportProjectModalProps {
   isOpen: boolean;
@@ -121,78 +122,14 @@ export const ImportProjectModal: React.FC<ImportProjectModalProps> = ({ isOpen, 
   // The import's own rule (prepareImportMetadata), so node_modules and the like don't count (#47).
   const importable = stripPickedFolderPaths(files.map((file) => (file as File & { webkitRelativePath?: string }).webkitRelativePath || file.name))
     .filter((path) => !isSkippedDir(path)).length;
-  const title = canImportUrl ? 'Import project' : 'Import Astro project';
 
   return (
-    <Modal isOpen={isOpen} onClose={handleClose} aria-label={title} size="sm" className="flex flex-col">
-      <Row title={title} className="pl-4 pr-2 border-b border-stroke" hover={false}
-        right={[{ type: 'custom', unboxed: true, node: (
-          <Button variant="ghost" size="sm" iconOnly aria-label="Close" icon={<CloseIcon className="w-4 h-4" />} onClick={handleClose} disabled={folderBusy} />
-        ) }]} />
-
-      {state === 'choosing' ? (
-        <div className="px-4 py-2 max-h-80 overflow-y-auto scrollbar-thin">
-          {groups.map((g) => (
-            <Row key={g.key} title={g.name} size="sm" className="px-0" hover={false} rightText={String(g.pages)}
-              left={[{ type: 'checkbox', checked: ticked.has(g.key), 'aria-label': g.name,
-                onChange: (on) => setTicked((prev) => { const next = new Set(prev); if (on) next.add(g.key); else next.delete(g.key); return next; }) }]} />
-          ))}
-        </div>
-      ) : (
-      <div className="px-4 py-2 space-y-2">
-        <input
-          ref={inputRef}
-          type="file"
-          data-testid="import-folder-input"
-          className="hidden"
-          multiple
-          onChange={handlePick}
-          {...({ webkitdirectory: '', directory: '' } as Record<string, string>)}
-        />
-        <Row title="Folder" size="sm" className="px-0" hover={false}
-          right={[{ type: 'custom', unboxed: true, node: (
-            <Button
-              variant="secondary"
-              size="sm"
-              onClick={() => inputRef.current?.click()}
-              disabled={busy}
-              label={files.length > 0 ? `${importable} files selected` : 'Choose folder…'}
-            />
-          ) }]} />
-
-        {canImportUrl && (
-          <div>
-            <Row title="Website URL" size="sm" className="px-0" hover={false} />
-            <Field type="text" value={url} onChange={handleUrl} aria-label="Website URL" disabled={busy} placeholder="https://example.com" />
-          </div>
-        )}
-
-        <div>
-          <Row title="Project name" size="sm" className="px-0" hover={false} />
-          <Field
-            type="text"
-            value={name}
-            onChange={setName}
-            aria-label="Project name"
-            disabled={busy}
-            placeholder="My site"
-          />
-        </div>
-
-        {error && <OperationNotice title={error.title} detail={error.detail} />}
-
-        <div className="text-2xs text-text-secondary">{url.trim()
-          ? 'Copies what a browser shows: pages, images and fonts — not the site’s scripts. Up to 500 pages.'
-          : 'Skips node_modules, .git and build output. Up to 2,000 files / 500 MB.'}</div>
-      </div>
-      )}
-
-      <div className="flex items-center gap-2 border-t border-stroke px-4 py-2">
-        <div className="flex-1 text-2xs text-text-secondary">{state === 'choosing' && `About ${importMinutes(capturedOf(groups, ticked))} min`}</div>
-        <Button variant="ghost" size="md" onClick={handleClose} disabled={folderBusy} label="Cancel" />
+    <Window isOpen={isOpen} onClose={handleClose} title="Import project" closeButton closeDisabled={folderBusy} image={headerImage} imagePosition="center 47%">
+      <Pane footer={<>
+        <Status>{state === 'choosing' && `About ${importMinutes(capturedOf(groups, ticked))} min`}</Status>
         <Button
           variant="primary"
-          size="md"
+          size="lg"
           onClick={handleImport}
           disabled={(files.length === 0 && !url.trim()) || !name.trim()}
           loading={busy}
@@ -200,7 +137,41 @@ export const ImportProjectModal: React.FC<ImportProjectModalProps> = ({ isOpen, 
             : state === 'capturing' ? progressLabel(progress)
               : state === 'choosing' ? `Import ${plural(taking, 'page')}` : 'Import'}
         />
-      </div>
-    </Modal>
+      </>}>
+        {state === 'choosing' ? (
+          <Block>{/* a dense list inside a window stays panel-style (culture.md) */}
+            {groups.map((g) => (
+              <Row key={g.key} title={g.name} size="sm" className="px-2" hover={false} rightText={String(g.pages)}
+                left={[{ type: 'checkbox', checked: ticked.has(g.key), 'aria-label': g.name,
+                  onChange: (on) => setTicked((prev) => { const next = new Set(prev); if (on) next.add(g.key); else next.delete(g.key); return next; }) }]} />
+            ))}
+          </Block>
+        ) : (
+          <Form>
+            <input
+              ref={inputRef}
+              type="file"
+              data-testid="import-folder-input"
+              className="hidden"
+              multiple
+              onChange={handlePick}
+              {...({ webkitdirectory: '', directory: '' } as Record<string, string>)}
+            />
+            <Prop label="Folder" value={files.length > 0 ? `${importable} files selected` : null} placeholder="No folder chosen"
+              caption={url.trim() ? null : 'Skips node_modules, .git and build output. Up to 2,000 files / 500 MB.'}
+              actions={<Button variant="outline" size="md" label="Choose folder…" disabled={busy} onClick={() => inputRef.current?.click()} />} />
+            {canImportUrl && (
+              <Labeled label="Website URL" caption={url.trim() ? 'Copies what a browser shows: pages, images and fonts — not the site’s scripts. Up to 500 pages.' : null}>
+                <Field size="lg" type="text" value={url} onChange={handleUrl} aria-label="Website URL" disabled={busy} placeholder="https://example.com" />
+              </Labeled>
+            )}
+            <Labeled label="Project name">
+              <Field size="lg" type="text" value={name} onChange={setName} aria-label="Project name" disabled={busy} placeholder="My site" />
+            </Labeled>
+            {error && <OperationNotice title={error.title} detail={error.detail} />}
+          </Form>
+        )}
+      </Pane>
+    </Window>
   );
 };

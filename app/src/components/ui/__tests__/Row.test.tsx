@@ -29,6 +29,13 @@ describe('ui/Row', () => {
     expect(screen.getByText('12px')).toBeInTheDocument();
   });
 
+  it('eyebrow: a small line above the title (e.g. "Live at" over an address)', () => {
+    render(<Row eyebrow="Live at" title="site.workers.dev" />);
+    const eyebrow = screen.getByText('Live at');
+    expect(eyebrow).toHaveClass('text-xs');
+    expect(eyebrow.compareDocumentPosition(screen.getByText('site.workers.dev')) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
   it('typed slot controls stop propagation to the row onClick', () => {
     const onRowClick = vi.fn();
     const onToggle = vi.fn();
@@ -53,6 +60,20 @@ describe('ui/Row', () => {
     fireEvent.click(screen.getByRole('switch', { name: 'Visibility' }));
     expect(onChange).toHaveBeenCalledWith(true);
     expect(onRowClick).not.toHaveBeenCalled();
+  });
+
+  it('toggle `labels`: the two states as words either side of the switch, 8px off, the smallest type, dimmed (owner 2026-11-29)', () => {
+    const onChange = vi.fn();
+    const { container } = render(<Row title="Push" right={[{ type: 'toggle', value: false, onChange, labels: ['Off', 'On'], 'aria-label': 'Push' }]} />);
+    const sw = screen.getByRole('switch', { name: 'Push' });
+    const pair = sw.closest('.gap-2')!;
+    expect([...pair.children].map(c => c.textContent)).toEqual(['Off', '', 'On']);
+    for (const w of [screen.getByText('Off'), screen.getByText('On')]) expect(w).toHaveClass('text-3xs', 'text-text-secondary');
+    fireEvent.click(sw);
+    expect(sw.querySelector('span')).toHaveClass('bg-toggle-knob'); // white in dark (owner 2026-11-30)
+    expect(onChange).toHaveBeenCalledWith(true);
+    render(<Row skeleton title="Push" right={[{ type: 'toggle', value: false, labels: ['Off', 'On'] }]} />, { container });
+    expect(screen.getAllByText('On').at(-1)).toHaveClass('text-transparent', 'animate-pulse'); // the loading row keeps the words' width
   });
 
   it('checkbox slot reports checked state', () => {

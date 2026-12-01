@@ -1,7 +1,10 @@
 /**
- * The Publish window's sheet (desktop, docs/plans/2026-10-20-publish-sheet-design.md, drawn as the owner's Figma —
- * docs/plans/2026-10-21-publish-figma-ledger.md): the destination list — always there, the current host picked (S1) — with
- * the picked destination's items right under its row, and one footer. Nothing is written until Publish.
+ * The Publish window's sheet (desktop, docs/plans/2026-10-20-publish-sheet-design.md; laid out as the owner's drawing of
+ * 2026-11-29 — two layers, docs/plans/2026-11-29-junior-design.md "Publishing tab"): Push to GitHub (a toggle: Log in, then
+ * the repository and the branch) and Deploy to <host> (the current host picked, S1), each with its items right under its
+ * row, and one footer. Only Cloudflare publishes without GitHub: picking another host turns GitHub on, turning GitHub off
+ * picks Cloudflare (and disconnects a linked repository, R9). With GitHub on, a Cloudflare publish also pushes the version
+ * (a repository still to choose is created / published into first). Nothing else is written until Publish.
  * Cloudflare's rows are CloudflarePublish; the GitHub destinations' rows are here, with RepoChooser for a repo to create or
  * pick. The ops and their errors are the ledger cases of docs/plans/2026-10-14-github-publish-design.md,
  * docs/plans/2026-10-18-publish-into-existing-repo-design.md, docs/plans/2026-10-20-publish-branch-selection-design.md
@@ -9,13 +12,14 @@
  */
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { ChevronDownIcon } from '@/assets/icons';
-import { Button, Menu, MenuItem } from '@/components/ui';
+import { Button, Field, InputGroup, Labeled, Menu, MenuItem } from '@/components/ui';
 import { GitHubSignIn } from '@/components/VersionPanel/GitHubSignIn';
-import { GitError, parseGitError, type DeployStatus, type GitClient, type GitStatus, type TypeCheck } from '@/services/git/gitClient';
-import { CloudflarePublish } from './CloudflarePublish';
+import { GitError, parseGitError, type DeployStatus, type GitClient, type GitStatus, type Host, type TypeCheck } from '@/services/git/gitClient';
+import { CloudflarePublish, type GitHubStep } from './CloudflarePublish';
 import { chooserLabel, chooserNote, chooserReady, chosenRef, linkChosen, RepoList, RepoRows, useChooser } from './RepoChooser';
-import { bare, Block, Cancel, destination, DestinationList, LoadingFooter, isDestination, noAccess, Notices, NoticeView, open, openIcon,
-  adoptSiteAddress, Pane, Prop, stamp, Status, TypeErrors, useAdoptSiteAddress, usePoll, WATCH_MS, type Destination, type Notice, type StateBadge } from './publishParts';
+import { bare, Block, Cancel, SiteRow, destination, DESTINATIONS, Layer, Layers, LoadingFooter, isDestination, LoggedIn, noAccess, Notices, NoticeView, open,
+  adoptSiteAddress, Pane, Prop, stamp, Status, SwitchConfirm, TypeErrors, useAdoptSiteAddress, usePoll, WATCH_MS, type Destination,
+  type Notice, type StateBadge, type StepState } from './publishParts';
 
 const SILENT_MS = 120_000; // case 22: Actions disabled / out of minutes
 /** Site ledger 8: a long branch name is shortened where it labels a value or an action (the action's tooltip has it whole). */
@@ -27,6 +31,7 @@ const pagesAddress = (owner: string, repo: string) => {
   const root = `${owner.toLowerCase()}.github.io`;
   return repo.toLowerCase() === root ? root : `${root}/${repo}`;
 };
+const RECOMMENDED = <span className="font-normal text-text-secondary">(Recommended)</span>; // on the line while GitHub is off (owner 2026-11-30)
 
 interface Props {
   client: GitClient; projectName: string;
@@ -49,6 +54,12 @@ export function PublishFlow({ client, projectName, check, onOpenVersions, active
   const [pick, setPick] = useState<Destination>('cloudflare');
   const [cfBadge, setCfBadge] = useState<StateBadge | null>(null); // reported by Cloudflare's rows, kept while another is picked
   const [switching, setSwitching] = useState(false); // R2: Use another repository — in place, the host kept
+  const [ghWanted, setGhWanted] = useState(false); // Push to GitHub turned on (a linked repository keeps it on)
+  const [branches, setBranches] = useState<string[]>([]);
+  const [pendingSwitch, setPendingSwitch] = useState<string | null>(null); // a Branch pick waiting on unsaved changes
+  // This publish's steps (owner 2026-11-30): running → done (a check) → the next one runs; failed = a red cross. Kept until the
+  // status says the same (a re-read drops what it can tell itself) or the user changes the setup.
+  const [progress, setProgress] = useState<{ github?: StepState; deploy?: StepState }>({});
   const [repoMenu, setRepoMenu] = useState(false);
   const menuRef = useRef<HTMLButtonElement>(null);
   const [siteMenu, setSiteMenu] = useState(false);
@@ -64,18 +75,31 @@ export function PublishFlow({ client, projectName, check, onOpenVersions, active
   const refresh = useCallback(async () => {
     const next = await client.status();
     // S1: the current host; none (or the retired "GitHub only") → Pages when a repo is linked, else Cloudflare.
-    if (first.current) { first.current = false; setPick(isDestination(next.host) ? next.host : next.remote ? 'pages' : 'cloudflare'); }
+    if (first.current) {
+      first.current = false;
+      const p = isDestination(next.host) ? next.host : next.remote ? 'pages' : 'cloudflare';
+      setPick(p); setGhWanted(p !== 'cloudflare');
+    }
     setS(next);
-    if (next.remote && isDestination(next.host) && next.host !== 'cloudflare') setDeploy(await client.deployStatus().catch(() => null));
+    if (!next.remote) return next;
+    const builds = isDestination(next.host) && next.host !== 'cloudflare';
+    const [b, d] = await Promise.all([client.branches().catch(() => []), builds ? client.deployStatus().catch(() => null) : undefined]);
+    setBranches(b);
+    if (builds) setDeploy(d ?? null);
     return next;
   }, [client]);
   useEffect(() => { if (active) refresh().catch(e => setError(parseGitError(e))); }, [active, refresh]);
 
+  // A status re-read (only at an op's end: ops run one at a time) tells done / building itself — linked, live, Building —
+  // so those go; a failure stays until the next publish or a change of setup.
+  const keepFailed = (v?: StepState) => (v === 'failed' ? v : undefined);
+  useEffect(() => { setProgress(p => ({ github: keepFailed(p.github), deploy: keepFailed(p.deploy) })); }, [s]);
   const host = s?.host ?? null;
   const current = pick === host;
   const gh = s?.github ?? null;
   const linked = !!s?.remote;
   const live = current && linked; // the picked destination is where the site lives: its own rows (status, site branch)
+  const ghOn = linked || ghWanted;
   useAdoptSiteAddress(live && pick !== 'pages' ? deploy?.liveUrl : null); // Pages: before the push (publish)
   const state = deploy?.state ?? 'none';
   const settled = state === 'success' || state === 'failure';
@@ -113,16 +137,29 @@ export function PublishFlow({ client, projectName, check, onOpenVersions, active
   const justPushed = pushedAt !== null && now - pushedAt < WATCH_MS;
   const reset = () => { setSwitching(false); chooser.reset(); };
   const choosing = !linked || switching;
+  /** A repository still to choose: the one in use is left only now (R4), then the chosen one is created / published into
+   *  (main saves the pending edits and pushes). false = it stopped on the chooser (a taken name). */
+  const linkFirst = async (to: Host | null) => {
+    if (switching && s?.remote) await client.disconnect();
+    return linkChosen(client, chooser, to, 'Publish site');
+  };
   /** Publish to the picked GitHub destination: a new or chosen repo first (R4: the old one is left only now), else the linked
    *  one; the host is set when it changes (53); main saves the pending edits and pushes (P3). */
   const publish = (anyway = false) => run('publish', async () => {
+    setProgress({ github: 'running', deploy: 'idle' }); // Deploy waits its turn, dimmed
+    try {
+      const r = await publishToGitHub(anyway);
+      setProgress(r === false ? {} : { github: 'done', deploy: 'running' }); // pushed: the host builds it
+      return r;
+    } catch (e) { setProgress({ github: 'failed' }); throw e; }
+  }, reset);
+  const publishToGitHub = async (anyway: boolean) => {
     if (!(await typesPass(anyway))) return false;
     // GitHub Pages knows its address before the push: the live one, else the owner's github.io (Astro's `site` is the origin).
     const owner = (choosing ? chosenRef(chooser.c, s?.user?.login ?? '') : gh)?.owner;
     if (pick === 'pages') await adoptSiteAddress((live ? deploy?.liveUrl : null) ?? (owner ? `https://${owner.toLowerCase()}.github.io` : null));
     if (choosing) {
-      if (switching && s?.remote) await client.disconnect();
-      if (!(await linkChosen(client, chooser, pick, 'Publish site'))) return false;
+      if (!(await linkFirst(pick))) return false;
       pushed();
       await client.setHost(pick, stamp()); // a refused host (17, site 15/16) stays picked with its notice: Publish retries it
       return true;
@@ -130,7 +167,7 @@ export function PublishFlow({ client, projectName, check, onOpenVersions, active
     if (!current) await client.setHost(pick, stamp());
     await client.publishChanges(stamp());
     pushed();
-  }, reset);
+  };
 
   // Every error → its copy and the one action that recovers from it.
   const into = chooser.c.mode === 'existing' ? chooser.c.into : null;
@@ -175,8 +212,13 @@ export function PublishFlow({ client, projectName, check, onOpenVersions, active
 
   if (!s) {
     const n = error && noticeFor(error);
-    return ( // owner 2026-10-21: the loading screen is the 4 options in their loading state, not a lone "Loading…" row
-      <Pane footer={<LoadingFooter />}>{!n ? <DestinationList skeleton /> : <Block><NoticeView notice={{ ...n,
+    return ( // owner 2026-10-21: the loading screen is the window's own rows in their loading state, not a lone "Loading…" row
+      <Pane footer={<LoadingFooter />}>{!n ? (
+        <Layers skeleton>
+          <Layer skeleton name="GitHub" on={false} title="Push to GitHub" right={[{ type: 'toggle', value: false, labels: ['Off', 'On'] }]} />
+          <Layer skeleton name="Deploy" title="Deploy to Cloudflare"><Prop label="Address" skeleton /></Layer>
+        </Layers>
+      ) : <Block><NoticeView notice={{ ...n,
         action: { label: 'Retry', onClick: () => { setError(null); refresh().catch(e => setError(parseGitError(e))); } } }} /></Block>}
       </Pane>
     );
@@ -196,22 +238,12 @@ export function PublishFlow({ client, projectName, check, onOpenVersions, active
     // GitHub reports no build for this version: Netlify/Vercel wait for their connection; Pages builds only after our push.
     : destination(host).connectUrl ? { label: 'Waiting', variant: 'warning' }
     : justPushed ? { label: 'Building', variant: 'info' } : null;
-  const list = (group: ReactNode) => (
-    <DestinationList pick={pick} current={isDestination(host) ? host : null} badge={host === 'cloudflare' ? cfBadge : ghBadge} disabled={!!busy || cfBusy}
-      onPick={d => { setPick(d); setError(null); setTypeErrors(null); setSwitching(false); }}>{group}</DestinationList>
-  );
   // What stays when Publish moves the site (cases 30/45, Cloudflare 46).
   const stays = current || !isDestination(host) ? null
     : host === 'cloudflare' ? 'Your Cloudflare site stays online.'
     : host === 'pages' ? 'GitHub Pages stays online.'
     : `${destination(host).title} keeps building the repository.`;
 
-  if (pick === 'cloudflare') return (
-    <CloudflarePublish client={client} status={s} projectName={projectName} check={check} list={list} current={host === 'cloudflare'} stays={stays}
-      onBadge={setCfBadge} onChanged={() => void refresh().catch(() => {})} onOpenVersions={onOpenVersions} onBusy={setCfBusy} />
-  );
-
-  // GitHub Pages · Netlify · Vercel.
   const info = destination(pick);
   const signedIn = !!s.user;
   const main = deploy?.defaultBranch ?? null;
@@ -220,11 +252,13 @@ export function PublishFlow({ client, projectName, check, onOpenVersions, active
   const ref = choosing ? (signedIn ? chosenRef(chooser.c, login) : null) : gh;
   const liveUrl = live ? deploy?.liveUrl ?? null : null;
   const predicted = pick === 'pages' && ref ? pagesAddress(ref.owner, ref.repo) : null; // GitHub Pages' address is known up front
-  const address = liveUrl ? <Prop label="Address" value={bare(liveUrl)} icons={openIcon(liveUrl, 'Open site')} testId="publish-state" />
+  // The site's address as a row (owner 2026-11-30): a globe, the state in words over the address
+  const up = live && state === 'success';
+  const address = liveUrl ? <SiteRow title="Live at" address={bare(liveUrl)} href={liveUrl} live />
     : live && state === 'success' && deploy?.url && pick !== 'pages' // case 28: the host reports success, no address known
-      ? <Prop label="Address" placeholder={`On ${info.title}`} icons={openIcon(deploy.url, 'View deploy')} testId="publish-state" />
-    : live && predicted ? <Prop label="Address" value={predicted} icons={openIcon(`https://${predicted}`, 'Open site')} testId="publish-state" />
-    : <Prop label="Address" testId="publish-state" placeholder={predicted ?? (live ? 'After the first build' : `Free address on ${info.free}`)} />;
+      ? <SiteRow title={`Live on ${info.title}`} address="View deploy" href={deploy.url} live />
+    : live && predicted ? <SiteRow title={up ? 'Live at' : 'Will be at'} address={predicted} href={`https://${predicted}`} live={up} />
+    : <SiteRow title="Will be at" address={predicted ?? (live ? 'its address after the first build' : `a free address on ${info.free}`)} />;
   const workflow = pick === 'pages' ? (choosing ? into?.pagesWorkflow : s.pagesWorkflow) ?? null : null; // into 37: the repo's own
   const pr = gh && main && s.branch !== main ? `https://github.com/${gh.owner}/${gh.repo}/compare/${main}...${s.branch}?expand=1` : null; // E6/53
   // The site branch (B4, site ledger 1–8, 48): Starquix's own Pages workflow, always shown (owner 2026-10-20: "can't select
@@ -244,48 +278,136 @@ export function PublishFlow({ client, projectName, check, onOpenVersions, active
   const shown = error ?? (s.merging ? new GitError('merging', 'Merge in progress') : null); // case 34
   const notice = shown && noticeFor(shown);
   const unpublished = s.changed > 0 || s.ahead > 0 || s.pagesStale; // case 48: a stale Pages setup is repaired by publishing
-  const ready = signedIn && (!choosing || chooserReady(chooser.c, pick));
-  const status = checking ? 'Checking the site…'
-    : (choosing && chooserNote(chooser.c, pick))
-    || (switching && gh ? `${gh.owner}/${gh.repo} stays on GitHub as it is.` : null) // R3
-    || (live ? (unpublished ? 'Unpublished changes' : 'Everything is published') : stays);
+  const ghHost = pick === 'cloudflare' ? null : pick; // Cloudflare links a repository the Back up way: no host
+  const ready = signedIn && (!choosing || chooserReady(chooser.c, ghHost));
+  const ghNote = (choosing && chooserNote(chooser.c, ghHost)) || (switching && gh ? `${gh.owner}/${gh.repo} stays on GitHub as it is.` : null); // R3
+  const status = checking ? 'Checking the site…' : busy === 'publish' ? 'Pushing to GitHub…' : ghNote || (live ? (unpublished ? 'Unpublished changes' : 'Everything is published') : stays);
   const close = (fn: () => void) => () => { setRepoMenu(false); fn(); };
   const toggleRepoMenu = () => setRepoMenu(o => !o);
+  const locked = !!busy || cfBusy;
+  const cancelSwitch = () => { reset(); setError(null); };
 
-  return (
-    <Pane footer={(<>
-      <Status>{status}</Status>
+  /** Push to GitHub (the toggle): on → Log in, then the repository; off → only Cloudflare publishes without GitHub, and a
+   *  linked repository is disconnected at once (R9: it stays on GitHub; turning this on connects it again). */
+  const pushToGitHub = (on: boolean) => {
+    setError(null); setTypeErrors(null); setPendingSwitch(null); setGhWanted(on); setProgress({});
+    if (on) return;
+    reset();
+    setPick('cloudflare');
+    if (linked) void run('disconnect', client.disconnect);
+  };
+  const choose = (d: Destination) => { setPick(d); setError(null); setTypeErrors(null); setSwitching(false); setProgress({}); if (d !== 'cloudflare') setGhWanted(true); };
+  /** The Branch dropdown = the branch you're on (what Publish pushes): unsaved changes ask first, as in Versions. */
+  const switchTo = (b: string) => {
+    if (b === s.branch) return;
+    if (s.changed) setPendingSwitch(b); else void run('switch', () => client.switchBranch(b));
+  };
+  const confirm = pendingSwitch ? (
+    <SwitchConfirm client={client} changed={s.changed} to={pendingSwitch} size="lg" cancel={<Cancel onClick={() => setPendingSwitch(null)} />}
+      onSwitch={op => { setPendingSwitch(null); void run('switch', op); }} />
+  ) : null;
+
+  const options = [...new Set([s.branch, ...branches])].map(b => ({ value: b, label: short(b) }));
+  const builds = pick !== 'cloudflare' && live && !ours && offLive ? `${info.title} builds ${deploy?.liveBranch}` : null; // the live site follows another branch
+  const repository = linked && !switching && ( // signed out too: the repository is known here (43)
+      <InputGroup layout="dual" gap={2}>
+        <Prop label="Repository" value={gh ? `${gh.owner}/${gh.repo}` : s.remote} onOpen={locked || s.merging ? undefined : toggleRepoMenu}
+          icons={<Button ref={menuRef} variant="ghost" size="sm" iconOnly aria-label="Repository options" title="Repository options"
+            disabled={locked || s.merging} icon={<ChevronDownIcon className="w-4 h-4" />} onClick={toggleRepoMenu} />} />
+        <Labeled label="Branch" caption={builds}>
+          <Field as="select" size="lg" value={s.branch} onChange={switchTo} options={options} aria-label="Branch" disabled={locked || s.merging} />
+        </Labeled>
+      </InputGroup>
+  );
+  // Owner 2026-11-29: the account is the layer's subline — "Logged in as oleg", Log out on hover; logged out, Log in (the
+  // window's gating primary) is the first item.
+  const ghAccount = signedIn && <LoggedIn name={login} busy={locked} onLogOut={() => void run('signOut', client.signOut)} />;
+  const github = ghOn && (<>
+    {!signedIn && <GitHubSignIn labeled label={null} client={client} onSignedIn={() => void refresh()} />}
+    {signedIn && choosing
+      ? <RepoRows client={client} chooser={chooser} login={login} branch={s.branch} host={ghHost} exclude={switching ? gh : null} disabled={locked}
+          noticeFor={noticeFor} onUseHost={h => { if (isDestination(h)) choose(h); }} />
+      : repository}
+  </>);
+  // The circles (owner 2026-11-30): spinning while their step runs, filled with a check once it went out.
+  const ghStep: StepState = progress.github ?? (linked ? 'done' : 'idle');
+  // The Deploy circle shows the site's state (owner 2026-11-30: "circle only"): Live = done, Building / Going live = running,
+  // Build failed = failed, else (Waiting, Offline, nothing yet) dimmed; the words are its name and tooltip.
+  const hostState = pick !== host ? null : host === 'cloudflare' ? cfBadge : ghBadge;
+  const STATE_STEP: Record<string, StepState> = { Live: 'done', Building: 'running', 'Going live': 'running', 'Build failed': 'failed' };
+  const deployStep = (cf: 'running' | 'failed' | null): StepState => progress.deploy ?? cf ?? (hostState && STATE_STEP[hostState.label]) ?? 'idle';
+  const layers = (items: ReactNode, account?: ReactNode, cf: 'running' | 'failed' | null = null) => (
+    <Layers>
+      <Layer name="GitHub" on={ghOn} step={ghStep} title="Push to GitHub" account={ghOn ? ghAccount : RECOMMENDED}
+        right={[{ type: 'toggle', value: ghOn, onChange: pushToGitHub, labels: ['Off', 'On'], 'aria-label': 'Push to GitHub', disabled: locked || s.merging }]}>
+        {github}
+        {pick === 'cloudflare' && error && <NoticeView notice={noticeFor(error)} />}
+      </Layer>
+      <Layer name={info.title} step={deployStep(cf)} stateLabel={hostState?.label} title={ghOn ? 'Then deploy to' : 'Deploy to'} account={account}
+        control={<Field as="select" size="lg" value={pick} onChange={v => choose(v as Destination)} aria-label="Deploy to" disabled={locked}
+          options={DESTINATIONS.map(d => ({ value: d.value, label: d.title }))} />}>
+        {items}
+      </Layer>
+      <Menu isOpen={repoMenu} onClose={() => setRepoMenu(false)} triggerRef={menuRef} placement="bottom-end">
+        {gh && <MenuItem label="Open on GitHub" onSelect={close(() => open(`https://github.com/${gh.owner}/${gh.repo}`))} />}
+        {pr && <MenuItem label="Open pull request" onSelect={close(() => open(pr))} />}
+        <MenuItem label="Use another repository" onSelect={close(() => { setError(null); setTypeErrors(null); chooser.reset(); setSwitching(true); })} />
+      </Menu>
+    </Layers>
+  );
+
+  if (pick === 'cloudflare') {
+    /** With GitHub on, a Cloudflare publish pushes too: a repository still to choose is linked first (it saves and pushes —
+     *  Back up's way, no host), a linked one gets the uploaded version pushed after the upload. */
+    const step: GitHubStep | null = !ghOn ? null : {
+      ready, due: choosing || s.ahead > 0, note: ghNote, cancel: switching ? cancelSwitch : undefined, confirm,
+      // "Try again" (moved) belongs to the GitHub hosts' publish: here Publish is the retry
+      noticeFor: e => (e.code === 'moved' ? { ...noticeFor(e), action: undefined } : noticeFor(e)),
+      // GitHub first, then Cloudflare (owner 2026-11-30: the circles' order): a repository still to choose is linked (it saves
+      // and pushes), a linked one gets the edits saved as a version and pushed; then the upload.
+      publish: async upload => {
+        setProgress({ github: 'running', deploy: 'idle' }); // Deploy waits its turn, dimmed
+        try {
+          if (choosing) {
+            if (!(await linkFirst(null))) { setProgress({}); return false; }
+            reset();
+          } else {
+            if (s.changed) await client.save(stamp());
+            await client.push();
+          }
+        } catch (e) { setProgress({ github: 'failed' }); throw e; }
+        setProgress({ github: 'done', deploy: 'running' });
+        try { await upload(); } catch (e) { setProgress({ github: 'done', deploy: 'failed' }); throw e; }
+        setProgress({ github: 'done', deploy: 'done' });
+        return true;
+      },
+    };
+    return (
+      <CloudflarePublish client={client} status={s} projectName={projectName} check={check} layers={layers} current={host === 'cloudflare'}
+        stays={stays} github={step} onBadge={setCfBadge} onChanged={() => void refresh().catch(() => {})} onOpenVersions={onOpenVersions} onBusy={setCfBusy} />
+    );
+  }
+
+  return (<>
+    <Pane footer={confirm || (<>
+      <Status working={checking || busy === 'publish'}>{status}</Status>
       {live && signedIn && !polling && !settled && !offLive && (
         <Button variant="ghost" size="lg" label="Check again" disabled={!!busy} onClick={() => { watch(); void refresh().catch(() => {}); }} />
       )}
       {typeErrors && <Button variant="ghost" size="lg" label="Publish anyway" disabled={!!busy} onClick={() => void publish(true)} />}
       {/* R2: while switching repositories, Cancel keeps the repo; otherwise it closes the window */}
-      <Cancel disabled={switching && !!busy} onClick={switching ? () => { setSwitching(false); chooser.reset(); setError(null); } : undefined} />
+      {switching && <Cancel disabled={!!busy} onClick={cancelSwitch} />}{/* only to cancel a repository switch: the ✕ closes the window */}
       <Button variant="primary" size="lg" label={choosing ? chooserLabel(chooser.c, pick) : current ? 'Publish' : `Publish to ${info.title}`}
         loading={busy === 'publish'} disabled={!!busy || !ready || s.merging || (live && !switching && !unpublished)} onClick={() => void publish()} />
     </>)}>
-      {list(<>
-        {address}
-        {linked && !switching && (
-          <Prop label="Repository" value={gh ? `${gh.owner}/${gh.repo}` : s.remote} onOpen={busy || s.merging ? undefined : toggleRepoMenu}
-            icons={<Button ref={menuRef} variant="ghost" size="sm" iconOnly aria-label="Repository options" title="Repository options"
-              disabled={!!busy || s.merging} icon={<ChevronDownIcon className="w-4 h-4" />} onClick={toggleRepoMenu} />} />
-        )}
-        {choosing && signedIn && <RepoRows chooser={chooser} login={login} host={pick} disabled={!!busy} onUseHost={h => { if (isDestination(h)) setPick(h); }} />}
-        {workflow && <Prop label="Workflow" value={workflow} tooltip="The repository's own workflow publishes it." />}
-        {siteRow}
-        {live && !ours && offLive && ( // Netlify/Vercel, or a Pages workflow of the repo's own: the live site follows another branch
-          <Prop label="Branch" value={short(s.branch)} caption={`${info.title} builds ${deploy?.liveBranch}`}
-            actions={pr && <Button variant="outline" size="md" label="Pull request" onClick={() => open(pr)} />} />
-        )}
-        {live && state === 'none' && info.connectUrl && gh && ( // 26/27: connect the repository once on the host
+      {layers(<>
+        {live && state === 'none' && info.connectUrl && gh && ( // 26/27: connect the repository once on the host (its account: first)
           <Prop label={info.title} caption="Not connected yet" tooltip={`On ${info.title}, choose GitHub, then pick ${gh.owner}/${gh.repo}. Build settings are detected.`}
             actions={<Button variant="outline" size="md" label="Connect" onClick={() => open(info.connectUrl!)} />} />
         )}
-        {signedIn ? ( // the account (case 5): signing out is here, where it matters
-          <Prop label="GitHub" value={login} actions={<Button variant="outline" size="md" label="Log out" loading={busy === 'signOut'} disabled={!!busy}
-            onClick={() => void run('signOut', client.signOut)} />} />
-        ) : <GitHubSignIn labeled client={client} onSignedIn={() => void refresh()} />}
+        {address}
+        {workflow && <Prop label="Workflow" value={workflow} tooltip="The repository's own workflow publishes it." />}
+        {siteRow}
         <Notices flush>
           {typeErrors && <TypeErrors check={typeErrors} />}
           {live && state === 'failure' && ( // 21
@@ -298,13 +420,6 @@ export function PublishFlow({ client, projectName, check, onOpenVersions, active
           {notice && <NoticeView notice={notice} />}
         </Notices>
       </>)}
-      <Menu isOpen={repoMenu} onClose={() => setRepoMenu(false)} triggerRef={menuRef} placement="bottom-end">
-        {gh && <MenuItem label="Open on GitHub" onSelect={close(() => open(`https://github.com/${gh.owner}/${gh.repo}`))} />}
-        {pr && <MenuItem label="Open pull request" onSelect={close(() => open(pr))} />}
-        <MenuItem label="Use another repository" onSelect={close(() => { setError(null); setTypeErrors(null); chooser.reset(); setSwitching(true); })} />
-        {/* R9 (owner 2026-11-10): no question — the repo stays on GitHub and connects again from here. */}
-        <MenuItem label="Disconnect" onSelect={close(() => { setError(null); setTypeErrors(null); void run('disconnect', client.disconnect, reset); })} />
-      </Menu>
       {siteRow && (
         <Menu isOpen={siteMenu} onClose={() => setSiteMenu(false)} triggerRef={siteRef} placement="bottom-end">
           {[...new Set([main!, s.branch, site!])].map(b => (
@@ -315,5 +430,5 @@ export function PublishFlow({ client, projectName, check, onOpenVersions, active
         </Menu>
       )}
     </Pane>
-  );
+  </>);
 }

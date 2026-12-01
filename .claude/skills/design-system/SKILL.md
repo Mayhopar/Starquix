@@ -93,8 +93,8 @@ Done = the screenshot checklist in culture.md, not "it renders".
 | File drop target | `Dropzone` |
 | Dashboard card | `Card` |
 | Hover hint | `Tooltip` |
-| A window/dialog (header · body · footer) | `Window` + `Pane` (+ `Status`, `Prop`, `Form`, `DestinationList`) from `components/DeployModal/publishParts.tsx` — the Figma Window recipe in culture.md; the kit `Modal` is only the shell |
-| A pick-one choice whose options have settings | option rows; the picked option's items right under its row (culture.md Law 9, `DestinationList`) |
+| A window/dialog (header · body · footer) | `Window` + `Pane` (+ `Status`, `Prop`, `Form`, `Layers`/`Layer`) from `components/DeployModal/publishParts.tsx` — the Figma Window recipe in culture.md; the kit `Modal` is only the shell |
+| A pick-one choice whose options have settings | option rows; the picked option's items right under its row (culture.md Law 9; a window's sections: `Layer`, its items under its row) |
 | A panel section with actions | Header `Row` + ghost `iconOnly` Buttons in `right` (culture.md) |
 | A delete or other destructive action | Act at once; ⌘Z brings it back (culture.md Law 6) — never a question, never a native `confirm` |
 | Drag-and-drop tree wiring | `SortableTreeProvider` + `Row dnd` (see sortable-tree.md) |

@@ -39,13 +39,14 @@ function Window({ client, doc, onOpenVersions = () => {} }: { client: unknown; d
 }
 
 describe('DeployModal — the Publish window (S3/S4)', () => {
-  it('S3/1. one window named Publish: no tabs, the destination list; Versions is another window (nothing of it is read here)', async () => {
+  it('S3/1. one window named Publish: no tabs, the two layers; Versions is another window (nothing of it is read here)', async () => {
     const client = desktopClient();
     render(<Window client={client} />);
     expect(screen.getByRole('dialog')).toBeTruthy();
-    expect(screen.getByText('Publish', { selector: 'span.text-lg' })).toBeTruthy(); // the window's name
+    expect(screen.getByText('Publish', { selector: 'span.text-image-title' })).toBeTruthy(); // the window's name, on its picture
     expect(screen.queryByRole('tab')).toBeNull();
-    expect(await screen.findByRole('radiogroup', { name: 'Where your site lives' })).toBeTruthy();
+    expect(await screen.findByRole('switch', { name: 'Push to GitHub' })).toBeTruthy();
+    expect(screen.getByRole('combobox', { name: 'Deploy to' })).toBeTruthy();
     expect(client.history).not.toHaveBeenCalled();
     expect(screen.queryByText('Vercel API Token')).toBeNull(); // S2: the token form is gone
   });
@@ -75,36 +76,37 @@ describe('DeployModal — the Publish window (S3/S4)', () => {
     expect(client.cloudflarePublish).not.toHaveBeenCalled();
   });
 
-  it('5. the header is the name only (no ⋯, no ✕ — the owner\'s Figma 2026-10-21/22); the account is in the picked destination: Log out → re-read → Log in; Cancel closes', async () => {
+  it('5. the header: the name and a ✕ (owner 2026-11-30: no Cancel); GitHub\'s account tops its layer: Log out → re-read → Log in; ✕ closes', async () => {
     const onClose = vi.fn();
     let user: { login: string } | null = { login: 'oleg' };
     const client = desktopClient({ status: vi.fn(async () => ({ ...STATUS, user, remote: 'https://github.com/oleg/site.git', github: { owner: 'oleg', repo: 'site' }, host: 'netlify' })),
       signOut: vi.fn(async () => { user = null; }) });
     render(<DeployModal isOpen onClose={onClose} doc={new Y.Doc()} projectName="p" client={client as never} onOpenVersions={() => {}} />);
-    await screen.findByRole('radiogroup', { name: 'Where your site lives' });
     expect(screen.queryByRole('button', { name: 'Accounts' })).toBeNull();
-    expect(await screen.findByDisplayValue('oleg')).toBeTruthy();
-    fireEvent.click(screen.getByRole('button', { name: 'Log out' }));
+    expect(await screen.findByText('as oleg')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Account options' }));
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'Log out' }));
     await waitFor(() => expect(client.signOut).toHaveBeenCalled());
     expect(await screen.findByRole('button', { name: 'Log in' })).toBeTruthy(); // the sheet re-read
-    expect(screen.queryByRole('button', { name: 'Close' })).toBeNull();
-    fireEvent.click(screen.getByRole('button', { name: 'Cancel' })); // the footer's Cancel, next to Publish
+    expect(screen.queryByRole('button', { name: 'Cancel' })).toBeNull(); // the ✕ closes, top right
+    fireEvent.click(screen.getByRole('button', { name: 'Close' }));
     expect(onClose).toHaveBeenCalled();
   });
 
-  it('a window still loading can be left: its footer is already Cancel + Publish (disabled) — nothing jumps when it loads', async () => {
+  it('a window still loading can be left (the ✕); its footer already holds Publish (disabled) — nothing jumps when it loads', async () => {
     const onClose = vi.fn();
     render(<DeployModal isOpen onClose={onClose} doc={new Y.Doc()} projectName="p" client={desktopClient({ status: vi.fn(() => new Promise(() => {})) }) as never}
       onOpenVersions={() => {}} />);
-    expect(await screen.findByRole('status', { name: 'Loading destinations' })).toBeTruthy();
+    expect(await screen.findByRole('status', { name: 'Loading' })).toBeTruthy();
     const placeholder = screen.getByText('Publish', { selector: 'button' }); // a placeholder, like the skeleton rows
     expect(placeholder).toBeDisabled();
     expect(placeholder).toHaveAttribute('aria-hidden', 'true');
-    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+    expect(screen.queryByRole('button', { name: 'Cancel' })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Close' }));
     expect(onClose).toHaveBeenCalled();
   });
 
-  it('9. one op at a time: while Publish runs the list and the account wait', async () => {
+  it('9. one op at a time: while Publish runs the layers wait', async () => {
     let release!: () => void;
     const client = desktopClient({
       status: vi.fn(async () => ({ ...STATUS, changed: 1, user: { login: 'oleg' }, remote: 'https://github.com/oleg/site.git', github: { owner: 'oleg', repo: 'site' }, host: 'netlify' })),
@@ -114,10 +116,11 @@ describe('DeployModal — the Publish window (S3/S4)', () => {
     await waitFor(() => expect(publish).toBeEnabled());
     fireEvent.click(publish);
     await waitFor(() => expect(client.publishChanges).toHaveBeenCalled());
-    expect(screen.getByRole('button', { name: 'Log out' })).toBeDisabled();
-    expect(screen.getByRole('radio', { name: 'Cloudflare' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Account options' })).toBeDisabled();
+    expect(screen.getByRole('combobox', { name: 'Deploy to' })).toBeDisabled();
+    expect(screen.getByRole('switch', { name: 'Push to GitHub' })).toBeDisabled();
     release();
-    await waitFor(() => expect(screen.getByRole('button', { name: 'Log out' })).toBeEnabled());
+    await waitFor(() => expect(screen.getByRole('combobox', { name: 'Deploy to' })).toBeEnabled());
   });
 
   it('8. "Resolve in Versions" asks the editor to swap this window for Versions', async () => {

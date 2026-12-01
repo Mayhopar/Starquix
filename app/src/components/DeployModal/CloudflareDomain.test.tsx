@@ -11,6 +11,7 @@ vi.mock('@/services/desktopDriver', () => ({ desktopDriver: {} }));
 vi.mock('@/services/durableEdits/sourceMaterialization', () => ({ awaitProjectFiles: vi.fn() }));
 
 import { CloudflareDomain } from './CloudflareDomain';
+import { Window } from './publishParts';
 import { GitError, type DomainRow, type GitClient } from '@/services/git/gitClient';
 
 let browser: ReturnType<typeof vi.spyOn>;
@@ -31,8 +32,8 @@ function fake(over: Record<string, unknown> = {}) {
   return c as unknown as GitClient & Record<string, ReturnType<typeof vi.fn>>;
 }
 function open(client: GitClient, props: { onDone?: () => void; onBack?: () => void } = {}) {
-  return render(<CloudflareDomain client={client} account={{ id: 'acc1', name: 'Mine' }}
-    onDone={props.onDone ?? (() => {})} onBack={props.onBack ?? (() => {})} />);
+  return render(<Window isOpen onClose={() => {}} title="Publish" closeButton><CloudflareDomain client={client} account={{ id: 'acc1', name: 'Mine' }}
+    onDone={props.onDone ?? (() => {})} onBack={props.onBack ?? (() => {})} /></Window>);
 }
 const search = async (q = 'bakery') => {
   fireEvent.change(screen.getByLabelText('Domain name'), { target: { value: q } });
@@ -135,11 +136,14 @@ describe('CloudflareDomain', () => {
     release();
   });
 
-  it('ux 17. Back → onBack; a purchase in flight keeps Back disabled (money, ledger 34)', async () => {
+  it('ux 17. the window says "Buy a domain" with a back arrow (owner 2026-11-30) → onBack; a purchase in flight keeps it disabled (money, ledger 34)', async () => {
     const onBack = vi.fn();
     let release!: () => void;
     const c = fake({ cloudflareDomain: vi.fn(() => new Promise(r => { release = () => r({ state: 'succeeded' }); })) });
     open(c, { onBack });
+    expect(await screen.findByText('Buy a domain')).toBeTruthy(); // the header's title, not "Publish"
+    expect(screen.queryByText('Publish')).toBeNull();
+    expect(screen.getAllByRole('button', { name: 'Back' })).toHaveLength(1); // the header's arrow: no Back in a footer
     fireEvent.click(screen.getByRole('button', { name: 'Back' }));
     expect(onBack).toHaveBeenCalledTimes(1);
     await search();

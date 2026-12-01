@@ -1,10 +1,11 @@
 /** What the Publish and Versions windows share (docs/plans/2026-10-20-publish-sheet-design.md, drawn as the owner's Figma —
- *  docs/plans/2026-10-21-publish-figma-ledger.md): the window shell, the body/footer layout, the destination list with the
- *  picked destination's group, its items (label on top), the footer's confirm and status line, type errors, polling. */
-import { Children, createContext, Fragment, useContext, useEffect, useRef, type ReactNode } from 'react';
-import { CloseIcon, LinkIcon } from '@/assets/icons';
-import { Button, cx, Field, InputGroup, Labeled, Modal, OperationNotice, Row, type RowSlotSpec } from '@/components/ui';
-import type { GitError, Host, TypeCheck } from '@/services/git/gitClient';
+ *  docs/plans/2026-10-21-publish-figma-ledger.md; Publish's two layers: the owner's drawing, 2026-11-29): the window shell,
+ *  the body/footer layout, the layers with their items (label on top), the footer's confirms and status line, type errors,
+ *  polling. */
+import { Children, createContext, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
+import { ArrowLeftIcon, ArrowUpRightIcon, CheckIcon, ChevronDownIcon, CircleBigIcon, CircleDashedIcon, CloseIcon } from '@/assets/icons';
+import { Button, cx, Field, InputGroup, Labeled, Menu, MenuItem, Modal, OperationNotice, Row, SkeletonText, Spinner, type RowSlotSpec } from '@/components/ui';
+import type { GitClient, GitError, Host, TypeCheck } from '@/services/git/gitClient';
 
 const POLL_MS = 10_000;
 /** Watch this long after a publish / choice / open, then "Check again" — never poll forever. */
@@ -40,23 +41,59 @@ export type StateBadge = { label: string; variant: 'success' | 'error' | 'warnin
 
 /** The window's close, for its footer's Cancel. */
 const WindowClose = createContext<(() => void) | null>(null);
+type HeaderView = { title: string; back: () => void; backDisabled: boolean };
+/** A sub-view's claim on the window's header (`useWindowView`). */
+const WindowHeader = createContext<((v: HeaderView | null) => void) | null>(null);
+/** A sub-view of a window (Buy a domain) takes its header while it shows: its title after a back arrow — no Back in the
+ *  footer (owner 2026-11-30). The header is the window's again once the view leaves. */
+export function useWindowView(title: string, onBack: () => void, backDisabled = false) {
+  const set = useContext(WindowHeader);
+  const latest = useRef(onBack);
+  useEffect(() => { latest.current = onBack; });
+  useEffect(() => { set?.({ title, back: () => latest.current(), backDisabled }); }, [set, title, backDisabled]);
+  useEffect(() => () => set?.(null), [set]);
+}
 
 /** A window (the Figma window, culture.md): the kit Modal + a 56px header with its name (text-lg medium) only — the
  *  footer's `Cancel` closes it (owner 2026-10-22: no ✕), as do Esc and a click outside. `closeButton` puts the ✕ back for
  *  a window not yet on that recipe (Versions). */
-export function Window({ isOpen, onClose, title, closeButton = false, children }: {
-  isOpen: boolean; onClose: () => void; title: string; closeButton?: boolean; children: ReactNode;
+export function Window({ isOpen, onClose, title, closeButton = false, closeDisabled = false, image, imagePosition = 'center', children }: {
+  isOpen: boolean; onClose: () => void; title: string; closeButton?: boolean;
+  /** The ✕ waits (a running import that can't be stopped): onClose must refuse Esc and outside clicks too. */
+  closeDisabled?: boolean;
+  /** A picture header (Import, Publish): 136px, the title and ✕ white on it; `imagePosition` = its crop (background-position). */
+  image?: string; imagePosition?: string; children: ReactNode;
 }) {
+  const [view, setView] = useState<HeaderView | null>(null);
+  const onImage = image ? 'text-text-on-image' : undefined; // white header type on the picture
+  const closeInRow = closeButton && !image; // on a picture the ✕ sits in its top-right corner (PictureClose)
+  const header = (
+    <Row title={<span className={image ? 'text-image-title text-text-on-image' : 'text-lg text-text'}>{view?.title ?? title}</span>} hover={false}
+      className={cx('shrink-0 pr-2', !image && 'border-b border-stroke', view ? 'pl-2' : 'pl-4', closeInRow || view ? 'py-2' : 'py-3.5')} // 56px either way
+      left={view ? [{ type: 'custom', unboxed: true, node: (
+        <Button variant="ghost" size="lg" iconOnly aria-label="Back" title="Back" className={onImage} disabled={view.backDisabled} icon={<ArrowLeftIcon className="w-4 h-4" />} onClick={view.back} />) }] : undefined}
+      right={closeInRow ? [{ type: 'custom', unboxed: true, node: (
+        <Button variant="ghost" size="lg" iconOnly aria-label="Close" title="Close" disabled={closeDisabled} icon={<CloseIcon className="w-4 h-4" />} onClick={onClose} />) }] : undefined} />
+  );
   return (
-    <Modal isOpen={isOpen} onClose={onClose} aria-label={title} size="md" className="flex flex-col overflow-hidden">
-      <Row title={<span className="text-lg text-text">{title}</span>} hover={false}
-        className={cx('shrink-0 pl-4 pr-2 border-b border-stroke', closeButton ? 'py-2' : 'py-3.5')} // 56px either way
-        right={closeButton ? [{ type: 'custom', unboxed: true, node: (
-          <Button variant="ghost" size="lg" iconOnly aria-label="Close" title="Close" icon={<CloseIcon className="w-4 h-4" />} onClick={onClose} />) }] : undefined} />
-      <WindowClose.Provider value={onClose}>{children}</WindowClose.Provider>
+    <Modal isOpen={isOpen} onClose={onClose} aria-label={view?.title ?? title} size="md" className="relative flex flex-col overflow-hidden">
+      {image ? ( // a 136px picture strip under the header, white type on it (owner 2026-12-01)
+        <div className="relative shrink-0 h-34 flex flex-col justify-end bg-cover" style={{ backgroundImage: `url(${image})`, backgroundPosition: imagePosition }}>
+          {header}
+          {closeButton && <PictureClose onClick={onClose} disabled={closeDisabled} />}
+        </div>
+      ) : header}
+      <WindowHeader.Provider value={setView}><WindowClose.Provider value={onClose}>{children}</WindowClose.Provider></WindowHeader.Provider>
     </Modal>
   );
 }
+/** The ✕ on a window's picture header (owner 2026-12-01): its top-right corner, white, a 24px cross with 2px strokes in a
+ *  32px button. shortcut: the kit has no 24px/2px md glyph — sq-icon-size-24 wins over md's 16 by its later place in
+ *  theme.css and an inline strokeWidth beats the 1px default (unlayered, so a stroke-2 utility loses); give Button a glyph size if a second icon needs this. */
+const PictureClose = ({ onClick, disabled }: { onClick: () => void; disabled: boolean }) => (
+  <Button variant="ghost" size="md" iconOnly aria-label="Close" title="Close" disabled={disabled} className="absolute top-2 right-2 p-1 sq-icon-size-24 text-text-on-image"
+    icon={<CloseIcon className="w-6 h-6" style={{ strokeWidth: 2 }} />} onClick={onClick} />
+);
 /** The footer's Cancel (the Figma window): secondary lg, right before the primary. It closes the window — unless `onClick`
  *  cancels something pending first (a confirm, a repository switch). */
 export function Cancel({ onClick, disabled = false }: { onClick?: () => void; disabled?: boolean }) {
@@ -67,7 +104,7 @@ export function Cancel({ onClick, disabled = false }: { onClick?: () => void; di
  *  doesn't jump left"): Cancel and the primary, disabled, already in their loaded places. The primary is a placeholder
  *  like the skeleton rows (aria-hidden): the real one replaces it once the data is in. */
 export const LoadingFooter = ({ primary = 'Publish' }: { primary?: string }) => (
-  <><Spacer /><Cancel /><Button aria-hidden variant="primary" size="lg" label={primary} disabled /></>
+  <><Spacer /><Button aria-hidden variant="primary" size="lg" label={primary} disabled /></>
 );
 
 /** One view of a window: the body scrolls, the footer stays — the status line (or a question) on the left, the secondary
@@ -109,26 +146,77 @@ export function ChoiceRow({ title, meta, badge, checked, onPick, label, disabled
   );
 }
 
-/** The destination list (S1, the Figma option rows): fixed order, 40px rows — the radio on the 16px edge, the name in ink at
- *  48px, the current host's state badge — and the picked one's group right under its row: 48px in, 24px from the right.
- *  `skeleton`: the window's first read is pending — these same rows in the kit's loading state (Row `skeleton`; owner
- *  2026-10-22: "shouldn't be a boutique solution"), no pick, no group. */
-export function DestinationList({ skeleton = false, pick, onPick, current = null, badge = null, disabled = false, children }: {
-  skeleton?: boolean; pick?: Destination; onPick?: (d: Destination) => void; current?: Host | null; badge?: StateBadge | null;
-  disabled?: boolean; children?: ReactNode;
+export type StepState = 'idle' | 'running' | 'done' | 'failed';
+/** The step circle's check / cross (owner 2026-11-30): 2px like the circle, a bit smaller than it — the 16px icon drawn in
+ *  its 14px middle (`p-px`), the stroke kept at 2px on screen. `!`: the icons' base rules are unlayered. */
+const MARK = 'w-4 h-4 p-px! stroke-2! [&_path]:[vector-effect:non-scaling-stroke]';
+/** The Publish window's layers (the owner's drawing, 2026-11-29): Push to GitHub, then Deploy to — 16px from the header,
+ *  16px apart, 24px above the footer. `skeleton`: the window's first read is pending (the layers in their loading state). */
+export const Layers = ({ skeleton = false, children }: { skeleton?: boolean; children: ReactNode }) => (
+  <div role={skeleton ? 'status' : undefined} aria-label={skeleton ? 'Loading' : undefined} className="flex flex-col gap-4 pt-4 pb-6">{children}</div>
+);
+/** One layer: a 40px option row — its icon on the 16px edge (a dashed circle while the layer is off), the name at 48px in
+ *  ink (dimmed while off), `control` (a 32px field) 8px after it, the account right after them (`account`: LoggedIn — the
+ *  owner's drawing, 2026-11-29: "Push to GitHub as oleg", "Deploy to [Cloudflare] as oleg"; or a dimmed word: "Recommended"), `right` (a toggle, a badge)
+ *  on the same line; the subline under it (`caption`) — and the layer's items right under it: 48px in, 24px from the right,
+ *  8px below, 16px apart (`<name> settings`). `skeleton`: the row's loading state (a typical title; items may be skeletons). */
+export function Layer({ name, on = true, step = 'idle', stateLabel, title, control, account, caption, right, skeleton = false, children }: {
+  name: string; on?: boolean;
+  /** Its circle (owner 2026-11-30): idle = dimmed (disabled) until the step has gone out; running = the kit Spinner while it
+   *  runs (pushing, uploading, building); done = filled, with a check (GitHub: a repository linked; Deploy: live there);
+   *  failed = filled red, with a cross (`MARK`). */
+  step?: StepState;
+  /** The site's state in words (Live, Building, Going live, Build failed, Waiting, Offline): the circle's name and its
+   *  tooltip — the circle alone shows it (owner 2026-11-30: "circle only"). */
+  stateLabel?: string | null;
+  title: string; control?: ReactNode; account?: ReactNode; caption?: ReactNode; right?: RowSlotSpec[];
+  skeleton?: boolean; children?: ReactNode;
 }) {
+  const live = !skeleton;
   return (
-    <div role={skeleton ? 'status' : 'radiogroup'} aria-label={skeleton ? 'Loading destinations' : 'Where your site lives'} className="py-2">
-      {DESTINATIONS.map(d => (
-        <Fragment key={d.value}>
-          <Row skeleton={skeleton} disabled={disabled} onClick={disabled ? undefined : () => onPick?.(d.value)} className="px-4"
-            title={<span className="font-normal text-text">{d.title}</span>}
-            left={[{ type: 'radio', checked: pick === d.value, onChange: () => onPick?.(d.value), 'aria-label': d.title, disabled }]}
-            right={d.value === current && badge ? [{ type: 'badge', label: badge.label, variant: badge.variant }] : undefined} />
-          {!skeleton && pick === d.value && <div role="group" aria-label={`${d.title} settings`} className="flex flex-col gap-4 pl-12 pr-6 pt-2 pb-4">{children}</div>}
-        </Fragment>
-      ))}
+    <div>
+      <div className="group/layer">{/* one hover group: the account's Log out */}
+        <Row skeleton={skeleton} hover={false} right={right} className={cx('pl-4 pr-6', !!caption && 'pb-0', live && !!control && !caption && 'py-1')}
+          left={[{ type: 'icon', className: cx('mr-2.5', step === 'idle' ? 'text-text-disabled' : 'text-text-muted'),
+            icon: <span role="img" aria-label={stateLabel ?? undefined} title={stateLabel ?? undefined} className="contents">{step === 'running' ? <Spinner />
+              : step === 'done' ? <span className="flex w-4 h-4 items-center justify-center rounded-full bg-text-muted text-bg"><CheckIcon className={MARK} /></span>
+              : step === 'failed' ? <span className="flex w-4 h-4 items-center justify-center rounded-full bg-error text-bg"><CloseIcon className={MARK} /></span>
+              : on ? <CircleBigIcon className="w-4 h-4" /> : <CircleDashedIcon className="w-4 h-4" />}</span> }]}
+          title={live && control ? ( // a field in the line: 8px either side of it; the name medium, the account regular (owner 2026-11-29)
+            <span className={cx('flex items-center gap-2', on ? 'text-text' : 'text-text-secondary')}><span className="text-sm-medium">{title}</span>{control}{account}</span>
+          ) : <span className={on ? 'text-text' : 'text-text-secondary'}><span className="text-sm-medium">{title}</span>{live && account && <> {account}</>}</span>} />
+        {caption && <div className="pl-12 pr-6 pb-2.5 text-xs text-text-secondary truncate">{skeleton ? <SkeletonText line="h-4" bar="h-2.5">{caption}</SkeletonText> : caption}</div>}
+      </div>
+      {Children.toArray(children).length > 0 && (
+        <div role="group" aria-label={`${name} settings`} className="flex flex-col gap-4 pl-12 pr-6 pt-2">{children}</div>
+      )}
     </div>
+  );
+}
+
+/** A layer's account, on its line (the owner's drawing, 2026-11-29): "as oleg", dimmed, in the line's type; its chevron —
+ *  shown only while "as oleg" is hovered (owner 2026-11-30), focused or its menu is open — opens a Menu with Log out. */
+/** An account's name, short (owner 2026-11-30): Cloudflare's default "<email>'s Account" loses "'s Account", and an
+ *  email keeps 8 letters before the … and its whole domain (pat.exam…@example.com). */
+const shortName = (name: string) => {
+  const n = name.replace(/'s account$/i, '');
+  const at = n.lastIndexOf('@');
+  return at > 8 ? `${n.slice(0, 8)}…${n.slice(at)}` : n;
+};
+export function LoggedIn({ name, onLogOut, busy = false }: { name: string; onLogOut: () => void; busy?: boolean }) {
+  const [open, setOpen] = useState(false);
+  const ref = useRef<HTMLButtonElement>(null);
+  return (
+    <span data-testid="account" className="group/account inline-flex items-center gap-1 text-text-secondary">
+      <span title={shortName(name) === name ? undefined : name}>as {shortName(name)}</span>
+      <Button ref={ref} variant="link" size="md" iconOnly aria-label="Account options" title="Account options" aria-haspopup="menu" aria-expanded={open}
+        disabled={busy} icon={<ChevronDownIcon className="w-4 h-4" />} onClick={() => setOpen(o => !o)}
+        // 2px down: centered on the lowercase letters ("as oleg"), not the line box (measured 2026-11-30: 1.7px high)
+        className={cx('translate-y-0.5 text-text-secondary hover:text-text transition-opacity', !open && 'opacity-0 group-hover/account:opacity-100 focus-visible:opacity-100')} />
+      <Menu isOpen={open} onClose={() => setOpen(false)} triggerRef={ref} placement="bottom-start">
+        <MenuItem label="Log out" onSelect={() => { setOpen(false); onLogOut(); }} />
+      </Menu>
+    </span>
   );
 }
 
@@ -159,18 +247,53 @@ export const act = (label: string, onClick: () => void, o: { disabled?: boolean;
   type: 'custom', unboxed: true,
   node: <Button variant="ghost" size="sm" label={label} title={o.title} disabled={o.disabled} loading={o.loading} onClick={onClick} />,
 });
-/** The link icon in an address field: opens the address in the browser. */
-export const openIcon = (href: string, label: string) => (
-  <Button variant="ghost" size="sm" iconOnly aria-label={label} title={label} icon={<LinkIcon className="w-4 h-4" />} onClick={() => open(href)} />
-);
+/** The site's address as a row (owner 2026-11-30): the state in small words over the address — "Live at" /
+ *  website-name.oleg.workers.dev, the words green while live — the address a link (↗) that opens it; `pending`: the kit
+ *  spinner beside it (going live, a domain setting up); `right`: the domain's menu. */
+export function SiteRow({ title, address, href = null, live = false, pending = false, right, testId = 'publish-state' }: {
+  title: string; address: string; href?: string | null; live?: boolean; pending?: boolean; right?: ReactNode; testId?: string;
+}) {
+  const text = <span className="truncate">{address}</span>;
+  return (
+    <div data-testid={testId}>
+      <Row hover={false} className="px-0"
+        eyebrow={<span className={live ? 'text-success' : undefined}>{title}</span>}
+        title={<span className="flex items-center gap-1.5 min-w-0 text-text">
+          {href ? <Button variant="link" size="sm" title={href} className="h-5 min-w-0 gap-1.5 text-sm text-text" onClick={() => open(href)}
+            iconRight={<ArrowUpRightIcon className="w-4 h-4 shrink-0 text-text-secondary" />}>{text}</Button> : text}
+          {pending && <Spinner className="w-4 h-4 shrink-0" />}
+        </span>}
+        right={right ? [{ type: 'custom', unboxed: true, node: right }] : undefined} />
+    </div>
+  );
+}
 
 /** The footer asking before an action (Unpublish, Disconnect, Restore, a dirty branch switch): the question, then the verbs. */
 export const FooterConfirm = ({ question, actions }: { question: string; actions: ReactNode }) => (
   <><span className="flex-1 min-w-0 text-xs text-text">{question}</span>{actions}</>
 );
-/** The footer's one status sentence on its left edge; it takes the free width, so the buttons sit right (empty = a spacer). */
-export const Status = ({ children }: { children: ReactNode }) => (
-  <span className="flex-1 min-w-0 truncate text-xs text-text-secondary" data-testid="unpublished">{children}</span>
+export const unsaved = (n: number) => `${n} unsaved change${n === 1 ? '' : 's'}`;
+/** A branch switch with unsaved changes (Versions, Publish) — the one question a footer holds (culture.md Law 6): keep them
+ *  as a version, or discard them; `onSwitch` runs the switch as the window's op. `cancel` = the window's own Cancel. */
+export function SwitchConfirm({ client, changed, to, size, cancel, onSwitch }: {
+  client: GitClient; changed: number; to: string; size: 'md' | 'lg'; cancel: ReactNode; onSwitch: (op: () => Promise<void>) => void;
+}) {
+  const go = (keep: boolean) => onSwitch(async () => {
+    if (keep) await client.save(`Before switching to ${to}`); else await client.discard();
+    await client.switchBranch(to);
+  });
+  return (
+    <FooterConfirm question={`You have ${unsaved(changed)}. Save or discard them before switching to ${to}.`} actions={<>
+      {cancel}
+      <Button variant="danger" size={size} label="Discard & switch" onClick={() => go(false)} />
+      <Button variant="primary" size={size} label="Save version & switch" onClick={() => go(true)} />
+    </>} />
+  );
+}
+/** The footer's one status sentence on its left edge; it takes the free width, so the buttons sit right (empty = a spacer).
+ *  `working`: it says what is being done right now — a shimmer sweeps it (owner 2026-11-30). */
+export const Status = ({ children, working = false }: { children: ReactNode; working?: boolean }) => (
+  <span className={cx('flex-1 min-w-0 truncate text-xs text-text-secondary', working && 'sq-text-shimmer')} data-testid="unpublished">{children}</span>
 );
 
 /** The site's own `astro check` failed (docs/plans/2026-10-20-prepublish-type-check-design.md 19–21): the notice says what

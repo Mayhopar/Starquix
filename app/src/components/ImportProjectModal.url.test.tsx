@@ -28,14 +28,14 @@ describe('ImportProjectModal — website URL (desktop)', () => {
     await waitFor(() => expect(onImported).toHaveBeenCalledWith('browser_w'));
   });
 
-  it('is the window for both ways in; Cancel while a website is being imported stops it: nothing is created, nothing is said', async () => {
+  it('is the window for both ways in; the ✕ while a website is being imported stops it: nothing is created, nothing is said', async () => {
     const [onImported, onClose] = [vi.fn(), vi.fn()];
     render(<ImportProjectModal isOpen onClose={onClose} onImported={onImported} />);
     expect(screen.getByText('Import project')).toBeTruthy();
     fireEvent.change(screen.getByLabelText('Website URL'), { target: { value: 'slow.example' } });
     fireEvent.click(screen.getByRole('button', { name: 'Import' }));
     await waitFor(() => expect(screen.getByRole('button', { name: /Capturing 1 of 2…/ })).toBeTruthy()); // it says what it is doing
-    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Close' }));
     await waitFor(() => expect(onClose).toHaveBeenCalled());
     expect(onImported).not.toHaveBeenCalled();
     expect(screen.queryByText('Could not import this website')).toBeNull();

@@ -63,6 +63,8 @@ const ChevronTreeIcon = icon('chevron-tree');
 const ChevronUpBigIcon = icon('chevron-up-big');
 const ChevronUpIcon = icon('chevron-up');
 const CircleIcon = icon('circle');
+const CircleBigIcon = icon('circle-big');
+const CircleDashedIcon = icon('circle-dashed');
 const CloseIcon = icon('close');
 const CursorIcon = icon('cursor');
 const ColCIcon = icon('col-c');
@@ -212,6 +214,8 @@ export {
   ChevronUpBigIcon,
   ChevronUpIcon,
   CircleIcon,
+  CircleBigIcon,
+  CircleDashedIcon,
   CloseIcon,
   CursorIcon,
   ColCIcon,

@@ -62,6 +62,11 @@ describe('ui/Button', () => {
       expect(cls(<Button variant="link" size="lg" label="A" icon={<svg />} />)).toEqual(expect.arrayContaining(['p-0', 'h-5', 'gap-0.5', 'text-sm']));
       expect(cls(<Button variant="link" size="md" label="A" />)).toEqual(expect.arrayContaining(['p-0', 'h-4', 'text-xs']));
     });
+    it('a caller\'s radius wins over the kit\'s rounded-inner (cx knows the kit\'s radius tokens)', () => {
+      const c = cls(<Button variant="outline" label="A" className="rounded-full" />);
+      expect(c).toContain('rounded-full');
+      expect(c).not.toContain('rounded-inner');
+    });
     it('Primary disabled is its own Figma recipe (fill 10%, label 40%), not a whole-button fade', () => {
       const c = cls(<Button variant="primary" label="A" disabled />);
       expect(c).toEqual(expect.arrayContaining(['bg-btn-primary-fill-disabled/10', 'text-btn-primary-text-disabled/40']));

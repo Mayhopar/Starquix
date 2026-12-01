@@ -5,9 +5,10 @@ import { describe, it, expect, vi, afterEach, beforeEach } from 'vitest';
 import { render, screen, fireEvent, waitFor, act, within } from '@testing-library/react';
 import React from 'react';
 
-vi.mock('@/assets/icons', () => {
-  const Stub = (props: Record<string, unknown>) => React.createElement('span', props);
-  return new Proxy({}, { get: (_t, prop) => (prop === 'then' ? undefined : Stub), has: () => true });
+vi.mock('@/assets/icons', () => { // each icon a span naming it (data-icon)
+  const stubs = new Map<string, (props: Record<string, unknown>) => React.ReactElement>();
+  const stub = (name: string) => stubs.get(name) ?? stubs.set(name, props => React.createElement('span', { ...props, 'data-icon': name })).get(name)!;
+  return new Proxy({}, { get: (_t, prop) => (prop === 'then' ? undefined : stub(String(prop))), has: () => true });
 });
 vi.mock('@/services/desktopDriver', () => ({ desktopDriver: {} }));
 vi.mock('@/services/durableEdits/sourceMaterialization', () => ({ awaitProjectFiles: vi.fn() }));
@@ -49,6 +50,7 @@ function fakeClient(s: GitStatus, over: Record<string, unknown> = {}, deploys: D
     cloudflareDomain: step('cloudflareDomain'), cloudflareDisconnect: step('cloudflareDisconnect'), cloudflareSearch: vi.fn(async () => []),
     repos: vi.fn(async () => REPOS), inspectRepo: vi.fn(async () => PREVIEW()),
     publishInto: step('publishInto', { owner: 'oleg', repo: 'site', htmlUrl: '', wrote: true }),
+    branches: vi.fn(async () => ['main', 'redesign']), switchBranch: step('switchBranch'), save: step('save'), discard: step('discard'), push: step('push'),
     typeCheck: vi.fn(async () => ({ ran: false, errors: [], total: 0 })),
     ...over,
   };
@@ -60,8 +62,24 @@ const open = (client: GitClient, onOpenVersions: () => void = () => {}) =>
 const button = async (name: string) => screen.findByRole('button', { name }) as Promise<HTMLButtonElement>;
 const click = async (name: string) => fireEvent.click(await button(name));
 const enabled = async (name: string) => { const b = await button(name); await waitFor(() => expect(b.disabled).toBe(false)); return b; };
-const pick = async (name: string) => fireEvent.click(await screen.findByRole('radio', { name }));
+const HOSTS: Record<string, string> = { Cloudflare: 'cloudflare', 'GitHub Pages': 'pages', Netlify: 'netlify', Vercel: 'vercel' };
+/** Deploy to <host> (the host dropdown), or a radio (a repository, a branch to publish to). */
+const pick = async (name: string) => (HOSTS[name]
+  ? fireEvent.change(await screen.findByRole('combobox', { name: 'Deploy to' }), { target: { value: HOSTS[name] } })
+  : fireEvent.click(await screen.findByRole('radio', { name })));
 const radio = (name: string) => screen.getByRole('radio', { name }) as HTMLInputElement;
+const hostField = () => screen.getByRole('combobox', { name: 'Deploy to' }) as HTMLSelectElement;
+const picked = () => hostField().value;
+const gitHub = () => screen.getByRole('switch', { name: 'Push to GitHub' });
+/** The Repository dropdown (owner 2026-11-30): its rows, or "Find a repository…" — the full list (sub-view). */
+const repoMenu = async (item: string) => {
+  fireEvent.click(await screen.findByRole('button', { name: 'Repository options' }));
+  fireEvent.click(await screen.findByRole('menuitem', { name: item }));
+};
+const branchMenu = async (item: string) => {
+  fireEvent.click(await screen.findByRole('button', { name: 'Branch options' }));
+  fireEvent.click(await screen.findByRole('menuitem', { name: item }));
+};
 const status$ = () => screen.getByTestId('unpublished').textContent;
 /** An item's text: its label + helper, and its fields' values / placeholders (Figma 2026-10-21: values live in fields). */
 const text = (el: HTMLElement) => [el.textContent, ...[...el.querySelectorAll('input')].flatMap(i => [i.value, i.placeholder])].join(' ');
@@ -81,54 +99,341 @@ const showOnSite = async (branch: string) => {
   fireEvent.click((await screen.findAllByRole('menuitem')).find(i => i.title === branch)!);
 };
 
-describe('PublishFlow — the destination list (sheet 10–14)', () => {
-  it('3. the first read pending → the 4 options in the kit\'s loading state (Row skeleton), no pick, no status yet', async () => {
+describe('PublishFlow — the two layers (the owner\'s drawing, 2026-11-29)', () => {
+  const row = (name: string) => screen.getByText(name).closest('[class*="group/layer"]') as HTMLElement; // the layer's head: its row + subline
+  const line = (name: string) => screen.getByText(name).closest('.pl-4') as HTMLElement; // its one line: icon · title · control
+  const icon = (r: HTMLElement) => r.querySelector('[data-icon]')!.getAttribute('data-icon');
+
+  it('3. the first read pending → the window\'s own rows in their loading state (Row skeleton), no controls, no status yet', async () => {
     open(fakeClient(status(), { status: vi.fn(() => new Promise(() => {})) }));
-    const skeleton = await screen.findByRole('status', { name: 'Loading destinations' });
-    expect(skeleton.querySelectorAll('.rounded-full.animate-pulse')).toHaveLength(4); // one radio shape per option row
-    expect(screen.queryAllByRole('radio')).toHaveLength(0);
-    expect(screen.getByText('GitHub Pages').parentElement).toHaveClass('text-transparent', 'animate-pulse'); // the bar = the name's width
-    expect(screen.queryByRole('radiogroup')).toBeNull();
+    const skeleton = await screen.findByRole('status', { name: 'Loading' });
+    expect(skeleton.querySelectorAll('.w-7.rounded-full.animate-pulse')).toHaveLength(1); // the toggle's pill
+    expect(screen.getByText('Push to GitHub').closest('.animate-pulse')).toHaveClass('text-transparent'); // the bar = the name's width
+    expect(screen.queryByRole('switch')).toBeNull();
+    expect(screen.queryByRole('combobox')).toBeNull();
     expect(screen.queryByTestId('unpublished')).toBeNull();
     expect(screen.queryByText('Loading…')).toBeNull();
   });
 
-  it('10. nothing published → Cloudflare · GitHub Pages · Netlify · Vercel, one line each; Cloudflare picked; no GitHub only, no token path', async () => {
+  it('nothing published: Push to GitHub off (dashed circle, dimmed, the recommendation, Off · On) · Deploy to [Cloudflare] · Address · the footer', async () => {
     open(fakeClient(status({ user: null })));
-    expect((await screen.findByRole('radio', { name: 'Cloudflare' }) as HTMLInputElement).checked).toBe(true);
-    expect(screen.getAllByRole('radio').map(r => r.getAttribute('aria-label'))).toEqual(['Cloudflare', 'GitHub Pages', 'Netlify', 'Vercel']);
-    expect(screen.queryByText('github.io')).toBeNull(); // Figma 2026-10-21: no meta on the rows — the Address field says it
-    expect(await screen.findByPlaceholderText('Free address on workers.dev')).toBeTruthy();
-    expect(screen.queryByRole('radio', { name: 'GitHub only' })).toBeNull();
-    expect(screen.queryByText(/Vercel token/)).toBeNull();
-    expect(screen.queryByText(/Step \d of/)).toBeNull();
+    const sw = await screen.findByRole('switch', { name: 'Push to GitHub' });
+    expect(sw.getAttribute('aria-checked')).toBe('false');
+    const gh = row('Push to GitHub');
+    expect(icon(gh)).toBe('CircleDashedIcon');
+    expect(screen.getByText('Push to GitHub').parentElement).toHaveClass('text-text-secondary');
+    expect(screen.getByText('Push to GitHub')).toHaveClass('text-sm-medium'); // the name medium (owner: "semibold"; the kit's weights are 400/500)
+    expect(within(line('Push to GitHub')).getByText('(Recommended)')).toHaveClass('font-normal', 'text-text-secondary'); // on the line, in brackets, regular (owner 2026-11-30)
+    const head = line('Push to GitHub'); // owner 2026-11-29: "on the same line" — the icon, the title and the toggle; the subline under
+    expect([head.querySelector('[data-icon]'), within(head).getByRole('switch')].every(Boolean)).toBe(true);
+    expect(row('Push to GitHub').textContent).not.toContain('We recommend'); // no long sentence under it
+    expect([within(gh).getByText('Off'), within(gh).getByText('On')]).toHaveLength(2);
+    expect(screen.queryByRole('group', { name: 'GitHub settings' })).toBeNull(); // off: nothing under it
+    const deploy = row('Deploy to');
+    expect(icon(deploy)).toBe('CircleBigIcon');
+    expect(screen.getByText('Deploy to').parentElement).toHaveClass('text-text');
+    expect(within(line('Deploy to')).getByRole('combobox', { name: 'Deploy to' })).toBe(hostField()); // on the title's line
+    expect(picked()).toBe('cloudflare');
+    expect([...hostField().options].map(o => o.text)).toEqual(['Cloudflare', 'GitHub Pages', 'Netlify', 'Vercel']); // no "GitHub only"
+    const items = screen.getByRole('group', { name: 'Cloudflare settings' });
+    expect(items).toHaveClass('pl-12', 'pr-6', 'pt-2', 'gap-4');
+    expect(await within(items).findByText('a free address on workers.dev')).toBeTruthy();
+    expect(row('Push to GitHub').compareDocumentPosition(deploy) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Cancel' })).toBeNull(); // the window's ✕ closes (owner 2026-11-30)
     expect(await button('Publish to Cloudflare')).toBeTruthy();
+    expect(screen.queryByText(/Vercel token/)).toBeNull();
   });
 
-  it('Figma 2026-10-21: the picked destination\'s items sit right under its row, 48px in; picking moves them', async () => {
+  it('GitHub on, signed out → Log in under it (the window\'s one live primary); Publish waits; the circle is whole, the name in ink', async () => {
     open(fakeClient(status({ user: null })));
-    const items = await screen.findByRole('group', { name: 'Cloudflare settings' });
-    const after = (a: Node, b: Node) => !!(a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING);
-    expect(after(radio('Cloudflare'), items) && after(items, radio('GitHub Pages'))).toBe(true);
-    expect(items).toHaveClass('pl-12', 'pr-6', 'gap-4');
-    await pick('Netlify');
-    const moved = await screen.findByRole('group', { name: 'Netlify settings' });
-    expect(after(radio('Netlify'), moved) && after(moved, radio('Vercel'))).toBe(true);
-    expect(screen.queryByRole('group', { name: 'Cloudflare settings' })).toBeNull();
-    expect(within(moved).getByRole('button', { name: 'Log in' })).toBeTruthy(); // GitHub's account, among its items
-  });
-
-  it('signed out: Log in is the window\'s one live primary — the footer\'s Publish waits disabled (owner 2026-10-22)', async () => {
-    open(fakeClient(status({ user: null })));
-    await pick('GitHub Pages');
-    const items = await screen.findByRole('group', { name: 'GitHub Pages settings' });
+    fireEvent.click(await screen.findByRole('switch', { name: 'Push to GitHub' }));
+    expect(gitHub().getAttribute('aria-checked')).toBe('true');
+    expect(icon(row('Push to GitHub'))).toBe('CircleBigIcon');
+    expect(screen.getByText('Push to GitHub').parentElement).toHaveClass('text-text');
+    expect(screen.queryByText('(Recommended)')).toBeNull();
+    const items = screen.getByRole('group', { name: 'GitHub settings' });
     expect(within(items).getByRole('button', { name: 'Log in' })).toHaveClass('bg-btn-primary-fill-default');
-    expect(await button('Publish to GitHub Pages')).toBeDisabled();
+    expect(await button('Publish to Cloudflare')).toBeDisabled();
+    expect(picked()).toBe('cloudflare'); // turning GitHub on keeps the host
+  });
+
+  it('GitHub on, signed in, no repository yet → Repository (a new one\'s name, its dropdown) and Branch side by side · Visibility', async () => {
+    open(fakeClient(status()));
+    fireEvent.click(await screen.findByRole('switch', { name: 'Push to GitHub' }));
+    const items = screen.getByRole('group', { name: 'GitHub settings' });
+    expect((within(items).getByLabelText('Repository name') as HTMLInputElement).value).toBe('my-site');
+    expect(within(items).getByLabelText('Repository name').closest('.grid')).toHaveClass('grid-cols-2'); // Repository · Branch
+    expect(within(items).getByLabelText('Branch')).toHaveValue('main'); // a new repository receives the branch you're on
+    expect(screen.getByText('Then deploy to')).toBeTruthy(); // GitHub on: the deploy comes after the push (owner 2026-11-30)
+    fireEvent.click(within(items).getByRole('button', { name: 'Repository options' }));
+    await waitFor(() => expect(screen.getAllByRole('menuitem').map(r => r.textContent)).toEqual(['New repository', 'oleg/site', 'acme/docsPrivate', 'Find a repository…']));
+    expect(screen.getAllByRole('menuitem')[0].querySelector('[data-icon="PlusIcon"]')).toBeTruthy(); // "+ New repository" looks different, and is the pick
+    expect(within(items).queryByRole('button', { name: 'Log out' })).toBeNull();
+    expect(within(line('Push to GitHub')).getByText('as oleg')).toBeTruthy();
+  });
+
+  it('a linked repository, signed in → Repository and Branch side by side (label on top)', async () => {
+    const c = fakeClient(status({ ...REPO, host: 'cloudflare' }), { cloudflareStatus: vi.fn(async () => CF_LIVE) });
+    open(c);
+    const items = await screen.findByRole('group', { name: 'GitHub settings' });
+    const pair = within(items).getByDisplayValue('oleg/site').closest('.grid') as HTMLElement;
+    expect(pair).toHaveClass('grid-cols-2', 'gap-2');
+    expect(items.firstElementChild).toBe(pair);
+    const branch = within(pair).getByRole('combobox', { name: 'Branch' }) as HTMLSelectElement;
+    expect(branch.value).toBe('main');
+    await waitFor(() => expect([...branch.options].map(o => o.text)).toEqual(['main', 'redesign']));
+    await menu();
+    expect(screen.queryByRole('menuitem', { name: /Log out/ })).toBeNull();
+  });
+
+  it('owner 2026-11-29 (his drawing): the account is on the layer\'s line — "Push to GitHub as oleg", "Deploy to [Cloudflare] as Mine"; its chevron (on hover) opens Log out', async () => {
+    const c = fakeClient(status({ ...REPO, host: 'cloudflare' }), { cloudflareStatus: vi.fn(async () => CF_LIVE) });
+    open(c);
+    await screen.findByText('as Mine');
+    const account = (layer: string) => within(line(layer)).getByTestId('account');
+    expect(account('Push to GitHub').textContent).toBe('as oleg');
+    expect(account('Then deploy to').textContent).toBe('as Mine');
+    expect(account('Push to GitHub')).toHaveClass('text-text-secondary');
+    expect(account('Push to GitHub')).not.toHaveClass('text-sm-medium'); // "as oleg" regular
+    expect(screen.getByText('Then deploy to')).toHaveClass('text-sm-medium');
+    expect(line('Then deploy to').textContent).toMatch(/^Then deploy to.*as Mine/); // after the host field
+    expect(screen.queryByRole('button', { name: 'Log out' })).toBeNull(); // Log out is in the menu, not on the line
+    const chevron = within(account('Push to GitHub')).getByRole('button', { name: 'Account options' });
+    expect(account('Push to GitHub')).toHaveClass('group/account');
+    expect(chevron).toHaveClass('opacity-0', 'group-hover/account:opacity-100', 'focus-visible:opacity-100'); // shown only while "as oleg" is hovered
+    expect(chevron).toHaveClass('translate-y-0.5'); // centered on the lowercase letters
+    fireEvent.click(chevron);
+    expect(chevron).not.toHaveClass('opacity-0'); // stays while its menu is open
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'Log out' })); // the kit's Menu rows
+    await waitFor(() => expect(c.signOut).toHaveBeenCalled());
+    fireEvent.click(within(account('Then deploy to')).getByRole('button', { name: 'Account options' }));
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'Log out' }));
+    await waitFor(() => expect(c.log).toContain('cloudflareDisconnect'));
+  });
+
+  it('logged out: no account on the line; Log in (the gating primary) is GitHub\'s first item → the code → "as oleg"; Cloudflare shows none until logged in', async () => {
+    let c!: ReturnType<typeof fakeClient>;
+    c = fakeClient(status({ user: null }), { cloudflareStatus: vi.fn(async () => ({ ...CF, connected: false, account: null })) });
+    open(c);
+    fireEvent.click(await screen.findByRole('switch', { name: 'Push to GitHub' }));
+    expect(within(line('Push to GitHub')).queryByTestId('account')).toBeNull();
+    const gh = screen.getByRole('group', { name: 'GitHub settings' });
+    const logIn = within(gh.firstElementChild as HTMLElement).getByRole('button', { name: 'Log in' });
+    expect(logIn).toHaveClass('bg-btn-primary-fill-default');
+    expect(within(gh).queryByText('GitHub')).toBeNull(); // no label: the line says GitHub
+    await screen.findByText('a free address on workers.dev');
+    expect(within(line('Then deploy to')).queryByTestId('account')).toBeNull(); // Publish logs in (ledger 1)
+    let release!: () => void;
+    c.signInWait.mockImplementationOnce(() => new Promise(r => { release = () => { c.set(status()); r(USER); }; }));
+    fireEvent.click(logIn);
+    expect(await within(gh).findByText('Enter this code on GitHub')).toBeTruthy();
+    expect((within(gh).getByLabelText('GitHub code') as HTMLInputElement).value).toBe('ABCD-1234');
+    await act(async () => { release(); });
+    await waitFor(() => expect(within(line('Push to GitHub')).getByTestId('account').textContent).toBe('as oleg'));
+  });
+
+  it('owner 2026-11-30: the circles — dimmed until the step went out, the kit Spinner while it runs, filled with a check once done', async () => {
+    const slot = (layer: string) => line(layer).querySelector('.sq-icon-slot') as HTMLElement;
+    const spinning = (layer: string) => !!within(line(layer)).queryByRole('status', { name: 'Loading' });
+    const done = (layer: string) => !!slot(layer).querySelector('[data-icon="CheckIcon"]');
+    // nothing published: both dimmed
+    const first = open(fakeClient(status({ changed: 1 })));
+    await screen.findByText('a free address on workers.dev');
+    expect(slot('Push to GitHub')).toHaveClass('text-text-disabled');
+    expect(slot('Deploy to')).toHaveClass('text-text-disabled');
+    first.unmount();
+    // a Cloudflare upload running: Deploy spins, then it is live: filled + check
+    let upload!: () => void;
+    const c = fakeClient(status({ changed: 1 }), { cloudflareAddress: vi.fn(async () => ({ url: '' })),
+      cloudflarePublish: vi.fn(() => new Promise<void>(r => { upload = r; })) });
+    open(c);
+    fireEvent.click(await enabled('Publish to Cloudflare'));
+    await waitFor(() => expect(spinning('Deploy to')).toBe(true));
+    expect(spinning('Push to GitHub')).toBe(false);
+    c.cloudflareStatus.mockResolvedValue(CF_LIVE); c.set(status({ host: 'cloudflare' }));
+    await act(async () => { upload(); });
+    await waitFor(() => expect(done('Deploy to')).toBe(true));
+    expect(slot('Deploy to').querySelector('.rounded-full')).toHaveClass('bg-text-muted', 'text-bg');
+  });
+
+  it('owner 2026-11-30 ("circle only"): the site\'s state is the Deploy circle — its name and tooltip; no badge in the Address field', async () => {
+    open(fakeClient(status({ ...REPO, host: 'pages' }), {}, [D({ state: 'success', liveUrl: 'https://oleg.github.io/site/' })]));
+    const circle = await screen.findByRole('img', { name: 'Live' });
+    expect(circle).toHaveAttribute('title', 'Live');
+    expect(circle.querySelector('[data-icon="CheckIcon"]')).toBeTruthy();
+    expect(within(screen.getByTestId('publish-state')).queryByText('Live')).toBeNull();
+  });
+
+  it('a GitHub host: GitHub spins while pushing, then a linked repository is done', async () => {
+    let push!: () => void;
+    const c = fakeClient(status({ ...REPO, host: 'netlify', changed: 1 }), { publishChanges: vi.fn(() => new Promise(r => { push = () => r({ wrote: false }); })) });
+    open(c);
+    const slot = (layer: string) => line(layer).querySelector('.sq-icon-slot') as HTMLElement;
+    await waitFor(() => expect(slot('Push to GitHub').querySelector('[data-icon="CheckIcon"]')).toBeTruthy()); // linked
+    fireEvent.click(await enabled('Publish'));
+    await waitFor(() => expect(within(line('Push to GitHub')).queryByRole('status', { name: 'Loading' })).toBeTruthy());
+    await act(async () => { push(); });
+    await waitFor(() => expect(within(line('Push to GitHub')).queryByRole('status', { name: 'Loading' })).toBeNull());
+  });
+
+  it('Branch = the branch you\'re on: a clean pick switches', async () => {
+    const c = fakeClient(status({ ...REPO, host: 'cloudflare' }), { cloudflareStatus: vi.fn(async () => CF_LIVE) });
+    open(c);
+    const branch = await screen.findByRole('combobox', { name: 'Branch' });
+    await waitFor(() => expect(branch.querySelectorAll('option')).toHaveLength(2));
+    fireEvent.change(branch, { target: { value: 'redesign' } });
+    await waitFor(() => expect(c.log).toEqual(['switchBranch:redesign']));
+  });
+
+  it('Branch with unsaved changes: the footer asks (save / discard / cancel), as Versions does', async () => {
+    const c = fakeClient(status({ ...REPO, host: 'cloudflare', changed: 2 }), { cloudflareStatus: vi.fn(async () => CF_LIVE) });
+    open(c);
+    const branch = await screen.findByRole('combobox', { name: 'Branch' });
+    await waitFor(() => expect(branch.querySelectorAll('option')).toHaveLength(2));
+    const to = () => fireEvent.change(screen.getByRole('combobox', { name: 'Branch' }), { target: { value: 'redesign' } });
+    to();
+    expect(await screen.findByText('You have 2 unsaved changes. Save or discard them before switching to redesign.')).toBeTruthy();
+    expect(screen.queryByRole('button', { name: /^Publish/ })).toBeNull(); // the question replaces the footer
+    await click('Cancel');
+    expect(c.log).toEqual([]);
+    expect(await button('Publish')).toBeTruthy();
+    to();
+    await click('Save version & switch');
+    await waitFor(() => expect(c.log).toEqual(['save:Before switching to redesign', 'switchBranch:redesign']));
+    c.log.length = 0;
+    await waitFor(() => expect(screen.getByRole('combobox', { name: 'Branch' })).toBeEnabled());
+    to();
+    await click('Discard & switch');
+    await waitFor(() => expect(c.log).toEqual(['discard', 'switchBranch:redesign']));
+  });
+
+  it('picking a host that builds from GitHub turns GitHub on; turning it off picks Cloudflare again — nothing written', async () => {
+    const c = fakeClient(status());
+    open(c);
+    await pick('Netlify');
+    expect(gitHub().getAttribute('aria-checked')).toBe('true');
+    expect(await screen.findByRole('group', { name: 'Netlify settings' })).toBeTruthy();
+    await pick('Cloudflare');
+    expect(gitHub().getAttribute('aria-checked')).toBe('true'); // it stays on until turned off
+    await pick('Vercel');
+    fireEvent.click(gitHub());
+    expect(picked()).toBe('cloudflare');
+    expect(gitHub().getAttribute('aria-checked')).toBe('false');
+    expect(c.log).toEqual([]);
+  });
+
+  it('R9: turning GitHub off disconnects a linked repository at once (no question) and picks Cloudflare; the repo stays on GitHub', async () => {
+    const c = fakeClient(status({ ...REPO, host: 'pages' }), { disconnect: vi.fn(async () => { c.set(status({ host: 'pages' })); }) });
+    open(c);
+    await screen.findByDisplayValue('oleg/site');
+    fireEvent.click(gitHub());
+    await waitFor(() => expect(c.disconnect).toHaveBeenCalled());
+    expect(screen.queryByText(/Disconnect oleg\/site\?/)).toBeNull();
+    expect(picked()).toBe('cloudflare');
+    await waitFor(() => expect(gitHub().getAttribute('aria-checked')).toBe('false'));
+    expect(await screen.findByText('GitHub Pages stays online.')).toBeTruthy();
+  });
+
+  it('Cloudflare + GitHub, linked: Publish saves the edits as a version and pushes them, then uploads (the circles\' order)', async () => {
+    const c = fakeClient(status({ ...REPO, host: 'cloudflare', changed: 1 }), { cloudflareStatus: vi.fn(async () => CF_LIVE),
+      cloudflareAddress: vi.fn(async () => ({ url: 'https://my-site.oleg.workers.dev' })) });
+    open(c);
+    fireEvent.click(await enabled('Publish'));
+    await waitFor(() => expect(c.log).toEqual([expect.stringMatching(/^save:Update site · /), 'push', expect.stringMatching(/^cloudflarePublish:My Site,Update site · /)]));
+  });
+
+  it('Cloudflare + GitHub, linked, nothing to upload but versions to push → Publish stays live and pushes', async () => {
+    const c = fakeClient(status({ ...REPO, host: 'cloudflare', ahead: 2 }), { cloudflareStatus: vi.fn(async () => CF_LIVE),
+      cloudflareAddress: vi.fn(async () => ({ url: 'https://my-site.oleg.workers.dev' })) });
+    open(c);
+    expect(await screen.findByText('Unpublished changes')).toBeTruthy();
+    fireEvent.click(await enabled('Publish'));
+    await waitFor(() => expect(c.log).toEqual(['push', expect.stringMatching(/^cloudflarePublish:/)])); // nothing to save: push, then upload
+  });
+
+  // Owner 2026-11-30: "first pushes to GitHub and then deploys to Cloudflare … once a step is complete it must show a check
+  // mark … if something doesn't work, a cross, red".
+  describe('the steps while publishing (GitHub, then Cloudflare)', () => {
+    const slot = (layer: string) => line(layer).querySelector('.sq-icon-slot') as HTMLElement;
+    const state = (layer: string) => (within(line(layer)).queryByRole('status', { name: 'Loading' }) ? 'running'
+      : slot(layer).querySelector('[data-icon="CheckIcon"]') ? 'done' : slot(layer).querySelector('[data-icon="CloseIcon"]') ? 'failed' : 'idle');
+    const setup = (over: Record<string, unknown> = {}) => fakeClient(status({ ...REPO, host: 'cloudflare', changed: 1 }), {
+      cloudflareStatus: vi.fn(async () => CF), cloudflareAddress: vi.fn(async () => ({ url: '' })), ...over });
+
+    it('GitHub spins → its check while Cloudflare spins → both checks', async () => {
+      let push!: () => void; let upload!: () => void;
+      const c = setup({ push: vi.fn(() => new Promise<void>(r => { push = r; })), cloudflarePublish: vi.fn(() => new Promise<void>(r => { upload = r; })) });
+      open(c);
+      fireEvent.click(await enabled('Publish to Cloudflare'));
+      await waitFor(() => expect(state('Push to GitHub')).toBe('running'));
+      expect(state('Then deploy to')).toBe('idle');
+      await act(async () => { push(); });
+      await waitFor(() => expect(state('Then deploy to')).toBe('running'));
+      expect(state('Push to GitHub')).toBe('done'); // not back to a bare circle while Cloudflare runs
+      c.cloudflareStatus.mockResolvedValue(CF_LIVE); c.set(status({ ...REPO, host: 'cloudflare' }));
+      await act(async () => { upload(); });
+      await waitFor(() => expect(state('Then deploy to')).toBe('done'));
+      expect(state('Push to GitHub')).toBe('done');
+    });
+
+    it('a push GitHub refuses: GitHub shows a red cross, Cloudflare never starts', async () => {
+      const c = setup({ push: vi.fn(async () => { throw new GitError('push-refused', 'protected branch', { branch: 'main' }); }) });
+      open(c);
+      fireEvent.click(await enabled('Publish to Cloudflare'));
+      await waitFor(() => expect(state('Push to GitHub')).toBe('failed'));
+      expect(slot('Push to GitHub').querySelector('.rounded-full')).toHaveClass('bg-error', 'text-bg');
+      expect(state('Then deploy to')).toBe('idle');
+      expect(c.cloudflarePublish).not.toHaveBeenCalled();
+      expect(await screen.findByText('GitHub refused the update to main.')).toBeTruthy();
+    });
+
+    it('an upload Cloudflare refuses: GitHub keeps its check, Cloudflare shows a red cross; the next publish starts clean', async () => {
+      const c = setup({ cloudflarePublish: vi.fn().mockRejectedValueOnce(new GitError('cloudflare', 'nope')).mockResolvedValue({ wrote: false }) });
+      open(c);
+      fireEvent.click(await enabled('Publish to Cloudflare'));
+      await waitFor(() => expect(state('Then deploy to')).toBe('failed'));
+      expect(state('Push to GitHub')).toBe('done');
+      fireEvent.click(await enabled('Publish to Cloudflare'));
+      await waitFor(() => expect(state('Then deploy to')).not.toBe('failed'));
+    });
+
+    it('Cloudflare alone (GitHub off): a failed upload is a red cross on Deploy', async () => {
+      const c = fakeClient(status({ changed: 1 }), { cloudflareAddress: vi.fn(async () => ({ url: '' })),
+        cloudflarePublish: vi.fn(async () => { throw new GitError('cloudflare', 'nope'); }) });
+      open(c);
+      fireEvent.click(await enabled('Publish to Cloudflare'));
+      await waitFor(() => expect(state('Deploy to')).toBe('failed'));
+      expect(state('Push to GitHub')).toBe('idle');
+    });
+  });
+
+  it('Cloudflare + GitHub, no repository yet: Publish creates it first (it saves and pushes, no host), then uploads; a taken name stops before the upload', async () => {
+    const c = fakeClient(status({ changed: 1 }), { cloudflareAddress: vi.fn(async () => ({ url: 'https://my-site.oleg.workers.dev' })),
+      publish: vi.fn().mockRejectedValueOnce(new GitError('name-taken', 'taken', { suggestion: 'my-site-2' }))
+        .mockImplementation(async (...a: unknown[]) => { c.log.push(`publish:${a.join(',')}`); }) });
+    open(c);
+    fireEvent.click(await screen.findByRole('switch', { name: 'Push to GitHub' }));
+    fireEvent.click(await enabled('Publish to Cloudflare'));
+    expect(await screen.findByText('my-site already exists')).toBeTruthy();
+    expect(c.cloudflarePublish).not.toHaveBeenCalled();
+    await click('Use it');
+    fireEvent.click(await enabled('Publish to Cloudflare'));
+    await waitFor(() => expect(c.log).toEqual(['publish:my-site-2,false,Publish site', 'cloudflarePublish:My Site,Publish site']));
+    expect(c.setHost).not.toHaveBeenCalled();
+  });
+
+  it('Cloudflare + GitHub: a push GitHub refuses lands in GitHub\'s copy', async () => {
+    const c = fakeClient(status({ ...REPO, host: 'cloudflare', changed: 1 }), { cloudflareStatus: vi.fn(async () => CF_LIVE),
+      cloudflareAddress: vi.fn(async () => ({ url: 'https://my-site.oleg.workers.dev' })), push: vi.fn(async () => { throw new GitError('behind', 'Pull first'); }) });
+    open(c);
+    fireEvent.click(await enabled('Publish'));
+    expect(await screen.findByText('GitHub has newer changes.')).toBeTruthy();
+    expect(await button('Get latest')).toBeTruthy();
   });
 
   it('10/14. a repo linked without a host (or the retired "GitHub only") → GitHub Pages is picked; the repo shows', async () => {
     open(fakeClient(status({ ...REPO, host: 'github' })));
-    expect((await screen.findByRole('radio', { name: 'GitHub Pages' }) as HTMLInputElement).checked).toBe(true);
+    await waitFor(() => expect(picked()).toBe('pages'));
     expect(screen.getByDisplayValue('oleg/site')).toBeTruthy();
     expect(await button('Publish to GitHub Pages')).toBeTruthy(); // nothing is current
   });
@@ -136,13 +441,14 @@ describe('PublishFlow — the destination list (sheet 10–14)', () => {
   it('11/12. picking another destination writes nothing: its rows, "Publish to <Host>", what stays; picking back = the live rows', async () => {
     const c = fakeClient(status({ ...REPO, host: 'pages' }), {}, [D({ state: 'success', liveUrl: 'https://oleg.github.io/site/' })]);
     open(c);
-    expect(await screen.findByText('Live')).toBeTruthy();
+    expect(await screen.findByRole('img', { name: 'Live' })).toBeTruthy();
     await pick('Netlify');
     expect(await button('Publish to Netlify')).toBeTruthy();
     expect(status$()).toBe('GitHub Pages stays online.');
-    expect(address()).toContain('Free address on netlify.app');
-    expect(screen.getByText('Live')).toBeTruthy(); // the current host keeps its badge
+    expect(address()).toContain('Will be ata free address on netlify.app'); // "Will be at" over the address
+    expect(screen.queryByRole('img', { name: 'Live' })).toBeNull(); // the Deploy circle shows the picked host's state: the footer says what stays
     await pick('GitHub Pages');
+    expect(screen.getByRole('img', { name: 'Live' })).toBeTruthy();
     expect(await button('Publish')).toBeTruthy();
     expect(address()).toContain('oleg.github.io/site');
     expect(c.log).toEqual([]);
@@ -164,9 +470,9 @@ describe('PublishFlow — the destination list (sheet 10–14)', () => {
       const view = open(client);
       clients.set(view, client);
       await screen.findByTestId('publish-state');
-      if (badge) expect(await screen.findByText(badge)).toBeTruthy();
+      if (badge) expect(await screen.findByRole('img', { name: badge })).toBeTruthy();
       else await waitFor(() => expect(c0(view).deployStatus).toHaveBeenCalled());
-      for (const other of ['Building', 'Build failed', 'Waiting', 'Live'].filter(b => b !== badge)) expect(screen.queryByText(other)).toBeNull();
+      for (const other of ['Building', 'Build failed', 'Waiting', 'Live'].filter(b => b !== badge)) expect(screen.queryByRole('img', { name: other })).toBeNull();
       view.unmount();
     }
   });
@@ -186,9 +492,10 @@ describe('PublishFlow — the destination list (sheet 10–14)', () => {
     const c = fakeClient(status({ ...REPO, host: 'pages', changed: 1 }), { publishChanges: vi.fn(() => new Promise<void>(r => { release = r; })) });
     open(c);
     await click('Publish');
-    await waitFor(() => expect(radio('Netlify').disabled).toBe(true));
+    await waitFor(() => expect(hostField().disabled).toBe(true));
+    expect(gitHub()).toBeDisabled();
     await act(async () => { release(); });
-    await waitFor(() => expect(radio('Netlify').disabled).toBe(false));
+    await waitFor(() => expect(hostField().disabled).toBe(false));
   });
 });
 
@@ -226,7 +533,7 @@ describe('PublishFlow — a GitHub destination without a repository (sheet 29–
     await waitFor(() => expect(c.log[0]).toBe('publish:my-site,true,Publish site'));
   });
 
-  it('33. name taken → the field says so + a free name + "Use existing" opens the list with it picked; invalid → GitHub\'s sentence', async () => {
+  it('33. name taken → the field says so + a free name; the taken repo is in the Repository dropdown; invalid → GitHub\'s sentence', async () => {
     const c = fakeClient(status(), { publish: vi.fn()
       .mockRejectedValueOnce(new GitError('name-taken', 'taken', { suggestion: 'my-site-2' }))
       .mockRejectedValueOnce(new GitError('invalid', 'Names can only contain letters.')) });
@@ -243,9 +550,10 @@ describe('PublishFlow — a GitHub destination without a repository (sheet 29–
     fireEvent.change(screen.getByLabelText('Repository name'), { target: { value: 'site' } });
     await click('Publish to Vercel');
     expect(await screen.findByText('site already exists')).toBeTruthy();
-    await click('Use existing');
+    await repoMenu('oleg/site'); // the taken one is in the dropdown: picked and checked in place
     await waitFor(() => expect(c.inspectRepo).toHaveBeenCalledWith('oleg', 'site'));
-    expect(radio('oleg/site').checked).toBe(true);
+    expect(await screen.findByDisplayValue('oleg/site')).toBeTruthy();
+    expect(screen.getByTestId('into-preview')).toBeTruthy();
   });
 
   it('37. Pages refused after the repo exists (private, free plan) → Make public & retry → public, Pages on', async () => {
@@ -273,7 +581,7 @@ describe('PublishFlow — a GitHub destination without a repository (sheet 29–
     expect(await screen.findByDisplayValue('oleg/site')).toBeTruthy();
     fireEvent.click(await enabled('Publish to GitHub Pages'));
     await waitFor(() => expect(c.publishChanges).toHaveBeenCalled());
-    expect(radio('GitHub Pages').checked).toBe(true);
+    expect(picked()).toBe('pages');
   });
 });
 
@@ -281,7 +589,7 @@ describe('PublishFlow — an existing repository (sheet 38–42)', () => {
   async function existing(c: GitClient, host = 'Vercel', onOpenVersions?: () => void) {
     open(c, onOpenVersions);
     await pick(host);
-    await click('Use existing');
+    await repoMenu('Find a repository…');
   }
   const use = async (repo = 'site') => fireEvent.click(await enabled(`Use ${repo}`));
 
@@ -301,7 +609,7 @@ describe('PublishFlow — an existing repository (sheet 38–42)', () => {
     expect(screen.getByDisplayValue('node_modules/ (15,554 files)')).toBeTruthy();
     expect(screen.getByDisplayValue('.astro/, .gitignore, .vscode/')).toBeTruthy();
     expect(screen.queryByLabelText('Repository name')).toBeNull();
-    expect(radio('main').checked).toBe(true);
+    expect(screen.getByLabelText('Branch')).toHaveValue('main'); // the Branch dropdown: the default branch
     await click('Publish into site');
     await waitFor(() => expect(c.log).toEqual(['publishInto:oleg,site,Publish site', expect.stringMatching(/^setHost:vercel,Update site · /)]));
   });
@@ -314,7 +622,7 @@ describe('PublishFlow — an existing repository (sheet 38–42)', () => {
     expect(await screen.findByText('Vercel already deploys site.')).toBeTruthy();
     expect(screen.getByText('GitHub Pages would be a second site.')).toBeTruthy();
     await click('Use Vercel instead');
-    expect(radio('Vercel').checked).toBe(true);
+    expect(picked()).toBe('vercel');
     expect(screen.queryByText('Vercel already deploys site.')).toBeNull();
     await click('Publish into site');
     await waitFor(() => expect(c.setHost).toHaveBeenCalledWith('vercel', expect.stringMatching(/^Update site · /)));
@@ -341,10 +649,11 @@ describe('PublishFlow — an existing repository (sheet 38–42)', () => {
   it('38/7/10. none you can push to → says so; a failed list → notice + Retry', async () => {
     const view = render(<PublishFlow client={fakeClient(status(), { repos: vi.fn(async () => []) })} projectName="My Site" check={check} onOpenVersions={() => {}} />);
     await pick('Vercel');
-    await click('Use existing');
+    await repoMenu('Find a repository…');
     expect(await screen.findByText('No repositories you can publish into.')).toBeTruthy();
     view.unmount();
-    const c = fakeClient(status(), { repos: vi.fn().mockRejectedValueOnce(new GitError('offline', 'You are offline')).mockResolvedValue(REPOS) });
+    const c = fakeClient(status(), { repos: vi.fn().mockRejectedValueOnce(new GitError('offline', 'You are offline')) // the dropdown's read
+      .mockRejectedValueOnce(new GitError('offline', 'You are offline')).mockResolvedValue(REPOS) });
     await existing(c);
     expect(await screen.findByText("You're offline.")).toBeTruthy();
     await click('Retry');
@@ -374,7 +683,7 @@ describe('PublishFlow — an existing repository (sheet 38–42)', () => {
     await pick('oleg/site');
     await use();
     expect(text(screen.getByTestId('into-preview'))).toContain('Empty: your site becomes its first version');
-    await click('Change');
+    await repoMenu('Find a repository…');
     fireEvent.click(await screen.findByRole('radio', { name: 'acme/docs' }));
     await use('docs');
     expect(await screen.findByText("docs isn't an Astro site.")).toBeTruthy();
@@ -434,13 +743,16 @@ describe('PublishFlow — an existing repository (sheet 38–42)', () => {
     await pick('oleg/site');
     await use();
     expect(screen.getByText('Goes live right away')).toBeTruthy();
-    await pick('A new branch');
+    await branchMenu('Create new branch');
     expect(document.activeElement).toBe(screen.getByLabelText('Branch name'));
     expect((await button('Publish to a new branch')).disabled).toBe(true);
     fireEvent.change(screen.getByLabelText('Branch name'), { target: { value: ' starquix ' } });
     await pick('GitHub Pages'); // E6/56: Pages publishes the live branch only
-    expect(screen.getByText('GitHub Pages only publishes main')).toBeTruthy();
-    expect(radio('A new branch').disabled).toBe(true);
+    fireEvent.click(screen.getByRole('button', { name: 'Branch options' }));
+    const create = await screen.findByRole('menuitem', { name: /Create new branch/ });
+    expect(create).toHaveAttribute('aria-disabled', 'true');
+    expect(create.textContent).toContain('GitHub Pages only publishes main');
+    fireEvent.click(screen.getByRole('button', { name: 'Branch options' })); // closed, the new branch kept for another host
     expect(await button('Publish into site')).toBeTruthy();
     await pick('Netlify');
     await click('Publish to starquix');
@@ -467,9 +779,9 @@ describe('PublishFlow — the current GitHub destination (sheet 43–64)', () =>
 
   it('44/51. live on Pages: the address (↗ opens it), Live, "Everything is published", Publish disabled', async () => {
     open(fakeClient(status({ ...REPO, host: 'pages' }), {}, [D({ state: 'success', url: 'https://github.com/oleg/site/actions/runs/1', liveUrl: 'https://oleg.github.io/site/' })]));
-    expect(await screen.findByDisplayValue('oleg.github.io/site')).toBeTruthy();
-    expect(screen.getByText('Live')).toBeTruthy();
-    await click('Open site');
+    expect(await screen.findByText('oleg.github.io/site')).toBeTruthy();
+    expect(screen.getByRole('img', { name: 'Live' })).toBeTruthy();
+    await click('oleg.github.io/site'); // the address is the link
     expect(opened()).toEqual(['https://oleg.github.io/site/']);
     expect(status$()).toBe('Everything is published');
     expect((await button('Publish')).disabled).toBe(true);
@@ -494,7 +806,7 @@ describe('PublishFlow — the current GitHub destination (sheet 43–64)', () =>
 
   it('54/28. from Cloudflare, a GitHub destination says the Cloudflare site stays online', async () => {
     open(fakeClient(status({ ...REPO, host: 'cloudflare' }), { cloudflareStatus: vi.fn(async () => CF_LIVE) }));
-    expect(await screen.findByDisplayValue('my-site.oleg.workers.dev')).toBeTruthy();
+    expect(await screen.findByText('my-site.oleg.workers.dev')).toBeTruthy();
     await pick('GitHub Pages');
     expect(status$()).toBe('Your Cloudflare site stays online.');
     expect(await button('Publish to GitHub Pages')).toBeTruthy();
@@ -536,16 +848,16 @@ describe('PublishFlow — the current GitHub destination (sheet 43–64)', () =>
 
   it('45. Netlify, nothing deployed yet → Waiting + "Connect" opens their import page (the steps in the tooltip)', async () => {
     open(fakeClient(status({ ...REPO, host: 'netlify' })));
-    expect(await screen.findByText('Waiting')).toBeTruthy();
+    expect(await screen.findByRole('img', { name: 'Waiting' })).toBeTruthy();
     expect(screen.getByText('Not connected yet')).toBeTruthy();
     expect(screen.getByTitle('On Netlify, choose GitHub, then pick oleg/site. Build settings are detected.')).toBeTruthy();
     await click('Connect');
     expect(opened()).toEqual(['https://app.netlify.com/start']);
   });
 
-  it('49. success without a site address → "On Vercel" + View deploy', async () => {
+  it('49. success without a site address → "Live on Vercel" + View deploy', async () => {
     open(fakeClient(status({ ...REPO, host: 'vercel' }), {}, [D({ state: 'success', url: 'https://vercel.com/oleg/site/x', liveUrl: null })]));
-    expect(await screen.findByPlaceholderText('On Vercel')).toBeTruthy();
+    expect(await screen.findByText('Live on Vercel')).toBeTruthy();
     await click('View deploy');
     expect(opened()).toEqual(['https://vercel.com/oleg/site/x']);
   });
@@ -564,10 +876,11 @@ describe('PublishFlow — the current GitHub destination (sheet 43–64)', () =>
       signInWait: vi.fn(async () => { c.set(status({ ...REPO, host: 'pages' })); return USER; }) });
     open(c);
     await click('Log in');
-    expect(await button('Log out')).toBeTruthy();
+    expect(await screen.findByRole('combobox', { name: 'Branch' })).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Log in' })).toBeNull();
     await waitFor(() => expect(c.deployStatus).toHaveBeenCalled());
     expect(c.log).toEqual([]); // no setHost · publishChanges · publish
-    expect(screen.queryByText('Building')).toBeNull(); // GitHub reports no build for this version (state none)
+    expect(screen.queryByRole('img', { name: 'Building' })).toBeNull(); // GitHub reports no build for this version (state none)
     expect(await screen.findByText('Everything is published')).toBeTruthy();
     expect(await button('Publish')).toBeDisabled();
   });
@@ -576,9 +889,9 @@ describe('PublishFlow — the current GitHub destination (sheet 43–64)', () =>
     vi.useFakeTimers({ shouldAdvanceTime: true });
     const c = fakeClient(status({ ...REPO, host: 'pages' }), {}, [D({ state: 'pending', liveUrl: 'https://oleg.github.io/site/' }), D({ state: 'success', liveUrl: 'https://oleg.github.io/site/' })]);
     open(c);
-    expect(await screen.findByText('Building')).toBeTruthy();
+    expect(await screen.findByRole('img', { name: 'Building' })).toBeTruthy();
     await act(async () => { await vi.advanceTimersByTimeAsync(10_000); });
-    await waitFor(() => expect(screen.getByText('Live')).toBeTruthy());
+    await waitFor(() => expect(screen.getByRole('img', { name: 'Live' })).toBeTruthy());
     const calls = c.deployStatus.mock.calls.length;
     await act(async () => { await vi.advanceTimersByTimeAsync(30_000); });
     expect(c.deployStatus.mock.calls.length).toBe(calls);
@@ -588,7 +901,7 @@ describe('PublishFlow — the current GitHub destination (sheet 43–64)', () =>
     vi.useFakeTimers({ shouldAdvanceTime: true });
     const c = fakeClient(status({ ...REPO, host: 'netlify' }));
     open(c);
-    expect(await screen.findByText('Waiting')).toBeTruthy();
+    expect(await screen.findByRole('img', { name: 'Waiting' })).toBeTruthy();
     await act(async () => { await vi.advanceTimersByTimeAsync(10 * 60_000 + 10_000); });
     const calls = c.deployStatus.mock.calls.length;
     await act(async () => { await vi.advanceTimersByTimeAsync(60_000); });
@@ -605,7 +918,7 @@ describe('PublishFlow — the current GitHub destination (sheet 43–64)', () =>
     vi.useFakeTimers({ shouldAdvanceTime: true });
     open(fakeClient(status({ ...REPO, host: 'pages', changed: 1 })));
     fireEvent.click(await enabled('Publish'));
-    expect(await screen.findByText('Building')).toBeTruthy(); // the push, before GitHub registers its run
+    expect(await screen.findByRole('img', { name: 'Building' })).toBeTruthy(); // the push, before GitHub registers its run
     await act(async () => { await vi.advanceTimersByTimeAsync(130_000); });
     expect(await screen.findByText("GitHub hasn't started the build yet.")).toBeTruthy();
     await click('Open Actions');
@@ -620,10 +933,11 @@ describe('PublishFlow — the current GitHub destination (sheet 43–64)', () =>
     await waitFor(() => expect(c.publishChanges).toHaveBeenCalled());
   });
 
-  it('44. Netlify off the live branch → the Branch row + Pull request (live...branch)', async () => {
+  it('44. Vercel off the live branch → the Branch field says what it builds; the pull request (live...branch) is in the repository menu', async () => {
     open(fakeClient(status({ ...REPO, host: 'vercel', branch: 'starquix' }), {}, [D({ liveBranch: 'main' })]));
     expect(await screen.findByText('Vercel builds main')).toBeTruthy();
-    await click('Pull request');
+    await menu();
+    fireEvent.click(await screen.findByText('Open pull request'));
     expect(opened()).toEqual(['https://github.com/oleg/site/compare/main...starquix?expand=1']);
   });
 });
@@ -632,7 +946,7 @@ describe('PublishFlow — the Pages site branch (B4, site ledger)', () => {
   // Owner, 2026-10-20, trying the build on personal-site (on debugging = default = site): "can't select anything".
   it('site 1. the field always says which branch the site shows; with nothing to switch its menu has only that one, checked', async () => {
     open(fakeClient(status({ ...REPO, host: 'pages' }), {}, [D({ state: 'success' })]));
-    expect(await screen.findByText('Live')).toBeTruthy();
+    expect(await screen.findByRole('img', { name: 'Live' })).toBeTruthy();
     const row = screen.getByTestId('site-branch');
     expect(text(row)).toContain('Site branch');
     expect(text(row)).toContain('main');
@@ -644,7 +958,7 @@ describe('PublishFlow — the Pages site branch (B4, site ledger)', () => {
     open(c);
     const row = await screen.findByTestId('site-branch');
     expect(text(row)).toContain('main');
-    expect(screen.queryByText('Building')).toBeNull();
+    expect(screen.queryByRole('img', { name: 'Building' })).toBeNull();
     await showOnSite('redesign');
     await waitFor(() => expect(c.log).toEqual([expect.stringMatching(/^pagesBranch:redesign,Update site · /)]));
   });
@@ -740,7 +1054,7 @@ describe('PublishFlow — another repository / Disconnect (R1–R11, sheet 56–
     expect(screen.queryByLabelText('Repository name')).toBeNull();
     await menu();
     fireEvent.click(await screen.findByText('Use another repository'));
-    await click('Use existing');
+    await repoMenu('Find a repository…');
     expect(await screen.findByRole('radio', { name: 'acme/docs' })).toBeTruthy();
     expect(screen.queryByRole('radio', { name: 'oleg/site' })).toBeNull(); // R2: not the one in use
     await click('Back');
@@ -755,19 +1069,15 @@ describe('PublishFlow — another repository / Disconnect (R1–R11, sheet 56–
     fireEvent.click(await screen.findByText('Use another repository'));
     await click('Publish to GitHub Pages');
     expect(await screen.findByText("You're offline.")).toBeTruthy();
-    expect(screen.queryByRole('button', { name: 'Repository options' })).toBeNull();
+    expect(screen.queryByDisplayValue('oleg/site')).toBeNull(); // the linked repository is gone
     expect(screen.getByLabelText('Repository name')).toBeTruthy();
   });
 
-  // Owner 2026-11-10: outside ⌘Z, just do it — the repo stays on GitHub and can be connected again.
-  it('59/R9. Disconnect acts at once — no question → the no-repository rows', async () => {
-    const c = fakeClient(status({ ...REPO, host: 'pages' }), { disconnect: vi.fn(async () => { c.set(status({ host: 'pages' })); }) });
-    open(c);
+  it('59/R9. the menu has no Disconnect: Push to GitHub off is the way (the two layers)', async () => {
+    open(fakeClient(status({ ...REPO, host: 'pages' })));
     await menu();
-    fireEvent.click(await screen.findByText('Disconnect'));
-    expect(screen.queryByText(/Disconnect oleg\/site\?/)).toBeNull();
-    expect(await screen.findByLabelText('Repository name')).toBeTruthy();
-    expect(radio('GitHub Pages').checked).toBe(true);
+    expect(await screen.findByText('Use another repository')).toBeTruthy();
+    expect(screen.queryByText('Disconnect')).toBeNull();
   });
 });
 

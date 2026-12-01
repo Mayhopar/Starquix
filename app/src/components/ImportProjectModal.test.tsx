@@ -22,7 +22,7 @@ function pick(input: HTMLInputElement, paths = ['site/src/pages/index.astro']) {
 describe('ImportProjectModal', () => {
   it('says what the import skips and its limits before a folder is picked', () => {
     render(<ImportProjectModal isOpen onClose={() => {}} onImported={() => {}} />);
-    expect(screen.getByText('Import Astro project')).toBeInTheDocument();
+    expect(screen.getByText('Import project')).toBeInTheDocument();
     expect(screen.getByText(/Skips node_modules, \.git and build output\./)).toBeInTheDocument();
     expect(screen.getByText(/Up to 2,000 files \/ 500 MB\./)).toBeInTheDocument();
   });
@@ -31,7 +31,7 @@ describe('ImportProjectModal', () => {
     render(<ImportProjectModal isOpen onClose={() => {}} onImported={() => {}} />);
     pick(screen.getByTestId('import-folder-input') as HTMLInputElement,
       ['site/package.json', 'site/.gitignore', 'site/node_modules/a.js', 'site/node_modules/b.js', 'site/.git/HEAD', 'site/dist/index.html']);
-    expect(screen.getByRole('button', { name: '2 files selected' })).toBeInTheDocument();
+    expect(screen.getByLabelText('Folder')).toHaveValue('2 files selected');
   });
 
   it('cannot be dismissed while the import runs (#29)', async () => {
@@ -44,7 +44,6 @@ describe('ImportProjectModal', () => {
     pick(screen.getByTestId('import-folder-input') as HTMLInputElement);
     fireEvent.click(screen.getByRole('button', { name: 'Import' }));
     await screen.findByRole('button', { name: /Importing…/ }); // the spinner adds 'Loading' to the name
-    expect(screen.getByRole('button', { name: 'Cancel' })).toBeDisabled();
     expect(screen.getByRole('button', { name: 'Close' })).toBeDisabled();
     fireEvent.keyDown(document, { key: 'Escape' });
     fireEvent.mouseDown(document.body);
@@ -79,7 +78,8 @@ it('retains the selected folder after a quota failure and gives non-destructive 
   fireEvent.click(screen.getByRole('button', { name: 'Import' }));
   await screen.findByText('Browser storage could not complete this action.');
   expect(screen.getByRole('status')).toHaveTextContent(/Browser storage could not complete this action/);
-  expect(screen.getByRole('button', { name: '1 files selected' })).toBeEnabled();
+  expect(screen.getByLabelText('Folder')).toHaveValue('1 files selected');
+  expect(screen.getByRole('button', { name: 'Choose folder…' })).toBeEnabled();
   expect(screen.getByLabelText('Project name')).toHaveValue('site');
   expect(onImported).not.toHaveBeenCalled();
   fireEvent.click(screen.getByRole('button', { name: 'Import' }));
@@ -97,6 +97,7 @@ it('explains a folder read failure without exposing its raw cause or dropping th
   expect(screen.getByRole('status')).toHaveTextContent('The selected folder could not be read.');
   expect(screen.queryByText(/token=secret/)).toBeNull();
   expect(screen.getByLabelText('Project name')).toHaveValue('site');
-  expect(screen.getByRole('button', { name: '1 files selected' })).toBeEnabled();
+  expect(screen.getByLabelText('Folder')).toHaveValue('1 files selected');
+  expect(screen.getByRole('button', { name: 'Choose folder…' })).toBeEnabled();
   expect(onImported).not.toHaveBeenCalled();
 });
