@@ -217,6 +217,7 @@ test('W1: a WordPress-like site imports by URL as an Astro project', async () =>
     let page; ({ app, page } = await launch(setupEnv(temp)));
     const start = async () => {
       await page.getByRole('button', { name: 'Import project', exact: true }).click();
+      await page.getByRole('tab', { name: 'WordPress', exact: true }).click();
       await page.getByLabel('Website URL', { exact: true }).fill(origin);
       await expect(page.getByLabel('Project name', { exact: true })).toHaveValue('127.0.0.1');
       await page.getByRole('button', { name: 'Import', exact: true }).click();

@@ -68,6 +68,7 @@ test('W2: a blog that says what it holds: every post comes in, comments are data
   try {
     let page; ({ app, page } = await launch(setupEnv(temp)));
     await page.getByRole('button', { name: 'Import project', exact: true }).click();
+    await page.getByRole('tab', { name: 'WordPress', exact: true }).click();
     await page.getByLabel('Website URL', { exact: true }).fill(origin);
     await page.getByRole('button', { name: 'Import', exact: true }).click();
     await expect(page).toHaveURL(/\/editor\/browser_/, { timeout: 240_000 });

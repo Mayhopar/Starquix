@@ -4,8 +4,12 @@
 
 ## Tabs — underline style (page/panel level)
 ```tsx
-<Tabs options={[{value,label,title?}]} value onChange size="md|sm" />
+<Tabs options={[{value,label,title?}]} value onChange size="md|sm" disabled? />
 ```
+- `disabled`: the whole strip waits (an import under way in the Import window); the picked tab stays marked, the others dim
+  to `text-text-disabled`.
+- In a window (Import): the strip sits right under the header, `px-4 border-b border-stroke` — the 16px edge and the
+  header's rule; each tab's own `Pane` below it.
 
 ## SegmentedControl — boxed group (property values)
 ```tsx
