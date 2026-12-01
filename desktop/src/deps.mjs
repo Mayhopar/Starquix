@@ -13,7 +13,6 @@ import { fileURLToPath } from 'node:url';
 export const NO_TITLE = fileURLToPath(new URL('./no-title.cjs', import.meta.url));
 
 const run = promisify(execFile);
-const MERGED = '.sq-merged'; // marks a node_modules we built (a user's own real one is kept)
 const absent = error => { if (error.code === 'ENOENT') return null; throw error; };
 // Windows: a file symlink needs admin rights or Developer Mode. npm's .cmd/.ps1 shims find ..\<pkg> from their own
 // folder, so a copy (first one wins, like the links) runs the same package.
@@ -74,12 +73,11 @@ async function packageEntries(dir) {
 
 /** <project>/node_modules: a link to the shared runtime, or — with extras — a merged folder of
  *  per-package links: the extras the site declared (its own newer major of a runtime package wins, #13), then
- *  shared (one Astro for every project), then what the extras pulled in. A real node_modules the
- *  project brought itself is kept as is. Rebuilt on every open (self-healing, cheap). */
+ *  shared (one Astro for every project), then what the extras pulled in. Rebuilt on every open (self-healing,
+ *  cheap) — also over a real folder: `npm install` in the project made it, and its Astro lacked what the preview needs (#134). */
 export async function linkNodeModules(projectDir, sharedDir, extrasDir) {
   const link = path.join(projectDir, 'node_modules');
   const stat = await fs.lstat(link).catch(absent);
-  if (stat?.isDirectory() && !await fs.stat(path.join(link, MERGED)).catch(absent)) return; // the user's own
   if (!extrasDir) {
     if (stat?.isSymbolicLink() && await fs.realpath(link).catch(() => null) === await fs.realpath(sharedDir)) return;
     await fs.rm(link, { recursive: true, force: true });
@@ -104,7 +102,6 @@ export async function linkNodeModules(projectDir, sharedDir, extrasDir) {
       await linkBin(path.join(dir, '.bin', name), path.join(staging, '.bin', name)).catch(e => { if (e.code !== 'EEXIST') throw e; });
     }
   }
-  await fs.writeFile(path.join(staging, MERGED), '');
   await fs.rm(link, { recursive: true, force: true });
   await fs.rename(staging, link);
 }

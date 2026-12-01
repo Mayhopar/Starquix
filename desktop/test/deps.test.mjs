@@ -31,12 +31,12 @@ describe('linkNodeModules (no extras: one link to the shared runtime)', () => {
     expect(await fs.realpath(path.join(project, 'node_modules'))).toBe(await fs.realpath(deps));
   });
 
-  it('keeps a real node_modules folder (import installed its own deps)', async () => {
+  it('replaces a real node_modules folder (`npm install` run inside the project, #134)', async () => {
     const deps = await tmp(); const project = await tmp();
     await fs.mkdir(path.join(project, 'node_modules'));
     await fs.writeFile(path.join(project, 'node_modules', 'marker'), 'x');
     await linkNodeModules(project, deps, null);
-    expect(await fs.readFile(path.join(project, 'node_modules', 'marker'), 'utf8')).toBe('x');
+    expect(await fs.realpath(path.join(project, 'node_modules'))).toBe(await fs.realpath(deps));
   });
 });
 
