@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { BudgetError, normalize, runAgent, userPrompt } from './agent';
+import { BudgetError, IMAGE_MODEL, IMAGE_TOKENS, normalize, runAgent, userPrompt } from './agent';
 import { Repo } from './repo';
 import { gitServer } from './test/git-server';
 
@@ -13,11 +13,12 @@ afterEach(() => srv.close());
 
 /** A fake Workers AI that answers with the scripted turns in order (OpenAI shape), recording what it was sent. */
 function scripted(turns: Array<Array<[string, Record<string, unknown>]> | string>) {
-  const seen: any[] = [];
+  const seen: any[] = []; const images: any[] = [];
   let i = 0;
   return {
-    seen,
-    run: async (_model: string, input: any) => {
+    seen, images,
+    run: async (model: string, input: any) => {
+      if (model === IMAGE_MODEL) { images.push(input); return { image: btoa('\xff\xd8\xff') }; } // a JPEG's first bytes
       seen.push(structuredClone(input.messages));
       const t = turns[Math.min(i++, turns.length - 1)];
       const message = typeof t === 'string' ? { role: 'assistant', content: t }
@@ -98,6 +99,25 @@ describe('runAgent', () => {
     expect(r.summary).toBe('Which page?');
   });
 
+  it('sees the earlier messages of the chat between the rules and the new request (owner 2026-12-01: "where is zalupa?")', async () => {
+    const ai = scripted([[['done', { summary: 'ok' }]]]);
+    const history = [{ role: 'user' as const, content: 'write zalupa in the title' }, { role: 'assistant' as const, content: "The preview didn't build." }];
+    await runAgent({ ai, model: 'm', repo, rules: null, history, requests: ["where's zalupa"], photos: [], spend: spendOk });
+    expect(ai.seen[0].slice(1)).toEqual([...history, { role: 'user', content: "where's zalupa" }]);
+  });
+
+  it('generate_image makes a picture with the image model, saves it in the site and counts against the budget', async () => {
+    const ai = scripted([[['generate_image', { prompt: 'A cosy bakery storefront at dawn', name: 'Bakery front!' }],
+      ['generate_image', { prompt: 'Another one', name: 'Bakery front' }], ['generate_image', { prompt: ' ', name: 'x' }]], [['done', { summary: 'ok' }]]]);
+    const spent: number[] = [];
+    await runAgent({ ai, model: 'm', repo, rules: null, requests: ['add a picture of our shop'], photos: [], spend: async n => { spent.push(n); return true; } });
+    expect(ai.images).toEqual([{ prompt: 'A cosy bakery storefront at dawn', steps: 8 }, { prompt: 'Another one', steps: 8 }]);
+    expect(results(ai)).toEqual(['Saved public/uploads/bakery-front.jpg. Use it as /uploads/bakery-front.jpg.',
+      'Saved public/uploads/bakery-front-2.jpg. Use it as /uploads/bakery-front-2.jpg.', 'Refused: describe the picture in prompt.']);
+    expect(await repo.read('public/uploads/bakery-front.jpg')).toEqual(new Uint8Array([0xff, 0xd8, 0xff]));
+    expect(spent.filter(n => n === IMAGE_TOKENS)).toHaveLength(2);
+  });
+
   it('stops when the budget is gone', async () => {
     await expect(runAgent({ ai: scripted([[['list_files', {}]]]), model: 'm', repo, rules: null, requests: ['x'], photos: [], spend: async () => false }))
       .rejects.toBeInstanceOf(BudgetError);
@@ -118,8 +138,13 @@ describe('normalize', () => {
 });
 
 describe('userPrompt', () => {
-  it('numbers follow-ups and lists photos with their public URL', () => {
-    expect(userPrompt(['Add a post', 'Make it shorter'], ['public/uploads/a.jpg'])).toContain('2. Make it shorter');
+  it('lists photos with their public URL', () => {
     expect(userPrompt(['Add'], ['public/uploads/a.jpg'])).toContain('public/uploads/a.jpg (use as /uploads/a.jpg)');
+  });
+  it('a follow-up on a draft is only the new message: the earlier asks are in the chat above, in the order they came (owner 2026-12-01: "What did I just ask you?" got the draft\'s last change)', () => {
+    const p = userPrompt(['Zalupa', 'Zalupa HD', 'What did I just ask you?'], []);
+    expect(p).toMatch(/What did I just ask you\?$/);
+    expect(p).toContain('draft');
+    expect(p).not.toContain('Zalupa');
   });
 });

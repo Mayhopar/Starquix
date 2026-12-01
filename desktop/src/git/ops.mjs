@@ -22,6 +22,9 @@ const str = (v, name, max = 200) => {
 const BUILD_COMMAND = 'npm run build && node -e "let s=\'\';try{s=require(\'node:child_process\').execSync(\'git rev-parse HEAD\').toString().trim()}catch{}require(\'node:fs\').writeFileSync(\'dist/sq-build.txt\',s||process.env.WORKERS_CI_COMMIT_SHA||\'local\')"';
 const siteWrangler = worker => `${JSON.stringify({ name: worker, compatibility_date: COMPATIBILITY_DATE, assets: { directory: './dist', ...ASSET_CONFIG },
   build: { command: BUILD_COMMAND }, workers_dev: true, preview_urls: true, previews: {} }, null, 2)}\n`;
+// The site's wrangler.jsonc turns preview URLs on (siteWrangler, for Agent). shortcut: plain JSON only, as siteWrangler
+// writes it; a hand-edited one with comments counts as off — parse JSONC if owners start editing it.
+const previewUrls = dir => fsp.readFile(path.join(dir, 'wrangler.jsonc'), 'utf8').then(t => JSON.parse(t).preview_urls === true, () => false);
 const httpsUrl = v => { if (typeof v !== 'string' || !/^https:\/\/[^\s/]+$/.test(v)) throw fail('invalid', 'Invalid address'); return v; };
 const oid = v => { if (typeof v !== 'string' || !/^[0-9a-f]{40}$/.test(v)) throw fail('invalid', 'Invalid version id'); return v; };
 const OFFLINE = ['ENOTFOUND', 'ECONNREFUSED', 'ECONNRESET', 'ETIMEDOUT', 'EAI_AGAIN', 'ENETUNREACH'];
@@ -392,7 +395,7 @@ const OPS = {
     const uploaded = await cf.upload(account.id, worker, files);
     if (!confirmed) { // a new, recreated or adopted Worker gets its workers.dev address; an existing one keeps the user's setting
       if (!(await cached(ctx, `cf-sub:${account.id}`, () => cf.subdomain(account.id)))) await cf.createSubdomain(account.id, siteSlug(name)); // 19
-      await cf.enableWorkersDev(account.id, worker);
+      await cf.enableWorkersDev(account.id, worker, await previewUrls(engine.dir)); // an Agent site's drafts are previewed there
     }
     // The tag marks a COMPLETE publish: a failed workers.dev step leaves it unset, so the next publish redoes it (review 2);
     // an answer without one falls back to the account list's (review 9).
@@ -487,12 +490,18 @@ const OPS = {
   agentStatus: ctx => ctx.agent.status(),
   agentDeploy: async (ctx, _engine, a) => ctx.agent.deploy((await signedInAccount(ctx.cloudflare)).id, str(a.token, 'token', 200)),
   agentConnect: (ctx, _engine, a) => ctx.agent.connect(str(a.name, 'name', 64)),
+  /** This app's bot onto the installed one when that is another (`check`: only says); see agent.mjs update. */
+  agentUpdate: async (ctx, _engine, a) => ctx.agent.update((await signedInAccount(ctx.cloudflare)).id, a.check === true),
   agentGitHubStart: ctx => ctx.agent.githubStart(),
   agentGitHub: ctx => ctx.agent.github(),
   agentBuilt: async (ctx, _engine, a) => ({ commit: await ctx.agent.built(httpsUrl(a.url)) }),
   /** "I've connected it" (wizard step 6): Cloudflare builds on the next push to main, so start its first build from here
-   *  — a version (empty if nothing changed) pushed to GitHub. */
+   *  — a version (empty if nothing changed) pushed to GitHub. Preview URLs go on first: drafts are previewed there, and a
+   *  Worker made again since agentSite (Unpublish, then Publish) has them off (owner 2026-12-01: "as non manual as possible"). */
   async agentKick(ctx, engine) {
+    const account = await signedInAccount(ctx.cloudflare); const worker = await ownWorker(engine, account);
+    if (!worker) throw fail('invalid', 'Publish this site to Cloudflare first');
+    await ctx.cloudflare.enableWorkersDev(account.id, worker, true);
     await engine.save("Start Cloudflare's first build (Agent)", commitAuthor(await currentUser(ctx).catch(() => null)), { allowEmpty: true });
     await engine.push();
     return { wrote: false };
@@ -534,7 +543,7 @@ const OPS = {
 export const GIT_OPS = Object.keys(OPS);
 /** Account ops never read the project tree and may wait minutes (device flow, the Cloudflare window): no project lane. */
 export const ACCOUNT_OPS = new Set(['signIn', 'signInWait', 'signInCancel', 'signOut', 'user', 'repos',
-  'cloudflareConnect', 'cloudflareAccount', 'cloudflareSearch', 'cloudflareDisconnect', 'agentStatus', 'agentDeploy', 'agentConnect', 'agentGitHubStart', 'agentGitHub', 'agentBuilt']);
+  'cloudflareConnect', 'cloudflareAccount', 'cloudflareSearch', 'cloudflareDisconnect', 'agentStatus', 'agentDeploy', 'agentUpdate', 'agentConnect', 'agentGitHubStart', 'agentGitHub', 'agentBuilt']);
 
 export async function runGitOp(ctx, dir, op, args) {
   if (!Object.hasOwn(OPS, op)) throw encodeError(fail('invalid', `Unknown git op: ${op}`));

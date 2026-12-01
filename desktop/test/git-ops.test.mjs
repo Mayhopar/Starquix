@@ -21,7 +21,7 @@ const rejectsWith = async (p, code) => { const e = await p.then(() => null, x =>
 const signedOut = { token: async () => null, user: async () => null, start: async () => { throw new Error('x'); }, cancel() {}, signOut: async () => {} };
 
 it('allowlist: exactly the planned ops; unknown op and non-object args are refused', async () => {
-  expect(GIT_OPS.sort()).toEqual(['abort', 'agentBuilt', 'agentConnect', 'agentDeploy', 'agentGitHub', 'agentGitHubStart', 'agentKick', 'agentSite', 'agentStatus', 'branches', 'cloudflareAccount', 'cloudflareAddress', 'cloudflareConnect', 'cloudflareDisconnect',
+  expect(GIT_OPS.sort()).toEqual(['abort', 'agentBuilt', 'agentConnect', 'agentDeploy', 'agentGitHub', 'agentGitHubStart', 'agentKick', 'agentSite', 'agentStatus', 'agentUpdate', 'branches', 'cloudflareAccount', 'cloudflareAddress', 'cloudflareConnect', 'cloudflareDisconnect',
     'cloudflareDomain', 'cloudflarePublish', 'cloudflareSearch', 'cloudflareStatus', 'cloudflareUnpublish', 'createBranch', 'deployStatus', 'disconnect', 'discard',
     'finish', 'history', 'inspectRepo', 'makePublic', 'pagesBranch', 'publish', 'publishChanges', 'publishInto', 'pull', 'push', 'refresh', 'repos', 'resolve', 'restore', 'save',
     'setHost', 'signIn', 'signInCancel', 'signInWait', 'signOut', 'status', 'switchBranch', 'typeCheck', 'user'].sort());
@@ -88,7 +88,7 @@ it('agentSite: a project must be on Cloudflare, then on GitHub, before Agent can
 
 it('account ops are exactly the ones that skip the project lane', async () => {
   const { ACCOUNT_OPS } = await import('../src/git/ops.mjs');
-  expect([...ACCOUNT_OPS].sort()).toEqual(['agentBuilt', 'agentConnect', 'agentDeploy', 'agentGitHub', 'agentGitHubStart', 'agentStatus', 'cloudflareAccount', 'cloudflareConnect', 'cloudflareDisconnect', 'cloudflareSearch',
+  expect([...ACCOUNT_OPS].sort()).toEqual(['agentBuilt', 'agentConnect', 'agentDeploy', 'agentGitHub', 'agentGitHubStart', 'agentStatus', 'agentUpdate', 'cloudflareAccount', 'cloudflareConnect', 'cloudflareDisconnect', 'cloudflareSearch',
     'repos', 'signIn', 'signInCancel', 'signInWait', 'signOut', 'user']);
 });
 
@@ -224,7 +224,7 @@ function fakeCloudflare(over = {}) {
     upload: async (a, name, files) => { if (!workers.has(name)) workers.set(name, `t${++n}`); log.push(`upload:${a}:${name}:${files.length}`); return workers.get(name); },
     subdomain: async () => state.sub,
     createSubdomain: async (_a, slug) => { log.push(`createSubdomain:${slug}`); state.sub = slug; return slug; },
-    enableWorkersDev: async (_a, name) => { log.push(`workersDev:${name}`); },
+    enableWorkersDev: async (_a, name, previews) => { log.push(`workersDev:${name}${previews ? ':previews' : ''}`); },
     reachable: async (url, hash) => { log.push(`reach:${url}`); expect(hash).toBe(INDEX_HASH); return state.reachable; },
     search: async (_a, q) => { log.push(`search:${q}`); return [{ name: q, kind: 'buy', price: '10.44', renewal: '10.44', currency: 'USD' }]; },
     buy: async (_a, d, quote, autoRenew) => { log.push(`buy:${d}:${quote.price}:${quote.currency}:${autoRenew}`); return state.buyState; },
@@ -609,6 +609,27 @@ it('U2–U4. unpublish takes the Worker down and keeps name + account + domain; 
   expect(back.domain).toMatchObject({ name: 'bakery.com', state: 'https' }); // the poll re-attached it (setup phase)…
   expect((await runGitOp(ctx, dir, 'cloudflareStatus')).domain).toMatchObject({ state: 'live' }); // …and it answers
   expect(cf.domains.get('bakery.com')).toBe('my-site');
+});
+
+it('an Agent site keeps its preview URLs when Publish re-makes its Worker (Unpublish, then Publish): its drafts are previewed there (owner 2026-12-01)', async () => {
+  const cf = fakeCloudflare(); const ctx = cfCtx(cf); const dir = await published(cf, ctx);
+  await fsp.writeFile(path.join(dir, 'wrangler.jsonc'), `${JSON.stringify({ name: 'my-site', preview_urls: true, previews: {} }, null, 2)}\n`); // as agentSite writes it
+  await runGitOp(ctx, dir, 'cloudflareUnpublish');
+  await runGitOp(ctx, dir, 'cloudflarePublish', PUBLISH());
+  expect(cf.log.at(-1)).toBe('workersDev:my-site:previews');
+  await fsp.writeFile(path.join(dir, 'wrangler.jsonc'), '{ "name": "my-site" }\n'); // not an Agent site: previews stay off
+  await runGitOp(ctx, dir, 'cloudflareUnpublish');
+  await runGitOp(ctx, dir, 'cloudflarePublish', PUBLISH());
+  expect(cf.log.at(-1)).toBe('workersDev:my-site');
+});
+
+it('"I\'ve connected it" turns the Worker\'s preview URLs on (Agent\'s drafts are previewed there), then starts Cloudflare\'s first build (owner 2026-12-01)', async () => {
+  const cf = fakeCloudflare(); const ctx = cfCtx(cf); const dir = await published(cf, ctx);
+  await createEngine(dir, { http }).setRemote(server.url(bareRepo(root, 'kick')));
+  expect(await runGitOp(ctx, dir, 'agentKick')).toEqual({ wrote: false });
+  expect(cf.log.at(-1)).toBe('workersDev:my-site:previews');
+  expect((await runGitOp(ctx, dir, 'history'))[0].message.trim()).toBe("Start Cloudflare's first build (Agent)");
+  expect(await runGitOp(ctx, dir, 'status')).toMatchObject({ ahead: 0 }); // pushed
 });
 
 it('U5/U8. an unpublish Cloudflare refuses changes nothing locally; nothing published on this account → invalid', async () => {

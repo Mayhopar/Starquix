@@ -34,6 +34,7 @@ function world(over: { cf?: boolean; user?: boolean; repo?: boolean; installed?:
     agentSite: vi.fn(async (_n: string, clients?: boolean) => ({ ...SITE, invite: clients ? 'https://t.me/acme_bot?start=CLIENTCODE' : null })),
     agentBuilt: vi.fn(async () => ({ commit: w.built ? 'abc123' : null })),
     agentKick: vi.fn(async () => ({ wrote: false })),
+    agentUpdate: vi.fn(async (_check?: boolean) => ({ outdated: false })),
   };
   return { w, client: client as unknown as GitClient & Record<string, ReturnType<typeof vi.fn>> };
 }
@@ -97,14 +98,76 @@ describe('Agent setup wizard (prototype)', () => {
     w.installation = true;
     await waitFor(() => expect(client.agentSite).toHaveBeenCalledWith('Acme Site'), { timeout: 5000 });
     expect(client.cloudflarePublish).toHaveBeenCalledWith('Acme Site', 'Publish for Agent');
-    expect(await screen.findByText('Builds for non-production branches')).toBeInTheDocument(); // connected: on to Cloudflare's builds
+    expect(await screen.findByText('Enable Preview builds')).toBeInTheDocument(); // connected: on to Cloudflare's builds
+  });
+
+  it('a push GitHub refuses (its sign-in was revoked: 401) asks to sign in again, as Publish does; Sign in again signs out (owner 2026-12-01)', async () => {
+    seed({ ...CHECKED, site: SITE, cloudflareOpened: true });
+    const { w, client } = world({ installed: true, installation: true });
+    client.agentKick.mockRejectedValueOnce(new Error(`sq-git:${JSON.stringify({ code: 'signed-out', message: 'HTTP Error: 401 Unauthorized' })}`));
+    client.signOut.mockImplementation(async () => { w.user = false; });
+    open(client);
+    fireEvent.click(await button("I've connected it"));
+    expect(await screen.findByText('Sign in to GitHub again.')).toBeInTheDocument();
+    expect(screen.queryByText(/401/)).toBeNull(); // never the raw error
+    fireEvent.click(await button('Sign in again'));
+    await waitFor(() => expect(client.signOut).toHaveBeenCalled());
+    expect(await button('Log in')).toBeInTheDocument(); // the GitHub step asks again (Cloudflare is still logged in)
+  });
+
+  it('while Cloudflare builds after "I\'ve connected it", the step spins until the build lands (owner 2026-12-01: "nothing suggests it\'s working")', async () => {
+    seed({ ...CHECKED, site: SITE, cloudflareOpened: true, opened: true });
+    const { w, client } = world({ installed: true, installation: true });
+    open(client);
+    fireEvent.click(await button("I've connected it"));
+    await waitFor(() => expect(client.agentKick).toHaveBeenCalled());
+    await new Promise(r => setTimeout(r, 50)); // the kick's own spinner is over
+    expect(screen.getAllByRole('status', { name: 'Loading' })).toHaveLength(1); // the builds step's circle
+    w.built = true;
+    expect(await screen.findByText(/Agent is set up/, {}, { timeout: 15_000 })).toBeInTheDocument(); // the next build check (10 s)
+    expect(screen.queryByRole('status', { name: 'Loading' })).toBeNull();
+  }, 20_000);
+
+  it('a Cloudflare or GitHub read that failed is asked again: the window never sits without a way on (owner 2026-12-01)', async () => {
+    seed({ ...CHECKED, site: SITE, opened: true });
+    const { client } = world({ installed: true, installation: true });
+    client.cloudflareStatus.mockRejectedValueOnce(new Error('not ready'));
+    client.status.mockRejectedValueOnce(new Error('not ready'));
+    open(client);
+    expect(await screen.findByText(/Oleg|Mine/, {}, { timeout: 8000 })).toBeInTheDocument(); // Cloudflare's account: answered on the retry
+    expect(client.cloudflareStatus.mock.calls.length).toBeGreaterThanOrEqual(2);
+    expect((await screen.findAllByText('oleg/acme-site', {}, { timeout: 8000 })).length).toBe(2); // GitHub's repo too (and Agent's access)
+  }, 20_000);
+
+  it('an old failure does not greet you: opening the window again starts clean (owner 2026-12-01: "this doesn\'t go away")', async () => {
+    seed({ ...CHECKED, site: SITE, cloudflareOpened: true });
+    const { client } = world({ installed: true, installation: true });
+    client.agentKick.mockRejectedValueOnce(new Error('Cloudflare is busy'));
+    const props = { onClose: () => {}, client, projectId: 'p1', projectName: 'Acme Site' };
+    const view = render(<AgentWindow isOpen {...props} />);
+    fireEvent.click(await button("I've connected it"));
+    expect(await screen.findByText('Cloudflare is busy')).toBeInTheDocument();
+    view.rerender(<AgentWindow isOpen={false} {...props} />);
+    view.rerender(<AgentWindow isOpen {...props} />);
+    await waitFor(() => expect(screen.queryByText('Cloudflare is busy')).toBeNull());
+  });
+
+  it('Cloudflare builds stays done once seen, even when the live site later lacks a build stamp (an app Publish uploads none)', async () => {
+    seed({ ...CHECKED, site: SITE, cloudflareOpened: true, opened: true });
+    const first = world({ installed: true, installation: true, built: true });
+    const view = open(first.client);
+    expect(await screen.findByText(/Agent is set up/)).toBeInTheDocument();
+    view.unmount();
+    open(world({ installed: true, installation: true, built: false }).client);
+    expect(await screen.findByText(/Agent is set up/)).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Start the build again' })).toBeNull();
   });
 
   it('step 6: Cloudflare opened on the site; done once Cloudflare has built it; step 7 opens Telegram as the owner', async () => {
     seed({ ...CHECKED, site: SITE });
     const { w, client } = world({ installed: true, installation: true });
     open(client);
-    expect(await screen.findByText(/Leave the build and deploy commands/)).toBeInTheDocument(); // the repo's config stamps each build
+    expect(await screen.findByText(/Leave the rest as Cloudflare fills it in/)).toBeInTheDocument(); // the repo's config stamps each build
     fireEvent.click(await button('Open Cloudflare'));
     expect(opened).toHaveBeenCalledWith('https://dash.cloudflare.com/a1/workers/services/view/acme-site/production/settings', '_blank', 'noopener,noreferrer');
     fireEvent.click(await button("I've connected it")); // Cloudflare builds on the next push: Starquix makes it
@@ -140,6 +203,40 @@ describe('Agent setup wizard (prototype)', () => {
     expect(await button('Allow access')).toBeInTheDocument();
   });
 
+  it('an installed Agent older than this app\'s is updated when the window opens: "Updating Agent…" on the Install step (owner 2026-12-01)', async () => {
+    seed({ ...CHECKED, site: SITE, opened: true });
+    const { client } = world({ installed: true, installation: true, built: true });
+    let uploaded = () => {};
+    client.agentUpdate.mockImplementation(async (check?: boolean) => {
+      if (!check) await new Promise<void>(r => { uploaded = r; });
+      return { outdated: true };
+    });
+    open(client);
+    expect(await screen.findByText('Updating Agent…')).toBeInTheDocument();
+    expect(client.agentUpdate.mock.calls).toEqual([[true], []]); // asked quietly first, then uploaded
+    expect(screen.getAllByRole('status', { name: 'Loading' })).toHaveLength(1); // the Install step's circle spins
+    uploaded();
+    expect(await screen.findByText(/Agent is set up/)).toBeInTheDocument();
+    expect(screen.queryByRole('status', { name: 'Loading' })).toBeNull();
+  });
+
+  it('the same bot as this app\'s: nothing uploaded, nothing shown; Agent off: not even asked', async () => {
+    seed({ ...CHECKED, site: SITE, opened: true });
+    const { client } = world({ installed: true, installation: true, built: true });
+    const view = open(client);
+    await waitFor(() => expect(client.agentUpdate).toHaveBeenCalledWith(true));
+    expect(await screen.findByText(/Agent is set up/)).toBeInTheDocument();
+    expect(client.agentUpdate).toHaveBeenCalledTimes(1);
+    expect(screen.queryByText('Updating Agent…')).toBeNull();
+    view.unmount();
+    seed({ ...CHECKED, on: false, site: SITE, opened: true });
+    const off = world({ installed: true, installation: true, built: true }).client;
+    open(off);
+    await waitFor(() => expect(off.agentStatus).toHaveBeenCalled());
+    await new Promise(r => setTimeout(r, 50));
+    expect(off.agentUpdate).not.toHaveBeenCalled();
+  });
+
   it('signed out of GitHub: Log in right in the GitHub step', async () => {
     seed(CHECKED);
     const { client } = world({ user: false });
@@ -153,12 +250,24 @@ describe('Agent setup wizard (prototype)', () => {
       refresh: vi.fn(async () => ({ ahead: over.ahead ?? 0, behind: over.behind ?? 1 })),
       status: vi.fn(async () => ({ changed: over.changed ?? 0 })),
       pull: vi.fn(async () => ({ conflicts: [] })),
+      agentUpdate: vi.fn(async () => ({ outdated: false })),
     }) as unknown as GitClient & Record<string, ReturnType<typeof vi.fn>>;
     it('pulls when GitHub is ahead and this copy has nothing of its own', async () => {
       seed({ on: true, site: SITE });
       const client = repoClient();
       renderHook(() => useAgentPull(client, 'p1'));
       await waitFor(() => expect(client.pull).toHaveBeenCalledTimes(1));
+    });
+    it('with Agent on, this app\'s bot goes up quietly when it is newer than the installed one; off, it is left alone', async () => {
+      seed({ on: true, site: SITE });
+      const client = repoClient();
+      renderHook(() => useAgentPull(client, 'p1'));
+      await waitFor(() => expect(client.agentUpdate).toHaveBeenCalledWith());
+      seed({ on: false, site: SITE });
+      const off = repoClient();
+      renderHook(() => useAgentPull(off, 'p1'));
+      await waitFor(() => expect(off.refresh).toHaveBeenCalled());
+      expect(off.agentUpdate).not.toHaveBeenCalled();
     });
     it('never touches unsaved or unpushed work, and does nothing for a project without Agent', async () => {
       seed({ on: true, site: SITE });

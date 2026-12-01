@@ -9,7 +9,7 @@
 import { useEffect, useState, type ReactNode } from 'react';
 import { dash } from '@/components/DeployModal/CloudflareDomain';
 import { Badge, Button, Field, Labeled, OperationNotice, type RowSlotSpec } from '@/components/ui';
-import { parseGitError, type CloudflareStatus, type GitClient, type GitStatus } from '@/services/git/gitClient';
+import { parseGitError, type CloudflareStatus, type GitClient, type GitError, type GitStatus } from '@/services/git/gitClient';
 import { Layer, Layers, LoggedIn, open, Pane, Prop, slug, Status, Window, type StepState } from '@/components/DeployModal/publishParts';
 import { GitHubSignIn } from '@/components/VersionPanel/GitHubSignIn';
 
@@ -20,6 +20,8 @@ const TOKEN = /^\d{6,}:[\w-]{30,}$/;
 type Site = { id: string; account: string; worker: string; repo: string; liveUrl: string };
 /** shortcut: per-project state in localStorage (the token only while it's typed; the installed bot's copy is in agent.bin). */
 interface Saved { on: boolean; token: string; bot?: { token: string; name: string | null }; site?: Site; opened?: boolean; cloudflareOpened?: boolean; kicked?: boolean;
+  /** Cloudflare built the live site once: stays done, since an app Publish uploads it without a build stamp. */
+  built?: boolean;
   /** Clients may ask too (their drafts come to the owner with Publish / Discard); `invite` = the link to send one. */
   clients?: boolean; invite?: string | null }
 const OFF: Saved = { on: false, token: '' };
@@ -38,10 +40,12 @@ const b = (text: string) => <span className="text-text">{text}</span>;
 
 /** Opening the project brings in what Agent published (its edits land on GitHub, not in this folder), and so does coming
  *  back to the window. Only when this copy has nothing of its own: no unsaved changes, nothing unpushed — otherwise the
- *  Versions panel's Pull stays the way (it handles merges). */
+ *  Versions panel's Pull stays the way (it handles merges). With Agent on, opening it also puts this app's bot on
+ *  Cloudflare when the installed one is older (owner 2026-12-01: fixes never reached an existing install). */
 export function useAgentPull(client: GitClient | undefined, projectId: string) {
   useEffect(() => {
     if (!client || !load(projectId).site) return;
+    if (load(projectId).on) void client.agentUpdate().catch(() => {}); // offline or signed out: the window tries again
     let running = false;
     const pull = async () => {
       if (running) return; running = true;
@@ -63,9 +67,8 @@ export function AgentWindow({ isOpen, onClose, client, projectId, projectName }:
   const [cf, setCf] = useState<CloudflareStatus | null>(null);
   const [git, setGit] = useState<GitStatus | null>(null);
   const [agent, setAgent] = useState<{ bot: string; link: string | null } | null>(null);
-  const [built, setBuilt] = useState<string | null>(null);
   const [busy, setBusy] = useState<{ step: Step; status: string } | null>(null);
-  const [error, setError] = useState<{ step: Step; message: string } | null>(null);
+  const [error, setError] = useState<{ step: Step; e: GitError } | null>(null);
   const [waitingGitHub, setWaitingGitHub] = useState(false);
   const [copied, setCopied] = useState(false);
   const update = (patch: Partial<Saved>) => setSaved(s => ({ ...s, ...patch }));
@@ -74,8 +77,14 @@ export function AgentWindow({ isOpen, onClose, client, projectId, projectName }:
   const readGit = () => client.status().then(setGit, () => setGit(null));
   useEffect(() => {
     if (!isOpen) return;
+    setError(null); // the window stays mounted: an earlier try's failure must not greet the next opening
     void readCf(); void readGit(); void client.agentStatus().then(setAgent, () => setAgent(null));
   }, [isOpen, client]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { // a read that failed (owner 2026-12-01: right after the app started) is asked again, never a window without a way on
+    if (!isOpen || (cf && git)) return;
+    const t = setInterval(() => { if (!cf) void readCf(); if (!git) void readGit(); }, 5000);
+    return () => clearInterval(t);
+  }, [isOpen, cf, git]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const { on, site } = saved;
   const token = saved.token.trim();
@@ -96,17 +105,22 @@ export function AgentWindow({ isOpen, onClose, client, projectId, projectName }:
   const botName = bot ?? agent?.bot; // once installed, the bot is known without its token
   const done: Record<Step, boolean> = {
     cloudflare: !!cf?.connected, telegram: !!botName, github: !!git?.user && !!repo, install: !!agent?.link,
-    access: !!site, builds: !!built, start: !!saved.opened,
+    access: !!site, builds: !!saved.built, start: !!saved.opened,
   };
   const current = STEPS.find(s => !done[s]) ?? null; // the one step that asks
-  const step = (s: Step): StepState => (!on ? 'idle' : error?.step === s ? 'failed' : done[s] ? 'done' : busy?.step === s ? 'running' : 'idle');
+  /** Waiting on someone else — GitHub's install, Cloudflare's build: the circle spins as while the step runs (owner 2026-12-01). */
+  const waiting: Partial<Record<Step, boolean>> = { access: waitingGitHub, builds: !!saved.kicked };
+  const step = (s: Step): StepState => (!on ? 'idle' : error?.step === s ? 'failed' : busy?.step === s ? 'running' : done[s] ? 'done' : waiting[s] ? 'running' : 'idle');
   const asks = (s: Step) => on && current === s;
-  const problem = (s: Step) => on && error?.step === s && <OperationNotice title={error.message} />;
+  // A GitHub sign-in GitHub no longer accepts (revoked: 401): sign out, and the GitHub step asks again — as Publish does
+  const problem = (s: Step) => on && error?.step === s && (error.e.code === 'signed-out'
+    ? <OperationNotice title="Sign in to GitHub again." action={{ label: 'Sign in again', onClick: () => void run('github', 'Signing out of GitHub…', async () => { await client.signOut(); await readGit(); }) }} />
+    : <OperationNotice title={error.e.message} />);
 
   /** Runs one step's work: its circle spins, a failure shows under it, and the step can be tried again. */
   const run = async (s: Step, status: string, work: () => Promise<unknown>) => {
     setError(null); setBusy({ step: s, status });
-    try { await work(); } catch (e) { setError({ step: s, message: parseGitError(e).message }); } finally { setBusy(null); }
+    try { await work(); } catch (e) { setError({ step: s, e: parseGitError(e) }); } finally { setBusy(null); }
   };
   const logIn = () => run('cloudflare', 'Logging in to Cloudflare…', async () => { await client.cloudflareConnect().catch(() => {}); await readCf(); });
   const createRepo = () => run('github', 'Creating the repository…', async () => { await client.publish(slug(projectName), true, 'Back up to GitHub'); await readGit(); });
@@ -116,12 +130,16 @@ export function AgentWindow({ isOpen, onClose, client, projectId, projectName }:
     const { link } = await client.agentConnect(git?.user?.name || git?.user?.login || 'Owner');
     setAgent({ bot: name, link });
   });
+  useEffect(() => { // an installed Agent gets this app's bot when the one on Cloudflare is older: asked quietly, updated on its step
+    if (!isOpen || !on || !agent?.link) return;
+    void client.agentUpdate(true).then(({ outdated }) => { if (outdated) void run('install', 'Updating Agent…', () => client.agentUpdate()); }, () => {});
+  }, [isOpen, on, !!agent?.link]); // eslint-disable-line react-hooks/exhaustive-deps
   const connectSite = () => run('access', 'Connecting this site…', async () => {
     if (!cf?.worker) { // Agent edits a published site: publish it once if it never was (per project, unlike Install)
       setBusy({ step: 'access', status: 'Publishing this site on Cloudflare…' });
       await client.cloudflarePublish(projectName, 'Publish for Agent'); await readCf();
     }
-    update({ site: await client.agentSite(projectName) });
+    update({ site: await client.agentSite(projectName), built: false });
   });
   // Always through GitHub, even when the bot remembers an older app: the owner sees and picks what Agent may change
   const allowAccess = () => run('access', 'Opening GitHub…', async () => { open((await client.agentGitHubStart()).url); setWaitingGitHub(true); });
@@ -133,11 +151,11 @@ export function AgentWindow({ isOpen, onClose, client, projectId, projectName }:
     return () => clearInterval(t);
   }, [isOpen, on, waitingGitHub]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { // Cloudflare builds: done once the live site carries a build's commit
-    if (!isOpen || !on || !site || built) return;
-    const check = () => void client.agentBuilt(site.liveUrl).then(r => setBuilt(r.commit), () => {});
+    if (!isOpen || !on || !site || saved.built) return;
+    const check = () => void client.agentBuilt(site.liveUrl).then(r => { if (r.commit) update({ built: true }); }, () => {});
     check(); const t = setInterval(check, 10_000);
     return () => clearInterval(t);
-  }, [isOpen, on, site, built]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [isOpen, on, site, saved.built]); // eslint-disable-line react-hooks/exhaustive-deps
   const setClients = (v: boolean) => run('start', v ? 'Making a link for your client…' : 'Turning clients off…', async () => {
     const r = await client.agentSite(projectName, v); update({ clients: v, invite: r.invite });
   });
@@ -198,13 +216,13 @@ export function AgentWindow({ isOpen, onClose, client, projectId, projectName }:
 
           <Layer name="Builds" on={on} step={step('builds')} title="Cloudflare builds from GitHub"
             caption={asks('builds') ? 'Cloudflare builds every change Agent makes, so you get a preview first.' : undefined}>
+            {/* As Cloudflare's Connect form reads (seen 2026-12-01): it fills in the branch, the three commands and ticks Enable Preview builds */}
             {asks('builds') && site && howTo([
-              <>On the Worker {b(site.worker)}: {b('Settings')} → {b('Build')} → {b('Connect')}.</>,
-              <>Choose {b('GitHub')}, the account {b(site.repo.split('/')[0])}, then {b(site.repo)}, branch {b('main')}.</>,
-              <>Not in the list? Cloudflare's GitHub app can't see it yet: {b('Let Cloudflare see it')} below, add {b(site.repo.split('/')[1])}, Save, then refresh Cloudflare's list.</>,
-              <>Leave the build and deploy commands as Cloudflare fills them in.</>,
-              <>Turn on {b('Builds for non-production branches')}, then {b('Connect')}.</>,
-              <>Back here, click {b("I've connected it")}: Starquix starts Cloudflare's first build.</>])}
+              <>In Cloudflare, scroll to {b('Builds')} and click {b('Connect')} next to {b('Git repository')}.</>,
+              <>{b('Git account')}: {b(site.repo.split('/')[0])}. Not there? Pick {b('New GitHub connection')}.</>,
+              <>{b('Repository')}: {b(site.repo.split('/')[1])}. Not there? {b('Let Cloudflare see it')} below, add {b(site.repo.split('/')[1])}, Save, then reload Cloudflare and click {b('Connect')} again.</>,
+              <>Leave the rest as Cloudflare fills it in ({b('Enable Preview builds')} stays ticked) and click {b('Connect')}.</>,
+              <>Back here, click {b("I've connected it")}: Starquix starts the first build.</>])}
             {asks('builds') && site && (saved.cloudflareOpened ? (
               <div className="flex gap-2">
                 <Button variant="primary" size="md" label={saved.kicked ? 'Start the build again' : "I've connected it"} loading={busy?.step === 'builds'} disabled={!!busy}

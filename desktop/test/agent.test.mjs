@@ -10,6 +10,8 @@ const res = (body, status = 200) => ({ ok: status < 400, status, json: async () 
 /** Telegram answers getMe/setWebhook; the Worker answers its own 404 after `warmup` Cloudflare pages. */
 function world({ me = { ok: true, result: { username: 'acme_bot' } }, warmup = 1, migrationTag = null, saved = null, sub = 'oleg', bundle = async () => 'export default {}' } = {}) {
   const calls = []; let pages = warmup; let blob = saved && JSON.stringify(saved);
+  // The bot on Cloudflare: each upload gives it a new etag (Cloudflare's hash of its code)
+  let live = migrationTag ? { id: AGENT_WORKER, migration_tag: migrationTag, etag: 'theirs' } : null; let uploads = 0;
   const fetch = vi.fn(async (url, init = {}) => {
     calls.push({ url, init });
     if (url.includes('/getMe')) return res(me);
@@ -26,7 +28,8 @@ function world({ me = { ok: true, result: { username: 'acme_bot' } }, warmup = 1
   const cloudflare = {
     call: vi.fn(async (path, init = {}) => {
       calls.push({ url: path, init });
-      if (path === '/accounts/a1/workers/scripts' && !init.method) return { status: 200, body: { result: migrationTag ? [{ id: AGENT_WORKER, migration_tag: migrationTag }] : [] } };
+      if (path === '/accounts/a1/workers/scripts' && !init.method) return { status: 200, body: { result: live ? [{ ...live }] : [] } };
+      if (init.method === 'PUT') live = { id: AGENT_WORKER, migration_tag: 'v1', etag: `e${++uploads}` };
       return { status: 200, body: { success: true, result: {} } };
     }),
     enableWorkersDev: vi.fn(async () => {}),
@@ -35,7 +38,7 @@ function world({ me = { ok: true, result: { username: 'acme_bot' } }, warmup = 1
   };
   const store = { read: async () => blob, write: async v => { blob = v; }, clear: async () => { blob = null; } };
   const agent = createAgent({ cloudflare, store, crypto: { encrypt: s => s, decrypt: s => s }, bundle, fetch, wait: async () => {} });
-  return { agent, calls, cloudflare, blob: () => (blob ? JSON.parse(blob) : null) };
+  return { agent, calls, cloudflare, blob: () => (blob ? JSON.parse(blob) : null), worker: () => live };
 }
 const metadata = async call => JSON.parse(await call.init.body.get('metadata').text());
 
@@ -115,5 +118,56 @@ describe('agent install', () => {
 
   it('before an install the admin API says so', async () => {
     await expect(world().agent.github()).rejects.toMatchObject({ code: 'invalid', message: 'Install Agent first' });
+  });
+});
+
+describe('agent update: this app\'s bot onto an existing install', () => {
+  // Installed by another build (2026-12-01: the live bot came from the parked Slack branch): this app never uploaded it
+  const INSTALLED = { token: TOKEN, bot: 'acme_bot', admin: 'A', webhook: 'W', url: URL_, link: 'L' };
+  const puts = w => w.calls.filter(c => c.init.method === 'PUT');
+
+  it('replaces another bot\'s code only (bindings, secrets and storage stay), without the Telegram token; a check uploads nothing', async () => {
+    const w = world({ migrationTag: 'v1', saved: INSTALLED });
+    expect(await w.agent.update('a1', true)).toEqual({ outdated: true });
+    expect(puts(w)).toHaveLength(0);
+    expect(await w.agent.update('a1')).toEqual({ outdated: true });
+    expect(puts(w).map(c => c.url)).toEqual([`/accounts/a1/workers/scripts/${AGENT_WORKER}/content`]);
+    expect(await metadata(puts(w)[0])).toEqual({ main_module: 'worker.js' }); // no bindings: Cloudflare keeps them
+    expect(await puts(w)[0].init.body.get('worker.js').text()).toBe('export default {}');
+    expect(w.calls.some(c => String(c.url).includes('api.telegram.org'))).toBe(false);
+    expect(w.blob()).toMatchObject(INSTALLED); // the install itself is kept
+    expect(await w.agent.update('a1')).toEqual({ outdated: false }); // now the same bot
+    expect(puts(w)).toHaveLength(1);
+  });
+
+  it('a newer bot in the app, or another upload to Cloudflare, makes it outdated again', async () => {
+    let code = 'export default { v: 1 }';
+    const w = world({ migrationTag: 'v1', saved: INSTALLED, bundle: async () => code });
+    await w.agent.update('a1');
+    code = 'export default { v: 2 }'; // the app was updated
+    expect(await w.agent.update('a1')).toEqual({ outdated: true });
+    expect(await puts(w)[1].init.body.get('worker.js').text()).toBe(code);
+    w.worker().etag = 'hand-patched'; // someone uploaded another bot
+    expect(await w.agent.update('a1', true)).toEqual({ outdated: true });
+  });
+
+  it('right after Install it is up to date: deploy records the bot it uploaded', async () => {
+    const w = world();
+    await w.agent.deploy('a1', TOKEN);
+    expect(await w.agent.update('a1')).toEqual({ outdated: false });
+    expect(puts(w)).toHaveLength(1); // the install's own upload
+  });
+
+  it('nothing to update before an install, or when this Cloudflare account has no bot (installed on another one)', async () => {
+    expect(await world({ migrationTag: 'v1' }).agent.update('a1')).toEqual({ outdated: false });
+    const w = world({ saved: INSTALLED });
+    expect(await w.agent.update('a1')).toEqual({ outdated: false });
+    expect(puts(w)).toHaveLength(0);
+  });
+
+  it('two at once (the window and the app\'s start) upload it once', async () => {
+    const w = world({ migrationTag: 'v1', saved: INSTALLED });
+    expect(await Promise.all([w.agent.update('a1'), w.agent.update('a1')])).toEqual([{ outdated: true }, { outdated: true }]);
+    expect(puts(w)).toHaveLength(1);
   });
 });
