@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import { BudgetError } from './agent';
-import { BUILD_MS, POLL_MS, Site, previewUrl, type State } from './site';
+import { BUILD_MS, NO_START_MS, POLL_MS, Site, previewUrl, realDeps, type State } from './site';
 import { CFG, fakeWorld, memStore } from './test/fakes';
 
 const CLIENT = 42; const OWNER = 999; // fakeWorld's owner is { chat: 999, name: 'Jane' }
@@ -136,7 +136,7 @@ describe('Site', () => {
   it('a follow-up continues the same draft branch and keeps its base', async () => {
     const { branch, commit } = await toPreview();
     await site.update(msg('Make it bigger'), false);
-    expect(w.last()).toBe('Updating the draft…');
+    expect(w.last()).toBe('On it…'); // it may be only a question (owner 2026-12-01: "Updating the draft…" before an answer)
     await site.alarm();
     expect(w.clones.at(-1)).toEqual({ ref: branch, depth: undefined });
     const s = await state() as any;
@@ -199,6 +199,23 @@ describe('Site', () => {
     expect(got).toEqual([expect.stringMatching(/^public\/uploads\/2026-11-22-r\d+\.jpg$/)]);
   });
 
+  it('remembers each chat across drafts: a draft whose preview never built, then "where is it?" (owner 2026-12-01)', async () => {
+    const seen: Array<[number, unknown]> = [];
+    w.setAgent(async o => { seen.push([o.history.length, o.history]); await o.repo.write('src/pages/index.astro', 'Zalupa'); return { summary: 'Done: the headline says Zalupa.', tokens: 10 }; });
+    await site.update(msg('write zalupa in the title', {}, OWNER), false, 'owner');
+    await site.alarm();
+    w.tick(BUILD_MS + POLL_MS); await site.alarm(); // the preview never comes up → idle, the draft is gone
+    expect((await state()).kind).toBe('idle');
+    await site.update(msg("Bro where's zalupa", {}, OWNER), false, 'owner');
+    await site.update(msg('Add a photo', {}, CLIENT), false); // queued behind the owner's change
+    await site.alarm();
+    expect(seen[1][1]).toEqual([{ role: 'user', content: 'write zalupa in the title' }, { role: 'assistant', content: 'Done: the headline says Zalupa.' },
+      { role: 'assistant', content: "The preview didn't build. Nothing on your live site changed." }]);
+    w.tick(BUILD_MS + POLL_MS); await site.alarm(); // fails again; the client's message runs next
+    await site.alarm();
+    expect(seen.map(([n]) => n)).toEqual([0, 3, 0]); // a client's chat never sees the owner's
+  });
+
   it('a preview that never comes up → client told, builder escalated, back to idle', async () => {
     await site.update(msg('Change the title'), false);
     await site.alarm();
@@ -207,6 +224,37 @@ describe('Site', () => {
     expect(w.sent.find(s => s.chat === CLIENT && s.text.includes("didn't build"))!.text).toBe("The preview didn't build. Nothing on your live site changed. I've told Jane.");
     expect(w.sent.find(s => s.chat === OWNER)!.text).toMatch(/Acme: preview of c-r1 .* did not come up/);
     expect(await state()).toEqual({ kind: 'idle' });
+  });
+
+  it('Cloudflare never starts a build (Workers Builds not connected): told after 2 min, not 6, with how to fix it (owner 2026-12-01)', async () => {
+    await site.update(msg('Change the title'), false);
+    await site.alarm();
+    const { commit } = (await state() as any).change;
+    w.checks[commit] = new Error('GitHub 503'); w.tick(NO_START_MS + 1); await site.alarm();
+    expect((await state()).kind).toBe('building'); // GitHub unreachable: keep waiting
+    w.checks[commit] = null; w.tick(POLL_MS); await site.alarm();
+    expect(w.sent.find(s => s.chat === CLIENT && s.text.includes("didn't build"))!.text).toBe("The preview didn't build. Nothing on your live site changed. I've told Jane.");
+    expect(w.sent.find(s => s.chat === OWNER)!.text).toMatch(/Cloudflare isn't building jane\/acme: no build of \w+ after 2 min\..*Reconnect: Cloudflare dashboard → Workers → acme → Settings → Build → Connect → jane\/acme, with "Builds for non-production branches" on\./);
+    expect(await state()).toEqual({ kind: 'idle' });
+  });
+
+  it("a failed Cloudflare build is reported with its log, before the 6 min are up", async () => {
+    await site.update(msg('Change the title', {}, OWNER), false, 'owner');
+    await site.alarm();
+    const { commit } = (await state() as any).change;
+    w.checks[commit] = { failed: true, url: 'https://dash.cloudflare.com/build/1' };
+    w.tick(POLL_MS); await site.alarm();
+    expect((await state()).kind).toBe('building'); // not asked before NO_START_MS
+    w.tick(NO_START_MS); await site.alarm();
+    expect(w.last()).toMatch(/^The preview didn't build\.[\s\S]*Cloudflare's build of \w+ failed: https:\/\/dash\.cloudflare\.com\/build\/1/);
+  });
+
+  it('Publish while Cloudflare is not building: the owner hears why after 2 min; main stays published', async () => {
+    const commit = await preview('owner');
+    await ownerTap(`p:${id(commit)}`); await site.alarm(); // main moves
+    w.checks[commit] = null; w.tick(NO_START_MS + 1); await site.alarm();
+    expect(w.last()).toMatch(/^Publishing is taking longer than usual\.[\s\S]*Cloudflare isn't building jane\/acme/);
+    expect(await state()).toMatchObject({ kind: 'idle', live: { commit } });
   });
 
   it('agent failure → client told, builder escalated, never stuck', async () => {
@@ -403,5 +451,17 @@ describe('Site: owner and client', () => {
     expect(w.sent.at(-1)).toMatchObject({ chat: CLIENT, text: 'This site was disconnected from Agent. Your live site is unchanged.' });
     expect(await state()).toEqual({ kind: 'idle' });
     expect(await store.get('queue')).toEqual([]);
+  });
+});
+
+describe('realDeps', () => {
+  it('the picture is taken of a fresh copy, as the build stamp is read (owner 2026-12-01: the preview showed the previous version)', async () => {
+    const asked: string[] = [];
+    const BROWSER = { quickAction: async (_a: string, o: { url: string }) => { asked.push(o.url); return new Response(new Uint8Array([1])); } };
+    const d = realDeps({ BOT_TOKEN: 'x', BROWSER } as any);
+    await d.screenshot('https://c-r1-acme.jane.workers.dev');
+    await d.screenshot('https://c-r1-acme.jane.workers.dev');
+    expect(asked[0]).toMatch(/^https:\/\/c-r1-acme\.jane\.workers\.dev\/\?t=[\w-]+$/);
+    expect(asked[1]).not.toBe(asked[0]); // a new address each time: no cache can answer it
   });
 });

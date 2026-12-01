@@ -22,6 +22,8 @@ export function fakeWorld() {
   const refs: Record<string, string> = { main: 'base0' };
   const parents: Record<string, string> = {};
   const markers: Record<string, string> = {};
+  /** Cloudflare's check run per commit as GitHub shows it; unset = a build is running, null = none started, an Error = GitHub unreachable. */
+  const checks: Record<string, { failed: boolean; url: string } | null | Error> = {};
   const sent: Array<{ chat: number; text: string; buttons?: Array<{ text: string; callback_data: string }> }> = [];
   const photos: Array<{ chat: number; caption: string; buttons?: Array<{ text: string; callback_data: string }> }> = [];
   const answers: Array<{ id: string; text?: string }> = [];
@@ -62,11 +64,12 @@ export function fakeWorld() {
     },
     agent: o => agent(o),
     marker: async url => markers[url] ?? null,
+    build: async (_r, _repo, commit) => { const c = commit in checks ? checks[commit] : { failed: false, url: '' }; if (c instanceof Error) throw c; return c; },
     screenshot: async () => new Uint8Array([9]),
     owner: async () => owner,
     now: () => clock,
     random: () => `r${++n}`,
   };
-  return { deps, refs, parents, markers, sent, photos, answers, clones, commits, setOwner: (o: typeof owner) => { owner = o; }, tick: (ms: number) => { clock += ms; },
+  return { deps, refs, parents, markers, checks, sent, photos, answers, clones, commits, setOwner: (o: typeof owner) => { owner = o; }, tick: (ms: number) => { clock += ms; },
     setAgent: (f: SiteDeps['agent']) => { agent = f; }, last: () => sent.at(-1)?.text };
 }

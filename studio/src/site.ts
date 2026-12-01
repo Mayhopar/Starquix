@@ -2,9 +2,9 @@
 // idle → working (agent edits a branch) → building (poll the preview's sq-build.txt) → preview [Publish] [Change]
 //   → publishing (fast-forward main, poll the live site) → idle with [Undo] → undoing.
 // Only the Publish / Undo buttons ever move main (design D6).
-import { BudgetError, runAgent, type AgentResult, type Ai } from './agent';
+import { BudgetError, runAgent, type AgentResult, type Ai, type Turn } from './agent';
 import { json, type Role, type Store } from './directory';
-import { githubApp } from './github-app';
+import { GITHUB_HEADERS, githubApp } from './github-app';
 import { Repo, remoteHead, revert, type Remote } from './repo';
 import { clip, telegram, type Button, type Telegram } from './telegram';
 
@@ -33,9 +33,11 @@ export interface SiteDeps {
   clone(remote: Remote, ref: string, depth?: number): Promise<RepoLike>;
   remoteHead(remote: Remote, branch: string): Promise<string | null>;
   revert(remote: Remote, commit: string, branch: string): Promise<string>;
-  agent(o: { repo: RepoLike; rules: string | null; requests: string[]; photos: string[]; spend: (n: number) => Promise<boolean> }): Promise<AgentResult>;
+  agent(o: { repo: RepoLike; rules: string | null; history: Turn[]; requests: string[]; photos: string[]; spend: (n: number) => Promise<boolean> }): Promise<AgentResult>;
   /** The site's /sq-build.txt (the commit its last build was made from), or null. */
   marker(url: string): Promise<string | null>;
+  /** Cloudflare's build of `commit` as GitHub shows it (Workers Builds posts a check run): null = none started. */
+  build(remote: Remote, repo: string, commit: string): Promise<{ failed: boolean; url: string } | null>;
   screenshot(url: string): Promise<Uint8Array | null>;
   owner(): Promise<{ chat: number; name: string } | null>;
   now(): number;
@@ -49,12 +51,14 @@ export interface Env {
 
 type AlarmStore = Store & { setAlarm(at: number): Promise<void>; getAlarm(): Promise<number | null> };
 export const POLL_MS = 15_000;
+const HISTORY = 20; // turns of a chat the agent sees (owner 2026-12-01: it forgot asks whose drafts never built)
+// Workers Builds posts its check run 40–50 s after a push (live 2026-11-30); none after 2 min = it isn't building the repo.
+export const NO_START_MS = 2 * 60_000;
 export const BUILD_MS = 6 * 60_000; // past this a build is treated as failed (live builds took ~40 s; Builds' own limit is 20 min)
 const TEXT = {
   helloClient: (site: string, owner: string) => `Hi! I look after ${site}. Tell me what to change: a title, a new blog post, a photo. I'll send you a preview first; nothing goes live until ${owner} publishes it.`,
   helloOwner: (site: string) => `I look after ${site}. Tell me what to change. I'll send you a preview first; nothing goes live until you tap Publish.`,
   onIt: 'On it…',
-  again: 'Updating the draft…',
   building: 'Building a preview… usually 1–2 minutes.',
   noBuild: "The preview didn't build. Nothing on your live site changed.",
   publishing: 'Publishing… live in about a minute.',
@@ -134,6 +138,10 @@ export class Site {
   private state = async () => (await this.store.get<State>('state')) ?? { kind: 'idle' };
   private set = (s: State) => this.store.put('state', s);
   private soon = (ms = 0) => this.store.setAlarm(this.deps.now() + ms);
+  /** Each chat's own history: a client never sees the owner's words, nor another client's. */
+  private history = async (chat: number) => (await this.store.get<Turn[]>(`history:${chat}`)) ?? [];
+  private remember = async (chat: number, role: Turn['role'], content: string) =>
+    this.store.put(`history:${chat}`, [...(await this.history(chat)), { role, content: clip(content, 1000) }].slice(-HISTORY));
 
   async update(update: any, paired: boolean, role: Role = 'client') { // client by default: least privilege
     const tg = this.deps.tg;
@@ -162,7 +170,7 @@ export class Site {
     if (s.kind === 'preview' && mine(s, msg.chat)) { // a follow-up joins the asker's own draft
       const c = s.change;
       await this.set({ kind: 'working', change: { ...c, requests: [...c.requests, msg.text], photos: msg.photos, allPhotos: [...c.allPhotos, ...msg.photos] } });
-      await this.soon(); await tg.send(msg.chat, TEXT.again); return;
+      await this.soon(); await tg.send(msg.chat, TEXT.onIt); return; // it may be only a question
     }
     await this.store.put('queue', [...((await this.store.get<Msg[]>('queue')) ?? []), msg]);
     if ((await this.store.getAlarm()) == null) await this.soon(); // never stuck: a busy state always has its alarm
@@ -184,7 +192,7 @@ export class Site {
     const s = await this.state(); const tg = this.deps.tg;
     if (s.kind === 'preview' && mine(s, chat)) { // your own draft (B10)
       await this.set({ kind: 'idle' });
-      await tg.send(chat, TEXT.dropped);
+      await tg.send(chat, TEXT.dropped); await this.remember(chat, 'assistant', TEXT.dropped);
       const owner = s.change.role === 'client' ? await this.deps.owner() : null;
       if (owner) await tg.send(owner.chat, TEXT.clientDropped(s.change.name));
       return this.next();
@@ -207,7 +215,10 @@ export class Site {
     if (action === 'd' && matches) { // B5
       await this.set({ kind: 'idle' });
       await tg.answer(cb.id, 'Dropped.');
-      if (s.change.chat !== chat) await tg.send(s.change.chat, TEXT.discarded(await this.ownerName()));
+      if (s.change.chat !== chat) {
+        const text = TEXT.discarded(await this.ownerName());
+        await tg.send(s.change.chat, text); await this.remember(s.change.chat, 'assistant', text);
+      }
       return this.next();
     }
     if (action === 'c' && matches && s.change.chat === chat) { await tg.answer(cb.id); return void (await tg.send(chat, TEXT.whatChange)); }
@@ -254,6 +265,8 @@ export class Site {
 
   private async work(change: Change) {
     const d = this.deps; const cfg = await this.cfg();
+    const history = await this.history(change.chat);
+    await this.remember(change.chat, 'user', change.requests.at(-1)!); // first: a failure below is remembered after it
     if (!(await this.spend(0))) throw new BudgetError('Daily AI budget used up');
     await d.tg.typing(change.chat);
     const remote = await d.remote(cfg);
@@ -265,7 +278,8 @@ export class Site {
       await repo.write(path, await d.tg.file(id)); photos.push(path);
     }
     const rulesBytes = await repo.read('AGENTS.md');
-    const result = await d.agent({ repo, rules: rulesBytes && new TextDecoder().decode(rulesBytes), requests: change.requests, photos, spend: n => this.spend(n) });
+    const result = await d.agent({ repo, rules: rulesBytes && new TextDecoder().decode(rulesBytes), history, requests: change.requests, photos, spend: n => this.spend(n) });
+    await this.remember(change.chat, 'assistant', result.summary);
     const commit = await repo.commit(`${change.requests.at(-1)!.slice(0, 72)}\n\nAsked by ${change.name} via Agent`); // B17
     if (!commit) { // nothing changed: the agent answered or asked something
       // The model can't send links or pictures: attach how the site looks now — the draft, else the live site ("send me
@@ -304,8 +318,9 @@ export class Site {
       await this.set({ kind: 'preview', change: { ...c, url } });
       return this.next();
     }
-    if (d.now() - s.since > BUILD_MS) {
-      await this.trouble(c.chat, c.role, TEXT.noBuild, `preview of ${c.branch} (${short(c.commit!)}) did not come up in ${BUILD_MS / 60_000} min; check Workers Builds`, s);
+    const why = await this.cloudflare(cfg, c.commit!, s.since);
+    if (why || d.now() - s.since > BUILD_MS) {
+      await this.trouble(c.chat, c.role, TEXT.noBuild, why ?? `preview of ${c.branch} (${short(c.commit!)}) did not come up in ${BUILD_MS / 60_000} min; check Workers Builds`, s);
       await this.set({ kind: 'idle' });
       return this.next();
     }
@@ -338,8 +353,9 @@ export class Site {
       await this.set({ kind: 'idle', live: { commit: c.commit!, chat: s.owner } });
       return this.next();
     }
-    if (d.now() - s.since > BUILD_MS) {
-      await this.trouble(s.owner, 'owner', TEXT.slowLive, `main is at ${short(c.commit!)} but ${cfg.liveUrl} did not serve it in ${BUILD_MS / 60_000} min; check Workers Builds`, s);
+    const why = await this.cloudflare(cfg, c.commit!, s.since);
+    if (why || d.now() - s.since > BUILD_MS) {
+      await this.trouble(s.owner, 'owner', TEXT.slowLive, why ?? `main is at ${short(c.commit!)} but ${cfg.liveUrl} did not serve it in ${BUILD_MS / 60_000} min; check Workers Builds`, s);
       await this.set({ kind: 'idle', live: { commit: c.commit!, chat: s.owner } });
       return this.next();
     }
@@ -360,11 +376,22 @@ export class Site {
     if (sameCommit(await d.marker(cfg.liveUrl), s.revert)) {
       await d.tg.send(s.live.chat, TEXT.undone); await this.set({ kind: 'idle' }); return this.next();
     }
-    if (d.now() - s.since > BUILD_MS) {
-      await this.trouble(s.live.chat, 'owner', TEXT.slowLive, `undo commit ${short(s.revert)} not live after ${BUILD_MS / 60_000} min`, s);
+    const why = await this.cloudflare(cfg, s.revert, s.since);
+    if (why || d.now() - s.since > BUILD_MS) {
+      await this.trouble(s.live.chat, 'owner', TEXT.slowLive, why ?? `undo commit ${short(s.revert)} not live after ${BUILD_MS / 60_000} min`, s);
       await this.set({ kind: 'idle' }); return this.next();
     }
     await this.soon(POLL_MS);
+  }
+
+  /** Why Cloudflare won't serve `commit`, from GitHub's checks once NO_START_MS passed since the push: no build started (its
+   *  link to the repo is gone, e.g. the Worker was deleted and re-made), or a failed build. null = wait on, also when GitHub can't say. */
+  private async cloudflare(cfg: SiteConfig, commit: string, since: number) {
+    if (this.deps.now() - since < NO_START_MS) return null;
+    const run = await this.deps.remote(cfg).then(r => this.deps.build(r, cfg.repo, commit)).catch(() => undefined);
+    if (run === null) return `Cloudflare isn't building ${cfg.repo}: no build of ${short(commit)} after ${NO_START_MS / 60_000} min. A Worker deleted and made again (Unpublish, then Publish) loses its GitHub link. `
+      + `Reconnect: Cloudflare dashboard → Workers → ${cfg.previewHost.split('.')[0]} → Settings → Build → Connect → ${cfg.repo}, with "Builds for non-production branches" on.`;
+    return run?.failed ? `Cloudflare's build of ${short(commit)} failed: ${run.url}` : null;
   }
 
   /** After reaching idle or preview: the next queued message that can run now — any when idle, the asker's own follow-up during a preview. */
@@ -381,6 +408,7 @@ export class Site {
     const tg = this.deps.tg; const cfg = await this.store.get<SiteConfig>('config');
     const c = 'change' in s ? s.change : null;
     const report = [`⚠️ ${cfg?.name ?? 'A site'}: ${reason}`, c && `Request: ${c.requests.at(-1)}`, c && `Branch: ${c.branch}`].filter(Boolean).join('\n');
+    await this.remember(chat, 'assistant', text); // the agent must know a draft it reported done never arrived
     if (role === 'owner') return void (await tg.send(chat, `${text}\n\n${report}`));
     const owner = await this.deps.owner();
     await tg.send(chat, `${text} ${TEXT.told(owner?.name ?? 'the owner')}`);
@@ -417,7 +445,14 @@ export function realDeps(env: Env): SiteDeps {
     agent: o => runAgent({ ai: env.AI, model: env.MODEL, ...o, repo: o.repo as Repo }),
     marker: url => fetch(`${url}/sq-build.txt?t=${Date.now()}`, { headers: { 'cache-control': 'no-cache' }, signal: AbortSignal.timeout(10_000) })
       .then(async r => (r.ok ? (await r.text()).trim() : null), () => null),
-    screenshot: url => Promise.race([env.BROWSER.quickAction('screenshot', { url, gotoOptions: { waitUntil: 'networkidle0', timeout: 45_000 } }) /* images loaded, not a half-drawn page */, new Promise<Response>((_, no) => setTimeout(() => no(new Error('screenshot timeout')), 60_000))])
+    build: async (remote, repo, commit) => {
+      const r = await fetch(`https://api.github.com/repos/${repo}/commits/${commit}/check-runs`, { headers: { ...GITHUB_HEADERS, authorization: `Bearer ${remote.token}` }, signal: AbortSignal.timeout(10_000) });
+      if (!r.ok) throw new Error(`GitHub check runs: ${r.status}`);
+      const run = ((await r.json() as any).check_runs ?? []).find((c: any) => c.app?.slug === 'cloudflare-workers-and-pages');
+      return run ? { failed: run.status === 'completed' && run.conclusion !== 'success', url: run.details_url ?? '' } : null;
+    },
+    // A new address each time, as the marker's: the plain one may come from a cache still holding the previous build
+    screenshot: url => Promise.race([env.BROWSER.quickAction('screenshot', { url: `${url}/?t=${crypto.randomUUID()}`, gotoOptions: { waitUntil: 'networkidle0', timeout: 45_000 } }) /* images loaded, not a half-drawn page */, new Promise<Response>((_, no) => setTimeout(() => no(new Error('screenshot timeout')), 60_000))])
       .then(async r => (r.ok ? new Uint8Array(await r.arrayBuffer()) : null), () => null),
     owner: async () => {
       const r: any = await (await env.DIRECTORY.get(env.DIRECTORY.idFromName('directory')).fetch('https://do/owner', { method: 'POST', body: '{}' })).json();

@@ -183,6 +183,8 @@ export function createGitClient(projectId: string, deps: GitDeps = desktopDeps) 
     /** `link` = connected: the owner's Open Telegram link. */
     agentStatus: () => run<{ bot: string; link: string | null } | null>('agentStatus'),
     agentDeploy: (token: string) => run<{ bot: string }>('agentDeploy', { token }),
+    /** Puts this app's bot on Cloudflare when the installed one is another (its data and secrets stay); `check`: only says. */
+    agentUpdate: (check = false) => run<{ outdated: boolean }>('agentUpdate', { check }),
     agentConnect: (name: string) => run<{ link: string }>('agentConnect', { name }),
     agentGitHubStart: () => run<{ url: string }>('agentGitHubStart'),
     /** Allow access is done once there is an installation. */

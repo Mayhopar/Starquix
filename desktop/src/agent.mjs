@@ -1,12 +1,20 @@
 // Agent (PROTOTYPE, owner 2026-11-30, experiment/agent-tab; plan M4.2–M4.4): installs the Telegram bot (studio/) on the
 // owner's Cloudflare with Starquix's own sign-in (spike J-S4: the current scopes are enough), points their Telegram bot
 // at it, and makes the one-time code that registers them as its owner. One bot per account.
-import { randomBytes } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import { COMPATIBILITY_DATE, siteSlug } from './cloudflare.mjs';
 
 export const AGENT_WORKER = 'starquix-agent';
 const fail = (code, message) => Object.assign(new Error(message), { code });
 const secret = () => randomBytes(32).toString('base64url');
+const hash = code => createHash('sha256').update(code).digest('hex');
+/** An upload's form: Cloudflare's `meta` and the bot's one module. */
+function form(meta, code) {
+  const f = new FormData();
+  f.append('metadata', new Blob([JSON.stringify(meta)], { type: 'application/json' }));
+  f.append('worker.js', new Blob([code], { type: 'application/javascript+module' }), 'worker.js');
+  return f;
+}
 /** After an upload, workers.dev serves Cloudflare's own 404 page for a few seconds (J-S4: 7 s) before the bot answers. */
 const WAIT_TRIES = 45; const WAIT_MS = 2000;
 const timeout = ms => ({ signal: AbortSignal.timeout(ms) }); // a hung connection must not hold Set up Agent forever
@@ -15,6 +23,20 @@ const timeout = ms => ({ signal: AbortSignal.timeout(ms) }); // a hung connectio
 export function createAgent({ cloudflare, store, crypto, bundle, fetch = globalThis.fetch, wait = ms => new Promise(r => setTimeout(r, ms)) }) {
   const load = async () => { const b = await store.read(); try { return b ? JSON.parse(crypto.decrypt(b)) : null; } catch { return null; } };
   const save = s => store.write(crypto.encrypt(JSON.stringify(s)));
+  const scripts = a => cloudflare.call(`/accounts/${a}/workers/scripts`);
+  const code = () => bundle().catch(() => { throw fail('not-configured', "This build doesn't include the bot"); });
+  /** What this app put on Cloudflare: its bot's hash and the etag Cloudflare gave that upload (Cloudflare's hash of it). */
+  const shipped = async (a, js) => ({ code: hash(js), etag: (await scripts(a)).body.result?.find(w => w.id === AGENT_WORKER)?.etag ?? null });
+  /** `{ js }` = this app's bot, when the bot on account `a` is another one (an older app's, another build's, an upload by
+   *  hand); null when it is this app's, or there is none here (not installed, or on another account). */
+  async function stale(a) {
+    const s = await load();
+    if (!s) return null;
+    const [{ body }, js] = await Promise.all([scripts(a), code()]);
+    const live = body.result?.find(w => w.id === AGENT_WORKER);
+    return live && (s.shipped?.code !== hash(js) || s.shipped.etag !== (live.etag ?? null)) ? { js } : null;
+  }
+  let updating = null;
   async function telegram(token, method, body) {
     const r = await fetch(`https://api.telegram.org/bot${token}/${method}`, { method: 'POST', headers: { 'content-type': 'application/json' },
       body: JSON.stringify(body ?? {}), ...timeout(10_000) });
@@ -40,8 +62,7 @@ export function createAgent({ cloudflare, store, crypto, bundle, fetch = globalT
     /** The Cloudflare step on account `a`: upload the bot (its secrets kept across re-installs), turn on workers.dev, wait. */
     async deploy(a, token) {
       const me = await telegram(token, 'getMe');
-      const [prev, list, code, existingSub] = await Promise.all([load(), cloudflare.call(`/accounts/${a}/workers/scripts`),
-        bundle().catch(() => { throw fail('not-configured', "This build doesn't include the bot"); }), cloudflare.subdomain(a)]);
+      const [prev, list, js, existingSub] = await Promise.all([load(), scripts(a), code(), cloudflare.subdomain(a)]);
       // 19: an account without a workers.dev address gets one, as a first publish does
       const sub = existingSub ?? await cloudflare.createSubdomain(a, siteSlug(me.username));
       const admin = prev?.admin ?? secret(); const webhook = prev?.webhook ?? secret();
@@ -57,10 +78,7 @@ export function createAgent({ cloudflare, store, crypto, bundle, fetch = globalT
           { type: 'secret_text', name: 'BOT_TOKEN', text: token }, { type: 'secret_text', name: 'WEBHOOK_SECRET', text: webhook },
           { type: 'secret_text', name: 'ADMIN_SECRET', text: admin },
           { type: 'plain_text', name: 'MODEL', text: '@cf/zai-org/glm-5.3' }, { type: 'plain_text', name: 'DAILY_TOKENS', text: '2000000' }] };
-      const form = new FormData();
-      form.append('metadata', new Blob([JSON.stringify(meta)], { type: 'application/json' }));
-      form.append('worker.js', new Blob([code], { type: 'application/javascript+module' }), 'worker.js');
-      await cloudflare.call(`/accounts/${a}/workers/scripts/${AGENT_WORKER}`, { method: 'PUT', body: form });
+      await cloudflare.call(`/accounts/${a}/workers/scripts/${AGENT_WORKER}`, { method: 'PUT', body: form(meta, js) });
       await cloudflare.enableWorkersDev(a, AGENT_WORKER);
       const url = `https://${AGENT_WORKER}.${sub}.workers.dev`;
       for (let i = 0; ; i++) {
@@ -70,8 +88,21 @@ export function createAgent({ cloudflare, store, crypto, bundle, fetch = globalT
         if (i >= WAIT_TRIES) throw fail('cloudflare', "The bot was uploaded but doesn't answer yet. Try again in a minute.");
         await wait(WAIT_MS);
       }
-      await save({ token, bot: me.username, admin, webhook, url });
+      await save({ token, bot: me.username, admin, webhook, url, shipped: await shipped(a, js) });
       return { bot: me.username };
+    },
+
+    /** This app's bot onto an installed Agent whose bot on Cloudflare is another one: `{ outdated }`; `check` only says.
+     *  Code only (Cloudflare's content upload), so the bot's bindings, secrets and storage stay — no Telegram token needed.
+     *  shortcut: a bot that needs a new binding or storage class needs Install again; upgrade to a settings upload then. */
+    update(a, check = false) {
+      if (check) return stale(a).then(o => ({ outdated: !!o }));
+      return updating ??= stale(a).then(async o => {
+        if (!o) return { outdated: false };
+        await cloudflare.call(`/accounts/${a}/workers/scripts/${AGENT_WORKER}/content`, { method: 'PUT', body: form({ main_module: 'worker.js' }, o.js) });
+        await save({ ...(await load()), shipped: await shipped(a, o.js) });
+        return { outdated: true };
+      }).finally(() => { updating = null; });
     },
 
     /** The Telegram step: the bot's updates go to the Worker; the owner's one-time code rides on the Open Telegram link. */
