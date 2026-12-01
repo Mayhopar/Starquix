@@ -10,6 +10,7 @@ import { useCallback } from 'react';
 import { GitError, type GitClient } from '@/services/git/gitClient';
 import { PublishFlow } from './PublishFlow';
 import { Window } from './publishParts';
+import headerImage from '@/assets/images/windows/publish.webp';
 import { assertPublishable } from '@/export/filesTruthZip';
 import { selectProjectId } from '@/store/selectors';
 import type * as Y from 'yjs';
@@ -43,7 +44,7 @@ export function DeployModal({ isOpen, onClose, doc, projectName, client, onOpenV
   }, [doc]);
 
   return (
-    <Window isOpen={isOpen} onClose={onClose} title="Publish" closeButton>{/* owner 2026-11-30: ✕ top right, no Cancel */}
+    <Window isOpen={isOpen} onClose={onClose} title="Publish" closeButton image={headerImage} imagePosition="center 60%">{/* owner 2026-11-30: ✕ top right, no Cancel */}
       <PublishFlow client={client} projectName={projectName} check={cloudflareCheck} onOpenVersions={onOpenVersions} active={isOpen} />
     </Window>
   );

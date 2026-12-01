@@ -57,22 +57,43 @@ export function useWindowView(title: string, onBack: () => void, backDisabled = 
 /** A window (the Figma window, culture.md): the kit Modal + a 56px header with its name (text-lg medium) only — the
  *  footer's `Cancel` closes it (owner 2026-10-22: no ✕), as do Esc and a click outside. `closeButton` puts the ✕ back for
  *  a window not yet on that recipe (Versions). */
-export function Window({ isOpen, onClose, title, closeButton = false, children }: {
-  isOpen: boolean; onClose: () => void; title: string; closeButton?: boolean; children: ReactNode;
+export function Window({ isOpen, onClose, title, closeButton = false, closeDisabled = false, image, imagePosition = 'center', children }: {
+  isOpen: boolean; onClose: () => void; title: string; closeButton?: boolean;
+  /** The ✕ waits (a running import that can't be stopped): onClose must refuse Esc and outside clicks too. */
+  closeDisabled?: boolean;
+  /** A picture header (Import, Publish): 136px, the title and ✕ white on it; `imagePosition` = its crop (background-position). */
+  image?: string; imagePosition?: string; children: ReactNode;
 }) {
   const [view, setView] = useState<HeaderView | null>(null);
+  const onImage = image ? 'text-text-on-image' : undefined; // white header type on the picture
+  const closeInRow = closeButton && !image; // on a picture the ✕ sits in its top-right corner (PictureClose)
+  const header = (
+    <Row title={<span className={image ? 'text-image-title text-text-on-image' : 'text-lg text-text'}>{view?.title ?? title}</span>} hover={false}
+      className={cx('shrink-0 pr-2', !image && 'border-b border-stroke', view ? 'pl-2' : 'pl-4', closeInRow || view ? 'py-2' : 'py-3.5')} // 56px either way
+      left={view ? [{ type: 'custom', unboxed: true, node: (
+        <Button variant="ghost" size="lg" iconOnly aria-label="Back" title="Back" className={onImage} disabled={view.backDisabled} icon={<ArrowLeftIcon className="w-4 h-4" />} onClick={view.back} />) }] : undefined}
+      right={closeInRow ? [{ type: 'custom', unboxed: true, node: (
+        <Button variant="ghost" size="lg" iconOnly aria-label="Close" title="Close" disabled={closeDisabled} icon={<CloseIcon className="w-4 h-4" />} onClick={onClose} />) }] : undefined} />
+  );
   return (
     <Modal isOpen={isOpen} onClose={onClose} aria-label={view?.title ?? title} size="md" className="relative flex flex-col overflow-hidden">
-      <Row title={<span className="text-lg text-text">{view?.title ?? title}</span>} hover={false}
-        className={cx('shrink-0 pr-2 border-b border-stroke', view ? 'pl-2' : 'pl-4', closeButton || view ? 'py-2' : 'py-3.5')} // 56px either way
-        left={view ? [{ type: 'custom', unboxed: true, node: (
-          <Button variant="ghost" size="lg" iconOnly aria-label="Back" title="Back" disabled={view.backDisabled} icon={<ArrowLeftIcon className="w-4 h-4" />} onClick={view.back} />) }] : undefined}
-        right={closeButton ? [{ type: 'custom', unboxed: true, node: (
-          <Button variant="ghost" size="lg" iconOnly aria-label="Close" title="Close" icon={<CloseIcon className="w-4 h-4" />} onClick={onClose} />) }] : undefined} />
+      {image ? ( // a 136px picture strip under the header, white type on it (owner 2026-12-01)
+        <div className="relative shrink-0 h-34 flex flex-col justify-end bg-cover" style={{ backgroundImage: `url(${image})`, backgroundPosition: imagePosition }}>
+          {header}
+          {closeButton && <PictureClose onClick={onClose} disabled={closeDisabled} />}
+        </div>
+      ) : header}
       <WindowHeader.Provider value={setView}><WindowClose.Provider value={onClose}>{children}</WindowClose.Provider></WindowHeader.Provider>
     </Modal>
   );
 }
+/** The ✕ on a window's picture header (owner 2026-12-01): its top-right corner, white, a 24px cross with 2px strokes in a
+ *  32px button. shortcut: the kit has no 24px/2px md glyph — sq-icon-size-24 wins over md's 16 by its later place in
+ *  theme.css and an inline strokeWidth beats the 1px default (unlayered, so a stroke-2 utility loses); give Button a glyph size if a second icon needs this. */
+const PictureClose = ({ onClick, disabled }: { onClick: () => void; disabled: boolean }) => (
+  <Button variant="ghost" size="md" iconOnly aria-label="Close" title="Close" disabled={disabled} className="absolute top-2 right-2 p-1 sq-icon-size-24 text-text-on-image"
+    icon={<CloseIcon className="w-6 h-6" style={{ strokeWidth: 2 }} />} onClick={onClick} />
+);
 /** The footer's Cancel (the Figma window): secondary lg, right before the primary. It closes the window — unless `onClick`
  *  cancels something pending first (a confirm, a repository switch). */
 export function Cancel({ onClick, disabled = false }: { onClick?: () => void; disabled?: boolean }) {

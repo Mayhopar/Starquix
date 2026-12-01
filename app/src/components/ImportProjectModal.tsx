@@ -1,15 +1,16 @@
 // src/components/ImportProjectModal.tsx
 // "Import project": copy an Astro folder in as a files-truth project.
-// A name field + confirm (like the old theme upload window), but a folder pick
-// needs a webkitdirectory input, which ui/Dropzone does not expose.
+// The Window recipe (culture.md): a folder + a name, Import in the footer, ✕ closes. A folder pick needs a
+// webkitdirectory input, which ui/Dropzone does not expose.
 import React, { useCallback, useRef, useState } from 'react';
-import { Button, Field, Modal, OperationNotice, Row } from '@/components/ui';
-import { CloseIcon } from '@/assets/icons';
+import { Button, Field, Labeled, OperationNotice } from '@/components/ui';
+import { Form, Pane, Prop, Spacer, Window } from '@/components/DeployModal/publishParts';
 import { entriesFromFileList } from '@/services/projectImport/processFolder';
 import { isSkippedDir, stripPickedFolderPaths } from '@/services/projectImport/importValidation';
 import { importFilesTruthProject } from '@/services/projectImport/createFilesTruthProject';
 import { importFeedback } from '@/services/projectImport/importFeedback';
 import type { IssueCopy } from '@/utils/operationIssue';
+import headerImage from '@/assets/images/windows/import.webp';
 
 interface ImportProjectModalProps {
   isOpen: boolean;
@@ -68,62 +69,28 @@ export const ImportProjectModal: React.FC<ImportProjectModalProps> = ({ isOpen, 
     .filter((path) => !isSkippedDir(path)).length;
 
   return (
-    <Modal isOpen={isOpen} onClose={handleClose} aria-label="Import Astro project" size="sm" className="flex flex-col">
-      <Row title="Import Astro project" className="pl-4 pr-2 border-b border-stroke" hover={false}
-        right={[{ type: 'custom', unboxed: true, node: (
-          <Button variant="ghost" size="sm" iconOnly aria-label="Close" icon={<CloseIcon className="w-4 h-4" />} onClick={handleClose} disabled={busy} />
-        ) }]} />
-
-      <div className="px-4 py-2 space-y-2">
-        <input
-          ref={inputRef}
-          type="file"
-          data-testid="import-folder-input"
-          className="hidden"
-          multiple
-          onChange={handlePick}
-          {...({ webkitdirectory: '', directory: '' } as Record<string, string>)}
-        />
-        <Row title="Folder" size="sm" className="px-0" hover={false}
-          right={[{ type: 'custom', unboxed: true, node: (
-            <Button
-              variant="secondary"
-              size="sm"
-              onClick={() => inputRef.current?.click()}
-              disabled={busy}
-              label={files.length > 0 ? `${importable} files selected` : 'Choose folder…'}
-            />
-          ) }]} />
-
-        <div>
-          <Row title="Project name" size="sm" className="px-0" hover={false} />
-          <Field
-            type="text"
-            value={name}
-            onChange={setName}
-            aria-label="Project name"
-            disabled={busy}
-            placeholder="My site"
+    <Window isOpen={isOpen} onClose={handleClose} title="Import project" closeButton closeDisabled={busy} image={headerImage} imagePosition="center 47%">
+      <Pane footer={<><Spacer /><Button variant="primary" size="lg" onClick={handleImport} disabled={files.length === 0 || !name.trim()} loading={busy}
+        label={state === 'reading' ? 'Reading…' : state === 'importing' ? 'Importing…' : 'Import'} /></>}>
+        <Form>
+          <input
+            ref={inputRef}
+            type="file"
+            data-testid="import-folder-input"
+            className="hidden"
+            multiple
+            onChange={handlePick}
+            {...({ webkitdirectory: '', directory: '' } as Record<string, string>)}
           />
-        </div>
-
-        {error && <OperationNotice title={error.title} detail={error.detail} />}
-
-        <div className="text-2xs text-text-secondary">Skips node_modules, .git and build output. Up to 2,000 files / 500 MB.</div>
-      </div>
-
-      <div className="flex items-center gap-2 border-t border-stroke px-4 py-2">
-        <div className="flex-1" />
-        <Button variant="ghost" size="md" onClick={handleClose} disabled={busy} label="Cancel" />
-        <Button
-          variant="primary"
-          size="md"
-          onClick={handleImport}
-          disabled={files.length === 0 || !name.trim()}
-          loading={busy}
-          label={state === 'reading' ? 'Reading…' : state === 'importing' ? 'Importing…' : 'Import'}
-        />
-      </div>
-    </Modal>
+          <Prop label="Folder" value={files.length > 0 ? `${importable} files selected` : null} placeholder="No folder chosen"
+            caption="Skips node_modules, .git and build output. Up to 2,000 files / 500 MB."
+            actions={<Button variant="outline" size="md" label="Choose folder…" disabled={busy} onClick={() => inputRef.current?.click()} />} />
+          <Labeled label="Project name">
+            <Field size="lg" type="text" value={name} onChange={setName} aria-label="Project name" disabled={busy} placeholder="My site" />
+          </Labeled>
+          {error && <OperationNotice title={error.title} detail={error.detail} />}
+        </Form>
+      </Pane>
+    </Window>
   );
 };

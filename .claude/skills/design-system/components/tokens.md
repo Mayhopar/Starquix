@@ -25,6 +25,8 @@ values the lines hold.
 | Active/Secondary | `text-text-muted` | #44403c (stone-700) | #d6d3d1 (stone-300) — one step nearer Text than the Figma's #57534e / #a8a29e (owner 2026-11-30) |
 | Active/Secondary Hover | `text-text-muted-hover` | #292524 (stone-800) | #e7e5e4 (stone-200) — moved with it |
 | Text/Disabled | `text-text-disabled` | #d6d3d1 | #44403c |
+| (ours) text on a window's picture header | `text-text-on-image` | white | white |
+| (ours) a window's title on its picture header | `text-image-title` | 20/28 semibold (owner 2026-11-30) | same |
 | Text/Error · Stroke/Error | `text-error` · `border-error` | #ef4444 | #ef4444 |
 | Stroke/Default | `border-stroke` | #e7e5e4 | #363230 |
 | Stroke/Darker | `border-stroke-darker` | #d6d3d1 | #44403c |
