@@ -119,12 +119,13 @@ it('a taken spare is replenished even if its taker stops right away (back to Pro
     expect(next).toBeTruthy(); expect(next).not.toBe(first); expect(alive(next)).toBe(true);
   } finally { vi.useRealTimers(); await closeSpare(); }
 }, 120_000);
-it('a project with its own node_modules never takes the spare', async () => {
+it('a node_modules that `npm install` made in the project goes back on the shared deps, spare included (#134)', async () => {
   const sparePid = prepareSpare({ depsDir });
   const dir = await fixture(); await fs.cp(depsDir, path.join(dir, 'node_modules'), { recursive: true, verbatimSymlinks: true });
   const inst = start(dir, { spares: true }); await inst.ready;
-  expect(inst.state().pid).not.toBe(sparePid);
-  await closeSpare(); await expect.poll(() => alive(sparePid)).toBe(false);
+  expect(await fs.realpath(path.join(dir, 'node_modules'))).toBe(await fs.realpath(depsDir));
+  expect(inst.state().pid).toBe(sparePid);
+  await inst.stop(); await closeSpare();
 }, 180_000);
 it('an uploaded public asset is served by the time the upload answers', async () => {
   const inst = start(await fixture()); await inst.ready;
