@@ -9,10 +9,12 @@
 ```
 - One overlay: `bg-black/50`, `z-modal`; panel `rounded-outer shadow-modal`,
   max-h 90vh scroll.
-- Sizes: sm 400px · md 560px · lg 800px · picker (602×500 flex-col — the
+- Sizes: sm 400px · md 560px · lg 800px · picker (560×500 flex-col — the
   ⌘K-family shell shared by ComponentPickerModal/StylePickerModal) · auto
   (content-sized, legacy).
 - `aria-label` (required) names the dialog: its visible title (`Window` passes its `title`).
+- **One width: every window is 560px** — `md`, or `picker` for the ⌘K shell (owner 2026-12-01: "unify to 560").
+  sm and lg have no callers; don't pick them for a new window.
 - Click-outside and Escape both close.
 - An open window owns the keyboard: focus moves into the panel on open (a field with `autoFocus` keeps it), Tab and
   Shift+Tab cycle inside it, Escape stops at the window (the canvas behind never also deselects), and closing hands

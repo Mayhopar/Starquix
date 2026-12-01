@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
-import { Modal, OperationNotice, Row } from '@/components/ui';
+import { OperationNotice } from '@/components/ui';
+import { Form, Pane, Window } from '@/components/DeployModal/publishParts';
 import { MediaSurface } from '@/components/DesignBar/blocks/FillBlock';
 
 /**
@@ -81,9 +82,8 @@ export function MediaSlotDialog({ currentSrc, onUpload, onPick, onClear, onClose
     : null;
 
   return (
-    <Modal isOpen aria-label="Media" size="sm" onClose={() => { if (!uploading.current) onClose(); }}>
-      <div className="p-3 space-y-2">
-        <Row title="Media" size="sm" hover={false} className="px-0" />
+    <Window isOpen onClose={() => { if (!uploading.current) onClose(); }} title="Media" closeButton>{/* the Window recipe, like every popup (owner 2026-12-01) */}
+      <Pane><Form>
         {error !== null && <OperationNotice title="The media slot was not updated." detail={error} />}
         <MediaSurface
           accept="image/*,video/*"
@@ -103,7 +103,7 @@ export function MediaSlotDialog({ currentSrc, onUpload, onPick, onClear, onClose
           // The reason lives in the notice above — one statement, not two.
           error={null}
         />
-      </div>
-    </Modal>
+      </Form></Pane>
+    </Window>
   );
 }

@@ -3,8 +3,9 @@
 // outside), then images (Pexels, image generation) and the system prompt — the chat runs on it and an MCP agent gets
 // it through get_project's designGuide. Images and the prompt save on their own.
 import React, { useState, useCallback, useEffect } from 'react';
-import { Badge, Button, Field, IconButton, Modal, OperationNotice, Row, SegmentedControl } from '@/components/ui';
-import { CloseIcon, HiddenIcon, VisibleIcon } from '@/assets/icons';
+import { Badge, Button, Field, IconButton, InputGroup, Labeled, OperationNotice, Row, SegmentedControl } from '@/components/ui';
+import { HiddenIcon, VisibleIcon } from '@/assets/icons';
+import { Form, Pane, Spacer, Window } from '@/components/DeployModal/publishParts';
 import { McpTab } from './McpTab';
 import { useAI } from '@/ai/AIContext';
 import { testConnection } from '@/ai/AIService';
@@ -68,31 +69,11 @@ export const AISettings: React.FC<AISettingsProps> = ({ isOpen, onClose, initial
   const bottom = <>{mcp && <McpTab />}<ImagesSection /><SystemPrompt initiallyOpen={initialTab === 'prompts'} /></>;
 
   return (
-    <Modal isOpen={isOpen} onClose={onClose} aria-label="AI settings" size="md" className="flex flex-col max-h-[80vh]">
-      <Row title="AI settings" className="pl-4 pr-2 border-b border-stroke" hover={false}
-        right={[{ type: 'custom', unboxed: true, node: (
-          <Button variant="ghost" size="sm" iconOnly aria-label="Close" icon={<CloseIcon className="w-4 h-4" />} onClick={onClose} />
-        ) }]} />
+    <Window isOpen={isOpen} onClose={onClose} title="AI settings" closeButton>{/* the Window recipe, like every popup (owner 2026-12-01) */}
       <ApiForm onClose={onClose} bottom={bottom} />
-    </Modal>
+    </Window>
   );
 };
-
-/** The window's scrolling body: one 16px left edge, kit rows and fields stacked tight. */
-function Body({ children }: { children: React.ReactNode }): React.ReactElement {
-  return <div className="flex-1 min-h-0 overflow-y-auto scrollbar-thin px-4 py-2 space-y-2">{children}</div>;
-}
-
-/** A label Row over a full-width control (culture.md: long inputs). */
-function Labeled({ label, children, right, rightText }: { label: string; children: React.ReactNode; right?: React.ReactNode; rightText?: string }): React.ReactElement {
-  return (
-    <div>
-      <Row title={label} size="sm" className="px-0" hover={false} rightText={rightText}
-        right={right ? [{ type: 'custom', unboxed: true, node: right }] : undefined} />
-      {children}
-    </div>
-  );
-}
 
 function ApiForm({ onClose, bottom }: { onClose: () => void; bottom: React.ReactNode }): React.ReactElement {
   const { config, setConfig } = useAI();
@@ -142,33 +123,41 @@ function ApiForm({ onClose, bottom }: { onClose: () => void; bottom: React.React
   };
 
   return (
-    <>
-      <Body>
+    <Pane footer={<>
+      <Button variant="ghost" size="lg" onClick={handleTest} disabled={!apiKey || testing} label={testing ? 'Testing…' : 'Test connection'} />
+      {testResult === 'success' && <Badge variant="success">Connected</Badge>}
+      <Spacer />
+      <Button variant="primary" size="lg" onClick={handleSave} disabled={!apiKey} label="Save" />
+    </>}>
+      <Form>
         <Labeled label="Provider">
           <SegmentedControl
+            size="lg"
             options={PROVIDERS.map(p => ({ value: p, label: PROVIDER_LABELS[p] }))}
             value={provider}
             onChange={v => handleProviderChange(v as ChatProvider)}
           />
         </Labeled>
-        <Labeled
-          label="Model"
-          rightText={provider === 'openrouter' && modelsFetchedAt ? `Updated ${new Date(modelsFetchedAt).toLocaleDateString()}` : undefined}
-          right={provider === 'openrouter' && (
-            <Button variant="ghost" size="sm" onClick={() => loadOpenRouterModels(true)} disabled={loadingModels} label={loadingModels ? 'Refreshing…' : 'Refresh'} />
-          )}
-        >
-          <Field
-            as="select"
-            aria-label="Model"
-            value={model}
-            onChange={setModel}
-            disabled={loadingModels}
-            options={(provider === 'openrouter' && openRouterModels ? openRouterModels : AVAILABLE_MODELS[provider]).map(m => ({ value: m.id, label: m.name }))}
-          />
+        <Labeled label="Model" caption={provider === 'openrouter' && modelsFetchedAt ? `Updated ${new Date(modelsFetchedAt).toLocaleDateString()}` : undefined}>
+          <InputGroup layout="row" gap={2}>
+            <Field
+              size="lg"
+              className="flex-1"
+              as="select"
+              aria-label="Model"
+              value={model}
+              onChange={setModel}
+              disabled={loadingModels}
+              options={(provider === 'openrouter' && openRouterModels ? openRouterModels : AVAILABLE_MODELS[provider]).map(m => ({ value: m.id, label: m.name }))}
+            />
+            {provider === 'openrouter' && (
+              <Button variant="outline" size="md" onClick={() => loadOpenRouterModels(true)} disabled={loadingModels} label={loadingModels ? 'Refreshing…' : 'Refresh'} />
+            )}
+          </InputGroup>
         </Labeled>
         <Labeled label="API key">
           <Field
+            size="lg"
             type={showKey ? 'text' : 'password'}
             autoComplete="new-password"
             aria-label="API key"
@@ -184,14 +173,8 @@ function ApiForm({ onClose, bottom }: { onClose: () => void; bottom: React.React
         </Labeled>
         {testResult === 'error' && <OperationNotice title="Connection failed." detail="Check your API key." />}
         {bottom}
-      </Body>
-      <div className="flex items-center gap-2 border-t border-stroke px-4 py-2">
-        <Button variant="ghost" size="md" onClick={handleTest} disabled={!apiKey || testing} label={testing ? 'Testing…' : 'Test connection'} />
-        {testResult === 'success' && <Badge variant="success">Connected</Badge>}
-        <div className="flex-1" />
-        <Button variant="primary" size="md" onClick={handleSave} disabled={!apiKey} label="Save" />
-      </div>
-    </>
+      </Form>
+    </Pane>
   );
 }
 
@@ -207,9 +190,10 @@ function ImagesSection(): React.ReactElement {
 
   return (
     <>
-      <Row title="Images" size="sm" className="px-0 mt-2" hover={false} right={[{ type: 'badge', label: 'Optional', variant: 'default' }]} />
+      <Row title="Images" size="sm" className="px-0" hover={false} right={[{ type: 'badge', label: 'Optional', variant: 'default' }]} />
       <Labeled label="Pexels API key">
         <Field
+          size="lg"
           type="password"
           aria-label="Pexels API key"
           value={pexels}
@@ -220,6 +204,7 @@ function ImagesSection(): React.ReactElement {
       </Labeled>
       <Labeled label="Image generation">
         <Field
+          size="lg"
           as="select"
           aria-label="Image generation"
           value={imageProvider}
@@ -236,6 +221,7 @@ function ImagesSection(): React.ReactElement {
       </Labeled>
       {imageProvider && (
         <Field
+          size="lg"
           type="password"
           aria-label="Image generation key"
           value={imageKey}
@@ -259,7 +245,7 @@ function SystemPrompt({ initiallyOpen }: { initiallyOpen: boolean }): React.Reac
     <Row
       title="System prompt"
       size="sm"
-      className="px-0 mt-2"
+      className="px-0"
       hover={false}
       expandable
       expanded={promptOpen}

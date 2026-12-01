@@ -445,9 +445,9 @@ describe('CloudflarePublish — Unpublish (U1–U5, sheet 24)', () => {
 
 describe('LoggedIn (owner 2026-11-30: the Cloudflare account was too long)', () => {
   it('drops "\'s Account" and puts … in the middle of an email; the full name on hover', () => {
-    render(<LoggedIn name="oleg.mayhopar@gmail.com's Account" onLogOut={() => {}} />);
-    const name = screen.getByText('as oleg.may…@gmail.com');
-    expect(name).toHaveAttribute('title', "oleg.mayhopar@gmail.com's Account");
+    render(<LoggedIn name="pat.example.user@example.com's Account" onLogOut={() => {}} />);
+    const name = screen.getByText('as pat.exam…@example.com');
+    expect(name).toHaveAttribute('title', "pat.example.user@example.com's Account");
     render(<LoggedIn name="Mayhopar" onLogOut={() => {}} />);
     expect(screen.getByText('as Mayhopar')).toBeTruthy(); // a short name stays as it is
   });
