@@ -43,7 +43,7 @@ Then, in Terminal.app (the first run asks for the app-specific password and save
 zsh desktop/scripts/notarize.sh <apple-id-email>
 ```
 
-It builds the editor, runtime deps and MCP; electron-builder packs, signs, notarizes and staples the app; the script then signs, notarizes and staples the dmg and runs the checks below. Output: `dist/signed/` + `dist/signed/notarize.log` — never `dist/mac-arm64`, which a running app or MCP relay may use.
+It builds the editor, runtime deps, MCP and the Agent bot; electron-builder packs, signs, notarizes and staples the app; the script then signs, notarizes and staples the dmg and runs the checks below. Output: `dist/signed/` + `dist/signed/notarize.log` — never `dist/mac-arm64`, which a running app or MCP relay may use.
 
 - `CSC_NAME` = the identity WITHOUT the `Developer ID Application:` prefix (`<Name> (<TEAM>)`) — electron-builder 26 refuses the prefix.
 - electron-builder notarizes only when `APPLE_KEYCHAIN_PROFILE`, `APPLE_API_KEY`/`APPLE_API_KEY_ID`/`APPLE_API_ISSUER` or `APPLE_ID`/`APPLE_APP_SPECIFIC_PASSWORD`/`APPLE_TEAM_ID` is set; otherwise it signs and logs "skipped macOS notarization".
