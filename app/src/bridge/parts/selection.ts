@@ -216,6 +216,30 @@ IFrameBridge.prototype.handleSetAIActiveHighlights = function(payload) {
     return resolved;
   };
 
+/** Import report: the part on this page with that id, else the first element with that tag whose words start with
+ *  its name (whitespace ignored: an import's words and the rendered text break lines differently) → its key. Always
+ *  replies, key null when nothing matches. */
+IFrameBridge.prototype.handleFindElement = function(payload) {
+    if (!payload || !payload.requestId) return;
+    var squeeze = function(s) { return (s || '').replace(/\\s+/g, ''); };
+    var found = payload.id ? document.getElementById(payload.id) : null;
+    var name = squeeze(payload.name);
+    // Wrappers often start with the same words: the match holding as many letters as the part wins (without a size: the
+    // smallest one).
+    var size = typeof payload.size === 'number' ? payload.size : name.length, best = Infinity;
+    if (!found && payload.tag && name) {
+      var all = document.getElementsByTagName(payload.tag);
+      for (var i = 0; i < all.length; i++) {
+        var text = squeeze(all[i].textContent);
+        if (squeeze(all[i].getAttribute('aria-label')) !== name && text.indexOf(name) !== 0) continue;
+        if (Math.abs(text.length - size) < best) { best = Math.abs(text.length - size); found = all[i]; }
+      }
+    }
+    var key = null; // its own key, else the nearest ancestor's (an element the editor doesn't track)
+    for (var el = found; el && !key && el !== document.body; el = el.parentElement) key = this.getElementKey(el);
+    this.sendToParent({ type: 'ELEMENT_FOUND', payload: { requestId: payload.requestId, key: key || null } });
+  };
+
 IFrameBridge.prototype.handlePickElementAtPoint = function(payload) {
     if (!payload) return;
     var element = document.elementFromPoint(payload.x, payload.y);

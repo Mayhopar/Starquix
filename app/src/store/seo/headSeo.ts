@@ -85,12 +85,16 @@ const SPECS: Record<PageSeoField, FieldSpec> = {
   },
 };
 
+/** For code that writes a layout head in this engine's own shape (services/wpImport/head.ts): a field's prop, whether it
+ *  is a yes/no, and its guarded tag fed by that prop. */
+export const seoFieldTag = (field: PageSeoField) => ({ prop: SPECS[field].prop, bool: !!SPECS[field].bool, tag: SPECS[field].guarded(SPECS[field].prop) });
+
 const TWITTER_CARD = metaIs('name', 'twitter:card');
 
 // ── value encoders ──────────────────────────────────────────────────────────
 
 /** A quoted HTML attribute, or a JS string expression when quoting would be lossy. */
-function htmlAttr(v: string): string {
+export function htmlAttr(v: string): string {
   return /["\n{}]/.test(v) ? `{${jsString(v)}}` : `"${v.replace(/&/g, '&amp;')}"`;
 }
 /** A component prop value: Astro passes quoted values raw (no entity decoding). */
@@ -498,7 +502,7 @@ function literalDefault(text: string | undefined): string | undefined {
 export interface PostRef { file: string; collection: string }
 
 /** Frontmatter key a field is written to on a post when the route does not read one yet. */
-const POST_KEYS: Record<PageSeoField, string> = {
+export const POST_KEYS: Record<PageSeoField, string> = {
   title: 'title', description: 'description', image: 'ogImage', imageAlt: 'ogImageAlt',
   noindex: 'noindex', canonical: 'canonical', shareTitle: 'ogTitle', shareDescription: 'ogDescription',
 };
@@ -899,6 +903,9 @@ const SITE_SPECS: Record<Exclude<SiteHeadField, 'lang'>, { match: (t: Tag) => bo
   siteName: { match: metaIs('property', 'og:site_name'), attr: 'content', literal: (v) => `<meta property="og:site_name" content=${htmlAttr(v)} />` },
   xHandle: { match: metaIs('name', 'twitter:site'), attr: 'content', literal: (v) => `<meta name="twitter:site" content=${htmlAttr(v)} />` },
 };
+
+/** A site-wide tag as this engine writes it (site name, X handle). */
+export const siteHeadTag = (field: 'siteName' | 'xHandle', value: string) => SITE_SPECS[field].literal(value);
 
 function iconType(v: string): string | null {
   const ext = /\.([a-z0-9]+)(?:[?#].*)?$/i.exec(v)?.[1]?.toLowerCase();

@@ -2,7 +2,7 @@
 // '[slug]' placeholder page is dropped and currentPageId repaired.
 import { describe, it, expect } from 'vitest';
 import * as Y from 'yjs';
-import { hydrateFromProject, seedLocalDynamicPages, pruneLocalDynamicPages } from '../useProjectSync';
+import { hydrateFromProject, seedLocalDynamicPages, pruneLocalDynamicPages, ensureLocalPage } from '../useProjectSync';
 import type { Project } from '@/api/types';
 import { autoMigration } from '@/store/useProjectSync';
 
@@ -134,5 +134,27 @@ describe('pruneLocalDynamicPages', () => {
     doc.getMap('meta').set('currentPageId', 'works-other');
     pruneLocalDynamicPages(doc, [{ ...INSTANCES[0], paths: ['/works/petcube'] }], STATIC_ROUTES);
     expect(doc.getMap('meta').get('currentPageId')).toBe(doc.getArray('rootPages').get(0));
+  });
+});
+
+describe('ensureLocalPage (a post opened from its route’s grouped list, growth ledger T12)', () => {
+  it('makes the page for that address once — with no row of its own in the tree', () => {
+    const doc = new Y.Doc();
+    doc.getArray<string>('rootPages').push(['index']);
+    expect(ensureLocalPage(doc, '/2026/11/a')).toBe('2026-11-a');
+    expect(ensureLocalPage(doc, '/2026/11/a')).toBe('2026-11-a');
+    const page = doc.getMap('pages').get('2026-11-a') as Y.Map<unknown>;
+    expect(page.get('name')).toBe('/2026/11/a');
+    expect(doc.getMap('pages').size).toBe(1);
+    expect(doc.getArray<string>('rootPages').toArray()).toEqual(['index']);
+  });
+
+  it('stays through a rescan, also at an address shaped like a route’s instance (/2026/a): pruning takes back only what seeding attached', () => {
+    const doc = localDoc();
+    const id = ensureLocalPage(doc, '/2026/a');
+    doc.getMap('meta').set('currentPageId', id);
+    pruneLocalDynamicPages(doc, [], ['/', '/[...slug]']);
+    expect(doc.getMap('pages').has(id)).toBe(true);
+    expect(doc.getMap('meta').get('currentPageId')).toBe(id);
   });
 });

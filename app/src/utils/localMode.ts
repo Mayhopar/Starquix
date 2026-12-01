@@ -110,11 +110,13 @@ export function resolveLocalPagePath(opts: {
  *  (never alias another page's file — task-145 law). */
 export function resolveLocalPageFile(opts: {
   currentPageId: string | null;
+  /** The page's name: for a page made for an address (a post opened from its route's grouped list), that address. */
+  currentPageName?: string | null;
   pages: Array<{ route: string; file: string; dynamic?: boolean }>;
   dynamicInstances: Array<{ route: string; paths: string[] }>;
   componentViewFile?: string | null;
 }): string | null {
-  const { currentPageId, pages, dynamicInstances, componentViewFile } = opts;
+  const { currentPageId, currentPageName, pages, dynamicInstances, componentViewFile } = opts;
   if (componentViewFile) return componentViewFile;
   if (!currentPageId) return null;
   const filePage = pages.find(p => localPageId(p.route) === currentPageId);
@@ -123,6 +125,13 @@ export function resolveLocalPageFile(opts: {
     if (inst.paths.some(p => localPageId(p) === currentPageId)) {
       return pages.find(pg => pg.route === inst.route)?.file ?? null;
     }
+  }
+  // An address no discovery listed: the file of the dynamic route that serves it, the one the site's router picks —
+  // shortcut: a plain parameter before a rest one, then the longer route; upgrade to Astro's full priority if two such routes ever overlap.
+  if (currentPageName?.startsWith('/')) {
+    const serving = pages.filter(p => p.dynamic && dynamicRoutePattern(p.route).test(currentPageName))
+      .sort((a, b) => Number(a.route.includes('[...')) - Number(b.route.includes('[...')) || b.route.length - a.route.length);
+    if (serving.length) return serving[0].file;
   }
   return null;
 }
@@ -216,6 +225,15 @@ export function dynamicRoutePattern(route: string): RegExp {
     ).join('') + '/?$',
   );
 }
+
+/** A dynamic route whose posts — the entries of the collection it reads — unfold under its row in Pages (growth
+ *  ledger, T1): it has one parameter, so an entry's id tells its address, and isn't the blog convention's
+ *  `/<that collection>/[slug]`, whose posts are pages under the page that links them. ONE rule for discovery (no page
+ *  rows from links) and for the list (fetchRoutePosts). */
+export const unfoldsPosts = (route: string, collection: string): boolean =>
+  route.split('[').length === 2 && /^\/([^/]+)\/\[[^/.\]]+\]$/.exec(route)?.[1] !== collection;
+/** A post's address under such a route: the parameter filled by the entry's id, as its getStaticPaths does. */
+export const postPath = (route: string, id: string): string => route.replace(/\[[^\]]+\]/, id);
 
 /** task-143: where component default-image bytes live (importable, so astro
  *  <Image> gets ImageMetadata). Written by the server endpoint, sniffed by

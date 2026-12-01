@@ -80,6 +80,8 @@ export function assertTotalSize(sizes: Iterable<number>): void {
  */
 export function prepareImportMetadata<T extends ImportMetadata>(
   rawEntries: T[],
+  /** A website import's content entries come on top of the limit that guards picked folders. */
+  maxFiles = MAX_FILE_COUNT,
 ): { entries: PreparedImportMetadata<T>[]; skipped: number } {
   const normalized = rawEntries.map((source) => {
     const sourcePath = normalizeSafePath(source.path);
@@ -94,8 +96,8 @@ export function prepareImportMetadata<T extends ImportMetadata>(
     size: source.size,
   })).filter((entry) => !isSkippedDir(entry.path));
 
-  if (entries.length > MAX_FILE_COUNT) {
-    throw new ImportValidationError('too-many-files', `Too many files (${entries.length}). Maximum is ${MAX_FILE_COUNT}.`);
+  if (entries.length > maxFiles) {
+    throw new ImportValidationError('too-many-files', `Too many files (${entries.length}). Maximum is ${maxFiles}.`);
   }
   assertTotalSize(entries.map((entry) => entry.size));
 

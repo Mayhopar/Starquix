@@ -91,6 +91,7 @@ export function generateCollectionsCSS(collections: VariableCollection[]): strin
  * `block` of these containers becomes `flow-root`. `li`, `summary`, tables and
  * inline elements are deliberately absent (their UA display is not `block`).
  */
+export const SQ_BLOCK_CONTAINERS = 'body, main, section, article, aside, header, footer, nav, div, form, figure, blockquote, fieldset, details';
 export const SQ_BASE_CSS =
   '/* sq-base: margins never collapse (Starquix layout law) */\n' +
-  ':where(body, main, section, article, aside, header, footer, nav, div, form, figure, blockquote, fieldset, details) { display: flow-root; }\n';
+  `:where(${SQ_BLOCK_CONTAINERS}) { display: flow-root; }\n`;

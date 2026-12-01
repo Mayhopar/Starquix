@@ -493,7 +493,8 @@ export function registerProjectFsRoutes(server, opts) {
     if (req.method !== 'GET') return next();
     const dir = resolveRoot(req);
     if (!dir || !existsSync(dir)) return json(res, 400, { error: 'unknown project folder' });
-    json(res, 200, { files: listLocalContentFiles(dir) });
+    // ?collection=<name>&heads=1: one collection's entries without their bodies (the Pages list of a big blog).
+    json(res, 200, { files: listLocalContentFiles(dir, { collection: query(req).get('collection') ?? undefined, heads: query(req).get('heads') === '1' }) });
   });
 
   // Generic text write (src/** or public/**) — files-truth features that own
@@ -692,6 +693,27 @@ export function registerProjectFsRoutes(server, opts) {
         return json(res, 200, { success: true });
       }
       return next();
+    } catch (error) {
+      json(res, 500, { error: msg(error) });
+    }
+  });
+
+  // ── the WordPress import's report (docs/plans/2026-11-25-wordpress-import-needs-ai-ledger.md), whole, last-write-wins
+  // like the folders manifest: "Compare with live site" rewrites it ──
+  const IMPORT_FILES = { 'import-report.json': text => { JSON.parse(text); } };
+  use('import-report', async (req, res, next) => {
+    if (req.method !== 'POST') return next();
+    try {
+      const body = await readBody(req);
+      const dir = resolveRoot(req, body);
+      if (!dir || !existsSync(dir)) return json(res, 400, { error: 'unknown project folder' });
+      const name = body.name ?? 'import-report.json';
+      if (!Object.hasOwn(IMPORT_FILES, name) || typeof body.text !== 'string' || body.text.length > 5_000_000) return json(res, 400, { error: 'invalid file' });
+      try { IMPORT_FILES[name](body.text); } catch { return json(res, 400, { error: 'invalid file' }); }
+      mkdirSync(path.join(dir, '.starquix'), { recursive: true });
+      writeFileAtomic(path.join(dir, '.starquix', name), body.text);
+      changed([`.starquix/${name}`]);
+      return json(res, 200, { success: true });
     } catch (error) {
       json(res, 500, { error: msg(error) });
     }

@@ -22,7 +22,7 @@ import * as path from 'node:path';
 import { findTagStart, applyByteEdits } from './sq-source-bytes.js';
 import { SLOT_TAG_RE, slotParts } from './sq-slot-markup.js';
 
-const FENCE_RE = /^---\r?\n([\s\S]*?)\r?\n---\r?\n?/;
+export const FENCE_RE = /^---\r?\n([\s\S]*?)\r?\n---\r?\n?/;
 
 export function splitFrontmatter(source) {
   const m = source.match(FENCE_RE);

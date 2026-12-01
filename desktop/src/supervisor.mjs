@@ -107,8 +107,16 @@ export function privateFetch(token, lifetime, timeoutMs = REQUEST_MS) {
       signal: AbortSignal.any([lifetime, AbortSignal.timeout(timeoutMs), ...(init.signal ? [init.signal] : [])]) });
   };
 }
+/** How long a project's dev server may take to say it is up: 45 s, and 30 ms more for every content entry — Astro reads
+ *  them all before it answers. Measured (ma.tt's copy, 5,737 posts): 31 s on an idle machine, past 45 s while the
+ *  project's files were still being written — three such starts and the preview never came. */
+export async function bootBudget(projectDir) {
+  const names = await fs.readdir(path.join(projectDir, 'src/content'), { recursive: true }).catch(() => []);
+  return 45_000 + names.filter(name => /\.mdx?$/.test(name)).length * 30;
+}
+/** `bootMs`: the startup deadline; without it, as long as a project of this size may take (bootBudget). */
 export function createInstance({ projectId, lease, projectDir, templateDir, depsDir,
-  onState = () => {}, runnerFile = RUNNER, bootMs = 45_000, spares = false }) {
+  onState = () => {}, runnerFile = RUNNER, bootMs, spares = false }) {
   const token = randomBytes(32).toString('hex');
   const abort = new AbortController(); const first = deferred();
   void first.promise.catch(() => {});
@@ -133,6 +141,7 @@ export function createInstance({ projectId, lease, projectDir, templateDir, deps
       const configs = await installDesktopConfig(projectDir);
       // A spare preloaded the SHARED Astro: only a project on the shared deps may take it.
       const sharedDeps = spares && await fs.realpath(path.join(projectDir, 'node_modules/astro')).catch(() => null) === await fs.realpath(path.join(depsDir, 'astro'));
+      const budget = bootMs ?? await bootBudget(projectDir); // asked here, not between the child's start and its listeners
       let failures = 0; let fallback = false; let consecutiveCrashes = 0;
       while (!abort.signal.aborted) {
         const generation = snapshot.generation + 1;
@@ -155,7 +164,7 @@ export function createInstance({ projectId, lease, projectDir, templateDir, deps
           if (message?.type === 'failed') boot.reject(Object.assign(new Error(message.error), { configFailed: true }));
           if (message?.type === 'ready' && Number.isInteger(message.port) && message.port > 0 && message.port < 65536) boot.resolve(message);
         });
-        const deadline = setTimeout(() => boot.reject(new Error('Astro startup deadline')), bootMs);
+        const deadline = setTimeout(() => boot.reject(new Error('Astro startup deadline')), budget);
         const cancel = () => boot.reject(new Error('Startup cancelled'));
         abort.signal.addEventListener('abort', cancel, { once: true });
         try {

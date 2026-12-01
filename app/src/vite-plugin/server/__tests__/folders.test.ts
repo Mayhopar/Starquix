@@ -102,3 +102,25 @@ describe.each(['local', 'built-in'] as const)('%s folder read failure preserves 
     expect(await readFile(parent, 'utf8')).toBe('not a directory');
   });
 });
+
+describe('/__sq/local/import-report', () => {
+  const report = JSON.stringify({ version: 1, site: 'https://ex.com/', pages: ['/'], items: [] }, null, 2);
+  it('writes .starquix/import-report.json inside the project, whole', async () => {
+    const res = await call('/__sq/local/import-report', 'POST', { path: userDir, text: report });
+    expect(res.status()).toBe(200);
+    expect(await readFile(path.join(userDir, '.starquix', 'import-report.json'), 'utf-8')).toBe(report);
+  });
+
+  it('writes only the report: no other name', async () => {
+    for (const name of ['ai-task.md', 'folders.json', '../evil.md', 'constructor']) {
+      expect((await call('/__sq/local/import-report', 'POST', { path: userDir, name, text: '{}' })).status()).toBe(400);
+    }
+  });
+
+  it('refuses text that isn’t JSON and an unknown project folder, writing nothing', async () => {
+    expect((await call('/__sq/local/import-report', 'POST', { path: userDir, text: '{oops' })).status()).toBe(400);
+    expect((await call('/__sq/local/import-report', 'POST', { path: userDir, text: 42 })).status()).toBe(400);
+    expect((await call('/__sq/local/import-report', 'POST', { path: path.join(base, 'nope'), text: report })).status()).toBe(400);
+    await expect(readFile(path.join(userDir, '.starquix', 'import-report.json'), 'utf-8')).rejects.toThrow();
+  });
+});

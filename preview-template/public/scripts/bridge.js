@@ -57,7 +57,9 @@
         checkCount++;
         if (typeof tailwind !== 'undefined') {
           clearInterval(checkInterval);
-          tailwind.config = { corePlugins: { preflight: false } };
+          // The project's own breakpoints (its Tailwind theme.screens, handed over by the dev server's plugin): a class
+          // this engine writes must switch where the project's built CSS does.
+          tailwind.config = { corePlugins: { preflight: false }, theme: window.__SQ_SCREENS__ ? { screens: window.__SQ_SCREENS__ } : {} };
         } else if (checkCount > 30) {
           clearInterval(checkInterval);
           console.error('[IFrameBridge] ❌ Tailwind object never became available');
@@ -3036,6 +3038,7 @@ IFrameBridge.prototype.toggleDesignModeListeners = function(add) {
     this._handlers['SIMULATE_CLICK'] = function(p) { self.handleSimulateClick(p); };
     this._handlers['SIMULATE_HOVER'] = function(p) { self.handleSimulateHover(p); };
     this._handlers['PICK_ELEMENT_AT_POINT'] = function(p) { self.handlePickElementAtPoint(p); };
+    this._handlers['FIND_ELEMENT'] = function(p) { self.handleFindElement(p); };
     this._handlers['SET_ELEMENT_STYLE'] = function(p) { self.handleSetElementStyle(p); };
 
 
@@ -6424,6 +6427,30 @@ IFrameBridge.prototype.handleSetAIActiveHighlights = function(payload) {
     // re-measures, which is what keeps them fresh as commits move sections.
     this.sendToParent({ type: 'AI_ACTIVE_RECTS', payload: { rects: rects } });
     return resolved;
+  };
+
+/** Import report: the part on this page with that id, else the first element with that tag whose words start with
+ *  its name (whitespace ignored: an import's words and the rendered text break lines differently) → its key. Always
+ *  replies, key null when nothing matches. */
+IFrameBridge.prototype.handleFindElement = function(payload) {
+    if (!payload || !payload.requestId) return;
+    var squeeze = function(s) { return (s || '').replace(/\s+/g, ''); };
+    var found = payload.id ? document.getElementById(payload.id) : null;
+    var name = squeeze(payload.name);
+    // Wrappers often start with the same words: the match holding as many letters as the part wins (without a size: the
+    // smallest one).
+    var size = typeof payload.size === 'number' ? payload.size : name.length, best = Infinity;
+    if (!found && payload.tag && name) {
+      var all = document.getElementsByTagName(payload.tag);
+      for (var i = 0; i < all.length; i++) {
+        var text = squeeze(all[i].textContent);
+        if (squeeze(all[i].getAttribute('aria-label')) !== name && text.indexOf(name) !== 0) continue;
+        if (Math.abs(text.length - size) < best) { best = Math.abs(text.length - size); found = all[i]; }
+      }
+    }
+    var key = null; // its own key, else the nearest ancestor's (an element the editor doesn't track)
+    for (var el = found; el && !key && el !== document.body; el = el.parentElement) key = this.getElementKey(el);
+    this.sendToParent({ type: 'ELEMENT_FOUND', payload: { requestId: payload.requestId, key: key || null } });
   };
 
 IFrameBridge.prototype.handlePickElementAtPoint = function(payload) {

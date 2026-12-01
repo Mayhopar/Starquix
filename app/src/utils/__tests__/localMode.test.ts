@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach } from 'vitest';
-import { PROJECT_NOT_READY, findLocalProjectEntry, isLocalProjectId, isLocalScanEmpty, localPageId, localPostTargetFor, markFilesTruth, resolveLocalPageDeletion, resolveLocalPageFile, resolveLocalPagePath, unmarkFilesTruth } from '../localMode';
+import { PROJECT_NOT_READY, findLocalProjectEntry, isLocalProjectId, isLocalScanEmpty, localPageId, localPostTargetFor, markFilesTruth, resolveLocalPageDeletion, resolveLocalPageFile, resolveLocalPagePath, unmarkFilesTruth, unfoldsPosts, postPath } from '../localMode';
 
 describe('localMode (one disk: files-truth in the desktop app)', () => {
   beforeEach(() => { unmarkFilesTruth('browser_p'); localStorage.clear(); });
@@ -84,6 +84,13 @@ describe('resolveLocalPageFile (task-133)', () => {
 
   it('component view overrides everything', () => {
     expect(resolveLocalPageFile({ currentPageId: 'index', pages, dynamicInstances: dyn, componentViewFile: 'src/components/Hero.astro' })).toBe('src/components/Hero.astro');
+  });
+
+  it('a page named by an address a dynamic route serves (a post opened from its route’s grouped list) → that route’s file, the most specific one', () => {
+    const all = [...pages, { route: '/[...slug]', file: 'src/pages/[...slug].astro', dynamic: true }];
+    expect(resolveLocalPageFile({ currentPageId: '2026-11-a', currentPageName: '/2026/11/a', pages: all, dynamicInstances: [] })).toBe('src/pages/[...slug].astro');
+    expect(resolveLocalPageFile({ currentPageId: 'works-x', currentPageName: '/works/x', pages: all, dynamicInstances: [] })).toBe('src/pages/works/[slug].astro');
+    expect(resolveLocalPageFile({ currentPageId: 'works-x-y', currentPageName: '/works/x/y', pages, dynamicInstances: [] })).toBeNull(); // no route serves it
   });
 
   it('unmatched page → null (never aliases another file)', () => {
@@ -194,5 +201,18 @@ describe('localPostTargetFor', () => {
     expect(localPostTargetFor('/blog/timepad-redesign', collections)).toBeNull();
     expect(localPostTargetFor('/works/nope', collections)).toBeNull();
     expect(localPostTargetFor(null, collections)).toBeNull();
+  });
+});
+
+describe('a route whose collection’s posts unfold under its row (growth ledger, T1)', () => {
+  it('which routes unfold the collection they read: one parameter, and not the blog convention’s /<that collection>/[slug] (T1)', () => {
+    expect(['/[...slug]', '/blog/[...slug]', '/[slug]', '/a/b/[slug]', '/blog/[slug]'].map((r) => unfoldsPosts(r, 'posts'))).toEqual([true, true, true, true, true]);
+    expect(['/posts/[slug]', '/[year]/[slug]', '/about', '/'].map((r) => unfoldsPosts(r, 'posts'))).toEqual([false, false, false, false]);
+  });
+
+  it('a post’s address under such a route: the parameter filled by the entry’s id', () => {
+    expect(postPath('/[...slug]', '2026/11/a')).toBe('/2026/11/a');
+    expect(postPath('/blog/[...slug]', '2026/a')).toBe('/blog/2026/a');
+    expect(postPath('/[slug]', 'hello-world')).toBe('/hello-world');
   });
 });

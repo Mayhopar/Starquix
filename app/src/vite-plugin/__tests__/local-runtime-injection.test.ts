@@ -23,8 +23,14 @@ import { describe, it, expect } from 'vitest';
 // eslint-disable-next-line import/no-relative-packages -- cross-tree import, same pattern as snapshot-parity
 // @ts-expect-error plain-JS preview-template plugin, no types
 import { armLocalRuntimeHtml, WRITE_BRIDGE_ID } from '../../../../preview-template/src/plugins/sq-source-plugin.js';
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
+import { pathToFileURL } from 'node:url';
+import { execFileSync } from 'node:child_process';
+import { IFRAME_BRIDGE_SCRIPT } from '@/bridge/IFrameBridgeScript';
 
-const arm = armLocalRuntimeHtml as (html: string) => string;
+const arm = armLocalRuntimeHtml as (html: string, screens?: Record<string, string> | null) => string;
 const bridgeTags = (html: string) => html.split('src="/scripts/bridge.js"').length - 1;
 
 const PAGE_WITH_OWN_BRIDGE =
@@ -81,5 +87,46 @@ describe('armLocalRuntimeHtml', () => {
     expect(hold).toBeLessThan(out.indexOf('</head>'));
     expect(out).toContain('html:active-view-transition-type(sq-hold)::view-transition-old(*)');
     expect(out).not.toMatch(/(^|[}>])::view-transition-(group|old|new)\(\*\)/); // never unscoped
+  });
+});
+
+// A project's own breakpoints (its Tailwind `theme.screens`): the canvas's live class engine must use them, or a class
+// it writes at its built-in widths (`md:` from 768) lands on top of the project's CSS, where `md:` may start elsewhere
+// and other names exist (`w600:`) — a WordPress import's copy rendered 80 % off on the canvas while its build was exact.
+describe('the project’s breakpoints reach the canvas', () => {
+  const screens = { w600: '600px', sm: '701px', md: '783px' };
+
+  it('armLocalRuntimeHtml hands them to the page before the bridge loads; a project with none adds nothing', () => {
+    const out = arm(PAGE_WITHOUT, screens);
+    expect(out).toContain(`<script>window.__SQ_SCREENS__=${JSON.stringify(screens)}</script>`);
+    expect(out.indexOf('__SQ_SCREENS__')).toBeLessThan(out.indexOf('/scripts/bridge.js'));
+    expect(arm(out, screens)).toBe(out); // idempotent
+    expect(arm(PAGE_WITHOUT)).not.toContain('__SQ_SCREENS__');
+    expect(arm(PAGE_WITHOUT, null)).not.toContain('__SQ_SCREENS__');
+    expect(arm(PAGE_WITHOUT, { md: '</script><script>alert(1)//' })).not.toContain('</script><script>alert'); // a value can't close the tag
+  });
+
+  it('projectScreens reads them from the project’s Tailwind config; no config, no screens or a broken one: none', async () => {
+    // In Node itself, as the dev server runs it: the test runner's own module loader doesn't import a file by address.
+    const plugin = pathToFileURL(resolve(process.cwd(), '../preview-template/src/plugins/sq-source-plugin.js')).href;
+    const read = (root: string): Record<string, string> | null => JSON.parse(execFileSync(process.execPath, ['--input-type=module', '-e',
+      `const { projectScreens } = await import(${JSON.stringify(plugin)}); console.log(JSON.stringify(await projectScreens(${JSON.stringify(root)})));`],
+    { encoding: 'utf8' }).trim().split('\n').pop()!);
+    const dir = await mkdtemp(join(tmpdir(), 'sq-screens-'));
+    try {
+      expect(read(dir)).toBeNull();
+      await writeFile(join(dir, 'tailwind.config.mjs'), `export default { theme: { screens: ${JSON.stringify(screens)}, extend: {} } };`);
+      expect(read(dir)).toEqual(screens);
+      await writeFile(join(dir, 'tailwind.config.mjs'), 'export default { theme: { extend: {} } };');
+      expect(read(dir)).toBeNull();
+      await writeFile(join(dir, 'tailwind.config.mjs'), `export default { theme: { screens: { md: { min: '700px' }, lg: '1000px' } } };`);
+      expect(read(dir)).toBeNull(); // a shape the canvas engine isn't given: its own widths
+      await writeFile(join(dir, 'tailwind.config.mjs'), 'export default {');
+      expect(read(dir)).toBeNull();
+    } finally { await rm(dir, { recursive: true, force: true }); }
+  }, 30_000);
+
+  it('the bridge gives them to the live engine', () => {
+    expect(IFRAME_BRIDGE_SCRIPT).toMatch(/tailwind\.config = \{[^;]*window\.__SQ_SCREENS__[^;]*\};/);
   });
 });

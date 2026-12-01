@@ -9,7 +9,7 @@
  * n === 1, in opposite directions.
  */
 import { describe, it, expect } from 'vitest';
-import { plural, verb } from '../plural';
+import { plural, pluralOf, verb } from '../plural';
 
 describe('plural — noun agreement', () => {
   it('leaves the singular alone at 1', () => {
@@ -60,5 +60,11 @@ describe('the two together produce the strings the review flagged', () => {
 
   it('and still agree at 2', () => {
     expect(`${plural(2, 'placement')} ${verb(2, 'override')}`).toBe('2 placements override');
+  });
+});
+
+describe('pluralOf — a noun alone', () => {
+  it.each([['post', 'posts'], ['product', 'products'], ['category', 'categories'], ['day', 'days'], ['news', 'news'], ['post tag', 'post tags']])('%s → %s', (one, many) => {
+    expect(pluralOf(one)).toBe(many);
   });
 });

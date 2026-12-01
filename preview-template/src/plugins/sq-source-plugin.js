@@ -12,7 +12,8 @@ import { asciiAttributeName, openingTagAttributes, normalizeImageFillSource } fr
 import { readFile } from 'fs/promises';
 import { readFileSync, existsSync, statSync } from 'fs';
 import * as path from 'path';
-import { fileURLToPath } from 'url';
+import { fileURLToPath, pathToFileURL } from 'url';
+import { createHash } from 'crypto';
 import { transformCompiledOutput } from './sq-tagging.js';
 import { registerProjectFsRoutes, createChangeJournal } from './sq-project-fs-routes.js';
 
@@ -224,15 +225,42 @@ const BRIDGE_TAG = '<script src="/scripts/bridge.js"></script>';
  * Proven on real `astro dev` bytes: with the tag, 0 occurrences of
  * `__SQ_LOCAL_MODE__` in the response; without it, 1.
  */
-export function armLocalRuntimeHtml(html) {
+export function armLocalRuntimeHtml(html, screens = null) {
   if (typeof html !== 'string') return html;
   // Idempotent: the middleware must never double-arm a page.
   let payload = html.includes('__SQ_LOCAL_MODE__') ? '' : LOCAL_RUNTIME;
+  // The project's own breakpoints (projectScreens), for the bridge's live class engine — ahead of the bridge's tag.
+  if (screens && !html.includes('__SQ_SCREENS__')) payload += `<script>window.__SQ_SCREENS__=${JSON.stringify(screens).replace(/</g, '\\u003c')}</script>`;
   if (!html.includes('/scripts/bridge.js')) payload += BRIDGE_TAG;
   if (!payload) return html;
   return html.includes('</head>')
     ? html.replace('</head>', `${payload}</head>`)
     : payload + html;
+}
+
+/**
+ * The project's own breakpoints: `theme.screens` of its Tailwind config, when they are plain `name: '783px'` pairs.
+ * The canvas's live class engine (bridge.js + tailwind.js) writes CSS for the classes it sees; with its built-in widths
+ * (`md:` from 768) those rules land on top of the project's built CSS, where `md:` may start elsewhere and other names
+ * exist — a page then looks different on the canvas than in its build. null: no config, no screens, or a shape the
+ * engine isn't given (objects, ranges): its own widths, as before.
+ */
+export async function projectScreens(root) {
+  for (const name of ['tailwind.config.mjs', 'tailwind.config.js', 'tailwind.config.cjs']) {
+    const file = path.join(root, name);
+    if (!existsSync(file)) continue;
+    try {
+      // The file's own text names the import: an edited config is read anew, an unchanged one from the module cache.
+      const version = createHash('sha1').update(readFileSync(file)).digest('hex').slice(0, 12);
+      const screens = (await import(`${pathToFileURL(file).href}?v=${version}`)).default?.theme?.screens;
+      const plain = screens && typeof screens === 'object' && Object.keys(screens).length > 0
+        && Object.values(screens).every((v) => typeof v === 'string' && /^\d+(\.\d+)?px$/.test(v));
+      return plain ? screens : null;
+    } catch {
+      return null;
+    }
+  }
+  return null;
 }
 
 /**
@@ -439,6 +467,10 @@ export function sqSourcePlugin(options = {}) {
     },
 
     configureServer(server) {
+      // The project's breakpoints for the canvas's class engine (projectScreens): read at start and after each page.
+      let screens = null;
+      const refreshScreens = () => { projectScreens(root).then((found) => { screens = found; }, () => {}); };
+      refreshScreens();
       if (isLocal) {
         // Serve the generated bridge.js from OUR repo — never copied into the
         // user's folder. Also the identity probe target (GET → 200).
@@ -528,7 +560,8 @@ export function sqSourcePlugin(options = {}) {
             // written after writeHead too, but chunked (no length): arm those.
             const lengthSent = res.headersSent && /\r\ncontent-length:/i.test(String(res._header || ''));
             if (ct.includes('text/html') && !lengthSent) {
-              body = Buffer.from(armLocalRuntimeHtml(body.toString('utf-8')), 'utf-8');
+              body = Buffer.from(armLocalRuntimeHtml(body.toString('utf-8'), screens), 'utf-8');
+              refreshScreens(); // an edited Tailwind config reaches the next page
             }
             // Touching headers once sent throws ERR_HTTP_HEADERS_SENT and kills
             // the whole astro process.

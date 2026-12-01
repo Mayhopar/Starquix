@@ -5,10 +5,13 @@ import * as Y from 'yjs';
 import { PagesPanel } from '@/components/PagesPanel/PagesPanel';
 import { ElementsTree } from '@/components/LayersPanel/ElementsTree';
 import { buildDynamicComponentIndex } from '@/store/folderManifest';
-import { Button, Tabs } from '@/components/ui';
+import { Button, OperationNotice, Tabs } from '@/components/ui';
 import { SeoPanel } from '@/components/SeoPanel/SeoPanel';
 import { AssetsPanel } from '@/components/AssetsPanel/AssetsPanel';
 import { CollectionsPanel } from '@/components/CollectionsPanel/CollectionsPanel';
+import { ImportReportPanel } from '@/components/ImportReportPanel/ImportReportPanel';
+import { useImportReport } from '@/components/ImportReportPanel/useImportReport';
+import { untouched } from '@/services/wpImport/report';
 import { useEditorDoc, useDispatch, useYjsValue } from '@/store/hooks';
 import { selectCurrentPageId, selectRootElementIds, selectEditorRootElementId, selectProjectId } from '@/store/selectors';
 import { applyCommand } from '@/store/commands';
@@ -107,7 +110,8 @@ export function resolveGoToSourceComponent(
   return null;
 }
 
-export function LeftSidebar() {
+/** previewUrl: the project's running preview (the import report compares it with the live site); null while starting. */
+export function LeftSidebar({ previewUrl = null }: { previewUrl?: string | null } = {}) {
   const doc = useEditorDoc();
   const dispatch = useDispatch();
   // Editor unmount ("Back to projects") never reaches the view-leave flush —
@@ -118,6 +122,7 @@ export function LeftSidebar() {
   const { clearSelection } = useSelectionContext();
   const currentPageId = useYjsValue(selectCurrentPageId);
   const projectId = useYjsValue(selectProjectId);
+  const importReport = useImportReport(projectId);
   const containerRef = useRef<HTMLDivElement>(null);
   const [pagesHeight, setPagesHeight] = useState(() => {
     const saved = localStorage.getItem(STORAGE_KEY);
@@ -131,7 +136,15 @@ export function LeftSidebar() {
     return saved ? parseInt(saved, 10) : DEFAULT_SIDEBAR_WIDTH;
   });
   const [isResizingWidth, setIsResizingWidth] = useState(false);
-  const [activeLayersTab, setActiveLayersTab] = useState<'layers' | 'seo'>('layers');
+  const [activeLayersTab, setActiveLayersTab] = useState<'layers' | 'seo' | 'import'>('layers');
+  // A fresh WordPress import opens on its report: what the copy doesn't have yet is the first thing to know. Once per
+  // open, and only while nobody has ticked or compared anything.
+  const reportSeen = useRef(false);
+  useEffect(() => {
+    if (reportSeen.current || importReport.state.status !== 'ready') return;
+    reportSeen.current = true;
+    if (untouched(importReport.state.report)) setActiveLayersTab('import');
+  }, [importReport.state]);
   const { activeTopTab, setActiveTopTab } = useSidebarTab();
 
   // Track the last real page so we can restore it
@@ -697,9 +710,11 @@ export function LeftSidebar() {
                 options={[
                   { value: 'layers', label: 'Layers' },
                   { value: 'seo', label: 'SEO' },
+                  // A WordPress import's report: what the copy doesn't do yet, each a task for the AI agent.
+                  ...(importReport.state.status === 'none' || importReport.state.status === 'loading' ? [] : [{ value: 'import', label: 'Import' }]),
                 ]}
                 value={activeLayersTab}
-                onChange={(v) => setActiveLayersTab(v as 'layers' | 'seo')}
+                onChange={(v) => setActiveLayersTab(v as 'layers' | 'seo' | 'import')}
                 size="sm"
               />
             </div>
@@ -708,6 +723,11 @@ export function LeftSidebar() {
               <div className="flex-1 overflow-y-auto scrollbar-thin">
                 <ElementsTree dynamicIndex={dynamicIndex} />
               </div>
+            ) : activeLayersTab === 'import' && importReport.state.status === 'ready' ? (
+              <ImportReportPanel report={importReport.state.report} previewUrl={previewUrl} onCompare={importReport.compare}
+                onDone={(item, done) => void importReport.setDone(item, done)} progress={importReport.progress} failure={importReport.failure} />
+            ) : activeLayersTab === 'import' ? (
+              <div className="p-1"><OperationNotice title="The import report can’t be read." /></div>
             ) : (
               <SeoPanel />
             )}

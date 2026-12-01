@@ -13,7 +13,7 @@ export type {
   DefaultImageResult, LocalAsset, RebindResult,
 } from '../../../preview-template/src/plugins/sq-project-fs.js';
 export {
-  routeForPageFile, discoverLocalPages, findComponentUsages, findImagePropAt,
+  routeForPageFile, discoverLocalPages, routeCollection, findComponentUsages, findImagePropAt,
   writeComponentDefaultImage, writeDefaultImageAsset, createLocalPage, deleteLocalPage,
   restoreLocalPage, renameLocalPage, moveLocalPage, writeLocalAsset, writeLocalContentAsset,
   writeLocalFontFile, mergeLocalFontCss, ensureLocalFontsLink, listLocalContentFiles,

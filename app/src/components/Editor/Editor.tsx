@@ -394,11 +394,12 @@ function EditorContent({ projectId, onProjectMissing }: EditorContentProps) {
   const currentPageFile = useMemo(() => {
     return resolveLocalPageFile({
       currentPageId,
+      currentPageName,
       pages: localInstance.pages,
       dynamicInstances: localInstance.dynamicInstances,
       componentViewFile: localComponentFile,
     });
-  }, [localInstance.pages, localInstance.dynamicInstances, currentPageId, localComponentFile]);
+  }, [localInstance.pages, localInstance.dynamicInstances, currentPageId, currentPageName, localComponentFile]);
 
   // task-133 Task 9: LIVE getter for the AI structural tools (Footer →
   // useAIAgent → ToolExecutionContext). The AI can select_page mid-run — a
@@ -893,7 +894,7 @@ function EditorContent({ projectId, onProjectMissing }: EditorContentProps) {
             them; `hidden` keeps them mounted (widths, tabs, scroll and drafts
             survive) and out of the Tab order. */}
         <div ref={leftPanelRef} data-sq-panel="left" className={`absolute left-0 top-0 h-full ${PREVIEW_SLIDE_TRANSITION} ${isPreview ? 'z-50 -translate-x-full' : 'z-10'} ${sidebarsHidden ? 'hidden' : ''}`}>
-          <LeftSidebar />
+          <LeftSidebar previewUrl={localInstance.status === 'running' ? localInstance.url ?? null : null} />
         </div>
         <Canvas
           activeDragId={activeDragId}

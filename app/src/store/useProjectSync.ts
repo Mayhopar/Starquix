@@ -180,12 +180,7 @@ export function seedLocalDynamicPages(
       for (const path of inst.paths) {
         const id = localPageId(path);
         if (pages.has(id)) continue;
-        const yPage = new Y.Map();
-        yPage.set('id', id);
-        yPage.set('name', path);
-        yPage.set('rootElementIds', new Y.Array());
-        yPage.set('children', new Y.Array<string>());
-        pages.set(id, yPage);
+        addLocalPage(pages, id, path);
         if (attachTo) attachTo.push([id]);
         else rootPages.push([id]);
       }
@@ -199,6 +194,25 @@ export function seedLocalDynamicPages(
       }
     }
   }, 'hydrate');
+}
+
+/** The page a post shows on when it is opened from its route's grouped list (PagesPanel/RoutePosts): made once for that
+ *  address, attached nowhere — it has no row of its own; its post's row stands for it. → its id. */
+export function ensureLocalPage(doc: Y.Doc, path: string): string {
+  const id = localPageId(path);
+  const pages = doc.getMap('pages');
+  if (!pages.has(id)) doc.transact(() => addLocalPage(pages, id, path), 'hydrate');
+  return id;
+}
+
+/** An empty page for a files-truth address. */
+function addLocalPage(pages: Y.Map<unknown>, id: string, path: string): void {
+  const page = new Y.Map();
+  page.set('id', id);
+  page.set('name', path);
+  page.set('rootElementIds', new Y.Array());
+  page.set('children', new Y.Array<string>());
+  pages.set(id, page);
 }
 
 /**
@@ -226,10 +240,14 @@ export function pruneLocalDynamicPages(
     const pages = doc.getMap('pages');
     const rootPages = doc.getArray<string>('rootPages');
     const meta = doc.getMap('meta');
+    // Seeding attaches every page it adds; one attached nowhere (a post opened from its route's grouped list —
+    // ensureLocalPage) isn't seeding's, so it isn't pruning's to take back.
+    const attached = new Set(rootPages.toArray());
+    pages.forEach((page) => ((page as Y.Map<unknown>).get('children') as Y.Array<string> | undefined)?.forEach((id) => attached.add(id)));
     const doomed: string[] = [];
     pages.forEach((page, id) => {
       const name = (page as Y.Map<unknown>).get('name');
-      if (typeof name !== 'string') return;
+      if (typeof name !== 'string' || !attached.has(id)) return;
       if (!/^\/[^/]+\/[^/]+$/.test(name)) return; // only instance-shaped names
       if (keep.has(name)) return;
       doomed.push(id);

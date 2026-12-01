@@ -67,6 +67,8 @@ describe('sq endpoint registration surface', () => {
       // into public/sq-fonts.css + <link> wired into <head>-owning .astro.
       '/__sq/local/font-css',
       '/__sq/local/font-file',
+      // WordPress import: "Compare with live site" rewrites .starquix/import-report.json whole.
+      '/__sq/local/import-report',
       // Layout list/create/delete/inline-delete (task-209) are planned here and
       // written by source-command file batches — no direct layout write routes.
       '/__sq/local/layout-plan',

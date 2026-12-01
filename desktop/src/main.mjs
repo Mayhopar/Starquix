@@ -24,6 +24,8 @@ import { createTerminals, shellSpec } from './terminal.mjs';
 import { createWatchers } from './watch.mjs';
 import { installCrashLog } from './crash-log.mjs';
 import { createUpdateCheck, feedUrl } from './update-check.mjs';
+import { createWpCapture } from './wp-import/capture.mjs';
+import { httpUrl, urlList, fontSources, captureOptions, widthList, byteBudget } from './wp-import/validate.mjs';
 import { execFile } from 'node:child_process';
 import { createRequire } from 'node:module';
 import os from 'node:os';
@@ -131,6 +133,16 @@ handle('start', (id, lease, seed) => sessions.start(id, lease, seed));
 handle('stop', (id, lease) => sessions.stop(id, lease));
 handle('snapshot', async (id, lease) => { const owner = sessions.get(id, lease); await owner.ready; return projects.snapshot(id); });
 handle('status', (id, lease) => sessions.get(id, lease).instance?.state() ?? { phase: 'starting' });
+// WordPress import (experiment, docs/plans/2026-11-24-wordpress-import-design.md).
+// SQ_WP_MAX_PAGES: an import of a big site takes only its first N pages (trying the importer on a 500-page site).
+const wp = createWpCapture({ maxPages: Number(process.env.SQ_WP_MAX_PAGES) || undefined });
+handle('wp-discover', url => wp.discover(httpUrl(url)));
+handle('wp-capture', (url, options) => wp.capture(httpUrl(url), captureOptions(options)));
+handle('wp-compare', (live, copy, widths) => wp.compare(httpUrl(live), httpUrl(copy), widthList(widths)));
+handle('wp-assets', (urls, maxBytes) => wp.assets(urlList(urls, 2000), byteBudget(maxBytes)));
+handle('wp-fonts', sources => wp.fonts(fontSources(sources)));
+handle('wp-json', url => wp.json(httpUrl(url)));
+handle('wp-cancel', () => wp.cancel());
 // Versions + GitHub (docs/plans/2026-10-07-git-versions-design.md) and Cloudflare: each sign-in lives in userData,
 // encrypted by the OS keychain (safeStorage) — never plaintext.
 const keychain = { decrypt: b => safeStorage.decryptString(b), encrypt: s => {
@@ -226,7 +238,8 @@ handle('fetch', async (id, lease, requestId, kind, route, init) => {
     sessions.get(id, lease);
     const response = await owner.instance.request(safeRoute, { method, headers, body: init?.body,
       signal: AbortSignal.any([cancel.signal, owner.controller.signal]) });
-    return { status: response.status, statusText: response.statusText, headers: [...response.headers], body: await responseBytes(response) };
+    // A big blog's content listing is one answer with every post in it (ma.tt: 5,733 posts, 62 MB).
+    return { status: response.status, statusText: response.statusText, headers: [...response.headers], body: await responseBytes(response, 256 * 1024 * 1024) };
   } finally {
     owner.requests.delete(requestId);
     cancel.abort(); // done: drops the finished request's signal listeners now, not at the 120 s deadline

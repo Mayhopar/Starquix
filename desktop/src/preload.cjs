@@ -25,6 +25,16 @@ contextBridge.exposeInMainWorld('sqDesktop', {
     },
   },
   exists: id => ipcRenderer.invoke('sq:exists', id),
+  /** WordPress import (experiment): discover pages, capture one page as IR, fetch assets / fonts, compare a copy with the live page. */
+  wpImport: {
+    discover: url => ipcRenderer.invoke('sq:wp-discover', url),
+    capture: (url, options) => ipcRenderer.invoke('sq:wp-capture', url, options),
+    compare: (live, copy, widths) => ipcRenderer.invoke('sq:wp-compare', live, copy, widths),
+    assets: (urls, maxBytes) => ipcRenderer.invoke('sq:wp-assets', urls, maxBytes),
+    fonts: sources => ipcRenderer.invoke('sq:wp-fonts', sources),
+    json: url => ipcRenderer.invoke('sq:wp-json', url),
+    cancel: () => ipcRenderer.invoke('sq:wp-cancel'),
+  },
   start: (id, lease, seed) => ipcRenderer.invoke('sq:start', id, lease, seed),
   stop: (id, lease) => ipcRenderer.invoke('sq:stop', id, lease),
   snapshot: (id, lease) => ipcRenderer.invoke('sq:snapshot', id, lease),

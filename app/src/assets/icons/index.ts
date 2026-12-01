@@ -159,6 +159,12 @@ const ShadowYIcon = icon('shadow-y');
 const ShapesIcon = icon('shapes');
 const ShareIcon = icon('share');
 const SlotIcon = icon('slot');
+const CompareIcon = icon('compare');
+const CopyIcon = icon('copy');
+const FormIcon = icon('form');
+const MotionIcon = icon('motion');
+const PopupIcon = icon('popup');
+const ScrollIcon = icon('scroll');
 const SparkleIcon = icon('sparkle');
 const SparklesIcon = icon('sparkles');
 const StrokeWidthIcon = icon('stroke-width');
@@ -304,6 +310,12 @@ export {
   ShapesIcon,
   ShareIcon,
   SlotIcon,
+  CompareIcon,
+  CopyIcon,
+  FormIcon,
+  MotionIcon,
+  PopupIcon,
+  ScrollIcon,
   SparkleIcon,
   SparklesIcon,
   StrokeWidthIcon,

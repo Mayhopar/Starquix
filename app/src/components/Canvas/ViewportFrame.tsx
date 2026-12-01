@@ -818,6 +818,26 @@ export function ViewportFrame({ breakpoint, scale = 1, isDragging = false, isDra
     };
   }, []);
 
+  // Import report: find a part on the page (sq:find-element → FIND_ELEMENT → ELEMENT_FOUND → sq:find-element-result).
+  useEffect(() => {
+    const onRequest = (e: Event) => {
+      const { requestId, tag, id, name } = (e as CustomEvent).detail ?? {};
+      if (!requestId || !tag) return;
+      iframeRef.current?.contentWindow?.postMessage({ type: 'FIND_ELEMENT', payload: { requestId, tag, id, name } }, '*');
+    };
+    const onMessage = (event: MessageEvent) => {
+      if (event.source !== iframeRef.current?.contentWindow) return;
+      if (event.data?.type !== 'ELEMENT_FOUND') return;
+      window.dispatchEvent(new CustomEvent('sq:find-element-result', { detail: event.data.payload }));
+    };
+    window.addEventListener('sq:find-element', onRequest);
+    window.addEventListener('message', onMessage);
+    return () => {
+      window.removeEventListener('sq:find-element', onRequest);
+      window.removeEventListener('message', onMessage);
+    };
+  }, []);
+
   // AI verify_layout: sq:ai-verify-layout → VERIFY_LAYOUT (this frame only if breakpoint matches) → LAYOUT_VERIFIED → sq:ai-verify-layout-result
   useEffect(() => {
     const requestHandler = (e: Event) => {

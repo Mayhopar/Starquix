@@ -40,17 +40,19 @@ export function validateAstroFolder(entries: ImportEntry[]): { ok: true } | { ok
 
 export interface FilesTruthImportResult { projectId: string; fileCount: number; skipped: number }
 
-export async function importFilesTruthProject(rawEntries: ImportEntry[], name: string): Promise<FilesTruthImportResult> {
+/** `metadata`: the importer's own files for the project (`.starquix/…`), written in the same transaction; they skip the
+ *  folder rules (dot-folders are never copied from a picked folder). */
+export async function importFilesTruthProject(rawEntries: ImportEntry[], name: string, metadata: ImportEntry[] = [], maxFiles?: number): Promise<FilesTruthImportResult> {
   const prepared = prepareImportMetadata(rawEntries.map((entry) => ({
     ...entry,
     size: entry.content.byteLength,
-  })));
+  })), maxFiles);
   const picked = prepared.entries.map((entry) => ({ path: entry.path, content: entry.source.content }));
   const v = validateAstroFolder(picked);
   if (!v.ok) throw new ImportValidationError(v.code, v.reason);
   const entries = await normalizeImportedEntries(picked, { blogSlotLibrary: await librarySource('BlogSlot') });
   const projectId = `browser_${uuidv4()}`;
-  await persistFilesTruthProject(projectId, name, entries);
+  await persistFilesTruthProject(projectId, name, [...entries, ...metadata]);
   return { projectId, fileCount: entries.length, skipped: prepared.skipped };
 }
 
