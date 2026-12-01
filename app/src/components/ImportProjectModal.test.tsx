@@ -20,11 +20,10 @@ function pick(input: HTMLInputElement, paths = ['site/src/pages/index.astro']) {
 }
 
 describe('ImportProjectModal', () => {
-  it('says what the import skips and its limits before a folder is picked', () => {
+  it('says the import limits before a folder is picked', () => {
     render(<ImportProjectModal isOpen onClose={() => {}} onImported={() => {}} />);
     expect(screen.getByText('Import project')).toBeInTheDocument();
-    expect(screen.getByText(/Skips node_modules, \.git and build output\./)).toBeInTheDocument();
-    expect(screen.getByText(/Up to 2,000 files \/ 500 MB\./)).toBeInTheDocument();
+    expect(screen.getByText('Up to 2,000 files, 500 MB.')).toBeInTheDocument();
   });
 
   it('counts only the files the import keeps (#47)', () => {

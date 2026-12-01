@@ -305,6 +305,15 @@ describe('ui/Tabs', () => {
     fireEvent.click(screen.getByRole('tab', { name: 'B' }));
     expect(onChange).toHaveBeenCalledWith('b');
   });
+
+  it('disabled: no tab can be picked; the picked one stays marked', () => {
+    const onChange = vi.fn();
+    render(<Tabs options={[{ value: 'a', label: 'A' }, { value: 'b', label: 'B' }]} value="a" onChange={onChange} disabled />);
+    expect(screen.getByRole('tab', { name: 'B' })).toBeDisabled();
+    fireEvent.click(screen.getByRole('tab', { name: 'B' }));
+    expect(onChange).not.toHaveBeenCalled();
+    expect(screen.getByRole('tab', { name: 'A' })).toHaveAttribute('aria-selected', 'true');
+  });
 });
 
 describe('ui/SegmentedControl', () => {

@@ -19,9 +19,34 @@ vi.mock('@/services/wpImport/importFromUrl', async (original) => ({
 }));
 
 describe('ImportProjectModal — website URL (desktop)', () => {
+  it('two tabs, each with its own source and name: Astro website (a folder) first, WordPress (a URL) next', () => {
+    render(<ImportProjectModal isOpen onClose={() => {}} onImported={() => {}} />);
+    expect(screen.getByRole('tab', { name: 'Astro website' })).toHaveAttribute('aria-selected', 'true');
+    expect(screen.queryByLabelText('Website URL')).toBeNull();
+    const input = screen.getByTestId('import-folder-input') as HTMLInputElement;
+    const file = new File(['x'], 'index.astro');
+    Object.defineProperty(file, 'webkitRelativePath', { value: 'site/src/pages/index.astro' });
+    Object.defineProperty(input, 'files', { value: [file] });
+    fireEvent.change(input);
+    expect(screen.getByLabelText('Project name')).toHaveValue('site');
+
+    fireEvent.click(screen.getByRole('tab', { name: 'WordPress' }));
+    expect(screen.queryByLabelText('Folder')).toBeNull();
+    expect(screen.getByLabelText('Project name')).toHaveValue('');
+    expect(screen.getByRole('button', { name: 'Import' })).toBeDisabled(); // the folder picked on the other tab doesn't count
+    expect(screen.getByText('Any public WordPress site. Up to 500 pages.')).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText('Website URL'), { target: { value: 'ex.com' } });
+    expect(screen.getByLabelText('Project name')).toHaveValue('ex.com');
+
+    fireEvent.click(screen.getByRole('tab', { name: 'Astro website' }));
+    expect(screen.getByLabelText('Folder')).toHaveValue('1 files selected');
+    expect(screen.getByLabelText('Project name')).toHaveValue('site');
+  });
+
   it('names the project after the host and imports the site', async () => {
     const onImported = vi.fn();
     render(<ImportProjectModal isOpen onClose={() => {}} onImported={onImported} />);
+    fireEvent.click(screen.getByRole('tab', { name: 'WordPress' }));
     fireEvent.change(screen.getByLabelText('Website URL'), { target: { value: 'ex.com' } });
     expect((screen.getByLabelText('Project name') as HTMLInputElement).value).toBe('ex.com');
     fireEvent.click(screen.getByRole('button', { name: 'Import' }));
@@ -32,9 +57,11 @@ describe('ImportProjectModal — website URL (desktop)', () => {
     const [onImported, onClose] = [vi.fn(), vi.fn()];
     render(<ImportProjectModal isOpen onClose={onClose} onImported={onImported} />);
     expect(screen.getByText('Import project')).toBeTruthy();
+    fireEvent.click(screen.getByRole('tab', { name: 'WordPress' }));
     fireEvent.change(screen.getByLabelText('Website URL'), { target: { value: 'slow.example' } });
     fireEvent.click(screen.getByRole('button', { name: 'Import' }));
     await waitFor(() => expect(screen.getByRole('button', { name: /Capturing 1 of 2…/ })).toBeTruthy()); // it says what it is doing
+    expect(screen.getByRole('tab', { name: 'Astro website' })).toBeDisabled(); // the tabs wait while it runs
     fireEvent.click(screen.getByRole('button', { name: 'Close' }));
     await waitFor(() => expect(onClose).toHaveBeenCalled());
     expect(onImported).not.toHaveBeenCalled();
@@ -44,6 +71,7 @@ describe('ImportProjectModal — website URL (desktop)', () => {
   it('a big site: the window lists what was found, group by group with its count, all ticked; unticking takes a group out; the primary says how many pages', async () => {
     const onImported = vi.fn();
     render(<ImportProjectModal isOpen onClose={() => {}} onImported={onImported} />);
+    fireEvent.click(screen.getByRole('tab', { name: 'WordPress' }));
     fireEvent.change(screen.getByLabelText('Website URL'), { target: { value: 'big.example' } });
     fireEvent.click(screen.getByRole('button', { name: 'Import' }));
     await waitFor(() => expect(screen.getByRole('button', { name: 'Import 432 pages' })).toBeTruthy());
@@ -51,6 +79,7 @@ describe('ImportProjectModal — website URL (desktop)', () => {
     expect(screen.getByText('340')).toBeTruthy();
     expect(screen.getByText('About 50 min')).toBeTruthy();
     expect(screen.queryByLabelText('Website URL')).toBeNull(); // the form is settled: the list takes its place
+    expect(screen.getByRole('tab', { name: 'Astro website' })).toBeDisabled(); // and the tabs wait for the answer
     fireEvent.click(screen.getByRole('checkbox', { name: 'Post' }));
     fireEvent.click(screen.getByRole('checkbox', { name: 'Pages' }));
     fireEvent.click(screen.getByRole('button', { name: 'Import 81 pages' })); // the shop, and the home page: it always comes

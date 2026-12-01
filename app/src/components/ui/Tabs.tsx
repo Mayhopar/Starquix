@@ -16,10 +16,12 @@ export interface TabsProps {
   value: string;
   onChange: (value: string) => void;
   size?: 'md' | 'sm';
+  /** The whole strip waits (a window's import under way): no tab can be picked. */
+  disabled?: boolean;
   className?: string;
 }
 
-export const Tabs: React.FC<TabsProps> = ({ options, value, onChange, size = 'md', className = '' }) => {
+export const Tabs: React.FC<TabsProps> = ({ options, value, onChange, size = 'md', disabled = false, className = '' }) => {
   const sizeClasses = size === 'sm' ? 'py-3 text-xs' : 'py-4 text-sm';
 
   return (
@@ -32,12 +34,14 @@ export const Tabs: React.FC<TabsProps> = ({ options, value, onChange, size = 'md
             type="button"
             role="tab"
             aria-selected={isActive}
+            disabled={disabled}
             onClick={() => onChange(option.value)}
             title={option.title || option.label}
             className={cx(
-              'relative flex items-center border-none bg-transparent cursor-pointer transition-colors font-medium',
+              'relative flex items-center border-none bg-transparent transition-colors font-medium',
+              disabled ? 'cursor-default' : 'cursor-pointer',
               sizeClasses,
-              isActive ? 'text-text' : 'text-text-secondary hover:text-text',
+              isActive ? 'text-text' : disabled ? 'text-text-disabled' : 'text-text-secondary hover:text-text',
             )}
           >
             {option.label}
