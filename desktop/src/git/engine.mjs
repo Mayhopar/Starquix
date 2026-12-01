@@ -183,7 +183,11 @@ export function createEngine(dir, { http, onAuth } = {}) {
     await assertNotMerging();
     const ref = await git.currentBranch(base);
     try { await git.push({ ...base, http, onAuth, remote: 'origin', ref }); }
-    catch (e) { if (e.code === 'PushRejectedError') throw fail('behind', 'Pull first'); throw e; }
+    catch (e) {
+      if (e.code !== 'PushRejectedError') throw e;
+      await fetchRemote().catch(() => {}); // GitHub has newer versions: fetched, so counts() says so (the Publish window shows it)
+      throw fail('behind', 'Pull first');
+    }
   }
   // D7/D8: pull = fetch + merge. Conflicts never reach the canvas: each conflicted file gets Mine
   // (isomorphic-git leaves <<<<<<< markers on disk) and the user picks Mine/Theirs per file.

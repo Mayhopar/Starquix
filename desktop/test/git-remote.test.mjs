@@ -18,7 +18,7 @@ afterAll(async () => { await server.close(); await fsp.rm(root, { recursive: tru
 const remoteUrl = () => server.url(bareRepo(root, `r${Math.random().toString(36).slice(2)}`));
 const write = (dir, f, t) => fsp.writeFile(path.join(dir, f), t);
 
-it('push publishes; a second clone is behind; push from behind is rejected as "behind"', async () => {
+it('push publishes; a second clone is behind; push from behind is rejected as "behind" and fetches', async () => {
   const url = remoteUrl();
   const dirA = await tmp(); const A = createEngine(dirA, { http });
   await write(dirA, 'a', '1'); await A.save('one', author);
@@ -36,8 +36,7 @@ it('push publishes; a second clone is behind; push from behind is rejected as "b
 
   await write(dirA, 'a', '2'); await A.save('three (A)', author);
   await expect(A.push()).rejects.toMatchObject({ message: 'Pull first', code: 'behind' });
-  await A.fetchRemote();
-  expect(await A.counts()).toEqual({ ahead: 1, behind: 1 });
+  expect(await A.counts()).toEqual({ ahead: 1, behind: 1 }); // the refused push fetched: counts know GitHub is ahead
 });
 
 const read = (dir, f) => fsp.readFile(path.join(dir, f), 'utf8');

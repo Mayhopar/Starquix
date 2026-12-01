@@ -47,12 +47,10 @@ interface Props {
   onBadge: (badge: StateBadge | null) => void;
   /** After a publish (it saves a version and sets the host): the parent re-reads the git status. */
   onChanged: () => void;
-  /** The merge note's way to Versions (ledger 37). */
-  onOpenVersions: () => void;
   onBusy?: (busy: boolean) => void;
 }
 
-export function CloudflarePublish({ client, status: s, projectName, check, layers, current, stays, github = null, onBadge, onChanged, onOpenVersions, onBusy }: Props) {
+export function CloudflarePublish({ client, status: s, projectName, check, layers, current, stays, github = null, onBadge, onChanged, onBusy }: Props) {
   const [n, setN] = useState<CloudflareStatus | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<GitError | null>(null);
@@ -230,7 +228,6 @@ export function CloudflarePublish({ client, status: s, projectName, check, layer
         <Notices flush>
           {waiting && n.connected && !account && <NoticeView notice={{ title: 'Choose the Cloudflare account to publish to.' }} />}
           {view?.notice && <NoticeView notice={view.notice} />}
-          {s.merging && <NoticeView notice={{ title: 'Finish the merge in Versions, then publish.', action: { label: 'Open Versions', onClick: onOpenVersions } }} />}
           {notice && <NoticeView notice={notice} />}
         </Notices>
       </>, account && ( // the account (case 5): "Deploy to [Cloudflare] as Oleg" once logged in (owner 2026-11-29), Log out on hover

@@ -39,6 +39,7 @@ function fakeClient(s: GitStatus, over: Record<string, unknown> = {}, deploys: D
   const c = {
     log, set: (next: GitStatus) => { current = next; },
     status: vi.fn(async () => current),
+    refresh: vi.fn(async () => ({ ahead: current.ahead, behind: current.behind })), // the fetch on open: GitHub's counts
     deployStatus: vi.fn(async () => (deploys.length > 1 ? deploys.shift()! : deploys[0])),
     publish: step('publish', { owner: 'oleg', repo: 'site', htmlUrl: '' }),
     setHost: step('setHost', { wrote: false }), publishChanges: step('publishChanges', { wrote: false }), makePublic: step('makePublic'),
@@ -422,13 +423,68 @@ describe('PublishFlow — the two layers (the owner\'s drawing, 2026-11-29)', ()
     expect(c.setHost).not.toHaveBeenCalled();
   });
 
-  it('Cloudflare + GitHub: a push GitHub refuses lands in GitHub\'s copy', async () => {
+  it('Cloudflare + GitHub: a push GitHub refuses (it fetched: GitHub is ahead) → GitHub\'s layer says so, nothing under Cloudflare', async () => {
     const c = fakeClient(status({ ...REPO, host: 'cloudflare', changed: 1 }), { cloudflareStatus: vi.fn(async () => CF_LIVE),
-      cloudflareAddress: vi.fn(async () => ({ url: 'https://my-site.oleg.workers.dev' })), push: vi.fn(async () => { throw new GitError('behind', 'Pull first'); }) });
+      cloudflareAddress: vi.fn(async () => ({ url: 'https://my-site.oleg.workers.dev' })),
+      push: vi.fn(async () => { c.set(status({ ...REPO, host: 'cloudflare', behind: 1 })); throw new GitError('behind', 'Pull first'); }) });
     open(c);
     fireEvent.click(await enabled('Publish'));
-    expect(await screen.findByText('GitHub has newer changes.')).toBeTruthy();
-    expect(await button('Get latest')).toBeTruthy();
+    const gh = await screen.findByRole('group', { name: 'GitHub settings' });
+    expect(await within(gh).findByText('GitHub has 1 newer version')).toBeTruthy();
+    expect(within(gh).getByRole('button', { name: 'Get latest' })).toBeTruthy();
+    expect(within(screen.getByRole('group', { name: 'Cloudflare settings' })).queryByText(/GitHub/)).toBeNull();
+    expect(screen.getAllByText('GitHub has 1 newer version')).toHaveLength(1);
+    expect(c.cloudflarePublish).not.toHaveBeenCalled();
+  });
+
+  describe('GitHub has newer versions: known when the window opens, on GitHub\'s layer', () => {
+    const ahead = (host: GitStatus['host'], over: Record<string, unknown> = {}) => {
+      const c = fakeClient(status({ ...REPO, host, changed: 1 }), { cloudflareStatus: vi.fn(async () => CF_LIVE),
+        refresh: vi.fn(async () => ({ ahead: 0, behind: 2 })), // the open's fetch finds 2 newer versions on GitHub
+        pull: vi.fn(async () => { c.set(status({ ...REPO, host, changed: 1 })); return { conflicts: [] }; }), ...over });
+      return c;
+    };
+    it('Cloudflare: the fetch on open → "GitHub has 2 newer versions" + Get latest (the primary) under Push to GitHub; Publish waits; nothing under Cloudflare', async () => {
+      const c = ahead('cloudflare');
+      open(c);
+      const gh = await screen.findByRole('group', { name: 'GitHub settings' });
+      expect(await within(gh).findByText('GitHub has 2 newer versions')).toBeTruthy();
+      expect(within(gh).getByRole('button', { name: 'Get latest' }).className).toMatch(/btn-primary/); // one line + the gating primary, no notice
+      expect(within(gh).getByText('GitHub has 2 newer versions')).toHaveClass('text-text'); // ink, not a dimmed label (owner 2026-12-01)
+      expect(screen.queryByText(/Get them first/)).toBeNull();
+      expect(c.refresh).toHaveBeenCalledTimes(1);
+      expect(c.publishChanges).not.toHaveBeenCalled();
+      expect(c.push).not.toHaveBeenCalled();
+      expect(within(screen.getByRole('group', { name: 'Cloudflare settings' })).queryByText(/GitHub/)).toBeNull();
+      await waitFor(() => expect((screen.getByRole('button', { name: 'Publish' }) as HTMLButtonElement).disabled).toBe(true));
+      fireEvent.click(within(gh).getByRole('button', { name: 'Get latest' }));
+      await waitFor(() => expect(screen.queryByText('GitHub has 2 newer versions')).toBeNull());
+      expect(c.pull).toHaveBeenCalled();
+      await enabled('Publish');
+    });
+    it('a GitHub host: the same notice on GitHub\'s layer, not under Netlify; Publish waits', async () => {
+      open(ahead('netlify'));
+      const gh = await screen.findByRole('group', { name: 'GitHub settings' });
+      expect(await within(gh).findByText('GitHub has 2 newer versions')).toBeTruthy();
+      expect(within(screen.getByRole('group', { name: 'Netlify settings' })).queryByText(/GitHub has/)).toBeNull();
+      expect((screen.getByRole('button', { name: 'Publish' }) as HTMLButtonElement).disabled).toBe(true);
+    });
+    it('the fetch fails (offline, signed out) → nothing said, Publish stays live; no repository → no fetch', async () => {
+      open(ahead('cloudflare', { refresh: vi.fn(async () => { throw new GitError('offline', 'x'); }) }));
+      await enabled('Publish');
+      expect(screen.queryByText('GitHub has 2 newer versions')).toBeNull();
+      const none = fakeClient(status());
+      open(none);
+      await screen.findAllByRole('switch', { name: 'Push to GitHub' });
+      expect(none.refresh).not.toHaveBeenCalled();
+    });
+    it('switching to another repository: the old one\'s newer versions are not shown', async () => {
+      open(ahead('cloudflare'));
+      expect(await screen.findByText('GitHub has 2 newer versions')).toBeTruthy();
+      await menu();
+      fireEvent.click(await screen.findByRole('menuitem', { name: 'Use another repository' }));
+      await waitFor(() => expect(screen.queryByText('GitHub has 2 newer versions')).toBeNull());
+    });
   });
 
   it('10/14. a repo linked without a host (or the retired "GitHub only") → GitHub Pages is picked; the repo shows', async () => {
@@ -812,20 +868,23 @@ describe('PublishFlow — the current GitHub destination (sheet 43–64)', () =>
     expect(await button('Publish to GitHub Pages')).toBeTruthy();
   });
 
-  it('61/62. GitHub is ahead → Get latest; conflicts → Resolve in Versions; a merge blocks Publish', async () => {
+  it('61/62. GitHub is ahead → Get latest; conflicts → Resolve in Versions; a merge blocks Publish — all on GitHub\'s layer', async () => {
     const onOpenVersions = vi.fn();
     const c = fakeClient(status({ ...REPO, host: 'netlify', ahead: 1 }), {
-      publishChanges: vi.fn(async () => { throw new GitError('behind', 'Pull first'); }),
-      pull: vi.fn(async () => ({ conflicts: ['src/pages/index.astro'] })) });
+      publishChanges: vi.fn(async () => { c.set(status({ ...REPO, host: 'netlify', ahead: 1, behind: 1 })); throw new GitError('behind', 'Pull first'); }),
+      pull: vi.fn(async () => { c.set(status({ ...REPO, host: 'netlify', ahead: 1, behind: 1, merging: true })); return { conflicts: ['src/pages/index.astro'] }; }) });
     open(c, onOpenVersions);
     await click('Publish');
-    expect(await screen.findByText('GitHub has newer changes.')).toBeTruthy();
+    const gh = await screen.findByRole('group', { name: 'GitHub settings' });
+    expect(await within(gh).findByText('GitHub has 1 newer version')).toBeTruthy();
     await click('Get latest');
-    expect(await screen.findByText('Some files changed both here and on GitHub.')).toBeTruthy();
+    expect(await within(gh).findByText('Some files changed both here and on GitHub')).toBeTruthy();
+    expect(screen.getAllByText('Some files changed both here and on GitHub')).toHaveLength(1);
+    expect(within(screen.getByRole('group', { name: 'Netlify settings' })).queryByText(/GitHub/)).toBeNull();
     await click('Resolve in Versions');
     expect(onOpenVersions).toHaveBeenCalled();
     const view = open(fakeClient(status({ ...REPO, host: 'netlify', ahead: 1, merging: true })));
-    await waitFor(() => expect(view.getAllByText('Some files changed both here and on GitHub.').length).toBeGreaterThan(0));
+    await waitFor(() => expect(view.getAllByText('Some files changed both here and on GitHub').length).toBeGreaterThan(0));
     expect((within(view.container).getByRole('button', { name: 'Publish' }) as HTMLButtonElement).disabled).toBe(true);
   });
 
