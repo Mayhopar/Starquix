@@ -78,15 +78,21 @@ export function createDesktopDriver(getApi: () => SqDesktop) {
     } finally { req.signal.removeEventListener('abort', abort); }
   }
 
-  /** Disk → Dexie. Catches uploads/external edits made while no renderer ran. */
+  /** Disk → Dexie. Catches uploads/external edits made while no renderer ran;
+   *  the paths that came or went reach the open doc like a live disk change
+   *  (its pages were seeded from the Dexie rows before this ran). */
   async function mirror(b: Boot): Promise<void> {
     const files = await getApi().snapshot(b.id, b.lease); ensure(b);
     setSiteAstro(files['package.json']); // generators write this site's Astro shapes (utils/siteAstro)
+    let before: string[] = [];
     await db.transaction('rw', db.projectFiles, async () => {
-      ensure(b); await deleteAllProjectFiles(b.id);
+      ensure(b); before = await listProjectFilePaths(b.id); await deleteAllProjectFiles(b.id);
       await putProjectFiles(b.id, Object.entries(files).map(([path, content]) => ({ path, content })));
     });
     ensure(b);
+    const had = new Set(before); const now = new Set(Object.keys(files));
+    const added = [...now].filter(p => !had.has(p)); const gone = before.filter(p => !now.has(p));
+    if (added.length || gone.length) window.dispatchEvent(new CustomEvent('sq:files-changed', { detail: { projectId: b.id, files: added, gone } }));
   }
 
   /** Disk writes in the open project (ours echoed, and every outside writer's —

@@ -172,3 +172,16 @@ it('an outside edit of the open project lands in Dexie: bytes put, gone paths de
   expect((h.del.mock.calls as unknown as [string, string][]).map(c => c[1]).sort()).toEqual(['src/old/a.md', 'src/old/b/c.md', 'src/older.md']);
   expect(h.put).toHaveBeenCalledTimes(1);
 });
+it('the open mirror tells the doc which files came and went while no editor ran (an IDE, a terminal); an unchanged remirror says nothing', async () => {
+  const { api, driver, pending } = setup();
+  h.list.mockResolvedValueOnce(['src/pages/index.astro', 'src/pages/old.astro']);
+  const disk = { 'src/pages/index.astro': new Uint8Array([1]), 'src/pages/contact.astro': new Uint8Array([2]) };
+  api.snapshot.mockResolvedValueOnce(disk).mockResolvedValueOnce(disk);
+  const seen: unknown[] = []; const on = (e: Event) => seen.push((e as CustomEvent).detail);
+  window.addEventListener('sq:files-changed', on);
+  const open = driver.open('wc://p', 'p'); await vi.waitFor(() => expect(api.start).toHaveBeenCalled());
+  pending.get('p')?.resolve({ url: 'http://127.0.0.1:5001', generation: 1 }); await open;
+  h.list.mockResolvedValueOnce(['src/pages/contact.astro', 'src/pages/index.astro']); await driver.remirror('p');
+  window.removeEventListener('sq:files-changed', on);
+  expect(seen).toEqual([{ projectId: 'p', files: ['src/pages/contact.astro'], gone: ['src/pages/old.astro'] }]);
+});
