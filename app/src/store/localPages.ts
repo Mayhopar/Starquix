@@ -225,11 +225,12 @@ export function followLocalPageFiles(doc: Y.Doc, created: string[], gone: LocalP
 /** Every disk change in the open project (`sq:files-changed`: our own writes
  *  echoed, and any outside writer's) reaches the doc's pages. `pages` = the
  *  session's route→file list: a removed folder names no file, the list knows
- *  which pages lived under it. Returns the unsubscribe. */
+ *  which pages lived under it. A gone page FILE is a gone page even before
+ *  that list arrives (the open mirror). Returns the unsubscribe. */
 export function watchLocalPageFiles(doc: Y.Doc, projectId: string, pages: LocalPageRef[]): () => void {
   const onFiles = (e: Event): void => {
     const { projectId: id, files, gone } = (e as CustomEvent<{ projectId: string; files: string[]; gone: string[] }>).detail;
-    if (id === projectId) followLocalPageFiles(doc, files, pages.filter(page => gone.some(path => page.file === path || page.file.startsWith(`${path}/`))));
+    if (id === projectId) followLocalPageFiles(doc, files, [...pages.filter(page => gone.some(path => page.file === path || page.file.startsWith(`${path}/`))), ...discoverPagesFromPaths(gone)]);
   };
   window.addEventListener('sq:files-changed', onFiles);
   return () => window.removeEventListener('sq:files-changed', onFiles);
