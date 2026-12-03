@@ -4,7 +4,7 @@ import { analyticsUrl } from '../analyticsUrl';
 describe('analyticsUrl', () => {
   it('counts every project as one editor page', () => {
     expect(analyticsUrl('https://demo.starquix.app/editor/browser_ac1a3639-1a27-446f-bc0f-ccefec61210e'))
-      .toBe('https://demo.starquix.app/editor/:project');
+      .toBe('https://demo.starquix.app/editor');
   });
 
   it('never sends a folder path that sits in the editor route', () => {
