@@ -452,6 +452,21 @@ export interface CloneElementInDomPayload {
   position: 'after' | 'inside-end';
 }
 
+/** A component insert's stand-in until its render arrives (dom-updates.ts handleShowInsertPlaceholder). */
+export interface ShowInsertPlaceholderPayload {
+  id: string;
+  /** Where the insert lands: next to / inside this element; null = the end of the page. */
+  key: string | null;
+  position: 'after' | 'before' | 'inside-end';
+  /** The component's name, for "Adding <label>…". */
+  label: string;
+}
+
+export interface ClearInsertPlaceholderPayload {
+  /** The placeholder to remove; none = every one. */
+  id?: string;
+}
+
 export interface DragElementStartPayload {
   key: string;
   iframeX: number;
@@ -873,6 +888,16 @@ export interface CloneElementInDomMessage {
   payload: CloneElementInDomPayload;
 }
 
+export interface ShowInsertPlaceholderMessage {
+  type: 'SHOW_INSERT_PLACEHOLDER';
+  payload: ShowInsertPlaceholderPayload;
+}
+
+export interface ClearInsertPlaceholderMessage {
+  type: 'CLEAR_INSERT_PLACEHOLDER';
+  payload: ClearInsertPlaceholderPayload;
+}
+
 export interface DragElementStartMessage {
   type: 'DRAG_ELEMENT_START';
   payload: DragElementStartPayload;
@@ -992,6 +1017,8 @@ export type ParentToIframeMessage =
   | RemoveDrawnElementMessage
   | RemoveElementFromDomMessage
   | CloneElementInDomMessage
+  | ShowInsertPlaceholderMessage
+  | ClearInsertPlaceholderMessage
   | DragElementStartMessage
   | DragElementMoveMessage
   | DragElementEndMessage

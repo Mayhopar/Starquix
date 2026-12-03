@@ -327,7 +327,7 @@ export const BRIDGE_EVENTS = `
       // selecting it pinned a temporary key every later edit refused ("not
       // saved", 2026-11-08). Ignore the click — the pending selection moves
       // to the copy the moment its key lands.
-      if (event.target && event.target.closest && event.target.closest('[data-sq-predicted]')) {
+      if (event.target && event.target.closest && event.target.closest('[data-sq-predicted],[data-sq-insert-placeholder]')) {
         event.preventDefault();
         event.stopPropagation();
         return;

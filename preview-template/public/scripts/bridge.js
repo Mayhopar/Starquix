@@ -1984,7 +1984,7 @@ IFrameBridge.prototype.updateAttribute = function(element, attr, value) {
           : document.body.querySelectorAll('*');
       // Drag chrome too: a mid-drag rescan once listed the drag placeholder as a sibling → drops landed one slot off.
       // A predicted ⌘D copy is no layer until its write lands (no temporary key to select or stamp).
-      var INFRA_SELECTOR = '[data-sq-ai-preview],[data-sq-ai-highlight],[data-sq-selection-highlight],[data-drag-ghost],[data-sq-drop-line],[data-sq-predicted]';
+      var INFRA_SELECTOR = '[data-sq-ai-preview],[data-sq-ai-highlight],[data-sq-selection-highlight],[data-drag-ghost],[data-sq-drop-line],[data-sq-predicted],[data-sq-insert-placeholder]';
       var meaningfulElements = [];
 
       for (var i = 0; i < allElements.length; i++) {
@@ -3089,6 +3089,8 @@ IFrameBridge.prototype.toggleDesignModeListeners = function(add) {
     this._handlers['REMOVE_DRAWN_ELEMENT'] = function(p) { self.handleRemoveDrawnElement(p); };
     this._handlers['REMOVE_ELEMENT_FROM_DOM'] = function(p) { self.handleRemoveElementFromDOM(p); };
     this._handlers['CLONE_ELEMENT_IN_DOM'] = function(p) { self.handleCloneElementInDom(p); };
+    this._handlers['SHOW_INSERT_PLACEHOLDER'] = function(p) { self.handleShowInsertPlaceholder(p); };
+    this._handlers['CLEAR_INSERT_PLACEHOLDER'] = function(p) { self.handleClearInsertPlaceholder(p); };
 
     // Flow drag (delegated to FlowDragManager)
     this._handlers['DRAG_ELEMENT_START'] = function(p) { self._flowDrag.handleStart(p); };
@@ -3834,6 +3836,68 @@ IFrameBridge.prototype.toggleDesignModeListeners = function(add) {
       if (payload.position === 'inside-end') anchor.appendChild(copy);
       else anchor.parentNode.insertBefore(copy, anchor.nextSibling);
     });
+  };
+
+  /**
+   * Insert placeholder (2026-12-03): a component insert reaches the canvas only after its writes and the server's
+   * render (seconds in the web demo, one network round trip each). Until then the editor shows where it lands: a
+   * loading block of a fixed height (SQ_INSERT_PLACEHOLDER_PX) with "Adding <name>…". An editor node (isEditorNode):
+   * no key, never scanned, never morphed, not clickable. Inserted with the scan observer paused, so it causes no
+   * rescan; the editor clears it once a scan carries the real component, or the insert failed. A full reload drops it
+   * with the document.
+   */
+  var SQ_INSERT_PLACEHOLDER_PX = 240; // a section-ish height; the real one is known only once the server renders it
+  IFrameBridge.prototype.handleShowInsertPlaceholder = function(payload) {
+    if (!payload || !payload.id) return;
+    this.handleClearInsertPlaceholder({ id: payload.id });
+    var anchor = payload.key ? this.findElementByKey(payload.key) : null;
+    if (payload.key && (!anchor || !anchor.parentNode)) return;
+    var ph = document.createElement('div');
+    ph.setAttribute('data-sq-insert-placeholder', payload.id);
+    ph.setAttribute('aria-hidden', 'true');
+    ph.style.cssText = 'position:relative;display:block;box-sizing:border-box;width:100%;overflow:hidden;margin:0;'
+      + 'height:' + SQ_INSERT_PLACEHOLDER_PX + 'px;background:#f4f4f5;';
+    var shimmer = document.createElement('div');
+    shimmer.style.cssText = 'position:absolute;inset:0;background:linear-gradient(100deg,rgba(255,255,255,0) 40%,'
+      + 'rgba(255,255,255,.7) 50%,rgba(255,255,255,0) 60%);background-size:300% 100%;';
+    ph.appendChild(shimmer);
+    var pill = document.createElement('div');
+    pill.style.cssText = 'position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);display:flex;align-items:center;'
+      + 'gap:8px;padding:8px 12px;border-radius:999px;background:rgba(24,24,27,.85);color:#fff;white-space:nowrap;'
+      + 'font:500 13px/16px system-ui,-apple-system,sans-serif;letter-spacing:0;';
+    var spin = document.createElement('span');
+    spin.style.cssText = 'display:block;width:12px;height:12px;box-sizing:border-box;border-radius:50%;'
+      + 'border:2px solid rgba(255,255,255,.35);border-top-color:#fff;';
+    pill.appendChild(spin);
+    pill.appendChild(document.createTextNode('Adding ' + (payload.label || 'component') + '\u2026'));
+    ph.appendChild(pill);
+    // Web Animations, not a <style>: nothing for the head reconciliation to own.
+    if (ph.animate) {
+      shimmer.animate([{ backgroundPosition: '100% 0' }, { backgroundPosition: '0% 0' }], { duration: 1400, iterations: Infinity });
+      spin.animate([{ transform: 'rotate(0deg)' }, { transform: 'rotate(360deg)' }], { duration: 800, iterations: Infinity });
+    }
+    var observing = this.mutationObserverStarted;
+    this.stopMutationObserver();
+    try {
+      if (!anchor) (document.querySelector('main') || document.body).appendChild(ph);
+      else if (payload.position === 'inside-end') anchor.appendChild(ph);
+      else if (payload.position === 'before') anchor.parentNode.insertBefore(ph, anchor);
+      else anchor.parentNode.insertBefore(ph, anchor.nextSibling);
+    } finally { if (observing) this.startMutationObserver(); }
+    this.reportContentHeight();
+  };
+
+  /** Removes the placeholder `id` (every one without an id). */
+  IFrameBridge.prototype.handleClearInsertPlaceholder = function(payload) {
+    var id = payload && payload.id;
+    var found = document.querySelectorAll('[data-sq-insert-placeholder]');
+    var gone = [];
+    for (var i = 0; i < found.length; i++) if (!id || found[i].getAttribute('data-sq-insert-placeholder') === id) gone.push(found[i]);
+    if (!gone.length) return;
+    var observing = this.mutationObserverStarted;
+    this.stopMutationObserver();
+    try { for (var j = 0; j < gone.length; j++) gone[j].remove(); } finally { if (observing) this.startMutationObserver(); }
+    this.reportContentHeight();
   };
 
   IFrameBridge.prototype.handleReparentElementDom = function(payload) {
@@ -5533,7 +5597,7 @@ IFrameBridge.prototype.handleSetMediaDemo = function(payload) {
       // selecting it pinned a temporary key every later edit refused ("not
       // saved", 2026-11-08). Ignore the click — the pending selection moves
       // to the copy the moment its key lands.
-      if (event.target && event.target.closest && event.target.closest('[data-sq-predicted]')) {
+      if (event.target && event.target.closest && event.target.closest('[data-sq-predicted],[data-sq-insert-placeholder]')) {
         event.preventDefault();
         event.stopPropagation();
         return;
@@ -7316,10 +7380,10 @@ IFrameBridge.prototype.handleRestoreOriginalImageAttributes = function(payload) 
     return false;
   };
 
-  /** Nodes the bridge injected into <body> (drag ghost, placeholders, highlights, AI preview). */
+  /** Nodes the bridge injected (drag ghost, placeholders, highlights, AI preview, an insert's placeholder). */
   IFrameBridge.prototype.isEditorNode = function(n) {
     return n.nodeType === 1 && (n.hasAttribute('data-drag-ghost') || n.hasAttribute('data-sq-drop-line')
-      || n.hasAttribute('data-sq-selection-highlight')
+      || n.hasAttribute('data-sq-selection-highlight') || n.hasAttribute('data-sq-insert-placeholder')
       || n.hasAttribute('data-sq-ai-preview') || n.hasAttribute('data-sq-ai-highlight') || n === this._aiHighlightOverlay
       || n === this.selectionHighlightElement);
   };

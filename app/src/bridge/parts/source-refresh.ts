@@ -507,10 +507,10 @@ export const BRIDGE_SOURCE_REFRESH = `
     return false;
   };
 
-  /** Nodes the bridge injected into <body> (drag ghost, placeholders, highlights, AI preview). */
+  /** Nodes the bridge injected (drag ghost, placeholders, highlights, AI preview, an insert's placeholder). */
   IFrameBridge.prototype.isEditorNode = function(n) {
     return n.nodeType === 1 && (n.hasAttribute('data-drag-ghost') || n.hasAttribute('data-sq-drop-line')
-      || n.hasAttribute('data-sq-selection-highlight')
+      || n.hasAttribute('data-sq-selection-highlight') || n.hasAttribute('data-sq-insert-placeholder')
       || n.hasAttribute('data-sq-ai-preview') || n.hasAttribute('data-sq-ai-highlight') || n === this._aiHighlightOverlay
       || n === this.selectionHighlightElement);
   };

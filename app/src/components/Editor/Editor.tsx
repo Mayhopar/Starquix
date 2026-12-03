@@ -563,6 +563,11 @@ function EditorContent({ projectId, onProjectMissing }: EditorContentProps) {
     },
     [currentPageId, currentPageFile, localPath, selectedKeyRef, scannedElementsRef, scannedByKeyRef, pushStructuralUndo]
   );
+  // The picker closes on the pick, not when the insert is saved: the canvas shows where it lands meanwhile
+  // (insertPlaceholder.ts), and handleSelectComponent reports its own failures (toasts), never by throwing.
+  const pickComponent = useCallback((component: ScannedComponent | ThemeComponentTemplate) => {
+    void handleSelectComponent(component);
+  }, [handleSelectComponent]);
 
   // Icons tab (task-106): materialize the Lucide icon as src/components/Icon<Name>.astro,
   // then insert through the normal component path. Descriptor mirrors what
@@ -972,7 +977,7 @@ function EditorContent({ projectId, onProjectMissing }: EditorContentProps) {
       <ComponentPickerModal
         isOpen={isModalOpen}
         onClose={onCloseModal}
-        onSelectComponent={handleSelectComponent}
+        onSelectComponent={pickComponent}
         onSelectPageTemplate={handleSelectPageTemplate}
         onSelectIcon={handleSelectIcon}
         localMode

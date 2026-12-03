@@ -44,6 +44,7 @@ import { localFetch } from '../../utils/sqLocalBase';
 import { loadSnapshot } from '@/services/snapshotLoader';
 import { createLibraryAssets, planLibraryAssets, readProjectAssetSources, reconcileProjectComponentAssets, type AssetSource } from './libraryComponentAssets';
 import { projectIdFromPath } from '@/utils/localMode';
+import { beginInsertPlaceholder } from './insertPlaceholder';
 
 export interface LocalInsertArgs {
   component: ScannedComponent | ThemeComponentTemplate;
@@ -104,6 +105,9 @@ export async function insertLocalComponent(args: LocalInsertArgs): Promise<Local
   // The page this gesture belongs to, captured before it waits its write turn.
   const origin = captureLocalWriteOrigin();
   const selectionEpoch = getSelectionEpoch();
+  // The canvas shows where the component lands until its render arrives. Not for Replace: it removes an element
+  // too, so "more elements than before" can't tell that the render arrived.
+  const placeholder = args.replaceKey ? () => {} : beginInsertPlaceholder(args.component.name, args.selection, args.scannedElements, args.pageFile);
   await acquireStructuralWrite();
   const prepared: { files: DurableFileChange[]; accepted?: () => void; materialized?: () => void } = { files: [] };
   let result: LocalStructuralResult | undefined;
@@ -119,8 +123,10 @@ export async function insertLocalComponent(args: LocalInsertArgs): Promise<Local
     void finishAcceptedFiles(accepted).then(result => {
       if (result.status === 'materialized') prepared.materialized?.();
     }).catch(error => console.error('[insert projection observer]', error));
+    placeholder(result!.ok);
     return result!;
   } catch (error) {
+    placeholder(false);
     if (result && !result.ok) return result;
     console.error('Component insertion preparation failed:', error);
     return failInsert(error, notSavedReason(error));

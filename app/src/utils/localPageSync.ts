@@ -49,6 +49,9 @@ let scannedRoute: string | null = null;
 /** The elements of the scan that vouched for the current page — what a gesture
  *  made mid-switch runs against once that page lands (afterLocalPageArrives). */
 let vouchedScan: ScannedElement[] | null = null;
+/** How many elements the last admitted scan held (-1: none yet). An insert's placeholder
+ *  (insertPlaceholder.ts) waits for a scan that holds more than its gesture's. */
+let admittedScanSize = -1;
 /** The page the on-screen scan belongs to — kept through a pending switch. */
 let scanPageFile: string | null = null;
 let pageFile: string | null = null;
@@ -170,8 +173,9 @@ export function rendersSupersededSource(projectId: string | undefined, loc: Sour
  * projected through the accepted identity maps downstream, never gated here. */
 export function admitLocalSourceScan(projectId: string | undefined, route: string | null,
   elements: Array<{ key?: string; classes?: string; sourceLocation?: SourceLocation; usageLocation?: SourceLocation }>): boolean {
-  if (expectedRoute === null) { setLocalScannedRoute(route); return true; }
+  if (expectedRoute === null) { admittedScanSize = elements.length; setLocalScannedRoute(route); return true; }
   if (route === null || normalizeRoute(route) !== expectedRoute) return false;
+  admittedScanSize = elements.length; // before setLocalScannedRoute: its listeners read it
   const state = projectId ? acceptedSources.get(projectId) : undefined;
   const revision = state?.revision ?? (projectId ? getDurableEditStatus(projectId).acceptedRevision : 0);
   for (const key of scannedClasses.keys()) if (key.startsWith(`${projectId}:`)) scannedClasses.delete(key);
@@ -260,6 +264,10 @@ export function setLocalScannedRoute(route: string | null, revision?: number): v
  */
 let scanVersion = 0;
 const scanListeners = new Set<() => void>();
+
+export function getLocalAdmittedScanSize(): number {
+  return admittedScanSize;
+}
 
 export function getLocalScanVersion(): number {
   return scanVersion;
@@ -494,6 +502,7 @@ export function _resetLocalPageSyncForTests(): void {
   expectedRoute = null;
   scannedRoute = null;
   vouchedScan = null;
+  admittedScanSize = -1;
   scanPageFile = null;
   arrivalWaiters.clear();
   arrivalQueue = Promise.resolve();
