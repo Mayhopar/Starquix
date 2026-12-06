@@ -821,7 +821,12 @@ export function Canvas({ activeDragId, isReorderPending, localInstance, runtimeF
               <PreviewHealthBanner key={routeProjectId} status={activeStatus} detail={localInstance?.error}
                 reason={runtimeFailureKind} onRetry={localInstance?.retry} />
             ) : isWebDemo() ? (
-              <WebBootCover projectId={routeProjectId} pagePath={currentPagePath} />
+              <WebBootCover projectId={routeProjectId} pagePath={currentPagePath} frame={{
+                // Where ViewportFrame will put the live frame (viewportFrameLeft/Top), before the canvas is measured: centred.
+                left: canvasWidth > 0 ? viewportFrameLeft : `calc(50% - ${(viewportWidth * scale) / 2}px)`,
+                top: viewportFrameTop, width: viewportWidth, scale,
+                height: `calc((100% - ${viewportFrameTop}px) / ${scale})`,
+              }} />
             ) : (
               <div className="flex flex-col items-center gap-3">
                 <div className="w-8 h-8 border-2 border-text-secondary border-t-transparent rounded-full animate-spin" />

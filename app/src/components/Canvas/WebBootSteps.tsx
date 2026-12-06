@@ -1,7 +1,7 @@
 import { useSyncExternalStore } from 'react';
 import { getWebBootStep, subscribeWebBootStep, WEB_BOOT_STEPS, type WebBootStep } from '@/services/webBoot';
 
-const LABEL: Record<WebBootStep, string> = {
+export const WEB_BOOT_LABELS: Record<WebBootStep, string> = {
   session: 'Browser check',
   server: 'Starting a private server, just for you',
   project: 'Copying your project in and starting Astro',
@@ -27,7 +27,7 @@ export function WebBootSteps() {
                 ? <span className="size-3 rounded-full border-2 border-text-secondary border-t-transparent animate-spin" />
                 : <span className="size-1.5 rounded-full bg-current opacity-50" />}
             </span>
-            <span>{LABEL[step]}</span>
+            <span>{WEB_BOOT_LABELS[step]}</span>
           </li>
         ))}
       </ol>

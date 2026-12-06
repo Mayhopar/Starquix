@@ -11,7 +11,7 @@ import { WebTourSnapshot } from './WebTourSnapshot';
  * last cover screenshot (blurred, spinner on top) instead of a white void.
  * Falls back to the plain spinner when no cover exists (first ever boot).
  */
-export function BootCoverOverlay({ projectId, pagePath }: { projectId: string | null; pagePath?: string | null }) {
+export function BootCoverOverlay({ projectId, pagePath, frameHeight }: { projectId: string | null; pagePath?: string | null; frameHeight?: number }) {
   const [coverUrl, setCoverUrl] = useState<string | null>(null);
   const snapshotUrl = useTourSnapshotUrl(projectId, pagePath);
 
@@ -36,7 +36,11 @@ export function BootCoverOverlay({ projectId, pagePath }: { projectId: string | 
   }, [projectId]);
 
   // Web demo, a fresh tour's first boot: its static snapshot instead of the checklist (services/webTourSnapshot.ts).
-  if (snapshotUrl && projectId && !coverUrl) return <div className="fixed inset-0 z-20"><WebTourSnapshot projectId={projectId} url={snapshotUrl} /></div>;
+  // Rendered inside the canvas frame: the snapshot takes the frame's own box (zoom comes from the canvas transform).
+  if (snapshotUrl && projectId && !coverUrl) {
+    return <WebTourSnapshot projectId={projectId} url={snapshotUrl} cardFixed
+      frame={{ left: 0, top: 0, width: '100%', height: frameHeight ?? '100vh', scale: 1 }} />;
+  }
 
   return (
     <div className="fixed inset-0 flex items-center justify-center z-20 pointer-events-none">

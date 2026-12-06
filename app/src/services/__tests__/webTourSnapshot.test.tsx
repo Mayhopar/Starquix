@@ -51,6 +51,8 @@ describe('webTourSnapshot', () => {
     const frame = plain.getByTestId('web-tour-snapshot').querySelector('iframe')!;
     expect(frame.getAttribute('src')).toBe('/api/tour-snapshot/');
     expect(frame.getAttribute('sandbox')).toBe('');
+    // The big status card says it is a preview and how far the server is (step 1 of 4: the browser check).
+    expect(plain.getByTestId('web-tour-snapshot-status').textContent).toMatch(/Starting your private server.*Step 1 of 4.*preview/);
     plain.rerender(<BootCoverOverlay projectId="t1" pagePath="/1-edit" />);
     expect(plain.getByTestId('web-tour-snapshot').querySelector('iframe')!.getAttribute('src')).toBe('/api/tour-snapshot/1-edit/');
     plain.unmount(); // the canvas is ready
