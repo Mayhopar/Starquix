@@ -28,7 +28,8 @@ function loadTurnstile(): Promise<Turnstile> {
 
 const COPY: Record<GateReason, { title: string; body: (m: number) => string }> = {
   required: { title: 'Try Starquix in your browser',
-    body: m => `A demo session lasts ${m} minutes. Your projects are saved in this browser only.` },
+    body: m => `After this check we start a private server just for you, which runs your site while you edit it. A demo `
+      + `session lasts ${m} minutes. Your projects are saved in this browser only.` },
   ended: { title: 'Your demo session ended',
     body: m => `Sessions last ${m} minutes. Your projects are still saved in this browser: start a new session to keep editing.` },
 };

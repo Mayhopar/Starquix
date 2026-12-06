@@ -23,6 +23,7 @@
 import type { SqDesktop } from './desktopDriver';
 import { createSessionGate, type GateReason, type SessionGate } from './sessionGate';
 import { trackDemo } from './desktopApp';
+import { webBoot } from './webBoot';
 
 type State = Parameters<Parameters<SqDesktop['onState']>[0]>[0];
 type DiskChange = Parameters<Parameters<SqDesktop['onDiskChanged']>[0]>[1];
@@ -107,11 +108,11 @@ export function createWebDesktop(base = '/api', deps: Deps = {}): SqDesktop {
   let active = false; let gating: Promise<void> | null = null;
   async function session(): Promise<void> {
     if (active) return;
-    if ((await handshake()).active) { active = true; return; }
+    if ((await handshake()).active) { active = true; webBoot.session(true); return; }
     await ensureSession('required');
   }
   function ensureSession(reason: GateReason): Promise<void> {
-    active = false;
+    active = false; webBoot.session(false);
     return gating ??= (async () => {
       const i = await handshake(); let message: string | undefined;
       gateUi ??= createSessionGate();
@@ -124,7 +125,7 @@ export function createWebDesktop(base = '/api', deps: Deps = {}): SqDesktop {
         trackDemo('Session refused', { code: refusal.code ?? `http-${r.status}` });
         message = refusal.message; // full, budget, paused, per-IP, failed check: shown, then try again
       }
-      gateUi.close(); active = true;
+      gateUi.close(); active = true; webBoot.session(true);
       if (reason === 'ended') markLost(); // the container went with the session: every lease is gone
       restartStream(); // a stream refused without a session is closed for good
     })().finally(() => { gating = null; });
@@ -142,6 +143,7 @@ export function createWebDesktop(base = '/api', deps: Deps = {}): SqDesktop {
       }
       // The Worker's own refusals ({error, message}: full, ...) and anything else that is not web-host answering.
       if (!r.ok) throw new Error((await errorOf(r)).message);
+      webBoot.serverUp(); // web-host answered: the container is up
       return await answer<T>(name, args, r);
     }
   }
@@ -165,7 +167,7 @@ export function createWebDesktop(base = '/api', deps: Deps = {}): SqDesktop {
 
   /** Every lease the editor holds is gone (see the header): report each once per loss; desktopDriver reopens. */
   function markLost(): void {
-    if (lost) return; lost = true;
+    if (lost) return; lost = true; webBoot.serverLost();
     for (const [id, lease] of open) for (const cb of stateListeners) cb({ id, lease, phase: 'error', error: 'Connection to the demo was lost' });
   }
 
@@ -188,6 +190,7 @@ export function createWebDesktop(base = '/api', deps: Deps = {}): SqDesktop {
           const id = args[0] as string;
           if (boot !== null && id !== boot) markLost();
           boot = id; lost = false; // a live stream again: the next loss reports
+          webBoot.serverUp();
         } else if (channel === 'state') for (const cb of stateListeners) cb(args[0] as State);
         else if (channel === 'disk-changed') for (const cb of diskListeners) cb(args[0] as string, args[1] as DiskChange);
       };
@@ -224,8 +227,8 @@ export function createWebDesktop(base = '/api', deps: Deps = {}): SqDesktop {
   return {
     exists: id => call('exists', id),
     async start(id, lease, seed) {
-      open.set(id, lease); keepAlive();
-      try { return await call('start', id, lease, seed); }
+      open.set(id, lease); keepAlive(); webBoot.project(false);
+      try { const r = await call<Awaited<ReturnType<SqDesktop['start']>>>('start', id, lease, seed); webBoot.project(true); return r; }
       catch (error) { if (open.get(id) === lease) open.delete(id); throw error; }
     },
     async stop(id, lease) { if (open.get(id) === lease) open.delete(id); await call('stop', id, lease); },

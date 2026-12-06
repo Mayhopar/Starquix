@@ -2338,7 +2338,7 @@ export function ViewportFrame({ breakpoint, scale = 1, isDragging = false, isDra
           }}
         />}
         {/* Boot overlay: cover screenshot (when one exists) + spinner (task-120 6.3) */}
-        {!isIframeReady && <BootCoverOverlay projectId={projectId} />}
+        {!isIframeReady && <BootCoverOverlay projectId={projectId} pagePath={currentPagePath} />}
         {sourceError && (
           <div className="absolute top-2 left-2 right-2 z-overlay bg-bg shadow-flyout rounded-inner" data-testid="source-error-status">
             <OperationNotice title="Page has an error" detail={sourceErrorDetail(sourceError)} />

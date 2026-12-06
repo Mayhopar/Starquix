@@ -13,7 +13,8 @@ export type DemoEvent =
   | 'Desktop CTA shown' | 'Download clicked' // { from: DesktopCtaFrom }
   | 'Session started'                         // passed the gate: { reason: 'first' | 'ended' }
   | 'Session refused'                         // the Worker said no: { code } (full, budget, turnstile, ...)
-  | 'Project created';                        // { how: 'new' | 'import' }
+  | 'Project created'                         // { how: 'new' | 'import' }
+  | 'Tour opened';                            // { how: 'first-visit' | 'button' | 'reopen' } (webTour.ts)
 
 /** Sends a demo event, in the demo build only. Analytics never breaks the editor (not initialised in tests, blocked). */
 export function trackDemo(event: DemoEvent, props?: Record<string, string>): void {
