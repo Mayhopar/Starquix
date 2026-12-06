@@ -953,7 +953,10 @@ export function ViewportFrame({ breakpoint, scale = 1, isDragging = false, isDra
       }
       // Departing-document announces can race the WindowProxy replacement.
       // Files-truth follows the correlated current-document load handshake.
-      if (type === 'PREVIEW_NAVIGATE' && localDesiredRouteRef.current !== null) return;
+      // A follow report (a data-sq-follow link clicked in design mode) is not an
+      // announce: the frame has not navigated, and the editor switches page itself.
+      const isFollow = !!(event.data as { payload?: { follow?: boolean } }).payload?.follow;
+      if (type === 'PREVIEW_NAVIGATE' && localDesiredRouteRef.current !== null && !isFollow) return;
 
       const extracted = messageHandlers[type];
       if (extracted && messageCtxRef.current) {

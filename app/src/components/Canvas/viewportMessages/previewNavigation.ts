@@ -21,7 +21,23 @@ import { localNativeRoute, normalizeLocalRoute } from '../previewSrc';
 import type { ViewportMessageContext } from './context';
 
 export function handlePreviewNavigate(ctx: ViewportMessageContext, payload: unknown, _event?: MessageEvent, beforeLocalAdoption?: (route: string) => void): void {
-  const p = payload as { href?: string; postSlug?: string; slotKey?: string } | null;
+  const p = payload as { href?: string; postSlug?: string; slotKey?: string; follow?: boolean } | null;
+
+  // A data-sq-follow link clicked in DESIGN mode (bridge followLink, e.g. the web demo tour's "Next" buttons). The
+  // frame has NOT navigated: the bridge only reports the click. Switch page the way the File tab does (the frame then
+  // loads the page from the editor's own src), and only to a page of this project; any other link stays inert.
+  if (p?.follow) {
+    if (!p.href) return;
+    const page = ctx.env.projectId && isLocalProjectId(ctx.env.projectId)
+      ? ctx.env.pages.find((candidate) => candidate.id === localPageId(normalizeLocalRoute(p.href!)))
+      : findPageByHref(ctx.env.pages, p.href);
+    if (!page) {
+      console.warn(`[canvas] "${p.href}" is not a page of this project — the link is not followed.`);
+      return;
+    }
+    if (page.id !== ctx.refs.currentPageId.current) ctx.actions.setActivePage(page.id);
+    return;
+  }
 
   // Parity gap 25/58 — LOCAL runtime: the iframe has ALREADY navigated
   // natively (files-truth; the bridge never prevents the click there) and this

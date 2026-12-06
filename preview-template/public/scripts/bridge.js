@@ -5502,6 +5502,24 @@ IFrameBridge.prototype.handleSetMediaDemo = function(payload) {
     this.sendToParent({ type: 'PREVIEW_NAVIGATE', payload: { href: url.pathname } });
   };
 
+  /**
+   * A data-sq-follow link clicked in design mode: reported to the editor, which switches page only when the link is a
+   * page of this project (previewNavigation.ts, follow). The frame never navigates by itself here, so the editor's page
+   * and the frame cannot disagree, and a link to nowhere stays inert. False when the link is not even a same-site page
+   * link (another site, a new tab, an anchor), so the click selects as usual.
+   */
+  IFrameBridge.prototype.followLink = function(link) {
+    if (link.target && link.target !== '_self') return false;
+    var raw = link.getAttribute('href');
+    if (!raw || raw.charAt(0) === '#') return false;
+    var url;
+    try { url = new URL(link.href); } catch (e) { return false; }
+    if (url.origin !== window.location.origin) return false;
+    if (this.editingElement) this.exitEditModeCleanup();
+    this.sendToParent({ type: 'PREVIEW_NAVIGATE', payload: { href: url.pathname, follow: true } });
+    return true;
+  };
+
   IFrameBridge.prototype.handleNativeClick = function(event) {
     var target = this.findEditableElement(event.target, true);
     if (target) {
@@ -5591,6 +5609,18 @@ IFrameBridge.prototype.handleSetMediaDemo = function(payload) {
           this.setCaretAtPoint(event.clientX, event.clientY);
         }
         return;
+      }
+
+      // An opt-in link (data-sq-follow, e.g. the web demo tour's "Next step" buttons) is followed on a plain click,
+      // as in preview: elsewhere a click only selects, so a link that is the way forward looked broken. ⌘/Ctrl/Shift
+      // click still selects it, to edit it.
+      if (!event.metaKey && !event.ctrlKey && !event.shiftKey && event.target && event.target.closest) {
+        var followLink = event.target.closest('a[data-sq-follow][href]');
+        if (followLink && this.followLink(followLink)) {
+          event.preventDefault();
+          event.stopPropagation();
+          return;
+        }
       }
 
       // A ⌘D copy painted before its write lands has no real key for ~70 ms;
