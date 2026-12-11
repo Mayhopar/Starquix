@@ -107,6 +107,15 @@ interface FieldTextareaProps extends FieldBaseProps {
 }
 export type FieldProps = FieldInputProps | FieldSelectProps | FieldTextareaProps;
 
+/** The one ↑/↓ stepping rule for value inputs: ±1, Shift ±10, clamped to min/max. Null (key left alone) when the key
+ *  is not an arrow or there is no number to step from. */
+export function arrowStep(e: React.KeyboardEvent, current: number, min?: number, max?: number): number | null {
+  if ((e.key !== 'ArrowUp' && e.key !== 'ArrowDown') || !Number.isFinite(current)) return null;
+  e.preventDefault();
+  const next = Math.round((current + (e.key === 'ArrowUp' ? 1 : -1) * (e.shiftKey ? 10 : 1)) * 1e6) / 1e6; // 1.1 - 1 = 0.1, not 0.10000000000000009
+  return Math.min(max ?? Infinity, Math.max(min ?? -Infinity, next));
+}
+
 const baseFieldStyles = 'flex-1 h-full px-2 bg-transparent text-text outline-none min-w-0';
 
 export const Field = forwardRef<HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement, FieldProps>(
@@ -154,7 +163,7 @@ export const Field = forwardRef<HTMLInputElement | HTMLSelectElement | HTMLTextA
     });
 
     // Universal numeric-input stepping: ↑/↓ = ±1, Shift+↑/↓ = ±10.
-    // Only applied when the caller passes no custom `onKeyDown`.
+    // A caller's own `onKeyDown` runs first; it keeps an arrow key only by calling preventDefault.
     // The value of the last handled arrow press. Key events can arrive faster than React re-renders (key repeat
     // at 30/s while the editor is busy), so stepping from the RENDERED value repeated the same number and lost
     // increments. Dropped when the rendered value catches up to it, and on blur.
@@ -163,15 +172,8 @@ export const Field = forwardRef<HTMLInputElement | HTMLSelectElement | HTMLTextA
     if (running.current !== null && (props.mixed || rendered === running.current)) running.current = null; // Mixed shows no number to step from
     const handleNumericKeyDown = useCallback(
       (e: React.KeyboardEvent<HTMLInputElement>) => {
-        if (e.key !== 'ArrowUp' && e.key !== 'ArrowDown') return;
-        const current = running.current ?? (typeof shown === 'number' ? shown : parseFloat(String(shown)));
-        if (!Number.isFinite(current)) return;
-        e.preventDefault();
-        const step = e.shiftKey ? 10 : 1;
-        const delta = e.key === 'ArrowUp' ? step : -step;
-        let next = current + delta;
-        if (numericMin !== undefined && next < numericMin) next = numericMin;
-        if (numericMax !== undefined && next > numericMax) next = numericMax;
+        const next = arrowStep(e, running.current ?? (typeof shown === 'number' ? shown : parseFloat(String(shown))), numericMin, numericMax);
+        if (next === null) return;
         running.current = next;
         onChange(String(next));
       },
@@ -244,7 +246,9 @@ export const Field = forwardRef<HTMLInputElement | HTMLSelectElement | HTMLTextA
             onChange={gestureOn ? (e) => gesture.onText(e.target.value) : handleChange}
             onCompositionStart={gestureOn ? gesture.onCompositionStart : undefined}
             onCompositionEnd={gestureOn ? gesture.onCompositionEnd : undefined}
-            onKeyDown={props.onKeyDown ?? (props.type === 'number' ? (gestureOn ? gesture.onKeyDown : handleNumericKeyDown) : undefined)}
+            onKeyDown={props.type === 'number'
+              ? (e) => { props.onKeyDown?.(e); if (!e.defaultPrevented) (gestureOn ? gesture.onKeyDown : handleNumericKeyDown)(e); }
+              : props.onKeyDown}
             onBlur={(e) => { running.current = null; if (gestureOn) gesture.onBlur(); props.onBlur?.(e); }}
             onFocus={props.onFocus}
             title={props.title}

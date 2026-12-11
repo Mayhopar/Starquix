@@ -88,3 +88,17 @@ describe('LayoutAppearanceBlock W/H units', () => {
     expect((screen.getByLabelText('Width') as HTMLInputElement).placeholder).toBe('Mixed');
   });
 });
+
+// #142: every value field steps with ↑/↓ (±1) and Shift (±10).
+describe('LayoutAppearanceBlock min/max arrow keys', () => {
+  it.each([
+    ['min-w-[10px]', 'Min width', false, 'ArrowUp', 'min-w-[11px]'],
+    ['max-h-[80%]', 'Max height', true, 'ArrowDown', 'max-h-[70%]'],
+    ['min-w-[5px]', 'Min width', true, 'ArrowDown', 'min-w-[1px]'],      // never below 1
+  ])('%s: %s Shift=%s %s writes %s', (classes, label, shiftKey, key, token) => {
+    const spy = vi.fn();
+    render(<LayoutAppearanceBlock classes={classes} onClassesChange={spy} />);
+    fireEvent.keyDown(screen.getByLabelText(label), { key, shiftKey });
+    expect(spy.mock.calls.at(-1)![0]).toBe(token);
+  });
+});

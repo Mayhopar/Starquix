@@ -10,7 +10,7 @@ import React, { useState, useCallback, useRef, useMemo, useEffect } from 'react'
 import { findClass, setClass, parseClasses, cssColorToHex } from '../utils';
 import { getClassesByGroup, removeClassesByGroup } from '@/core/classes/properties';
 import { ColorPicker } from '../ColorPicker';
-import { Field, FieldChevron, IconButton, Popover, Menu, MenuItem, OperationNotice, cx, type SelectOption } from '@/components/ui';
+import { arrowStep, Field, FieldChevron, IconButton, Popover, Menu, MenuItem, OperationNotice, cx, type SelectOption } from '@/components/ui';
 import { resolveToClass, FONT_SIZE_SCALE } from '@/core/classes/vocabulary';
 import { familyToClass, classesToFamily, stripFontFamilyClasses, isSystemFontValue } from './fontFamilyClass';
 import { FontFamilySelect } from './FontFamilySelect';
@@ -283,7 +283,8 @@ const PresetField: React.FC<{
   const [open, setOpen] = useState(false);
   const menuRef = useRef<HTMLButtonElement>(null);
   const revert = useRef(false); // Esc: the blur it causes must not commit
-  const shown = field.read?.(value) ?? presetText(field.presets, value);
+  const display = (v: string) => field.read?.(v) ?? presetText(field.presets, v);
+  const shown = display(value);
   const commit = (text: string) => {
     const t = text.trim();
     if (t === shown) return;
@@ -302,6 +303,16 @@ const PresetField: React.FC<{
         onChange={setDraft}
         onFocus={() => setDraft(mixed ? '' : shown)}
         onKeyDown={(e) => {
+          // ↑/↓ step what the field shows (empty: its placeholder): a number keeps its unit, a preset name moves to its neighbour.
+          const text = mixed && !draft ? '' : (draft ?? shown) || placeholder || '';
+          const num = parseFloat(text);
+          const at = Number.isFinite(num) ? -1 : field.presets.findIndex(p => p.label.toLowerCase() === text.toLowerCase());
+          const n = at >= 0 ? arrowStep(e, at, 0, field.presets.length - 1) : arrowStep(e, num);
+          if (n !== null) {
+            const next = at >= 0 ? field.presets[n].value : field.write(`${n}${text.match(/[a-z%]+$/i)?.[0] ?? ''}`);
+            if (next !== null && next !== value) { onChange(next); setDraft(display(next)); }
+            return;
+          }
           if (e.key !== 'Enter' && e.key !== 'Escape') return;
           revert.current = e.key === 'Escape';
           e.currentTarget.blur(); // the blur commits
