@@ -47,19 +47,8 @@ interface SpacingValues {
   l: SpacingValue;
 }
 
-const UNIT_OPTIONS = [
-  { value: 'px', label: 'px' },
-  { value: '%', label: '%' },
-  { value: 'vh', label: 'vh' },
-  { value: 'vw', label: 'vw' },
-  { value: 'rem', label: 'rem' },
-  { value: 'em', label: 'em' }
-];
-
-const UNIT_OPTIONS_WITH_AUTO = [
-  ...UNIT_OPTIONS,
-  { value: 'auto', label: 'auto' }
-];
+const UNITS = ['px', '%', 'rem', 'em', 'vw', 'vh'];
+const UNITS_WITH_AUTO = [...UNITS, 'auto'];
 
 
 const SIDES: Side[] = ['t', 'r', 'b', 'l'];
@@ -149,9 +138,6 @@ const handleArrowKeys = (
 const SpacingField: React.FC<UnitFieldProps & { spacingType: SpacingType }> = ({ spacingType, ...props }) =>
   spacingType === 'p' ? <UnitField {...props} /> : <Field {...props} type="text" />;
 
-/** Unit dropdown rendered in the Field trailing slot. */
-const unitSelectClass =
-  'w-4 h-4 text-3xs text-text-secondary bg-transparent outline-none cursor-pointer appearance-none text-center';
 
 // Compact spacing control (Figma-style)
 interface SpacingControlProps {
@@ -181,6 +167,12 @@ const SpacingControl: React.FC<SpacingControlProps> = ({
   const yValue = ySame ? values.t : (values.t.value || values.t.isAuto ? values.t : values.b);
   const xMixed = (values.l.value !== '' || values.l.isAuto) && (values.r.value !== '' || values.r.isAuto) && !xSame;
   const yMixed = (values.t.value !== '' || values.t.isAuto) && (values.b.value !== '' || values.b.isAuto) && !ySame;
+  // A margin's unit list ends with auto: picking it sets the side to auto.
+  const unitProps = (field: Side | 'x' | 'y', { value, unit }: { value: string; unit: string }) => ({
+    units: type === 'm' ? UNITS_WITH_AUTO : UNITS,
+    unit,
+    onUnitChange: (u: string) => (u === 'auto' ? onValueChange(field, '', 'px', true) : onValueChange(field, value, u, false)),
+  });
 
   return (
     <div className="mb-2">
@@ -215,18 +207,7 @@ const SpacingControl: React.FC<SpacingControlProps> = ({
                     }}
                     onKeyDown={e => handleArrowKeys(e, values[side].value, val => onValueChange(side, val, values[side].unit, false), type === 'm')}
                     placeholder={type === 'm' ? 'auto' : '0'}
-                    trailing={
-                      <select
-                        className={unitSelectClass}
-                        value={values[side].unit}
-                        // A unit alone on a Mixed field has no value to carry: it would clear every member.
-                        onChange={(e) => { if (!mixed[side]) onValueChange(side, values[side].value, e.target.value, false); }}
-                      >
-                        {(type === 'm' ? UNIT_OPTIONS_WITH_AUTO : UNIT_OPTIONS).map((opt) => (
-                          <option key={opt.value} value={opt.value}>{opt.label}</option>
-                        ))}
-                      </select>
-                    }
+                    {...unitProps(side, values[side])}
                   />
                 );
               })}
@@ -252,24 +233,7 @@ const SpacingControl: React.FC<SpacingControlProps> = ({
                   }}
                   onKeyDown={e => handleArrowKeys(e, yValue.value, val => onValueChange('y', val, yValue.unit, false), type === 'm')}
                   placeholder={yMixed ? '~' : (type === 'm' ? 'auto' : '0')}
-                  trailing={
-                    <select
-                      className={unitSelectClass}
-                      value={yValue.unit}
-                      onChange={(e) => {
-                        if (mixed.y && e.target.value !== 'auto') return; // no value to carry on a Mixed field
-                        if (e.target.value === 'auto' && type === 'm') {
-                          onValueChange('y', '', 'px', true);
-                        } else {
-                          onValueChange('y', yValue.value, e.target.value, false);
-                        }
-                      }}
-                    >
-                      {(type === 'm' ? UNIT_OPTIONS_WITH_AUTO : UNIT_OPTIONS).map((opt) => (
-                        <option key={opt.value} value={opt.value}>{opt.label}</option>
-                      ))}
-                    </select>
-                  }
+                  {...unitProps('y', yValue)}
                 />
               )}
               {xValue.isAuto && type === 'm' && !mixed.x ? (
@@ -290,24 +254,7 @@ const SpacingControl: React.FC<SpacingControlProps> = ({
                   }}
                   onKeyDown={e => handleArrowKeys(e, xValue.value, val => onValueChange('x', val, xValue.unit, false), type === 'm')}
                   placeholder={xMixed ? '~' : (type === 'm' ? 'auto' : '0')}
-                  trailing={
-                    <select
-                      className={unitSelectClass}
-                      value={xValue.unit}
-                      onChange={(e) => {
-                        if (mixed.x && e.target.value !== 'auto') return; // no value to carry on a Mixed field
-                        if (e.target.value === 'auto' && type === 'm') {
-                          onValueChange('x', '', 'px', true);
-                        } else {
-                          onValueChange('x', xValue.value, e.target.value, false);
-                        }
-                      }}
-                    >
-                      {(type === 'm' ? UNIT_OPTIONS_WITH_AUTO : UNIT_OPTIONS).map((opt) => (
-                        <option key={opt.value} value={opt.value}>{opt.label}</option>
-                      ))}
-                    </select>
-                  }
+                  {...unitProps('x', xValue)}
                 />
               )}
             </div>

@@ -60,6 +60,9 @@ Opacities are the atom's (raw per node in the Figma); colors are tokens `btn-{st
 20px (`sm`) / 24px (`md`) square, `rounded-sm`, `bg-bg-contrast`; `active` uses
 primary tokens. For icon actions INSIDE inputs/toolbars. For standalone icon
 actions ≥24px use `<Button iconOnly>`. (No Figma counterpart yet.)
+Hovered, its ink lights (`text-text`) and so does a stroke it carries (`border-input-stroke-hover`), like a field; the
+fill never changes — the see-through `bg-bg-hover` swapped in for `bg-input-fill` read darker and brown on the panel.
+A transparent (ghost) IconButton that wants a hover chip says so: `bg-transparent hover:bg-bg-hover`.
 
 ## Don't
 - No raw `<button>` anywhere in components/pages (lint error).

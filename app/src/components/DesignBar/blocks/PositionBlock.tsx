@@ -7,7 +7,7 @@
 
 import React, { useState, useEffect, useCallback, useContext, useRef } from 'react';
 import { GestureHostContext } from '@/components/ui/valueGesture';
-import { findClass, setClass, utilityPattern } from '../utils';
+import { findClass, setClass, utilityPattern, splitLength, lengthProps } from '../utils';
 import { resolveToClass } from '@/core/classes/vocabulary';
 import { SegmentedControl } from '@/components/ui';
 import { Field, Row } from '@/components/ui';
@@ -46,6 +46,7 @@ const parsePosition = (classes: string): string => {
 };
 
 type Side = 'top' | 'right' | 'bottom' | 'left';
+const INSET_UNITS = ['px', '%', 'rem', 'vw', 'vh'];
 
 // The field reads, an edit replaces and a multi edit owns one token: utilityPattern(side), -top-2 included.
 const parseInset = (classes: string, side: Side): string => {
@@ -59,10 +60,10 @@ const parseInset = (classes: string, side: Side): string => {
 
   const [, sign, value] = match;
 
-  // Handle arbitrary values
-  const arbitrary = value.match(/^\[(-?\d+)px\]$/);
+  // Arbitrary values keep their unit: [10px], [2rem], [50%]
+  const arbitrary = value.match(/^\[(-?\d*\.?\d+)([a-z%]*)\]$/);
   if (arbitrary) {
-    return `${sign}${arbitrary[1]}`;
+    return `${sign}${arbitrary[1]}${arbitrary[2] || 'px'}`;
   }
 
   // Handle numeric scale values (top-4 = 16px) — strict: top-1/2 is the fraction below, not 1
@@ -178,13 +179,8 @@ export const PositionBlock: React.FC<PositionBlockProps> = ({
     let newClasses = setClass(classesRef.current, utilityPattern(side), null);
 
     // Add new class if value is set
-    if (value !== '' && value !== 'auto') {
-      const numValue = parseFloat(value);
-      if (!isNaN(numValue)) {
-        const insetClass = resolveToClass(side, numValue, 'px');
-        newClasses = newClasses + ' ' + insetClass;
-      }
-    }
+    const length = splitLength(value);
+    if (length) newClasses += ' ' + resolveToClass(side, Number(length.num), length.unit);
 
     onClassesChangeRef.current(newClasses.trim(), OWNS.inset(side));
   }, []);
@@ -255,8 +251,7 @@ export const PositionBlock: React.FC<PositionBlockProps> = ({
               aria-label="Top inset"
               mixed={insetMixed('top')}
               icon={<InsetTopIcon className="w-4 h-4" />}
-              value={top}
-              onChange={(v) => handleInsetChange('top', v)}
+              {...lengthProps(top, INSET_UNITS, (v) => handleInsetChange('top', v))}
               type="number"
               placeholder="-"
             />
@@ -264,8 +259,7 @@ export const PositionBlock: React.FC<PositionBlockProps> = ({
               aria-label="Left inset"
               mixed={insetMixed('left')}
               icon={<InsetLeftIcon className="w-4 h-4" />}
-              value={left}
-              onChange={(v) => handleInsetChange('left', v)}
+              {...lengthProps(left, INSET_UNITS, (v) => handleInsetChange('left', v))}
               type="number"
               placeholder="-"
             />
@@ -273,8 +267,7 @@ export const PositionBlock: React.FC<PositionBlockProps> = ({
               aria-label="Bottom inset"
               mixed={insetMixed('bottom')}
               icon={<InsetBottomIcon className="w-4 h-4" />}
-              value={bottom}
-              onChange={(v) => handleInsetChange('bottom', v)}
+              {...lengthProps(bottom, INSET_UNITS, (v) => handleInsetChange('bottom', v))}
               type="number"
               placeholder="-"
             />
@@ -282,8 +275,7 @@ export const PositionBlock: React.FC<PositionBlockProps> = ({
               aria-label="Right inset"
               mixed={insetMixed('right')}
               icon={<InsetRightIcon className="w-4 h-4" />}
-              value={right}
-              onChange={(v) => handleInsetChange('right', v)}
+              {...lengthProps(right, INSET_UNITS, (v) => handleInsetChange('right', v))}
               type="number"
               placeholder="-"
             />

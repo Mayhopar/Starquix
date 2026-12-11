@@ -6,7 +6,7 @@
 
 import React, { useState, useRef, useEffect, useCallback } from 'react';
 import { rgbToHex } from './utils';
-import { Button, Swatch, fieldBox } from '@/components/ui';
+import { arrowStep, Button, Swatch, fieldBox } from '@/components/ui';
 
 // ============================================================================
 // Color Conversion Utilities
@@ -233,6 +233,10 @@ export const CustomColorPicker: React.FC<CustomColorPickerProps> = ({
   }, [hsv]);
 
   const currentRgb = hsvToRgb(hsv);
+  const stepRgb = (channel: 'r' | 'g' | 'b') => (e: React.KeyboardEvent) => {
+    const next = arrowStep(e, currentRgb[channel], 0, 255);
+    if (next !== null) handleRgbChange(channel, String(next));
+  };
   const currentHex = hsvToHex(hsv);
   const hueColor = hsvToHex({ h: hsv.h, s: 100, v: 100 });
 
@@ -308,6 +312,8 @@ export const CustomColorPicker: React.FC<CustomColorPickerProps> = ({
             type="number"
             value={currentRgb.r}
             onChange={e => handleRgbChange('r', e.target.value)}
+            onKeyDown={stepRgb('r')}
+            aria-label="Red"
             onBlur={commitColor}
             className="flex-1 py-1 px-1.5 text-xs bg-transparent text-text outline-none min-w-0"
             min={0}
@@ -322,6 +328,8 @@ export const CustomColorPicker: React.FC<CustomColorPickerProps> = ({
             type="number"
             value={currentRgb.g}
             onChange={e => handleRgbChange('g', e.target.value)}
+            onKeyDown={stepRgb('g')}
+            aria-label="Green"
             onBlur={commitColor}
             className="flex-1 py-1 px-1.5 text-xs bg-transparent text-text outline-none min-w-0"
             min={0}
@@ -336,6 +344,8 @@ export const CustomColorPicker: React.FC<CustomColorPickerProps> = ({
             type="number"
             value={currentRgb.b}
             onChange={e => handleRgbChange('b', e.target.value)}
+            onKeyDown={stepRgb('b')}
+            aria-label="Blue"
             onBlur={commitColor}
             className="flex-1 py-1 px-1.5 text-xs bg-transparent text-text outline-none min-w-0"
             min={0}

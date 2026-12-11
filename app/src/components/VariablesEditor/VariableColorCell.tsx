@@ -55,7 +55,7 @@ export const VariableColorCell = memo(function VariableColorCell({ value, onChan
   return (
     <div className="flex items-center h-full gap-1.5">
       <IconButton ref={swatchRef} size="sm" title="Pick color" aria-label="Pick color"
-        onClick={() => setIsPickerOpen(!isPickerOpen)} className="bg-transparent">
+        onClick={() => setIsPickerOpen(!isPickerOpen)} className="bg-transparent hover:bg-bg-hover">
         <Swatch size="lg" color={value.hex} className="rounded" />
       </IconButton>
 
