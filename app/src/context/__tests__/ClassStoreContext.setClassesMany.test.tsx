@@ -179,6 +179,21 @@ describe('setClassesMany (ledger E1–E6)', () => {
     expect(vi.mocked(toast.error).mock.calls[0][0]).toBe('Style not saved: refused for test');
   });
 
+  it('a stale canvas (scan of older bytes) reloads the preview instead of toasting the internal cause (#143)', async () => {
+    await mount();
+    act(() => { api.registerElement(H1, 'text-sm', { ...LOC(H1), sourceVersion: sourceVersion('older bytes') }); });
+    const reloads = vi.fn();
+    window.addEventListener('sq:reload-preview', reloads);
+    let ok = true;
+    try {
+      await act(async () => { ok = await api.setClasses(H1, 'text-sm text-red-500'); });
+    } finally { window.removeEventListener('sq:reload-preview', reloads); }
+    expect(ok).toBe(false);
+    expect(api.getClassesFromYjs(H1)).toBe('text-sm');
+    expect(vi.mocked(toast.error)).not.toHaveBeenCalled();
+    expect(reloads).toHaveBeenCalledTimes(1);
+  });
+
   it('getStoredClasses: null when unknown, the draft while pending, the entry after', async () => {
     await mount();
     expect(api.getStoredClasses(`${F}:99:1`)).toBeNull();
