@@ -63,4 +63,12 @@ describe('the doc follows page files', () => {
     change('browser_a', ['src/pages/late.astro'], []);
     expect(names(doc)).toEqual(['index', 'pricing']);
   });
+
+  it('a gone page file drops its page before the session lists its pages (the open mirror)', () => {
+    const doc = docWith(['index', 'old'], {});
+    const stop = watchLocalPageFiles(doc, 'browser_a', []);
+    window.dispatchEvent(new CustomEvent('sq:files-changed', { detail: { projectId: 'browser_a', files: ['src/pages/contact.astro'], gone: ['src/pages/old.astro'] } }));
+    stop();
+    expect(names(doc)).toEqual(['index', 'contact']);
+  });
 });
