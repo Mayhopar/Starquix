@@ -10,7 +10,7 @@ import React, { useState, useCallback, useRef, useMemo, useEffect } from 'react'
 import { findClass, setClass, parseClasses, cssColorToHex } from '../utils';
 import { getClassesByGroup, removeClassesByGroup } from '@/core/classes/properties';
 import { ColorPicker } from '../ColorPicker';
-import { Field, FieldChevron, IconButton, Popover, Menu, MenuItem, OperationNotice, cx, type SelectOption } from '@/components/ui';
+import { arrowStep, Field, FieldChevron, IconButton, Popover, Menu, MenuItem, OperationNotice, cx, type SelectOption } from '@/components/ui';
 import { resolveToClass, FONT_SIZE_SCALE } from '@/core/classes/vocabulary';
 import { familyToClass, classesToFamily, stripFontFamilyClasses, isSystemFontValue } from './fontFamilyClass';
 import { FontFamilySelect } from './FontFamilySelect';
@@ -56,6 +56,9 @@ const FONT_WEIGHTS = [
   { label: 'Extra Bold', value: 'extrabold' },
   { label: 'Black', value: 'black' }
 ];
+
+/** The weight menu lists the font's styles, as Figma does: each weight, then its italic ("Italic" = Regular Italic). */
+const FONT_STYLES = FONT_WEIGHTS.flatMap(w => [w, { label: w.value === 'normal' ? 'Italic' : `${w.label} Italic`, value: `${w.value} italic` }]);
 
 const LINE_HEIGHTS = [
   { label: 'None', value: 'none' },
@@ -133,12 +136,15 @@ const FONT_WEIGHT = 'standalone:fontWeight';
 const weightToken = (classes: string): string | undefined =>
   getClassesByGroup(parseClasses(classes), FONT_WEIGHT)[0];
 
-/** The weight token's suffix ('bold', '[650]', '[var(--heavy)]'); 'normal' for none. */
-const parseFontWeight = (classes: string): string => weightToken(classes)?.slice('font-'.length) ?? 'normal';
+const italicOf = (classes: string): string => (findClass(classes, /^italic$/) ? ' italic' : '');
+
+/** The weight token's suffix ('bold', '[650]', '[var(--heavy)]'; 'normal' for none) and ' italic' when slanted:
+ *  the weight field is the font's style (Figma), so italic is one of its values. */
+const parseFontWeight = (classes: string): string => (weightToken(classes)?.slice('font-'.length) ?? 'normal') + italicOf(classes);
 
 /** Weight as the select reads it, with "no token" = the default (design C6: a missing token and an
  *  explicit default read the same); distinct arbitrary weights stay distinct. */
-const readWeight = (classes: string): string => weightToken(classes) ?? 'font-normal';
+const readWeight = (classes: string): string => (weightToken(classes) ?? 'font-normal') + italicOf(classes);
 
 const TEXT_NAMED_COLOR = new RegExp(`^text-(transparent|slate|gray|zinc|neutral|stone|red|orange|amber|yellow|lime|green|emerald|teal|cyan|sky|blue|indigo|violet|purple|fuchsia|pink|rose|white|black)(-\\d+)?${OPACITY_SUFFIX.source}`);
 const TEXT_HEX_COLOR = new RegExp(`^text-\\[#[0-9a-fA-F]+\\]${OPACITY_SUFFIX.source}`);
@@ -148,7 +154,7 @@ const TEXT_HEX_COLOR = new RegExp(`^text-\\[#[0-9a-fA-F]+\\]${OPACITY_SUFFIX.sou
 const OWNS = {
   family: ownsGroups('standalone:fontFamily'),
   color: (t: string) => TEXT_NAMED_COLOR.test(t) || TEXT_HEX_COLOR.test(t) || TEXT_VAR_COLOR.test(t),
-  weight: ownsGroups(FONT_WEIGHT),
+  weight: ownsGroups(FONT_WEIGHT, 'standalone:fontStyle'),
   size: ownsGroups(TEXT_SIZE),
   lineHeight: ownsGroups('leading-'),
   letterSpacing: ownsGroups('tracking-'),
@@ -251,10 +257,22 @@ const typed = (prop: string, re: RegExp, bareUnit: string, valid: (n: number) =>
   return m && valid(parseFloat(m[1])) ? resolveToClass(prop, parseFloat(m[1]), m[2] ?? bareUnit).slice(prop.length + 1) : null;
 };
 
+const typedWeight = typed('font', /^(\d+)$/, '', n => n >= 1 && n <= 1000);
+
 /** Per field: its presets, what a typed value writes, and how it reads a suffix when not as `presetText`.
  *  A bare line height is CSS's multiplier. */
 const FIELDS: Record<string, { presets: SelectOption[]; write: (text: string) => string | null; read?: (value: string) => string }> = {
-  weight: { presets: FONT_WEIGHTS, write: typed('font', /^(\d+)$/, '', n => n >= 1 && n <= 1000) },
+  weight: {
+    presets: FONT_STYLES,
+    // Preset names ("Bold Italic") match before write; a typed number keeps a typed "italic": "650 italic".
+    write: (text: string) => {
+      const [, w, italic] = text.match(/^(.*?)(\s+italic)?$/i)!;
+      const weight = typedWeight(w);
+      return weight && weight + (italic ? ' italic' : '');
+    },
+    read: (v: string) => FONT_STYLES.find(p => p.value === v)?.label
+      ?? `${presetText(FONT_WEIGHTS, v.split(' ')[0])}${v.endsWith(' italic') ? ' Italic' : ''}`,
+  },
   size: {
     presets: FONT_SIZES,
     write: typed('text', /^(\d*\.?\d+)(px|rem|em)?$/, 'px', n => n > 0),
@@ -283,7 +301,8 @@ const PresetField: React.FC<{
   const [open, setOpen] = useState(false);
   const menuRef = useRef<HTMLButtonElement>(null);
   const revert = useRef(false); // Esc: the blur it causes must not commit
-  const shown = field.read?.(value) ?? presetText(field.presets, value);
+  const display = (v: string) => field.read?.(v) ?? presetText(field.presets, v);
+  const shown = display(value);
   const commit = (text: string) => {
     const t = text.trim();
     if (t === shown) return;
@@ -302,6 +321,16 @@ const PresetField: React.FC<{
         onChange={setDraft}
         onFocus={() => setDraft(mixed ? '' : shown)}
         onKeyDown={(e) => {
+          // ↑/↓ step what the field shows (empty: its placeholder): a number keeps its unit, a preset name moves to its neighbour.
+          const text = mixed && !draft ? '' : (draft ?? shown) || placeholder || '';
+          const num = parseFloat(text);
+          const at = Number.isFinite(num) ? -1 : field.presets.findIndex(p => p.label.toLowerCase() === text.toLowerCase());
+          const n = at >= 0 ? arrowStep(e, at, 0, field.presets.length - 1) : arrowStep(e, num);
+          if (n !== null) {
+            const next = at >= 0 ? field.presets[n].value : field.write(`${n}${text.replace(/^-?\d*\.?\d+/, '')}`);
+            if (next !== null && next !== value) { onChange(next); setDraft(display(next)); }
+            return;
+          }
           if (e.key !== 'Enter' && e.key !== 'Escape') return;
           revert.current = e.key === 'Escape';
           e.currentTarget.blur(); // the blur commits
@@ -604,8 +633,10 @@ export const TypographyBlock: React.FC<TypographyBlockProps> = ({
   }, [classes, onClassesChange]);
 
   const handleFontWeightChange = useCallback((value: string) => {
-    const kept = removeClassesByGroup(parseClasses(classes), FONT_WEIGHT);
-    onClassesChange([...kept, ...(value && value !== 'normal' ? [`font-${value}`] : [])].join(' '), OWNS.weight);
+    const [weight, italic] = value.split(' ');
+    // not-italic stays unless italic is picked: it cancels an inherited italic.
+    const kept = removeClassesByGroup(parseClasses(classes), FONT_WEIGHT).filter(t => t !== 'italic' && !(italic && t === 'not-italic'));
+    onClassesChange([...kept, ...(weight && weight !== 'normal' ? [`font-${weight}`] : []), ...(italic ? ['italic'] : [])].join(' '), OWNS.weight);
   }, [classes, onClassesChange]);
 
   const handleTextColorChange = useCallback((colorClass: string, hex: string) => {

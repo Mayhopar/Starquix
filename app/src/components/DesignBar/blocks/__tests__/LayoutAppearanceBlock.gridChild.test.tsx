@@ -262,6 +262,12 @@ describe('grid placement draft buffer (task-094 B2)', () => {
     expect((onChange.mock.calls[0][0] as string).split(/\s+/)).toContain('col-span-7');
   });
 
+  it('Shift+ArrowUp steps by 10 like every other field, clamped to the max (#142: it stepped 5, 6 → 11)', () => {
+    const { onChange, span } = setup();
+    fireEvent.keyDown(span, { key: 'ArrowUp', shiftKey: true });
+    expect((onChange.mock.calls[0][0] as string).split(/\s+/)).toContain('col-span-12');
+  });
+
   it('span input keeps span semantics: labeled "Column span", tooltip names span, placeholder "auto"', () => {
     const { span } = setup();
     expect(span.placeholder).toBe('auto');

@@ -15,8 +15,9 @@
 <Field as="select" options={[{value,label}]} placeholder showChevron />   // the whole field opens it: the select spans the box, the chevron lies over it
 <Field as="textarea" value onChange rows={4} onKeyDown onBlur onFocus aria-label="Description" />
 ```
-- Numeric fields get universal ↑/↓ (±1) and Shift+↑/↓ (±10) stepping unless you
-  pass your own `onKeyDown`.
+- Numeric fields get universal ↑/↓ (±1) and Shift+↑/↓ (±10) stepping. Your own `onKeyDown` runs first; call
+  `preventDefault()` on an arrow key to keep it. Any other value input (a preset field, a raw `<input>`) steps through
+  the same rule: `arrowStep(e, current, min, max)` returns the next number, or null when the key isn't ↑/↓.
 - `InputContainer` is internal — never import it in new code.
 - The whole box is one hit target (issue #10): a press on the border, padding, leading label/icon, `prefix`, `unit` or
   the select chevron focuses the input (caret at the near end; an `onFocus` select-all is kept) or opens the select; a

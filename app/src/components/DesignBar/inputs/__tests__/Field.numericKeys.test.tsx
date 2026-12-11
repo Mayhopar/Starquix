@@ -95,14 +95,32 @@ describe('Field — universal numeric stepping', () => {
     expect(onChange).not.toHaveBeenCalled();
   });
 
-  it('caller-supplied onKeyDown overrides the default stepper', () => {
+  it('a caller onKeyDown that ignores arrows still steps (#142: Pen stroke width blurred on Enter and lost ↑/↓)', () => {
     const onChange = vi.fn();
     const onKeyDown = vi.fn();
+    const { container } = render(
+      <Field type="number" value="5" onChange={onChange} onKeyDown={onKeyDown} />
+    );
+    fireEvent.keyDown(container.querySelector('input')!, { key: 'ArrowUp', shiftKey: true });
+    expect(onKeyDown).toHaveBeenCalledTimes(1);
+    expect(onChange).toHaveBeenCalledWith('15');
+  });
+
+  it('a caller onKeyDown that handles the arrow (preventDefault) overrides the default stepper', () => {
+    const onChange = vi.fn();
+    const onKeyDown = vi.fn((e: React.KeyboardEvent) => e.preventDefault());
     const { container } = render(
       <Field type="number" value="5" onChange={onChange} onKeyDown={onKeyDown} />
     );
     fireEvent.keyDown(container.querySelector('input')!, { key: 'ArrowUp' });
     expect(onKeyDown).toHaveBeenCalledTimes(1);
     expect(onChange).not.toHaveBeenCalled();
+  });
+
+  it('steps a fraction without float noise', () => {
+    const onChange = vi.fn();
+    const { container } = render(<Field type="number" value="1.1" onChange={onChange} />);
+    fireEvent.keyDown(container.querySelector('input')!, { key: 'ArrowDown' });
+    expect(onChange).toHaveBeenCalledWith('0.1');
   });
 });
