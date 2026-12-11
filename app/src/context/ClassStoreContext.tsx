@@ -37,6 +37,7 @@ import { classCommands } from '@/services/durableEdits/classCommands';
 import type { MaterializationCommand, DurableFileChange } from '@/services/durableEdits/types';
 import { captureLocalWriteOrigin } from '@/utils/localWriteScope';
 import toast from 'react-hot-toast';
+import { recoverStaleCanvas } from '@/utils/sourceActionFeedback';
 import { setWriteDispatchedListener } from '@/services/BaseViteWriter';
 import { stampFileValueForLine, SOURCE_OWNED_FIELD } from '@/store/sourceOverrideEntries';
 import { capturePropOverride, preparePropOverrides, stampMasterFileValue } from '@/services/durableEdits/propOverrideCommands';
@@ -649,7 +650,8 @@ export const ClassStoreProvider: React.FC<ClassStoreProviderProps> = ({
         setState(stateRef.current);
         const message = error instanceof Error ? error.message : String(error);
         setStorageIssue({ key: members[0].key, operationId, message });
-        toast.error(`Style not saved: ${message}`);
+        // A scan of older bytes is a stale view, not a failed save: reload, no message (#143).
+        if (!recoverStaleCanvas(error)) toast.error(`Style not saved: ${message}`);
       }
       for (const m of members) {
         if (projectId) stashClear(projectId, m.key, operationId);
