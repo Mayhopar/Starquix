@@ -97,6 +97,34 @@ describe('TypographyBlock: typed values', () => {
     expect(spy).toHaveBeenLastCalledWith('leading-relaxed', expect.any(Function));
   });
 
+  // #142: ↑/↓ steps what the field shows — a number by ±1 (Shift ±10) in its unit, a preset name to its neighbour.
+  it.each([
+    ['Font size', 'text-base', false, 'ArrowUp', 'text-[17px]'],
+    ['Font size', 'text-base', true, 'ArrowUp', 'text-[26px]'],
+    ['Line height', 'leading-6', false, 'ArrowDown', 'leading-[23px]'],
+    ['Line height', 'leading-[1.35]', false, 'ArrowUp', 'leading-[2.35]'],
+    ['Letter spacing', 'tracking-[-0.02em]', false, 'ArrowUp', 'tracking-[0.98em]'],
+    ['Letter spacing', '', false, 'ArrowUp', 'tracking-[1px]'],            // empty steps from what it means: 0
+    ['Font weight', 'font-normal', false, 'ArrowUp', 'font-medium'],
+    ['Font weight', 'font-bold', true, 'ArrowDown', 'font-thin'],          // Shift runs to the end of the list
+    ['Font weight', 'font-[650]', false, 'ArrowUp', 'font-[651]'],
+  ])('%s: %s, Shift=%s %s writes %s', (label, classes, shiftKey, key, token) => {
+    const spy = vi.fn();
+    render(<TypographyBlock classes={classes} onClassesChange={spy} />);
+    const input = field(label);
+    input.focus();
+    fireEvent.keyDown(input, { key, shiftKey });
+    expect(spy.mock.calls.at(-1)?.[0]).toBe(token);
+  });
+
+  it('↑ on the last preset writes nothing', () => {
+    const spy = vi.fn();
+    render(<TypographyBlock classes="font-black" onClassesChange={spy} />);
+    field('Font weight').focus();
+    fireEvent.keyDown(field('Font weight'), { key: 'ArrowUp' });
+    expect(spy).not.toHaveBeenCalled();
+  });
+
   it('typed tokens belong to their field (multi-select owns them)', () => {
     expect(getPropertyGroup('leading-[1.35]')).toBe(getPropertyGroup('leading-snug'));
     expect(getPropertyGroup('tracking-[-0.02em]')).toBe(getPropertyGroup('tracking-wide'));

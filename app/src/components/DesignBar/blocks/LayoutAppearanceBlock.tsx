@@ -16,7 +16,7 @@ import { useSelectedRectOptional } from '@/context/SelectionContext';
 import { findClass, setClass, parseDimension } from '../utils';
 import { deriveAxisPlacement, buildAxisEdit, axisEditTokens } from './gridPlacement';
 import { resolveToClass } from '@/core/classes/vocabulary';
-import { SegmentedControl, Popover, Field, IconButton, MenuItem, fieldBox } from '@/components/ui';
+import { arrowStep, SegmentedControl, Popover, Field, IconButton, MenuItem, fieldBox } from '@/components/ui';
 import { useMixedValue, useMultiMembers, ownsGroups, type Owns } from '../multi/mixed';
 import {
   WrapIcon,
@@ -62,15 +62,8 @@ const handleArrowKeys = (
   min: number = 1,
   max: number = 12
 ) => {
-  if (e.key === 'ArrowUp' || e.key === 'ArrowDown') {
-    e.preventDefault();
-    const step = e.shiftKey ? 5 : 1;
-    const numValue = parseInt(currentValue, 10) || 0;
-    let newValue = e.key === 'ArrowUp' ? numValue + step : numValue - step;
-    // Clamp to min/max
-    newValue = Math.max(min, Math.min(max, newValue));
-    onChange(newValue.toString());
-  }
+  const next = arrowStep(e, parseInt(currentValue, 10) || 0, min, max);
+  if (next !== null) onChange(next.toString());
 };
 
 // ============================================================================
@@ -798,6 +791,11 @@ const ConstraintInput: React.FC<ConstraintInputProps> = ({
             if (!isNaN(numValue) && numValue > 0) {
               onChange(Math.round(numValue), unit);
             }
+          }}
+          onKeyDown={(e) => {
+            if (mixed || isSpecialValue) return; // no number to step from
+            const next = arrowStep(e, parseFloat(inputValue), 1);
+            if (next !== null) { setInputValue(String(next)); onChange(next, unit); }
           }}
           placeholder={mixed ? 'Mixed' : '0'}
           readOnly={isSpecialValue}
