@@ -1,11 +1,11 @@
 // Editor-side MCP session (no React). Dials the starquix-mcp relay from the
-// pairing code, says hello, then serves tools/list + tools/call. Every call:
-// serialized → readiness gate → fresh catalogue (fresh ctx + batch guard =
-// ONE undo step per call) → validate → execute → flush() after a mutating
-// call so files are true before the result returns. Errors are typed
+// pairing code, says hello, then serves tools/list + tools/call. The calls
+// themselves run through the shared dispatcher (dispatcher.ts: serialized →
+// readiness gate → one undo step → flush). Errors are typed
 // (protocol.McpErrorCode); never a hang.
 import { CLOSE_REPLACED, decodePairingCode, PROTOCOL_VERSION, type McpErrorCode, type RelayRequest, type TabResponse } from './protocol';
 import type { Catalogue } from './catalogue';
+import { createDispatcher, DispatchError, errMessage, type Dispatcher } from './dispatcher';
 
 /** waiting = nothing listens on the code's port yet (a tab-issued code before the
  *  agent runs `pair --code`): the normal idle state, not an error. */
@@ -39,18 +39,12 @@ export interface McpSessionOptions {
   onCall?: (r: McpCallReport) => void;
   reconnectDelayMs?: number;
   readyWaitMs?: number;
+  /** Share one dispatcher (one call queue) with other transports. Absent = built from the options above. */
+  dispatcher?: Dispatcher;
 }
 
 // Low cap: a waiting tab should turn green within seconds of `pair --code`.
 const MAX_BACKOFF_MS = 5_000;
-// Under the relay's 60 s per-call timeout (mcp/src/server.ts callTimeoutFor): the agent
-// always gets THIS answer, and a call the relay already gave up on never runs late.
-const READY_WAIT_MS = 55_000;
-const READY_POLL_MS = 250;
-
-class SessionError extends Error {
-  constructor(public code: McpErrorCode, message: string) { super(message); this.name = 'SessionError'; }
-}
 
 export class McpSession {
   private socket: SocketLike | null = null;
@@ -61,10 +55,12 @@ export class McpSession {
   private queue: Promise<void> = Promise.resolve();
   private state: McpSessionState = 'off';
   private target: { port: number; token: string } | null;
+  private dispatcher: Dispatcher;
 
   constructor(private opts: McpSessionOptions) {
     this.backoff = opts.reconnectDelayMs ?? 1500;
     this.target = decodePairingCode(opts.code);
+    this.dispatcher = opts.dispatcher ?? createDispatcher(opts);
   }
 
   connect(): void {
@@ -141,9 +137,13 @@ export class McpSession {
     }
     if (typeof msg.id !== 'string') return;
     const req = msg as RelayRequest;
-    const deadline = Date.now() + (this.opts.readyWaitMs ?? READY_WAIT_MS); // from arrival: the relay's clock
-    // Serialize: one call at a time, in arrival order.
-    this.queue = this.queue.then(() => this.handle(ws, req, deadline)).catch(() => {});
+    // Serialize: one request at a time, in arrival order. The call itself is
+    // queued (and its ready deadline starts) in the dispatcher, at arrival.
+    const call = req.type === 'tools/call'
+      ? this.dispatcher.run(req.name, req.args ?? {}, { isCancelled: () => this.socket !== ws })
+      : null;
+    call?.catch(() => {}); // handled in handle(); never an unhandled rejection meanwhile
+    this.queue = this.queue.then(() => this.handle(ws, req, call)).catch(() => {});
   }
 
   private reply(ws: SocketLike, res: TabResponse) {
@@ -151,7 +151,7 @@ export class McpSession {
     ws.send(JSON.stringify(res));
   }
 
-  private async handle(ws: SocketLike, req: RelayRequest, deadline: number) {
+  private async handle(ws: SocketLike, req: RelayRequest, call: ReturnType<Dispatcher['run']> | null) {
     if (req.type === 'tools/list') {
       try {
         this.reply(ws, { id: req.id, tools: this.opts.getCatalogue().descriptors() });
@@ -160,53 +160,19 @@ export class McpSession {
       }
       return;
     }
-    if (req.type !== 'tools/call') return;
+    if (req.type !== 'tools/call' || !call) return;
     const at = Date.now();
     try {
-      if (!(await this.waitReady(ws, deadline))) return;
-      const { result, mutating } = await this.call(req.name, req.args ?? {});
+      const outcome = await call;
+      if (!outcome) return; // the link closed while it waited: the relay already failed it
+      const { result, mutating } = outcome;
       this.opts.onCall?.({ id: req.id, name: req.name, args: req.args ?? {}, ok: true, result, at, mutating });
       this.reply(ws, { id: req.id, result });
     } catch (e) {
-      const code: McpErrorCode = e instanceof SessionError ? e.code : 'TOOL_FAILED';
+      const code: McpErrorCode = e instanceof DispatchError ? e.code : 'TOOL_FAILED';
       const message = errMessage(e);
       this.opts.onCall?.({ id: req.id, name: req.name, args: req.args ?? {}, ok: false, error: `${code}: ${message}`, at });
       this.reply(ws, { id: req.id, error: { code, message } });
     }
   }
-
-  /** Waits while the project boots. False = the link this call came on closed meanwhile
-   *  (the relay already failed it): drop it unrun. */
-  private async waitReady(ws: SocketLike, deadline: number): Promise<boolean> {
-    if (!this.opts.isReady) return true;
-    for (;;) {
-      const r = await this.opts.isReady();
-      if (r.ready) return true;
-      if (Date.now() >= deadline) throw new SessionError('NOT_CONNECTED', `The project did not start in time${r.reason ? ` (last state: ${r.reason})` : ''}.`);
-      await new Promise(res => setTimeout(res, READY_POLL_MS));
-      if (this.socket !== ws) return false;
-    }
-  }
-
-  private async call(name: string, args: Record<string, unknown>): Promise<{ result: unknown; mutating: boolean }> {
-    // A fresh catalogue per call = a fresh batch guard = one undo step per
-    // MCP call (the chat batches a whole run; MCP has no run boundary).
-    const callable = this.opts.getCatalogue().callables.get(name);
-    if (!callable) throw new SessionError('TOOL_FAILED', `Unknown tool: ${name}`);
-    const v = await callable.validate(args);
-    if (!v.ok) throw new SessionError('INVALID_ARGS', v.message);
-    let result: unknown;
-    try { result = await callable.execute(v.value); }
-    catch (e) { throw new SessionError('TOOL_FAILED', errMessage(e)); }
-    if (isRecord(result) && result.success === false) {
-      const message = typeof result.message === 'string' ? result.message : 'Tool failed';
-      throw new SessionError(result.needsConfirmation === true ? 'NEEDS_CONFIRMATION' : 'TOOL_FAILED', message);
-    }
-    // Files are truth: persist before the result returns so a read after a write sees it.
-    if (callable.mutating) await this.opts.flush();
-    return { result, mutating: callable.mutating };
-  }
 }
-
-function isRecord(v: unknown): v is Record<string, unknown> { return typeof v === 'object' && v !== null; }
-function errMessage(e: unknown): string { return e instanceof Error ? e.message : String(e); }

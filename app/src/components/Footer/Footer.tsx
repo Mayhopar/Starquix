@@ -12,6 +12,7 @@ import { useAIAgent } from '@/ai/hooks/useAIAgent';
 import type { ScannedComponent } from '@/hooks/useComponentLibrary';
 import { AISettings } from './AISettings';
 import { AISettingsButton } from './AISettingsButton';
+import { BrowserAgentPill } from './BrowserAgentPill';
 import type { SettingsTab } from './AISettings';
 import { StylePickerModal } from './StylePickerModal';
 import { getActiveStyleName, loadBundledThemes } from '@/ai/styles/styleLibrary';
@@ -953,6 +954,7 @@ export function Footer({ projectId, onOpenModal, addOpen = false, onCloseAdd, on
                   <AISettingsButton variant="model" onClick={() => openSettings('api')} />
                   <AISettingsButton variant="style" label={activeStyleName ?? undefined} onClick={() => setStylePickerOpen(true)} />
                   <AISettingsButton variant="prompt" onClick={() => openSettings('prompts')} />
+                  {isWebDemo() && <BrowserAgentPill onClick={() => openSettings('api')} />}
                 </>}
               />
             )}

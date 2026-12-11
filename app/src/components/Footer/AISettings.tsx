@@ -6,6 +6,7 @@ import React, { useState, useCallback, useEffect } from 'react';
 import { Badge, Button, Field, IconButton, Modal, OperationNotice, Row, SegmentedControl } from '@/components/ui';
 import { CloseIcon, HiddenIcon, VisibleIcon } from '@/assets/icons';
 import { McpTab } from './McpTab';
+import { BrowserAgentsLine } from './BrowserAgentsLine';
 import { DesktopOnlyCard } from '@/components/DesktopOnly';
 import { isWebDemo } from '@/services/webDesktop';
 import { useAI } from '@/ai/AIContext';
@@ -67,8 +68,11 @@ interface AISettingsProps {
 
 export const AISettings: React.FC<AISettingsProps> = ({ isOpen, onClose, initialTab }) => {
   const mcp = useMcpOptional();
-  // The web demo can't reach a local coding agent: MCP is the desktop app's (DesktopOnly).
-  const bottom = <>{isWebDemo() ? <DesktopOnlyCard feature="mcp" className="py-3" /> : mcp && <McpTab />}<ImagesSection /><SystemPrompt initiallyOpen={initialTab === 'prompts'} /></>;
+  // The web demo can't reach a local coding agent: MCP is the desktop app's (DesktopOnly). Browser agents can reach
+  // it through WebMCP: the line says whether this browser has it, and how to get it.
+  const bottom = <>{isWebDemo()
+    ? <><BrowserAgentsLine /><DesktopOnlyCard feature="mcp" className="py-3" /></>
+    : mcp && <McpTab />}<ImagesSection /><SystemPrompt initiallyOpen={initialTab === 'prompts'} /></>;
 
   return (
     <Modal isOpen={isOpen} onClose={onClose} size="md" className="flex flex-col max-h-[80vh]">

@@ -6,8 +6,13 @@
 // editor through this session. The provider holds only the pairing code; the session's hooks (layout library fetch,
 // AI context, undo…) mount once a code exists — in the desktop app main hands it over at once, elsewhere the MCP
 // settings mint it when first shown, so an untouched browser never dials.
+//
+// Web demo: the tools are also registered on navigator.modelContext (WebMCP) when the browser has it, so an agent in
+// the browser can drive the editor with nothing installed. Both transports share one dispatcher (one call queue).
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
-import { useMcpSession, type McpSessionHostOptions } from './useMcpSession';
+import { useMcpTools, useRelaySession, useWebMcp, type McpSessionHostOptions } from './useMcpSession';
+import { getModelContext } from './webMcp';
+import { isWebDemo } from '@/services/webDesktop';
 import type { McpCallReport, McpStatus } from './session';
 import { getStoredCode, setStoredCode, takePendingCode } from './codeStore';
 import { mintPairingCode } from './protocol';
@@ -24,6 +29,8 @@ export interface McpContextValue {
   code: string | null;
   /** Mint a fresh code (the first one, or a replacement that drops the connected agent). */
   newCode: () => void;
+  /** The tools are registered on navigator.modelContext (WebMCP, web demo): browser agents can call them. */
+  webMcp?: boolean;
 }
 
 /** Exported for tests only (see __tests__/mcpTestProvider.tsx); app code uses McpProvider. */
@@ -55,6 +62,7 @@ export function McpProvider({ children, ...opts }: McpProviderProps) {
     const off = desktop.onCode(c => { if (live) setCode(c); });
     return () => { live = false; off(); };
   }, [desktop]);
+  const [webMcp] = useState(() => isWebDemo() && getModelContext() !== null);
   const [status, setStatus] = useState<McpStatus>({ state: 'off' });
   const [lastCall, setLastCall] = useState<McpCallReport | null>(null);
 
@@ -65,7 +73,7 @@ export function McpProvider({ children, ...opts }: McpProviderProps) {
     setCode(next);
   }, [projectId, desktop]);
 
-  const value = useMemo(() => ({ status, lastCall, code, newCode }), [status, lastCall, code, newCode]);
+  const value = useMemo(() => ({ status, lastCall, code, newCode, webMcp }), [status, lastCall, code, newCode, webMcp]);
   // Agent presence (G1): every MCP call is the agent at work, on the file it names.
   const onCall = useCallback((report: McpCallReport) => {
     setLastCall(report);
@@ -78,13 +86,15 @@ export function McpProvider({ children, ...opts }: McpProviderProps) {
   }, [projectId]);
   return (
     <McpContext.Provider value={value}>
-      {code && <McpSessionHost {...opts} code={code} onStatus={setStatus} onCall={onCall} />}
+      {(code || webMcp) && <McpSessionHost {...opts} code={code} webMcp={webMcp} onStatus={setStatus} onCall={onCall} />}
       {children}
     </McpContext.Provider>
   );
 }
 
-function McpSessionHost(opts: McpSessionHostOptions) {
-  useMcpSession(opts);
+function McpSessionHost({ webMcp, ...opts }: McpSessionHostOptions & { webMcp: boolean }) {
+  const tools = useMcpTools(opts);
+  useRelaySession(opts, tools);
+  useWebMcp(tools, webMcp);
   return null;
 }
