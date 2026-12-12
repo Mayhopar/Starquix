@@ -1,7 +1,7 @@
 // src/store/types.ts
 
 import type { GridCellInfo, ElementRect, SourceLocation } from '@/bridge';
-import type { VariableCollection, VariableMode, DesignVariable, VariableValue } from '@/core/variables/types';
+import type { VariableCollection, VariableMode, DesignVariable, VariableValue, VariableType } from '@/core/variables/types';
 import type { ContentCollection, CollectionField, BlogSlotSettings } from '@/core/collections/types';
 import type { ProjectFontEntry } from './fontCommands';
 
@@ -373,7 +373,7 @@ export type EditorCommand =
   | { type: 'DELETE_VARIABLE'; collectionId: string; variableId: string }
   | { type: 'UPDATE_VARIABLE_NAME'; collectionId: string; variableId: string; name: string }
   | { type: 'UPDATE_VARIABLE_VALUE'; collectionId: string; variableId: string; modeId: string; value: VariableValue }
-  | { type: 'UPDATE_VARIABLE_TYPE'; collectionId: string; variableId: string; newType: 'color' | 'number' | 'string' }
+  | { type: 'UPDATE_VARIABLE_TYPE'; collectionId: string; variableId: string; newType: VariableType }
   | { type: 'REORDER_VARIABLES'; collectionId: string; variableIds: string[] }
   | { type: 'SET_COLLECTION_FROM_CSS'; collectionId: string; collection: VariableCollection }
   // Content collection commands

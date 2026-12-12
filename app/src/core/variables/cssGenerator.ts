@@ -1,8 +1,8 @@
 // app/src/core/variables/cssGenerator.ts
 
-import type { VariableCollection, DesignVariable, VariableValue } from './types';
+import { TEXT_STYLE_CSS, TEXT_STYLE_FIELDS, variableRef, type VariableCollection, type DesignVariable, type VariableValue } from './types';
 
-function formatValue(val: VariableValue): string {
+export function formatValue(val: VariableValue): string {
   switch (val.type) {
     case 'color': {
       if (val.opacity < 100) {
@@ -16,7 +16,21 @@ function formatValue(val: VariableValue): string {
       return `${val.value}${val.unit}`;
     case 'string':
       return val.value;
+    case 'text':
+      return TEXT_STYLE_FIELDS.filter(k => val[k]).map(k => `${TEXT_STYLE_CSS[k]}: ${val[k]};`).join(' ');
   }
+}
+
+/**
+ * A text style is ONE class, `ts-<name>`. Specificity (0,0,1) on purpose:
+ * `:where()` counts 0 and `:not(sq-text)` (an element that never exists)
+ * counts one type selector. So it beats Tailwind preflight's `h1 { font-size:
+ * inherit }` (same weight, this file loads later) and loses to every utility
+ * (0,1,0): `ts-h1 md:text-6xl` and design-bar edits override the style.
+ */
+function textStyleRule(name: string, val: VariableValue, modeName?: string): string {
+  const scope = modeName ? `[data-mode="${modeName}"] ` : '';
+  return [`:where(${scope}.${variableRef({ name, type: 'text' })}):not(sq-text) {`, formatValue(val), '}'].filter(Boolean).join(' ');
 }
 
 export function generateCSS(collection: VariableCollection): string {
@@ -32,11 +46,19 @@ export function generateCSS(collection: VariableCollection): string {
     { label: 'Strings', vars: collection.variables.filter(v => v.type === 'string') },
   ];
 
+  const textStyles = collection.variables.filter(v => v.type === 'text');
+
   function writeVarsForMode(modeId: string, variables: DesignVariable[], indent: string): void {
     for (const v of variables) {
-      if (v.values[modeId]) {
+      if (v.type !== 'text' && v.values[modeId]) {
         lines.push(`${indent}--${v.name}: ${formatValue(v.values[modeId])};`);
       }
+    }
+  }
+
+  function writeTextStylesForMode(modeId: string, modeName?: string): void {
+    for (const v of textStyles) {
+      if (v.values[modeId]) lines.push(textStyleRule(v.name, v.values[modeId], modeName));
     }
   }
 
@@ -52,6 +74,10 @@ export function generateCSS(collection: VariableCollection): string {
       hasPrevGroup = true;
     }
     lines.push('}');
+    if (textStyles.length > 0) {
+      lines.push('', '/* Text styles */');
+      writeTextStylesForMode(defaultMode.id);
+    }
   }
 
   // Other mode blocks
@@ -60,6 +86,7 @@ export function generateCSS(collection: VariableCollection): string {
     lines.push(`[data-mode="${mode.name.toLowerCase()}"] {`);
     writeVarsForMode(mode.id, collection.variables, '  ');
     lines.push('}');
+    writeTextStylesForMode(mode.id, mode.name.toLowerCase());
   }
 
   return lines.join('\n') + '\n';

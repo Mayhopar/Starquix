@@ -2,7 +2,7 @@
 
 import * as Y from 'yjs';
 import type { EditorCommand } from './types';
-import type { VariableCollection, DesignVariable, VariableValue } from '@/core/variables/types';
+import { EMPTY_TEXT_STYLE, defaultValueForType, type VariableCollection, type DesignVariable, type VariableValue, type VariableType } from '@/core/variables/types';
 
 // ── Yjs Helpers ──────────────────────────────────────────────────────
 
@@ -45,16 +45,7 @@ function variableToYMap(v: DesignVariable): Y.Map<unknown> {
 
 function valueToYMap(val: VariableValue): Y.Map<unknown> {
   const yVal = new Y.Map<unknown>();
-  yVal.set('type', val.type);
-  if (val.type === 'color') {
-    yVal.set('hex', val.hex);
-    yVal.set('opacity', val.opacity);
-  } else if (val.type === 'number') {
-    yVal.set('value', val.value);
-    yVal.set('unit', val.unit);
-  } else {
-    yVal.set('value', val.value);
-  }
+  for (const [key, field] of Object.entries(val)) yVal.set(key, field);
   return yVal;
 }
 
@@ -84,6 +75,8 @@ function yMapToVariable(yVar: Y.Map<unknown>): DesignVariable {
       values[modeId] = { type: 'color', hex: yVal.get('hex') as string, opacity: yVal.get('opacity') as number };
     } else if (type === 'number') {
       values[modeId] = { type: 'number', value: yVal.get('value') as number, unit: yVal.get('unit') as string };
+    } else if (type === 'text') {
+      values[modeId] = { ...EMPTY_TEXT_STYLE, ...yVal.toJSON() };
     } else {
       values[modeId] = { type: 'string', value: yVal.get('value') as string };
     }
@@ -92,17 +85,9 @@ function yMapToVariable(yVar: Y.Map<unknown>): DesignVariable {
   return {
     id: yVar.get('id') as string,
     name: yVar.get('name') as string,
-    type: yVar.get('type') as 'color' | 'number' | 'string',
+    type: yVar.get('type') as VariableType,
     values,
   };
-}
-
-function defaultValueForNewType(type: 'color' | 'number' | 'string'): VariableValue {
-  switch (type) {
-    case 'color': return { type: 'color', hex: '#000000', opacity: 100 };
-    case 'number': return { type: 'number', value: 0, unit: 'px' };
-    case 'string': return { type: 'string', value: '' };
-  }
 }
 
 // ── Command Handler ──────────────────────────────────────────────────
@@ -240,7 +225,7 @@ export function applyVariableCommand(doc: Y.Doc, command: EditorCommand): boolea
       yVar.set('type', command.newType);
       // Reset all values to defaults for the new type
       const yValues = yVar.get('values') as Y.Map<Y.Map<unknown>>;
-      const defaultVal = defaultValueForNewType(command.newType);
+      const defaultVal = defaultValueForType(command.newType);
       yValues.forEach((_, modeId) => {
         yValues.set(modeId, valueToYMap(defaultVal));
       });

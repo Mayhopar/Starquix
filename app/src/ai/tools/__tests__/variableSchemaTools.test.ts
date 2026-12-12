@@ -94,3 +94,28 @@ describe('add_variable_mode', () => {
     expect(r.data?.modeId).toBe(call!.mode!.id);
   });
 });
+
+// issue #149: an AI update of a text style changes only the fields it names.
+describe('text style values', () => {
+  const style = { type: 'text' as const, fontFamily: 'Inter', fontSize: '48px', fontWeight: '700', lineHeight: '1.1', letterSpacing: '' };
+  function ctxWithStyle() {
+    const ctx = makeCtx();
+    applyCommand(ctx.doc, { type: 'ADD_VARIABLE_COLLECTION', collection: { id: 'c', name: 'V', modes: [{ id: 'm', name: 'Light', isDefault: true }], variables: [
+      { id: 't', name: 'h1', type: 'text', values: { m: style } },
+    ] } });
+    return ctx;
+  }
+
+  it('update_variable_value merges a partial text value ("" clears a field)', async () => {
+    const ctx = ctxWithStyle();
+    await (generateCommandTools(ctx).update_variable_value as ExecTool).execute({ collectionId: 'c', variableId: 't', value: { type: 'text', fontSize: '56px', lineHeight: '' } });
+    expect(ctx.dispatch).toHaveBeenCalledWith(expect.objectContaining({ type: 'UPDATE_VARIABLE_VALUE', value: { ...style, fontSize: '56px', lineHeight: '' } }));
+  });
+
+  it('create_variable type text fills unnamed fields with "" and reports the class', async () => {
+    const ctx = ctxWithStyle();
+    const r = await (generateCommandTools(ctx).create_variable as ExecTool).execute({ collectionId: 'c', name: 'body', type: 'text', value: { type: 'text', fontSize: '16px' } });
+    expect(r.message).toBe('Created text style ts-body');
+    expect(ctx.dispatch).toHaveBeenCalledWith(expect.objectContaining({ type: 'ADD_VARIABLE', variable: expect.objectContaining({ type: 'text', values: { m: { type: 'text', fontFamily: '', fontSize: '16px', fontWeight: '', lineHeight: '', letterSpacing: '' } } }) }));
+  });
+});

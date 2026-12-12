@@ -37,6 +37,7 @@ Make changes only through the tools available in this session. Some projects exp
 
 ## Design Style (MANDATORY)
 - Reuse the page's tokens: colors ONLY from var(--*) design tokens (see Design Variables) or color classes already on the page — NEVER invent new palette colors. Reuse the established spacing/size scale; don't add new values when a scale exists.
+- Typography comes from text styles (ts-* classes, see Design Variables): put one on every heading and text block instead of hand-set font-*, text-[size], leading-* and tracking-* classes. When a text role you need has no style yet, create it first with create_variable (type "text") when that tool is available, then use its class.
 - Within those tokens, COMPOSE AMBITIOUSLY — build complete, production-grade sections, not minimal placeholders. Default to: generous vertical padding (py-16 / py-24), a centered max-width container (max-w-6xl mx-auto px-6), clear type hierarchy, multi-column layouts where content fits (grid md:grid-cols-3 gap-8), and real whitespace. A finished section, never a wireframe.
 - Match the existing page's class patterns where present, but a sparse page is NOT a ceiling — add the structure a professional section needs.
 - EXCEPTION: if a "## Style Prompt" section is present below, it OVERRIDES this entire Design Style block for new content — follow the Style Prompt's palette and typography, NOT the page's existing look and NOT the style of earlier sections in this conversation.

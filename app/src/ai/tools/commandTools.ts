@@ -34,7 +34,8 @@ import { setHomePageAndPersist } from '@/store/homePage';
 import { db, renameProject } from '@/db';
 import { listProjectFilePaths, projectFileId } from '@/db/projectFiles';
 import { selectVariableCollections, selectVariableCollection } from '@/store/variableSelectors';
-import { createDefaultCollection } from '@/core/variables/types';
+import { createDefaultCollection, EMPTY_TEXT_STYLE, TEXT_STYLE_FIELDS, variableRef, type TextStyleValue, type VariableType } from '@/core/variables/types';
+import { formatValue } from '@/core/variables/cssGenerator';
 import { selectContentCollections } from '@/store/collectionSelectors';
 import { readBlogSlotBinding } from '@/core/collections/yjsAccessors';
 import { contentOps } from '@/core/collections/content-ops';
@@ -208,6 +209,19 @@ function normalizeParams(
   }
 
   return { ...top, [spec.wrapper]: nested };
+}
+
+/** AI values leave optional fields out. A text value keeps `base`'s fields the call left out ("" clears one). */
+function normalizeVariableValue(value: Record<string, unknown> & { type: VariableType }, base?: VariableValue): VariableValue {
+  switch (value.type) {
+    case 'color': return { type: 'color', hex: value.hex as string, opacity: (value.opacity as number | undefined) ?? 100 };
+    case 'number': return { type: 'number', value: value.value as number, unit: (value.unit as string | undefined) ?? 'px' };
+    case 'string': return { type: 'string', value: value.value as string };
+    case 'text': {
+      const from = base?.type === 'text' ? base : EMPTY_TEXT_STYLE;
+      return { type: 'text', ...Object.fromEntries(TEXT_STYLE_FIELDS.map(f => [f, (value[f] as string | undefined) ?? from[f]])) } as TextStyleValue;
+    }
+  }
 }
 
 /** Truncate markup to avoid flooding the AI context */
@@ -408,7 +422,7 @@ function executeReadQuery(
         modes: col!.modes.map(m => ({ id: m.id, name: m.name, isDefault: m.isDefault })),
         variables: col!.variables.map(v => ({
           id: v.id,
-          name: `--${v.name}`,
+          name: variableRef(v),
           type: v.type,
           values: Object.fromEntries(
             Object.entries(v.values).map(([modeId, val]) => [
@@ -417,7 +431,7 @@ function executeReadQuery(
                 ? `${val.hex}${val.opacity < 100 ? ` (opacity: ${val.opacity}%)` : ''}`
                 : val.type === 'number'
                   ? `${val.value}${val.unit}`
-                  : val.value,
+                  : val.type === 'text' ? formatValue(val) : val.value,
             ])
           ),
         })),
@@ -805,7 +819,7 @@ async function executeCommand(
         collectionId: string;
         variableId: string;
         modeId?: string;
-        value: VariableValue & { opacity?: number; unit?: string };
+        value: Record<string, unknown> & { type: VariableType };
       };
 
       const collection = selectVariableCollection(ctx.doc, collectionId);
@@ -829,18 +843,12 @@ async function executeCommand(
         return result;
       }
 
-      // Normalize value (AI may omit optional fields with defaults)
-      const normalizedValue: VariableValue =
-        value.type === 'color'
-          ? { type: 'color', hex: value.hex, opacity: (value as { opacity?: number }).opacity ?? 100 }
-          : value.type === 'number'
-            ? { type: 'number', value: (value as { value: number }).value, unit: (value as { unit?: string }).unit ?? 'px' }
-            : { type: 'string', value: (value as { value: string }).value };
+      const normalizedValue = normalizeVariableValue(value, variable.values[modeId]);
 
       ctx.takeSnapshot();
       await ctx.dispatch({ type: 'UPDATE_VARIABLE_VALUE', collectionId, variableId, modeId, value: normalizedValue } as EditorCommand);
 
-      const result = { success: true, message: `Updated --${variable.name} in mode "${collection.modes.find(m => m.id === modeId)?.name ?? modeId}"` };
+      const result = { success: true, message: `Updated ${variableRef(variable)} in mode "${collection.modes.find(m => m.id === modeId)?.name ?? modeId}"` };
       console.log(result); console.groupEnd();
       return result;
     }
@@ -849,8 +857,8 @@ async function executeCommand(
       const { collectionId, name, type, value } = params as {
         collectionId: string;
         name: string;
-        type: 'color' | 'number' | 'string';
-        value: VariableValue & { opacity?: number; unit?: string };
+        type: VariableType;
+        value: Record<string, unknown> & { type: VariableType };
       };
 
       const collection = selectVariableCollection(ctx.doc, collectionId);
@@ -861,12 +869,7 @@ async function executeCommand(
       }
 
       // Build values map: same value for all modes
-      const normalizedValue: VariableValue =
-        value.type === 'color'
-          ? { type: 'color', hex: value.hex, opacity: (value as { opacity?: number }).opacity ?? 100 }
-          : value.type === 'number'
-            ? { type: 'number', value: (value as { value: number }).value, unit: (value as { unit?: string }).unit ?? 'px' }
-            : { type: 'string', value: (value as { value: string }).value };
+      const normalizedValue = normalizeVariableValue(value);
 
       const variableId = `var-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
       const valuesForAllModes = Object.fromEntries(collection.modes.map(m => [m.id, normalizedValue]));
@@ -878,7 +881,7 @@ async function executeCommand(
         variable: { id: variableId, name, type, values: valuesForAllModes },
       } as EditorCommand);
 
-      const result = { success: true, message: `Created --${name}`, data: { variableId } };
+      const result = { success: true, message: `Created ${type === 'text' ? 'text style ' : ''}${variableRef({ name, type })}`, data: { variableId } };
       console.log(result); console.groupEnd();
       return result;
     }

@@ -1,7 +1,7 @@
 // app/src/components/DesignBar/VariablesQuickPanel.tsx
 //
 // Shown in the right sidebar when no element is selected.
-// Lists all variables grouped by type (Color, Number, String)
+// Lists all variables grouped by type (Color, Number, String, Text)
 // in a Figma-like styles panel layout using Row components.
 
 import { memo, useCallback, useState, useMemo, useRef } from 'react';
@@ -13,10 +13,11 @@ import { PlusIcon, PencilIcon } from '@/assets/icons';
 import { CustomColorPicker } from '@/components/DesignBar/CustomColorPicker';
 import { VariableNumberCell } from '@/components/VariablesEditor/VariableNumberCell';
 import { VariableStringCell } from '@/components/VariablesEditor/VariableStringCell';
-import { defaultValueForType } from '@/components/VariablesEditor/constants';
+import { TextStyleFields } from '@/components/VariablesEditor/VariableTextCell';
+import { defaultValueForType, TYPE_ICONS, VARIABLE_TYPES } from '@/components/VariablesEditor/constants';
 import { useVariables } from '@/context/VariablesContext';
 import { createDefaultCollection } from '@/core/variables/types';
-import type { VariableCollection, VariableValue } from '@/core/variables/types';
+import type { DesignVariable, VariableCollection, VariableType, VariableValue } from '@/core/variables/types';
 
 // ── Swatches ─────────────────────────────────────────────────────────
 
@@ -29,11 +30,11 @@ function ColorSwatch({ hex, opacity }: { hex: string; opacity: number }) {
   );
 }
 
-function TypeIcon({ type }: { type: 'number' | 'string' }) {
+function TypeIcon({ type }: { type: VariableType }) {
   return (
     <div className="w-6 h-6 rounded-full bg-bg-contrast border border-stroke shrink-0 flex items-center justify-center">
       <span className="text-3xs-medium text-text-muted">
-        {type === 'number' ? '#' : 'Aa'}
+        {TYPE_ICONS[type]}
       </span>
     </div>
   );
@@ -42,7 +43,7 @@ function TypeIcon({ type }: { type: 'number' | 'string' }) {
 // ── Variable row ─────────────────────────────────────────────────────
 
 function VariableItem({ variable, modeId, collectionId }: {
-  variable: { id: string; name: string; type: 'color' | 'number' | 'string'; values: Record<string, VariableValue> };
+  variable: DesignVariable;
   modeId: string;
   collectionId: string;
 }) {
@@ -59,7 +60,7 @@ function VariableItem({ variable, modeId, collectionId }: {
 
   const swatch = val.type === 'color'
     ? <ColorSwatch hex={val.hex} opacity={val.opacity} />
-    : <TypeIcon type={variable.type as 'number' | 'string'} />;
+    : <TypeIcon type={variable.type} />;
 
   return (
     <>
@@ -88,7 +89,9 @@ function VariableItem({ variable, modeId, collectionId }: {
         placement="bottom-end"
         width={260}
       >
-        {val.type === 'color' ? (
+        {val.type === 'text' ? (
+          <TextStyleFields value={val} onChange={handleChange} />
+        ) : val.type === 'color' ? (
           <div className="p-2">
             <CustomColorPicker
               value={val.hex}
@@ -113,16 +116,15 @@ function VariableItem({ variable, modeId, collectionId }: {
 
 type GroupedVars = {
   label: string;
-  type: 'color' | 'number' | 'string';
+  type: VariableType;
   items: { variable: VariableCollection['variables'][number]; collectionId: string; modeId: string }[];
 };
 
-const TYPE_ORDER: ('color' | 'number' | 'string')[] = ['color', 'number', 'string'];
-const TYPE_LABELS: Record<string, string> = { color: 'Color styles', number: 'Number styles', string: 'String styles' };
+const TYPE_LABELS: Record<VariableType, string> = { color: 'Color styles', number: 'Number styles', string: 'String styles', text: 'Text styles' };
 
 function groupVariables(collections: VariableCollection[]): GroupedVars[] {
   const groups = new Map<string, GroupedVars>(
-    TYPE_ORDER.map(t => [t, { label: TYPE_LABELS[t], type: t, items: [] }])
+    VARIABLE_TYPES.map(t => [t, { label: TYPE_LABELS[t], type: t, items: [] }])
   );
 
   for (const col of collections) {
@@ -134,7 +136,7 @@ function groupVariables(collections: VariableCollection[]): GroupedVars[] {
     }
   }
 
-  return TYPE_ORDER.map(t => groups.get(t)!).filter(g => g.items.length > 0);
+  return VARIABLE_TYPES.map(t => groups.get(t)!).filter(g => g.items.length > 0);
 }
 
 // ── Main panel ───────────────────────────────────────────────────────
