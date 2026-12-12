@@ -6,6 +6,7 @@ import { Children, createContext, useContext, useEffect, useRef, useState, type 
 import { ArrowLeftIcon, ArrowUpRightIcon, CheckIcon, ChevronDownIcon, CircleBigIcon, CircleDashedIcon, CloseIcon } from '@/assets/icons';
 import { Button, cx, Field, InputGroup, Labeled, Menu, MenuItem, Modal, OperationNotice, Row, SkeletonText, Spinner, type RowSlotSpec } from '@/components/ui';
 import type { GitClient, GitError, Host, TypeCheck } from '@/services/git/gitClient';
+import { DISCORD_URL, SHOWCASE_FORM_URL } from '@/utils/supportLinks';
 
 const POLL_MS = 10_000;
 /** Watch this long after a publish / choice / open, then "Check again" — never poll forever. */
@@ -255,6 +256,11 @@ export const act = (label: string, onClick: () => void, o: { disabled?: boolean;
 /** The site's address as a row (owner 2026-11-30): the state in small words over the address — "Live at" /
  *  website-name.oleg.workers.dev, the words green while live — the address a link (↗) that opens it; `pending`: the kit
  *  spinner beside it (going live, a domain setting up); `right`: the domain's menu. */
+/** A page outside the app: ink text and a dimmed ↗, opened in the browser. */
+const OutLink = ({ href, children }: { href: string; children: ReactNode }) => (
+  <Button variant="link" size="sm" title={href} className="h-5 min-w-0 gap-1.5 text-sm text-text" onClick={() => open(href)}
+    iconRight={<ArrowUpRightIcon className="w-4 h-4 shrink-0 text-text-secondary" />}>{children}</Button>
+);
 export function SiteRow({ title, address, href = null, live = false, pending = false, right, testId = 'publish-state' }: {
   title: string; address: string; href?: string | null; live?: boolean; pending?: boolean; right?: ReactNode; testId?: string;
 }) {
@@ -264,8 +270,7 @@ export function SiteRow({ title, address, href = null, live = false, pending = f
       <Row hover={false} className="px-0"
         eyebrow={<span className={live ? 'text-success' : undefined}>{title}</span>}
         title={<span className="flex items-center gap-1.5 min-w-0 text-text">
-          {href ? <Button variant="link" size="sm" title={href} className="h-5 min-w-0 gap-1.5 text-sm text-text" onClick={() => open(href)}
-            iconRight={<ArrowUpRightIcon className="w-4 h-4 shrink-0 text-text-secondary" />}>{text}</Button> : text}
+          {href ? <OutLink href={href}>{text}</OutLink> : text}
           {pending && <Spinner className="w-4 h-4 shrink-0" />}
         </span>}
         right={right ? [{ type: 'custom', unboxed: true, node: right }] : undefined} />
@@ -329,6 +334,26 @@ export const noAccess = (e: GitError, owner: string, login: string): Notice => (
 export const NoticeView = ({ notice }: { notice: Notice }) => (
   <OperationNotice title={notice.title} detail={notice.detail} action={notice.action} links={notice.links} />
 );
+/** The one-time note after a first successful publish (owner 2026-12-12): drawn like the site row above it, a dimmed
+ *  question over two ↗ links. The app sends nothing: the links open the browser. */
+export const FirstPublishNote = () => (
+  <div role="status">
+    <Row hover={false} className="px-0" eyebrow="How did your first publish go?"
+      title={<span className="flex items-center gap-6">
+        <OutLink href={DISCORD_URL}>Tell us on Discord</OutLink>
+        <OutLink href={SHOWCASE_FORM_URL}>Add to showcase</OutLink>
+      </span>} />
+  </div>
+);
+const NOTE_KEY = 'sq:first-publish-note';
+/** true once per install. The record is written first, so storage that fails shows the note never, not on every publish. */
+export function claimFirstPublishNote(): boolean {
+  try {
+    if (localStorage.getItem(NOTE_KEY)) return false;
+    localStorage.setItem(NOTE_KEY, '1');
+    return true;
+  } catch { return false; }
+}
 /** A row with a spinner: loading, checking. */
 export const Busy = ({ label }: { label: string }) => (
   <div role="status"><Row size="sm" className="px-2" hover={false} title={label} left={[{ type: 'spinner' }]} /></div>

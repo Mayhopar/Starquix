@@ -88,7 +88,10 @@ const status$ = () => screen.getByTestId('unpublished').textContent;
 const text = (el: HTMLElement) => [el.textContent, ...[...el.querySelectorAll('input')].flatMap(i => [i.value, i.placeholder])].join(' ');
 const address = () => text(screen.getByTestId('publish-state'));
 let browser: ReturnType<typeof vi.spyOn>;
-beforeEach(() => { browser = vi.spyOn(window, 'open').mockImplementation(() => null); });
+beforeEach(() => {
+  browser = vi.spyOn(window, 'open').mockImplementation(() => null);
+  localStorage.setItem('sq:first-publish-note', '1'); // this install has seen the first-publish note: older tests never see it
+});
 afterEach(() => { vi.useRealTimers(); browser.mockRestore(); });
 const opened = () => browser.mock.calls.map(c => c[0]);
 const menu = async () => fireEvent.click(await button('Repository options'));
@@ -1044,6 +1047,53 @@ describe('PublishFlow — the current GitHub destination (sheet 43–64)', () =>
     const after = c.deployStatus.mock.calls.length;
     await act(async () => { await vi.advanceTimersByTimeAsync(30_000); });
     expect(c.deployStatus.mock.calls.length).toBe(after);
+  });
+
+  it('first-publish note: a build pushed from this window goes live → the note once; live on open → none', async () => {
+    localStorage.removeItem('sq:first-publish-note');
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    let build = D({ state: 'success', liveUrl: 'https://oleg.github.io/site/' });
+    const c = fakeClient(status({ ...REPO, host: 'pages', changed: 1 }), { deployStatus: vi.fn(async () => build) });
+    open(c);
+    expect(await screen.findByRole('img', { name: 'Live' })).toBeTruthy();
+    expect(screen.queryByText('How did your first publish go?')).toBeNull(); // live on open: nothing published from here
+    build = D({ state: 'pending', liveUrl: 'https://oleg.github.io/site/' });
+    await click('Publish');
+    expect(await screen.findByRole('img', { name: 'Building' })).toBeTruthy();
+    expect(screen.queryByText('How did your first publish go?')).toBeNull(); // pushed, not live yet
+    build = D({ state: 'success', liveUrl: 'https://oleg.github.io/site/' });
+    await act(async () => { await vi.advanceTimersByTimeAsync(10_000); });
+    expect(await screen.findByText('How did your first publish go?')).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Add to showcase' })).toBeTruthy();
+    build = D({ state: 'pending', liveUrl: 'https://oleg.github.io/site/' });
+    await click('Publish'); // the next publish: the note goes, and never comes back
+    expect(await screen.findByRole('img', { name: 'Building' })).toBeTruthy();
+    expect(screen.queryByText('How did your first publish go?')).toBeNull();
+  });
+
+  it('first-publish note: a failed build, then a switch to a branch whose old build is live → no note', async () => {
+    localStorage.removeItem('sq:first-publish-note');
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const live = 'https://oleg.github.io/site/';
+    let build = D({ state: 'success', liveUrl: live });
+    const c = fakeClient(status({ ...REPO, host: 'pages', changed: 1 }), { deployStatus: vi.fn(async () => build) });
+    open(c);
+    expect(await screen.findByRole('img', { name: 'Live' })).toBeTruthy();
+    build = D({ state: 'pending', liveUrl: live });
+    c.set(status({ ...REPO, host: 'pages' })); // pushed: nothing unsaved now
+    await click('Publish');
+    expect(await screen.findByRole('img', { name: 'Building' })).toBeTruthy();
+    build = D({ state: 'failure', liveUrl: live });
+    await act(async () => { await vi.advanceTimersByTimeAsync(10_000); });
+    expect(await screen.findByText('The last build failed.')).toBeTruthy();
+    const branch = () => screen.getByRole('combobox', { name: 'Branch' }) as HTMLSelectElement;
+    build = D({ state: 'success', liveUrl: live });
+    c.set(status({ ...REPO, host: 'pages', branch: 'redesign' }));
+    fireEvent.change(branch(), { target: { value: 'redesign' } });
+    await waitFor(() => expect(branch().value).toBe('redesign'));
+    await act(async () => { await vi.advanceTimersByTimeAsync(100); });
+    expect(screen.queryByText('How did your first publish go?')).toBeNull();
+    expect(localStorage.getItem('sq:first-publish-note')).toBeNull(); // still unclaimed: the real first publish gets it
   });
 
   it('46. no build 2 minutes after a push → the hint + Open Actions', async () => {

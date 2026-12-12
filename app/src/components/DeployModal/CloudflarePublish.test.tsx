@@ -59,7 +59,10 @@ const enabled = async (name: string) => {
 const address = () => { const el = screen.getByTestId('publish-state'); const f = el.querySelector('input'); return `${el.textContent} ${f?.value ?? ''} ${f?.placeholder ?? ''}`; };
 const domainMenu = async () => fireEvent.click(await screen.findByRole('button', { name: 'Manage' }));
 let browser: ReturnType<typeof vi.spyOn>;
-beforeEach(() => { browser = vi.spyOn(window, 'open').mockImplementation(() => null); });
+beforeEach(() => {
+  browser = vi.spyOn(window, 'open').mockImplementation(() => null);
+  localStorage.setItem('sq:first-publish-note', '1'); // this install has seen the first-publish note: older tests never see it
+});
 afterEach(() => { vi.useRealTimers(); check.mockReset(); check.mockImplementation(async () => {}); browser.mockRestore(); });
 const opened = () => browser.mock.calls.map(c => c[0]);
 
@@ -485,5 +488,56 @@ describe('LoggedIn (owner 2026-11-30: the Cloudflare account was too long)', () 
     expect(name).toHaveAttribute('title', "pat.example.user@example.com's Account");
     render(<LoggedIn name="Mayhopar" onLogOut={() => {}} />);
     expect(screen.getByText('as Mayhopar')).toBeTruthy(); // a short name stays as it is
+  });
+});
+
+// The first-publish note: once per install, after an upload went through; the app sends nothing.
+describe('the first-publish note', () => {
+  const NOTE = 'How did your first publish go?';
+  beforeEach(() => { localStorage.removeItem('sq:first-publish-note'); });
+
+  it('the first upload → the note with the Discord and showcase links; another window, another upload → no note', async () => {
+    const first = open(fakeClient([S(), LIVE]));
+    fireEvent.click(await enabled('Publish to Cloudflare'));
+    expect(await screen.findByText(NOTE)).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Tell us on Discord' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Add to showcase' }));
+    expect(opened()).toEqual(['https://discord.gg/Fpuwzbd48V', 'https://github.com/Mayhopar/Starquix/issues/new?template=showcase.yml']);
+    first.unmount();
+    const c = fakeClient([S(), LIVE]);
+    open(c);
+    fireEvent.click(await enabled('Publish to Cloudflare'));
+    await waitFor(() => expect(c.log).toEqual(['publish:"My Site","Publish site"']));
+    await enabled('Publish to Cloudflare'); // the op settled
+    expect(screen.queryByText(NOTE)).toBeNull();
+  });
+
+  it('a failed build → its notice, no note, and the note is still owed', async () => {
+    const c = fakeClient([S()], { cloudflarePublish: vi.fn(async () => { throw new GitError('build-failed', 'Unexpected ";"'); }) });
+    open(c);
+    fireEvent.click(await enabled('Publish to Cloudflare'));
+    expect(await screen.findByText("The site didn't build.")).toBeTruthy();
+    expect(screen.queryByText(NOTE)).toBeNull();
+    expect(localStorage.getItem('sq:first-publish-note')).toBeNull();
+  });
+
+  it('the next action (Unpublish) → the note goes: it never says published next to another result', async () => {
+    const c = fakeClient([S(), LIVE]);
+    open(c, status({ host: 'cloudflare' }));
+    fireEvent.click(await enabled('Publish to Cloudflare'));
+    expect(await screen.findByText(NOTE)).toBeTruthy();
+    fireEvent.click(await enabled('Unpublish'));
+    await waitFor(() => expect(c.log).toContain('unpublish'));
+    await waitFor(() => expect(screen.queryByText(NOTE)).toBeNull());
+  });
+
+  it('storage refuses the record → no note (never one on every publish)', async () => {
+    const write = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => { throw new Error('quota'); });
+    try {
+      open(fakeClient([S(), LIVE]));
+      fireEvent.click(await enabled('Publish to Cloudflare'));
+      expect(await screen.findByText('my-site.oleg.workers.dev')).toBeTruthy();
+      expect(screen.queryByText(NOTE)).toBeNull();
+    } finally { write.mockRestore(); }
   });
 });

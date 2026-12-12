@@ -11,7 +11,7 @@ import { GitError, parseGitError, type CloudflareStatus, type DomainState, type 
 import { CloudflareDomain, dash } from './CloudflareDomain';
 import { count, countOnce, countWeekly } from '@/services/numbers';
 import { bare, Cancel, LoadingFooter, LoggedIn, SiteRow, Notices, NoticeView, open, Pane, Prop, stamp, Status, usePoll, useReportBusy, WATCH_MS,
-  adoptSiteAddress, type Notice, type StateBadge } from './publishParts';
+  adoptSiteAddress, claimFirstPublishNote, FirstPublishNote, type Notice, type StateBadge } from './publishParts';
 
 const SETTLING: DomainState[] = ['registering', 'setting-up', 'https']; // Cloudflare is still working: polled
 
@@ -59,6 +59,7 @@ export function CloudflarePublish({ client, status: s, projectName, check, layer
   const [searching, setSearching] = useState(false); // Get a domain is open
   const [publishFailed, setPublishFailed] = useState(false); // the last publish stopped on an error
   const [domainMenu, setDomainMenu] = useState(false);
+  const [note, setNote] = useState(false); // the first-publish note: once per install, after an upload
   const menuRef = useRef<HTMLButtonElement>(null);
   const [since, setSince] = useState(() => Date.now());
   const [now, setNow] = useState(() => Date.now());
@@ -81,7 +82,7 @@ export function CloudflarePublish({ client, status: s, projectName, check, layer
 
   /** One op at a time; its error lands in the notice; the status is re-read either way. Resolves true when it worked. */
   async function run(name: string, fn: () => Promise<unknown>) {
-    setBusy(name); setError(null);
+    setBusy(name); setError(null); setNote(false); // the first-publish note never stays beside the next result
     if (name === 'publish') setPublishFailed(false);
     let ok = false;
     try { await fn(); ok = true; } catch (e) {
@@ -105,6 +106,7 @@ export function CloudflarePublish({ client, status: s, projectName, check, layer
     const upload = async () => { await client.cloudflarePublish(projectName, st.worker ? stamp() : 'Publish site'); };
     if (github) { if (!(await github.publish(upload))) return; } else await upload();
     countOnce('First Publish'); countWeekly('Published');
+    if (claimFirstPublishNote()) setNote(true);
     watch();
   }
   /** Ledger 1/38: the guard, then the first click signs in and carries on. */
@@ -227,6 +229,7 @@ export function CloudflarePublish({ client, status: s, projectName, check, layer
         {worker && account && domain && !live && view && ( // a domain on its way: its own row, the state over its name, until it is live
           <SiteRow testId="domain-state" title={view.title} address={domain.name} pending={SETTLING.includes(domain.state)} right={domainMenuButton} />
         )}
+        {note && <FirstPublishNote />}
         <Notices flush>
           {waiting && n.connected && !account && <NoticeView notice={{ title: 'Choose the Cloudflare account to publish to.' }} />}
           {view?.notice && <NoticeView notice={view.notice} />}
