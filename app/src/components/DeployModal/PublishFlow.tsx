@@ -20,7 +20,7 @@ import { count, countOnce, countWeekly } from '@/services/numbers';
 import { chooserLabel, chooserNote, chooserReady, chosenRef, linkChosen, RepoList, RepoRows, useChooser } from './RepoChooser';
 import { bare, Block, Cancel, SiteRow, destination, DESTINATIONS, Layer, Layers, LoadingFooter, isDestination, LoggedIn, noAccess, Notices, NoticeView, open,
   adoptSiteAddress, Pane, Prop, stamp, Status, SwitchConfirm, TypeErrors, useAdoptSiteAddress, usePoll, WATCH_MS, type Destination,
-  claimFirstPublishNote, FirstPublishNote, type Notice, type StateBadge, type StepState } from './publishParts';
+  claimFirstPublishNote, FirstPublishNote, unexpectedNotice, type Notice, type StateBadge, type StepState } from './publishParts';
 
 const SILENT_MS = 120_000; // case 22: Actions disabled / out of minutes
 /** Site ledger 8: a long branch name is shortened where it labels a value or an action (the action's tooltip has it whole). */
@@ -227,7 +227,7 @@ export function PublishFlow({ client, projectName, check, onOpenVersions, active
         links: r ? [{ href: `https://github.com/${r.owner}/${r.repo}/settings/branches`, label: 'Open branch settings' }] : undefined };
     },
   };
-  const noticeFor = (e: GitError) => NOTICE[e.code]?.(e) ?? { title: "That didn't work.", detail: e.message };
+  const noticeFor = (e: GitError) => NOTICE[e.code]?.(e) ?? unexpectedNotice(e);
 
   if (!s) {
     const n = error && noticeFor(error);

@@ -111,6 +111,10 @@ describe('VersionPanel (the Versions window, sheet 65–77)', () => {
     open(client);
     fireEvent.click(await screen.findByRole('button', { name: 'Sign in with GitHub' }));
     expect((await screen.findByTestId('device-code')).textContent).toBe('ABCD-1234');
+    const writeText = vi.fn(async () => {}); Object.assign(navigator, { clipboard: { writeText } });
+    fireEvent.click(screen.getByRole('button', { name: 'Copy code' }));
+    expect(writeText).toHaveBeenCalledWith('ABCD-1234');
+    expect(await screen.findByRole('button', { name: 'Copied' })).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'Open GitHub' }));
     expect(browser).toHaveBeenCalledWith('https://github.com/login/device', '_blank', 'noopener,noreferrer');
     fail(new GitError('denied', 'denied'));

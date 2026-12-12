@@ -621,6 +621,10 @@ it('an Agent site keeps its preview URLs when Publish re-makes its Worker (Unpub
   await runGitOp(ctx, dir, 'cloudflareUnpublish');
   await runGitOp(ctx, dir, 'cloudflarePublish', PUBLISH());
   expect(cf.log.at(-1)).toBe('workersDev:my-site');
+  await fsp.writeFile(path.join(dir, 'wrangler.jsonc'), '// written by hand\n{ "name": "my-site" }\n'); // comments: off, never a failed Publish (owner 2026-12-12)
+  await runGitOp(ctx, dir, 'cloudflareUnpublish');
+  await runGitOp(ctx, dir, 'cloudflarePublish', PUBLISH());
+  expect(cf.log.at(-1)).toBe('workersDev:my-site');
 });
 
 it('"I\'ve connected it" turns the Worker\'s preview URLs on (Agent\'s drafts are previewed there), then starts Cloudflare\'s first build (owner 2026-12-01)', async () => {

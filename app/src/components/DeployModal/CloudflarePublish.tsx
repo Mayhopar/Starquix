@@ -11,7 +11,7 @@ import { GitError, parseGitError, type CloudflareStatus, type DomainState, type 
 import { CloudflareDomain, dash } from './CloudflareDomain';
 import { count, countOnce, countWeekly } from '@/services/numbers';
 import { bare, Cancel, LoadingFooter, LoggedIn, SiteRow, Notices, NoticeView, open, Pane, Prop, stamp, Status, usePoll, useReportBusy, WATCH_MS,
-  adoptSiteAddress, claimFirstPublishNote, FirstPublishNote, type Notice, type StateBadge } from './publishParts';
+  adoptSiteAddress, claimFirstPublishNote, FirstPublishNote, unexpectedNotice, type Notice, type StateBadge } from './publishParts';
 
 const SETTLING: DomainState[] = ['registering', 'setting-up', 'https']; // Cloudflare is still working: polled
 
@@ -138,7 +138,7 @@ export function CloudflarePublish({ client, status: s, projectName, check, layer
     'no-keychain': () => ({ title: 'No system keychain to keep the Cloudflare sign-in.' }),
     refused: e => ({ title: e.message, detail: e.extra.detail, action: e.extra.action }), // the Export guard's curated copy (ledger 38)
   };
-  const notice = error && (NOTICE[error.code]?.(error) ?? github?.noticeFor(error) ?? { title: "That didn't work.", detail: error.message });
+  const notice = error && (NOTICE[error.code]?.(error) ?? github?.noticeFor(error) ?? unexpectedNotice(error));
   const primary = (label: string, disabled = false) => (
     <Button variant="primary" size="lg" label={label} loading={busy === 'publish'} disabled={!!busy || s.merging || disabled || !n?.connected || (!!github && !github.ready)}
       onClick={() => publish()} />
@@ -221,7 +221,7 @@ export function CloudflarePublish({ client, status: s, projectName, check, layer
         )}
         {/* the site's address as a row (owner 2026-11-30): a globe, "Live at" over the address; Get a domain on its right */}
         {worker && address && reachable ? <SiteRow title="Live at" address={bare(address)} href={address} live right={getDomain ?? (live ? domainMenuButton : undefined)} />
-          : worker?.url ? <SiteRow title="Going live at" address={bare(worker.url)} pending right={getDomain} /> // not answering yet: nothing to open
+          : worker?.url ? <SiteRow title="Going live at" address={bare(worker.url)} href={worker.url} pending right={getDomain} /> // ↗ even before it answers (owner 2026-12-12)
           : worker ? <SiteRow title="On Cloudflare as" address={worker.name} right={getDomain} />
           : domain && view ? <SiteRow title={view.title} address={domain.name} pending={SETTLING.includes(domain.state)} right={domainMenuButton} /> // bought, not published yet
           : n.offline ? <SiteRow title="Was live at" address={bare(n.offline)} />

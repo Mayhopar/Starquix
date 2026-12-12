@@ -59,11 +59,14 @@ export function assertNoUnpushedInstanceOverlays(doc: Y.Doc, files: ReadonlyMap<
     const parsed = parseKey(key);
     if (parsed?.type !== 'source' || !parsed.placement) return true;
     const source = files.get(parsed.file);
+    // An edit on a deleted component renders nowhere and cannot be selected to Push/Reset: `files` holds every .astro
+    // file, so a missing one is gone (owner run 2026-12-12). A missing file of another type is unknown: it still blocks.
+    if (source === undefined) return parsed.file.endsWith('.astro');
     // An edit keyed to where no element starts any more (the file moved on: lines removed above it) applies to nothing
     // on the canvas and cannot be selected to Push/Reset — shipping without it is what the user sees (owner run 2026-10-16).
-    if (source && !onElement(source, parsed.line, parsed.col)) return true;
+    if (!onElement(source, parsed.line, parsed.col)) return true;
     const loc = { file: parsed.file, line: parsed.line, column: parsed.col };
-    return !!source && kinds.every(kind => {
+    return kinds.every(kind => {
       if (!kind) return false;
       try { return readsOverrideProp(source, loc, kind); } catch { return false; }
     });

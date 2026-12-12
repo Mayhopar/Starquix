@@ -102,6 +102,15 @@ it('an edit whose location no longer starts an element (the file moved on) never
   doc.destroy();
 });
 
+it('an edit on a component file the project no longer has never blocks: no page renders it, so Show me cannot select it', async () => {
+  const doc = makeDoc();
+  doc.getMap('sourceText').set('src/components/Deleted.astro:12:9~s3333333333333333', entry({ textContent: 'Edited', baseText: 'Original' }));
+  await expect(assertPublishable(projectId, doc)).resolves.toBeUndefined();
+  doc.getMap('sourceText').set(key, entry({ textContent: 'Edited', baseText: 'Original' })); // Hero.astro exists: still blocks, alone
+  await expect(assertPublishable(projectId, doc)).rejects.toMatchObject({ edits: [{ key, file: 'src/components/Hero.astro' }] });
+  doc.destroy();
+});
+
 it('an element after non-ASCII text on its line is found by character OR byte column — never mistaken for an orphan', async () => {
   await db.projectFiles.put({ id: `${projectId}:src/components/Note.astro`, projectId, path: 'src/components/Note.astro',
     content: new TextEncoder().encode('<p>Café <b class="x">y</b></p>\n'), isText: true });
