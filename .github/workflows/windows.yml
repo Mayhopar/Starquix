@@ -56,6 +56,9 @@ jobs:
           npm ci --prefix desktop
       - name: Editor build (the desktop app bundles it)
         id: editor
+        env:
+          # Only tagged release builds count usage (TELEMETRY.md); every other build sends nothing and never asks.
+          VITE_SQ_NUMBERS_URL: ${{ startsWith(github.ref, 'refs/tags/v') && 'https://numbers.starquix.app/e' || '' }}
         run: npm run build --workspace=app
       - name: Runtime deps (Windows natives) + relay bundle
         id: deps

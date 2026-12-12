@@ -134,7 +134,7 @@ const temp = await fs.mkdtemp(path.join(os.tmpdir(), 'sq-profile-'));
 const childProf = path.join(out, 'astro-child');
 // STARQUIX_MCP_HOME: a run must never repoint the developer's real ~/.starquix-mcp launcher at the profiled app (as e2e/helpers.mjs setupEnv).
 const env = { ...process.env, SQ_IPC_LOG: '1', SQ_CPU_PROF: childProf, SQ_USER_DATA: path.join(temp, 'profile'), SQ_PROJECTS_ROOT: path.join(temp, 'projects'), SQ_DOWNLOADS: path.join(temp, 'downloads'),
-  STARQUIX_MCP_HOME: path.join(temp, 'mcp-home') };
+  STARQUIX_MCP_HOME: path.join(temp, 'mcp-home'), SQ_NUMBERS: 'off' };
 delete env.ELECTRON_RUN_AS_NODE;
 const app = await electron.launch(exe ? { executablePath: exe, env } : { args: [root], env });
 const results = [];

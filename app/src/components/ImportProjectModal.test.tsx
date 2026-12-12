@@ -1,6 +1,9 @@
 import { describe, it, expect, vi } from 'vitest';
 import { render, screen, fireEvent, waitFor } from '@testing-library/react';
 import { ImportProjectModal } from './ImportProjectModal';
+import { countOnce } from '@/services/numbers';
+
+vi.mock('@/services/numbers', () => ({ count: vi.fn(), countOnce: vi.fn() }));
 
 vi.mock('@/services/projectImport/processFolder', () => ({
   entriesFromFileList: vi.fn(async () => [{ path: 'site/package.json', content: new Uint8Array() }]),
@@ -60,6 +63,7 @@ describe('ImportProjectModal', () => {
     await waitFor(() => expect((screen.getByLabelText('Project name') as HTMLInputElement).value).toBe('site'));
     fireEvent.click(screen.getByRole('button', { name: 'Import' }));
     await waitFor(() => expect(onImported).toHaveBeenCalledWith('browser_x'));
+    expect(countOnce).toHaveBeenCalledWith('First Project');
   });
 
   it('Import is disabled until a folder is picked', () => {

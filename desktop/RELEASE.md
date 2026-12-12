@@ -10,6 +10,10 @@ npm run dist:x64    # Intel: same, with x64 natives (esbuild, rollup)
 
 `npm run dist:x64` replaces `runtime-deps/` with x64 natives; run `npm run deps` before unpacked e2e afterwards.
 
+Usage counts (`TELEMETRY.md`): a build sends them only when `VITE_SQ_NUMBERS_URL` is set at build time. Tagged CI
+builds set it. A Mac build made by hand for users needs it too: `VITE_SQ_NUMBERS_URL=https://numbers.starquix.app/e npm run dist`
+(or the same prefix on `notarize.sh`). E2E launches set `SQ_NUMBERS=off`, so test runs never count or see the question.
+
 ## Windows + Linux (CI only — natives don't cross-build from a Mac)
 
 `.github/workflows/windows.yml` and `linux.yml` build, unit-test, install and e2e each package on its own runner

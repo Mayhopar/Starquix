@@ -34,7 +34,7 @@ const journeys = base.flatMap(j => (j.name === 'reorder-canvas' ? [j, held] : [j
 
 const temp = await fs.mkdtemp(path.join(os.tmpdir(), 'sq-film-'));
 const env = { ...process.env, SQ_USER_DATA: path.join(temp, 'profile'), SQ_PROJECTS_ROOT: path.join(temp, 'projects'),
-  SQ_DOWNLOADS: path.join(temp, 'downloads'), STARQUIX_MCP_HOME: path.join(temp, 'mcp-home') };
+  SQ_DOWNLOADS: path.join(temp, 'downloads'), STARQUIX_MCP_HOME: path.join(temp, 'mcp-home'), SQ_NUMBERS: 'off' };
 delete env.ELECTRON_RUN_AS_NODE;
 const app = await electron.launch(exe === 'unpacked'
   ? { args: [root], env: { ...env, SQ_EDITOR_URL: process.env.SQ_EDITOR_URL ?? 'http://127.0.0.1:3071/' } }

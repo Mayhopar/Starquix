@@ -88,8 +88,9 @@ export const running = page => page.evaluate(() => window.__desktopStates?.findL
 export function setupEnv(temp) {
   // STARQUIX_MCP_HOME: an e2e launch must never repoint the developer's real ~/.starquix-mcp launcher at the test app.
   // SQ_UPDATE_FEED off: a packaged run (SQ_E2E_APP) never asks GitHub for releases (update-notifier.spec sets its own feed).
+  // SQ_NUMBERS off: a tagged build never counts a test run, and its first-run question never covers the page.
   const env = { ...process.env, SQ_USER_DATA: path.join(temp, 'profile'), SQ_PROJECTS_ROOT: path.join(temp, 'projects'), SQ_DOWNLOADS: path.join(temp, 'downloads'),
-    STARQUIX_MCP_HOME: path.join(temp, 'mcp-home'), SQ_UPDATE_FEED: 'off' };
+    STARQUIX_MCP_HOME: path.join(temp, 'mcp-home'), SQ_UPDATE_FEED: 'off', SQ_NUMBERS: 'off' };
   delete env.ELECTRON_RUN_AS_NODE; return env;
 }
 

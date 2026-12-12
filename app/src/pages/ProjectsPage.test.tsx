@@ -217,6 +217,15 @@ describe('ProjectsPage rename', () => {
   });
 });
 
+it('a new project counts First Project (TELEMETRY.md)', async () => {
+  const numbers = await import('@/services/numbers');
+  const countOnce = vi.spyOn(numbers, 'countOnce');
+  renderPage();
+  await screen.findByText('Old Project');
+  await userEvent.click(screen.getByRole('button', { name: /new project/i }));
+  await waitFor(() => expect(countOnce).toHaveBeenCalledWith('First Project'));
+});
+
 it('keeps existing projects visible after create storage failure and provides actionable retry guidance', async () => {
   const creation = await import('@/services/projectImport/createFilesTruthProject');
   vi.spyOn(creation, 'createScaffoldProject').mockRejectedValueOnce(new DOMException('full', 'QuotaExceededError'));
@@ -402,6 +411,19 @@ describe('ProjectsPage update notifier', () => {
     renderPage();
     await userEvent.click(screen.getByRole('button', { name: 'Ask on Discord' }));
     expect(open).toHaveBeenCalledWith('https://discord.gg/Fpuwzbd48V', '_blank', 'noopener,noreferrer');
+  });
+
+  it('Settings (the usage-count switches) shows only in a build that counts', { timeout: 20000 }, async () => {
+    const first = renderPage();
+    await screen.findByText('Newer Project');
+    expect(screen.queryByRole('button', { name: 'Settings' })).toBeNull();
+    first.unmount(); // a re-render after the stub would show its gear too
+    vi.stubEnv('VITE_SQ_NUMBERS_URL', 'https://numbers.test/e');
+    try {
+      renderPage();
+      await userEvent.click(await screen.findByRole('button', { name: 'Settings' }));
+      expect(screen.getByRole('switch', { name: 'Share usage counts' })).toBeInTheDocument();
+    } finally { vi.unstubAllEnvs(); }
   });
 
 

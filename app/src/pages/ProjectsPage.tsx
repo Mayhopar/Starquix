@@ -10,13 +10,15 @@ import { ThemeToggle } from '@/components/common/ThemeToggle';
 import { ProjectCard } from '@/components/ProjectCard';
 import { CreateProjectCard } from '@/components/CreateProjectCard';
 import { ImportProjectModal } from '@/components/ImportProjectModal';
-import { DiscordIcon, PlusLargeIcon as PlusIcon } from '@/assets/icons';
+import { DiscordIcon, GearIcon, PlusLargeIcon as PlusIcon } from '@/assets/icons';
 import { db, getAssetBlob, renameProject } from '@/db';
 import { createScaffoldProject } from '@/services/projectImport/createFilesTruthProject';
 import { captureProject, deleteProject, restoreProject, projectUndo, type DeletedProject } from '@/services/projectUndo';
 import { getModifierKey, shortcutLabel } from '@/utils/platform';
 import { useDesktopUpdate } from '@/hooks/useDesktopUpdate';
 import { DISCORD_URL, openExternal } from '@/utils/supportLinks';
+import { countOnce, hasCollector } from '@/services/numbers';
+import { NumbersSettings } from '@/components/NumbersQuestion';
 
 type ProjectFailure = { issue: OperationIssue; storage: boolean };
 const storageGuidance = 'Browser storage could not complete this action. Free device storage without clearing this site’s data, then try again.';
@@ -33,6 +35,7 @@ export default function ProjectsPage() {
   const owner = useRef({ active: false, visit: 0, read: 0, episode: 0, creating: false, restoring: false,
     deleting: new Set<string>(), retainedDeletes: new Map<string, Project>() });
   const [isImportOpen, setIsImportOpen] = useState(false);
+  const [isSettingsOpen, setIsSettingsOpen] = useState(false);
   // Update notifier, notify only (desktop/src/update-check.mjs): main checks the releases repo; this page shows the answer.
   const update = useDesktopUpdate();
   const latest = update?.latest; const page = update?.page;
@@ -148,6 +151,7 @@ export default function ProjectsPage() {
     setIsCreating(true);
     try {
       await createScaffoldProject(name);
+      countOnce('First Project');
       if (!current()) return;
       setCreateFailure(null);
       toast.success(`Project "${name}" created`);
@@ -275,6 +279,8 @@ export default function ProjectsPage() {
           </Button>
           <Button variant="ghost" iconOnly title="Ask on Discord" aria-label="Ask on Discord" icon={<DiscordIcon className="w-4 h-4" />}
             onClick={() => openExternal(DISCORD_URL)} />
+          {hasCollector() && <Button variant="ghost" iconOnly title="Settings" aria-label="Settings" icon={<GearIcon className="w-4 h-4" />}
+            onClick={() => setIsSettingsOpen(true)} />}
           <ThemeToggle />
         </div>
       </div>
@@ -319,6 +325,8 @@ export default function ProjectsPage() {
           navigate(`/editor/${projectId}`);
         }}
       />
+
+      <NumbersSettings isOpen={isSettingsOpen} onClose={() => setIsSettingsOpen(false)} />
 
       {/* Footer */}
       <footer className="fixed bottom-0 left-0 right-0 py-4 text-center">

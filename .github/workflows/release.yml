@@ -71,6 +71,9 @@ jobs:
       - name: Install
         run: npm ci && npm ci --prefix preview-template && npm ci --prefix desktop
       - name: Editor build, runtime deps, relay bundle
+        env:
+          # Only tagged release builds count usage (TELEMETRY.md); every other build sends nothing and never asks.
+          VITE_SQ_NUMBERS_URL: ${{ startsWith(github.ref, 'refs/tags/v') && 'https://numbers.starquix.app/e' || '' }}
         run: |
           npm run build --workspace=app
           npm run deps --prefix desktop

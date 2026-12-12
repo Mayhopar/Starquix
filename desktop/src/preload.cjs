@@ -5,6 +5,8 @@ contextBridge.exposeInMainWorld('sqDesktop', {
   mcpCommand: ipcRenderer.sendSync('sq:mcp-command'),
   /** Windows: { command, args, env } an agent's MCP config runs (agents spawn an .exe, never the .cmd); null elsewhere. */
   mcpServer: ipcRenderer.sendSync('sq:mcp-server'),
+  /** SQ_NUMBERS=off: no usage counts and no first-run question (TELEMETRY.md); e2e launches set it. */
+  numbersOff: process.env.SQ_NUMBERS === 'off',
   /** The relay pairing code (~/.starquix-mcp/daemon.json): every project dials it, no pasted code. */
   mcp: {
     code: () => ipcRenderer.invoke('sq:mcp-code'),
