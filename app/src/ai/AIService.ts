@@ -3,7 +3,7 @@ import { streamText, stepCountIs, type ModelMessage, type ToolSet } from 'ai';
 import { createAnthropic } from '@ai-sdk/anthropic';
 import { createOpenAI } from '@ai-sdk/openai';
 import type { AIConfig } from './types';
-import { DEFAULT_MODELS } from './types';
+import { DEFAULT_MODELS, customBaseURL } from './types';
 import { reasoningTapFetch, createReasoningSink, type ReasoningSink } from './reasoningTap';
 import { isRetryableStatus } from './imageGen';
 import { AIRequestError, classifyAIFailure } from './failure';
@@ -116,6 +116,25 @@ function withCacheMarker(init: RequestInit | undefined, stablePrefix: string): R
 }
 
 /**
+ * DeepSeek's thinking mode (on by default) answers 400 to a request with tools unless every earlier assistant turn
+ * carries its `reasoning_content`, and `@ai-sdk/openai` never sends that back. With thinking off the run is accepted.
+ * Per https://api-docs.deepseek.com/guides/thinking_mode (2026-12-12).
+ * shortcut: DeepSeek runs without thinking; pass reasoning_content back instead if its answers fall short.
+ */
+function thinkingOffFetch(inner: typeof globalThis.fetch): typeof globalThis.fetch {
+  return (input, init) => inner(input, withThinkingOff(init));
+}
+
+function withThinkingOff(init: RequestInit | undefined): RequestInit | undefined {
+  if (typeof init?.body !== 'string') return init;
+  try {
+    return { ...init, body: JSON.stringify({ ...JSON.parse(init.body), thinking: { type: 'disabled' } }) };
+  } catch {
+    return init; // not JSON — leave it alone
+  }
+}
+
+/**
  * Put the stable start of the system prompt in the provider's prompt cache: every tool step of a run
  * re-sends the whole prompt, and without the cache each one pays full input price for it.
  * Anthropic caches only where the request marks a breakpoint. The other providers cache a repeated
@@ -148,11 +167,12 @@ function withPromptCache(config: AIConfig, messages: AgentMessage[]): { messages
  *  step budget; weak/local/free-tier models keep the smaller cap. OpenRouter is
  *  a router — capability lives in the MODEL id, not the provider, so a frontier
  *  model routed through it must not inherit the weak cap (kimi-k3 image builds
- *  were hitting 15 and force-restarting). */
+ *  were hitting 15 and force-restarting). A custom endpoint's model was typed on
+ *  purpose, so it gets the full budget too. */
 export function resolveStepCap(config: AIConfig): number {
   const FRONTIER = 40;
   const WEAK = 15;
-  if (config.provider === 'anthropic' || config.provider === 'openai') return FRONTIER;
+  if (config.provider === 'anthropic' || config.provider === 'openai' || config.provider === 'custom') return FRONTIER;
   if (config.provider === 'ollama') return WEAK;
   if (config.provider === 'openrouter') {
     const model = (config.model || '').toLowerCase();
@@ -209,13 +229,24 @@ function createModelInstance(
           },
           fetch,
         });
+      case 'custom': {
+        const baseURL = customBaseURL(config.baseURL);
+        // Never fall through to createOpenAI's default address: that would hand this key to OpenAI.
+        if (!baseURL) throw new AIRequestError('configuration');
+        const deepSeek = new URL(baseURL).hostname === 'api.deepseek.com';
+        return createOpenAI({
+          apiKey: config.apiKey,
+          baseURL,
+          fetch: deepSeek ? thinkingOffFetch(fetch ?? globalThis.fetch.bind(globalThis)) : fetch,
+        });
+      }
       default:
         return createOpenAI({ apiKey: config.apiKey, fetch });
     }
   }
 
   const provider = createProvider();
-  const useChatApi = config.provider === 'openrouter' || config.provider === 'ollama';
+  const useChatApi = config.provider === 'openrouter' || config.provider === 'ollama' || config.provider === 'custom';
   return useChatApi ? provider.chat(model) : provider(model);
 }
 
@@ -294,7 +325,10 @@ async function generateWithFetch(
     openrouter: 'https://openrouter.ai/api/v1/chat/completions',
     openai: 'https://api.openai.com/v1/chat/completions',
   };
-  const url = API_URLS[config.provider] || API_URLS.openai;
+  // A Custom key goes only to the user's own address, never to another provider's host.
+  const customBase = config.provider === 'custom' ? customBaseURL(config.baseURL) : undefined;
+  if (customBase === null) throw new AIRequestError('configuration');
+  const url = customBase ? `${customBase}/chat/completions` : API_URLS[config.provider] || API_URLS.openai;
 
   const headers: Record<string, string> = {
     'Content-Type': 'application/json',

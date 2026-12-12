@@ -29,7 +29,7 @@ Starquix opens your Astro project folder and shows the real site on a canvas. Se
 
 ## Build with agents
 
-Run Claude Code, Codex or another CLI agent in the built-in terminal, or chat in the app with your own API key (Anthropic, OpenAI or OpenRouter). Agents edit the open project through the built-in MCP server, and their changes show on the canvas.
+Run Claude Code, Codex or another CLI agent in the built-in terminal, or chat in the app with your own API key (Anthropic, OpenAI, OpenRouter, or another OpenAI-compatible endpoint). Agents edit the open project through the built-in MCP server, and their changes show on the canvas.
 
 <img src=".github/readme/agents.gif" alt="Claude Code in the built-in terminal adds a section to the page" width="800">
 
