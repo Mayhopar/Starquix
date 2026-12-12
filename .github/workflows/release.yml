@@ -150,6 +150,6 @@ jobs:
           gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag --title "Starquix $V" --generate-notes --notes "**Install**
           - **macOS** (Apple Silicon, 13+): \`Starquix-$V-arm64.dmg\` — open it, drag Starquix to Applications.
           - **Windows** 10/11: \`Starquix-Setup-$V-x64.exe\` (also runs on Windows on ARM). Not code-signed yet: SmartScreen → More info → Run anyway.
-          - **Linux**: Ubuntu/Debian \`sudo apt install ./Starquix-$V-amd64.deb\` (ARM: \`-arm64.deb\`); other distros \`Starquix-$V-x86_64.AppImage\` (needs libfuse2).
+          - **Linux**: Ubuntu/Debian \`sudo apt install ./Starquix-$V-amd64.deb\` (ARM: \`-arm64.deb\`); other distros \`Starquix-$V-x86_64.AppImage\` (ARM: \`-arm64.AppImage\`): \`chmod +x\` it, then run it. No libfuse2 needed.
 
           Checksums: \`SHA256SUMS\`." out/*

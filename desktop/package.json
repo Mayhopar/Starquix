@@ -102,6 +102,9 @@
       "maintainer": "Starquix <8853120+Mayhopar@users.noreply.github.com>",
       "artifactName": "${productName}-${version}-${arch}.${ext}"
     },
+    "toolsets": {
+      "appimage": "1.0.3"
+    },
     "electronFuses": {
       "runAsNode": true,
       "enableCookieEncryption": true,
