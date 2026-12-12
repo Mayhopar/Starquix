@@ -20,7 +20,7 @@ import { count, countOnce, countWeekly } from '@/services/numbers';
 import { chooserLabel, chooserNote, chooserReady, chosenRef, linkChosen, RepoList, RepoRows, useChooser } from './RepoChooser';
 import { bare, Block, Cancel, SiteRow, destination, DESTINATIONS, Layer, Layers, LoadingFooter, isDestination, LoggedIn, noAccess, Notices, NoticeView, open,
   adoptSiteAddress, Pane, Prop, stamp, Status, SwitchConfirm, TypeErrors, useAdoptSiteAddress, usePoll, WATCH_MS, type Destination,
-  type Notice, type StateBadge, type StepState } from './publishParts';
+  claimFirstPublishNote, FirstPublishNote, type Notice, type StateBadge, type StepState } from './publishParts';
 
 const SILENT_MS = 120_000; // case 22: Actions disabled / out of minutes
 /** Site ledger 8: a long branch name is shortened where it labels a value or an action (the action's tooltip has it whole). */
@@ -115,8 +115,9 @@ export function PublishFlow({ client, projectName, check, onOpenVersions, active
   const watching = state === 'pending' || now - since < WATCH_MS; // case 40
   const polling = active && live && pick !== 'cloudflare' && !settled && !offLive && watching && !switching;
   usePoll(polling, async () => { setNow(Date.now()); setDeploy(await client.deployStatus()); });
-  // Usage numbers (TELEMETRY.md): a build pushed from this window went live or failed, counted once. A state seen on open,
-  // after a branch switch or on a re-read is not counted.
+  // Usage numbers (TELEMETRY.md) and the first-publish note: a build pushed from this window went live or failed, handled
+  // once. A state seen on open, after a branch switch or on a re-read is not counted and is not a publish.
+  const [note, setNote] = useState(false);
   const lastState = useRef(state);
   const awaitingBuild = useRef(false);
   useEffect(() => {
@@ -124,13 +125,16 @@ export function PublishFlow({ client, projectName, check, onOpenVersions, active
     lastState.current = state;
     if (!awaitingBuild.current || !settled) return;
     awaitingBuild.current = false;
-    if (state === 'success') { countOnce('First Publish'); countWeekly('Published'); } else count('Publish Failed');
+    if (state === 'success') {
+      countOnce('First Publish'); countWeekly('Published');
+      if (claimFirstPublishNote()) setNote(true);
+    } else count('Publish Failed');
   }, [state, settled]);
 
   /** One op at a time; its error lands in the notice; status is re-read either way (case 39); `done` runs after the
    *  re-read when the op went through (`false` = it stopped on purpose) — the view never flips before the status does. */
   async function run(name: string, fn: () => Promise<unknown>, done?: () => void) {
-    setBusy(name); setError(null); setTypeErrors(null);
+    setBusy(name); setError(null); setTypeErrors(null); setNote(false); // the first-publish note never stays beside the next result
     let ok = false;
     try { ok = (await fn()) !== false; } catch (e) { const g = parseGitError(e); if (!newerError(g)) setError(g); }
     finally {
@@ -325,7 +329,7 @@ export function PublishFlow({ client, projectName, check, onOpenVersions, active
     if (b === s.branch) return;
     if (s.changed) setPendingSwitch(b); else switchBranch(() => client.switchBranch(b));
   };
-  /** Another branch's build is not the one this window pushed: it is never counted. */
+  /** Another branch's build is not the one this window pushed: it is never counted and never shows the first-publish note. */
   const switchBranch = (op: () => Promise<unknown>) => { awaitingBuild.current = false; void run('switch', op); };
   const confirm = pendingSwitch ? (
     <SwitchConfirm client={client} changed={s.changed} to={pendingSwitch} size="lg" cancel={<Cancel onClick={() => setPendingSwitch(null)} />}
@@ -434,6 +438,7 @@ export function PublishFlow({ client, projectName, check, onOpenVersions, active
         {address}
         {workflow && <Prop label="Workflow" value={workflow} tooltip="The repository's own workflow publishes it." />}
         {siteRow}
+        {note && <FirstPublishNote />}
         <Notices flush>
           {typeErrors && <TypeErrors check={typeErrors} />}
           {live && state === 'failure' && ( // 21
