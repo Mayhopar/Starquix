@@ -7,7 +7,8 @@ description: The Starquix theme of the built-in section library (direction D, ow
 # Starquix theme — design contract
 
 Reference implementations (copy their patterns, not their content): `src/components/library/Hero.astro`,
-`Pricing.astro`, `Footer.astro`. Classic (`library/classic/`) is frozen — never edit it.
+`Pricing.astro`, `Footer.astro`. Classic (`library/classic/`) is frozen — never edit it. One exception: the separate
+"Made with Starquix" link in its `Footer.astro`, which must stay its own element.
 
 ## Overview
 
