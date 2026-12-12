@@ -281,7 +281,7 @@ const C = Component as import('astro/runtime/server/index.js').AstroComponentFac
 {
   !Component ? (
     <html>
-      <head><title>Component view</title></head>
+      <head><meta charset="utf-8" /><title>Component view</title></head>
       <body><p style="font: 13px system-ui; color: #b91c1c; padding: 16px;">{importError}</p></body>
     </html>
   ) : isLayout ? (
@@ -294,6 +294,7 @@ const C = Component as import('astro/runtime/server/index.js').AstroComponentFac
   ) : (
     <html>
       <head>
+        <meta charset="utf-8" />
         <title>{file}</title>
         {/* Editor viewer chrome: the backdrop (see backdropCss) — set:html, Astro does not evaluate {…} inside <style>. */}
         <style is:inline data-sq-head="backdrop" set:html={backdropCss} />
