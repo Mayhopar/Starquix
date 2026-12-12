@@ -31,7 +31,7 @@ export async function seedLocalVariables(doc: Y.Doc, projectId: string) {
   existing.forEach((c) => { const v = (c instanceof Y.Map ? c.get('variables') : (c as { variables?: unknown[] })?.variables) as { length?: number } | undefined; if (v && (v as { length: number }).length > 0) hasVars = true; });
   if (hasVars) return null;
   const css = await readLocalVariablesCss(projectId);
-  if (!css || !css.includes('--')) return null;
+  if (!css) return null; // a file with only text styles has no `--`
   const collection = parseCSS(css, createDefaultCollection());
   if (collection.variables.length === 0) return null;
   collection.name = 'Variables';

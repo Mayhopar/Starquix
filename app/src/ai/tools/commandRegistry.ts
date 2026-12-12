@@ -3,6 +3,7 @@
 // UI dispatch, AI tools, and TypeScript types all derive from this registry.
 
 import { z } from 'zod';
+import { VARIABLE_TYPES } from '@/core/variables/types';
 import { PAGE_SEO_FIELDS, type PageSeoField } from '@/store/seo/headSeo';
 import { BREAKPOINTS, BREAKPOINT_ORDER, type Breakpoint } from '@/store/types';
 
@@ -633,6 +634,14 @@ const variableValueSchema = z.discriminatedUnion('type', [
     type: z.literal('string'),
     value: z.string(),
   }),
+  z.object({
+    type: z.literal('text'),
+    fontFamily: z.string().optional().describe('CSS font-family, e.g. "\'Inter\', sans-serif" or "var(--font-heading)"'),
+    fontSize: z.string().optional().describe('CSS font-size, e.g. "48px", "3rem" or "clamp(2.25rem, 5vw, 3.5rem)" (one style for every screen size)'),
+    fontWeight: z.string().optional().describe('e.g. "700"'),
+    lineHeight: z.string().optional().describe('e.g. "1.1" or "56px"'),
+    letterSpacing: z.string().optional().describe('e.g. "-0.02em"'),
+  }).describe('A text style. On update, fields left out keep their value and "" clears one.'),
 ]);
 
 const variableCommands = {
@@ -661,6 +670,7 @@ const variableCommands = {
     examples: [
       'Change primary color: update_variable_value collectionId="..." variableId="..." value={type:"color", hex:"#3b82f6"}',
       'Change spacing: update_variable_value collectionId="..." variableId="..." value={type:"number", value:24, unit:"px"}',
+      'Make a text style bigger: update_variable_value collectionId="..." variableId="..." value={type:"text", fontSize:"56px"}',
     ],
   },
 
@@ -668,13 +678,14 @@ const variableCommands = {
     schema: z.object({
       collectionId: z.string().describe('Collection ID to add the variable to'),
       name: z.string().describe('Variable name WITHOUT "--" prefix (e.g. "primary", not "--primary")'),
-      type: z.enum(['color', 'number', 'string']),
+      type: z.enum(VARIABLE_TYPES),
       value: variableValueSchema.describe('Initial value applied to all modes'),
     }),
-    description: 'Create a new design variable in an existing collection. The variable becomes available as a CSS custom property (--name) usable in Tailwind arbitrary values like bg-[var(--name)].',
+    description: 'Create a new design variable in an existing collection. color/number/string become a CSS custom property (--name) usable in Tailwind arbitrary values like bg-[var(--name)]. type "text" is a text style: the class ts-name sets font family, size, weight, line height and letter spacing in one go — create one per text role (heading, body, caption) and put that class on the text.',
     category: 'variable' as const,
     examples: [
       'Add accent color: create_variable collectionId="..." name="accent" type="color" value={type:"color", hex:"#f59e0b"}',
+      'Add a heading text style (class ts-h1): create_variable collectionId="..." name="h1" type="text" value={type:"text", fontFamily:"\'Inter\', sans-serif", fontSize:"48px", fontWeight:"700", lineHeight:"1.1", letterSpacing:"-0.02em"}',
     ],
   },
 
@@ -737,7 +748,7 @@ const variableCommands = {
     schema: z.object({
       collectionId: z.string(),
       variableId: z.string(),
-      newType: z.enum(['color', 'number', 'string']),
+      newType: z.enum(VARIABLE_TYPES),
     }),
     description: 'Change a design variable\'s type. Existing values are reset to the new type\'s default.',
     category: 'variable' as const,

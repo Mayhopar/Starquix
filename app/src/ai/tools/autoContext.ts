@@ -14,6 +14,8 @@ import {
 } from '@/store/selectors';
 import { pageRoute } from '@/store/pageRoute';
 import { selectVariableCollections } from '@/store/variableSelectors';
+import { TEXT_STYLE_PREFIX, variableRef } from '@/core/variables/types';
+import { formatValue } from '@/core/variables/cssGenerator';
 import { selectProjectFonts } from '@/store/fontSelectors';
 import { selectContentCollections } from '@/store/collectionSelectors';
 import { readBlogSlotBinding } from '@/core/collections/yjsAccessors';
@@ -92,7 +94,11 @@ export function buildVariablesContext(doc: Y.Doc): string {
   const collections = selectVariableCollections(doc);
   if (collections.length === 0) return '';
 
-  const lines: string[] = ['## Design Variables', 'Use variable IDs with update_variable_value. Reference in Tailwind as bg-[var(--name)], text-[color:var(--name)], border-[color:var(--name)].', ''];
+  const lines: string[] = ['## Design Variables', 'Use variable IDs with update_variable_value. Reference in Tailwind as bg-[var(--name)], text-[color:var(--name)], border-[color:var(--name)].'];
+  if (collections.some(c => c.variables.some(v => v.type === 'text'))) {
+    lines.push(`Text styles (${TEXT_STYLE_PREFIX}*): ONE class sets font family, size, weight, line height and letter spacing. Give text its ${TEXT_STYLE_PREFIX}* class instead of font-*, text-[size], leading-* and tracking-* utilities. Never prefix it (md:${TEXT_STYLE_PREFIX}x does nothing); a utility beside it overrides it on purpose (md:text-6xl).`);
+  }
+  lines.push('');
 
   for (const col of collections) {
     const defaultMode = col.modes.find(m => m.isDefault) ?? col.modes[0];
@@ -107,9 +113,9 @@ export function buildVariablesContext(doc: Y.Doc): string {
           ? defaultVal.hex + (defaultVal.opacity < 100 ? ` opacity:${defaultVal.opacity}%` : '')
           : defaultVal.type === 'number'
             ? `${defaultVal.value}${defaultVal.unit}`
-            : defaultVal.value;
+            : defaultVal.type === 'text' ? formatValue(defaultVal) : defaultVal.value;
       }
-      lines.push(`  --${v.name} [${v.id}]  ${v.type}  ${valStr}`);
+      lines.push(`  ${variableRef(v)} [${v.id}]  ${v.type}  ${valStr}`);
     }
     lines.push('');
   }

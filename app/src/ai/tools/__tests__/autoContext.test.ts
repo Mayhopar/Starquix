@@ -71,6 +71,19 @@ describe('buildVariablesContext', () => {
   });
 });
 
+// issue #149: text styles are listed as their class, with the rule to use them.
+describe('buildVariablesContext text styles', () => {
+  it('lists ts-<name> with its CSS and says how to use it; silent without text styles', () => {
+    const doc = createEditorDoc();
+    applyCommand(doc, { type: 'ADD_VARIABLE_COLLECTION', collection: { id: 'c', name: 'Type', modes: [{ id: 'm', name: 'Light', isDefault: true }], variables: [] } });
+    expect(buildVariablesContext(doc)).not.toContain('Text styles');
+    applyCommand(doc, { type: 'ADD_VARIABLE', collectionId: 'c', variable: { id: 't', name: 'h1', type: 'text', values: { m: { type: 'text', fontFamily: 'Inter', fontSize: '48px', fontWeight: '', lineHeight: '', letterSpacing: '' } } } });
+    const out = buildVariablesContext(doc);
+    expect(out).toContain('  ts-h1 [t]  text  font-family: Inter; font-size: 48px;');
+    expect(out).toContain('Give text its ts-* class');
+  });
+});
+
 // task-267: the chat could not see which fonts the project has.
 describe('formatAutoContext fonts', () => {
   it('names the project font families, and says nothing when there are none', () => {

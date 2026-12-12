@@ -1518,9 +1518,10 @@ export const DesignBar: React.FC<DesignBarProps> = ({ onClassesChange }) => {
     breakpointOverrides,
     activeBreakpoint,
     isEditingBreakpoint,
+    isEditingVariant: isEditingBreakpoint || isEditingDark || isEditingState,
     onRemoveBreakpointOverride: handleRemoveBreakpointOverride,
     descriptor,
-  }), [breakpointOverrides, activeBreakpoint, isEditingBreakpoint, handleRemoveBreakpointOverride, descriptor]);
+  }), [breakpointOverrides, activeBreakpoint, isEditingBreakpoint, isEditingDark, isEditingState, handleRemoveBreakpointOverride, descriptor]);
 
   // A layout opened from Assets sits in the editor with nothing selected — show
   // the Layout panel (not the empty Styles/variables panel) so the right bar is
