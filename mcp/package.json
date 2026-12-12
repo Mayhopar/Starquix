@@ -1,13 +1,19 @@
 {
   "name": "starquix-mcp",
   "version": "0.1.0",
+  "mcpName": "io.github.Mayhopar/starquix",
   "license": "MIT",
-  "description": "MCP server that lets coding agents drive an open Starquix editor tab",
+  "description": "Lets a coding agent edit the Astro site open in Starquix. Starquix must be running.",
+  "keywords": ["mcp", "mcp-server", "model-context-protocol", "astro", "tailwind", "visual-editor", "website-builder", "claude-code", "codex", "cursor", "starquix"],
+  "homepage": "https://starquix.app/?utm_source=npm&utm_medium=directory&utm_campaign=agent-plugin",
+  "repository": { "type": "git", "url": "git+https://github.com/Mayhopar/Starquix.git", "directory": "mcp" },
+  "bugs": "https://github.com/Mayhopar/Starquix/issues",
   "type": "module",
   "bin": { "starquix-mcp": "./dist/cli.js" },
   "files": ["dist"],
   "scripts": {
     "build": "tsc -p tsconfig.json",
+    "prepack": "npm run build",
     "test:run": "vitest run",
     "start": "node dist/cli.js"
   },

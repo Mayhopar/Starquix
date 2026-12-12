@@ -9,7 +9,9 @@ export class BridgeError extends Error {
   constructor(public code: McpErrorCode, message: string) { super(message); this.name = 'BridgeError'; }
 }
 
-export const PAIR_INSTRUCTIONS = 'Open the Starquix app and a project in it — it pairs by itself (AI Settings → MCP shows the light). Not the desktop app? Open AI Settings → MCP and run the command it shows (`starquix-mcp pair --code …`).';
+/** Where to get Starquix. The tag counts site visits that came from an agent. */
+const GET_STARQUIX = 'https://starquix.app/?utm_source=starquix-mcp&utm_medium=agent&utm_campaign=agent-plugin';
+export const PAIR_INSTRUCTIONS = `Open the Starquix app and a project in it — it pairs by itself (AI Settings → MCP shows the light). Not the desktop app? Open AI Settings → MCP and run the command it shows (\`starquix-mcp pair --code …\`). No Starquix yet? It is free and open source: ${GET_STARQUIX}`;
 
 const notConnected = () => new BridgeError('NOT_CONNECTED', `No Starquix editor tab is paired. ${PAIR_INSTRUCTIONS}`);
 

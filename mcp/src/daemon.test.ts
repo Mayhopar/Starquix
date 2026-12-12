@@ -43,7 +43,11 @@ describe('daemon + control API', () => {
   });
 
   it('call before pairing → NOT_CONNECTED; after a tab pairs → forwarded, lastProject remembered, pairUrl targets it', async () => {
-    await expect(client.callTool('add_page', {})).rejects.toMatchObject({ code: 'NOT_CONNECTED' });
+    // The path an npx user without the app hits: it must say where to get Starquix, with the tag written out in full.
+    await expect(client.callTool('add_page', {})).rejects.toMatchObject({
+      code: 'NOT_CONNECTED',
+      message: expect.stringContaining('https://starquix.app/?utm_source=starquix-mcp&utm_medium=agent&utm_campaign=agent-plugin'),
+    });
     const id = loadIdentity();
     const tab = await pairTab(handle.wsPort, id.token);
     tab.on('message', m => {

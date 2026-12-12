@@ -8,7 +8,7 @@ import { noCatalogueCache, type CatalogueCache } from './catalogueCache.js';
 
 const STATUS_TOOL = {
   name: 'starquix_status',
-  description: 'Report whether a Starquix editor tab is paired and which project it has open. Call this first if other tools are missing.',
+  description: 'Report whether a Starquix editor tab is paired and which project it has open. Call this first if other tools are missing. When Starquix is not running, the answer says how to start it and where to get it.',
   inputSchema: { type: 'object' as const, properties: {}, additionalProperties: false },
 };
 
