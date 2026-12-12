@@ -7,11 +7,28 @@ import {
 import { forEachSourceTextEntry } from '@/store/sourceTextEntries';
 import { readsOverrideProp, type OverrideKind } from '@/utils/propOverrides';
 import { extractOpeningTag } from '@/vite-plugin/ast-updater';
+import { basenameFromAstroSource } from '@/utils/astroAssetPaths';
 
-export const INSTANCE_OVERLAY_EXPORT_MESSAGE = 'Unpushed component instance edits that cannot be saved into the files would be missing from the exported or published site. Push the changes to source or reset them before trying again. Pushing updates the shared component.';
+export type OverlayChange = 'text' | 'style' | 'image' | 'link';
+/** One edit the files can't carry: its canvas key (to select it), the component file, and what kind of change it is. */
+export interface BlockedEdit { key: string; file: string; change: OverlayChange }
+
+/** The refusal in plain words: which component, what changed, what to do (owner 2026-12-12: the old copy was cryptic). */
+export type BlockedEdits = readonly [BlockedEdit, ...BlockedEdit[]];
+export function instanceOverlayCopy([first, ...rest]: BlockedEdits, verb: 'publish' | 'export'): { title: string; detail: string } {
+  const name = basenameFromAstroSource(first.file) ?? first.file; // the Component options heading's name
+  const more = rest.length ? ` (and ${rest.length} more)` : '';
+  return {
+    title: `Your ${first.change} change to ${name}${more} can't be ${verb}ed yet.`,
+    detail: `It exists only in the editor, so the site would lose it. Select it, then in Component options pick Push changes to source (updates ${name} on every page) or Reset to master.`,
+  };
+}
 
 export class InstanceOverlayExportError extends Error {
-  constructor() { super(INSTANCE_OVERLAY_EXPORT_MESSAGE); this.name = 'InstanceOverlayExportError'; }
+  constructor(readonly edits: BlockedEdits) {
+    const copy = instanceOverlayCopy(edits, 'publish');
+    super(`${copy.title} ${copy.detail}`); this.name = 'InstanceOverlayExportError';
+  }
 }
 
 const utf8 = new TextEncoder();
@@ -51,11 +68,16 @@ export function assertNoUnpushedInstanceOverlays(doc: Y.Doc, files: ReadonlyMap<
       try { return readsOverrideProp(source, loc, kind); } catch { return false; }
     });
   };
-  const check = (key: string, kinds: readonly (OverrideKind | null)[]) => { if (!shipped(key, kinds)) throw new InstanceOverlayExportError(); };
-  forEachEditedSourceClassEntry(doc, ({ key }) => check(key, ['class']));
-  forEachSourceTextEntry(doc, ({ key }) => check(key, ['text']));
-  forEachSourceImageAttrsEntry(doc, ({ key, attributes }) =>
-    check(key, Object.keys(attributes).map(a => (a === 'src' || a === 'alt' ? a : null))));
-  forEachSourceLinkAttrsEntry(doc, ({ key, attributes, markup }) =>
-    check(key, [...(Object.keys(attributes).length ? [null] : []), ...(markup !== undefined ? ['text' as const] : [])]));
+  const blocked: BlockedEdit[] = [];
+  const check = (key: string, file: string, change: OverlayChange, kinds: readonly (OverrideKind | null)[]) => {
+    if (!shipped(key, kinds)) blocked.push({ key, file, change });
+  };
+  forEachEditedSourceClassEntry(doc, ({ key, file }) => check(key, file, 'style', ['class']));
+  forEachSourceTextEntry(doc, ({ key, file }) => check(key, file, 'text', ['text']));
+  forEachSourceImageAttrsEntry(doc, ({ key, file, attributes }) =>
+    check(key, file, 'image', Object.keys(attributes).map(a => (a === 'src' || a === 'alt' ? a : null))));
+  forEachSourceLinkAttrsEntry(doc, ({ key, file, attributes, markup }) =>
+    check(key, file, 'link', [...(Object.keys(attributes).length ? [null] : []), ...(markup !== undefined ? ['text' as const] : [])]));
+  const [first, ...rest] = blocked;
+  if (first) throw new InstanceOverlayExportError([first, ...rest]);
 }

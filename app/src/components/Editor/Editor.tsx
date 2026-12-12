@@ -97,6 +97,7 @@ import { getLocalComponentViewFile } from '@/services/localComponentView';
 import { setLocalContentSource } from '@/core/collections/content-ops';
 import { useLocalInstance } from '@/hooks/useLocalInstance';
 import { useFilesTruthMirror } from '@/hooks/useFilesTruthMirror';
+import { useRevealKey } from '@/hooks/useRevealKey';
 import { desktopDriver } from '@/services/desktopDriver';
 import { downloadFilesTruthZip } from '@/export/filesTruthZip';
 import { ExportActionError, exportFailureMessage } from '@/export/operationFailure';
@@ -187,6 +188,7 @@ function EditorContent({ projectId, onProjectMissing }: EditorContentProps) {
   const [isExporting, setIsExporting] = useState(false);
   // Publish and Versions are two windows, one open at a time (docs/plans/2026-10-20-publish-sheet-design.md S3).
   const [publishWindow, setPublishWindow] = useState<'publish' | 'versions' | 'agent' | null>(null);
+  const revealKey = useRevealKey();
   const deployGithub = useMemo(() => (isDesktop() ? { client: createGitClient(projectId) } : undefined), [projectId]);
   useAgentPull(deployGithub?.client, projectId); // Agent's published changes show up when the project opens
   const [activeDragId, setActiveDragId] = useState<string | null>(null);
@@ -977,6 +979,7 @@ function EditorContent({ projectId, onProjectMissing }: EditorContentProps) {
           projectName={project?.name || 'my-project'}
           client={deployGithub.client}
           onOpenVersions={() => setPublishWindow('versions')}
+          onShowEdit={edit => void revealKey(edit.key, edit.file).then(found => { if (!found) toast.error("Couldn't find that change on any page."); })}
         />
         <VersionsWindow
           isOpen={publishWindow === 'versions'}

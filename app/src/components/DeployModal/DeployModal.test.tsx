@@ -17,7 +17,7 @@ import { awaitProjectFiles as saveProject } from '@/services/durableEdits/source
 import { DeployModal } from './DeployModal';
 import { assertPublishable } from '@/export/filesTruthZip';
 import { deploymentFailureCopy } from '@/export/operationFailure';
-import { InstanceOverlayExportError } from '@/export/instanceOverlayGuard';
+import { InstanceOverlayExportError, type BlockedEdit } from '@/export/instanceOverlayGuard';
 
 beforeEach(() => { vi.clearAllMocks(); });
 
@@ -34,8 +34,8 @@ function desktopClient(over: Record<string, unknown> = {}) {
     ...over,
   } as unknown as Record<string, ReturnType<typeof vi.fn>>;
 }
-function Window({ client, doc, onOpenVersions = () => {} }: { client: unknown; doc?: Y.Doc; onOpenVersions?: () => void }) {
-  return <DeployModal isOpen onClose={() => {}} doc={doc ?? new Y.Doc()} projectName="p" client={client as never} onOpenVersions={onOpenVersions} />;
+function Window({ client, doc, onOpenVersions = () => {}, onShowEdit = () => {} }: { client: unknown; doc?: Y.Doc; onOpenVersions?: () => void; onShowEdit?: (edit: BlockedEdit) => void }) {
+  return <DeployModal isOpen onClose={() => {}} doc={doc ?? new Y.Doc()} projectName="p" client={client as never} onOpenVersions={onOpenVersions} onShowEdit={onShowEdit} />;
 }
 
 describe('DeployModal — the Publish window (S3/S4)', () => {
@@ -62,11 +62,15 @@ describe('DeployModal — the Publish window (S3/S4)', () => {
   it('Cloudflare ledger 38: a refused guard or an unsaved change → the deploy path\'s curated copy; nothing published', async () => {
     const client = desktopClient({ cloudflarePublish: vi.fn() });
     const doc = new Y.Doc(); doc.getMap('meta').set('projectId', 'browser_p');
-    vi.mocked(assertPublishable).mockRejectedValueOnce(new InstanceOverlayExportError());
+    const edit: BlockedEdit = { key: 'src/components/Hero.astro:3:1~s1111111111111111', file: 'src/components/Hero.astro', change: 'text' };
+    const onShowEdit = vi.fn();
+    vi.mocked(assertPublishable).mockRejectedValueOnce(new InstanceOverlayExportError([edit]));
     vi.mocked(saveProject).mockResolvedValueOnce().mockRejectedValueOnce(new Error('IndexedDB full'));
-    render(<Window client={client} doc={doc} />);
+    render(<Window client={client} doc={doc} onShowEdit={onShowEdit} />);
     fireEvent.click(await screen.findByRole('button', { name: 'Publish to Cloudflare' }));
-    expect(await screen.findByText(deploymentFailureCopy('instance-overlays').title)).toBeTruthy();
+    expect(await screen.findByText("Your text change to Hero can't be published yet.")).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Show me' })); // the notice leads to the edit (owner 2026-12-12)
+    expect(onShowEdit).toHaveBeenCalledWith(edit);
     const again = await screen.findByRole('button', { name: 'Publish to Cloudflare' });
     await waitFor(() => expect(again).toBeEnabled());
     fireEvent.click(again);

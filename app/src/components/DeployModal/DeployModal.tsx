@@ -15,7 +15,7 @@ import { assertPublishable } from '@/export/filesTruthZip';
 import { selectProjectId } from '@/store/selectors';
 import type * as Y from 'yjs';
 import { deploymentFailureCopy, type DeployFailureStage } from '@/export/operationFailure';
-import { InstanceOverlayExportError } from '@/export/instanceOverlayGuard';
+import { InstanceOverlayExportError, instanceOverlayCopy, type BlockedEdit } from '@/export/instanceOverlayGuard';
 
 interface Props {
   isOpen: boolean;
@@ -25,9 +25,11 @@ interface Props {
   client: GitClient;
   /** Swaps this window for Versions (merges, branches). */
   onOpenVersions: () => void;
+  /** Selects an edit the files can't carry, on its page (this window has closed). */
+  onShowEdit: (edit: BlockedEdit) => void;
 }
 
-export function DeployModal({ isOpen, onClose, doc, projectName, client, onOpenVersions }: Props) {
+export function DeployModal({ isOpen, onClose, doc, projectName, client, onOpenVersions, onShowEdit }: Props) {
   /** Publish to Cloudflare builds the folder on disk in main: drain the journal, then the Export guard
    *  (docs/plans/2026-10-16-cloudflare-one-click-design.md, ledger 38). A refusal carries the deploy path's curated copy. */
   const cloudflareCheck = useCallback(async () => {
@@ -38,10 +40,14 @@ export function DeployModal({ isOpen, onClose, doc, projectName, client, onOpenV
       stage = 'prepare';
       await assertPublishable(projectId, doc);
     } catch (err) {
-      const copy = deploymentFailureCopy(err instanceof InstanceOverlayExportError ? 'instance-overlays' : stage);
+      if (err instanceof InstanceOverlayExportError) {
+        const copy = instanceOverlayCopy(err.edits, 'publish');
+        throw new GitError('refused', copy.title, { detail: copy.detail, action: { label: 'Show me', onClick: () => { onClose(); onShowEdit(err.edits[0]); } } });
+      }
+      const copy = deploymentFailureCopy(stage);
       throw new GitError('refused', copy.title, { detail: copy.detail });
     }
-  }, [doc]);
+  }, [doc, onClose, onShowEdit]);
 
   return (
     <Window isOpen={isOpen} onClose={onClose} title="Publish" closeButton image={headerImage} imagePosition="center 60%">{/* owner 2026-11-30: ✕ top right, no Cancel */}

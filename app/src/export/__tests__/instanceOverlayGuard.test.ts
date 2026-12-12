@@ -6,6 +6,7 @@ import JSZip from 'jszip';
 import { db } from '@/db';
 import { acceptProjectEdit } from '@/services/durableEdits/acceptance';
 import { assertPublishable, buildFilesTruthZip, projectFilesAsArtifacts } from '../filesTruthZip';
+import { instanceOverlayCopy } from '../instanceOverlayGuard';
 
 const projectId = 'browser_export_guard';
 const key = 'src/components/Hero.astro:1:1~s1111111111111111';
@@ -27,9 +28,10 @@ it.each([
   ['sourceLinkAttributes', { href: '/unpushed', sqMarkup: '<b>Written</b>', sqSourceOwned: '1' }],
 ] as const)('refuses ZIP and deployment artifacts instead of silently dropping %s placement edits', async (map, values) => {
   const doc = makeDoc(); doc.getMap(map).set(key, entry(values));
-  await expect(buildFilesTruthZip(projectId, doc)).rejects.toThrow(/Unpushed component instance edits/);
-  await expect(projectFilesAsArtifacts(projectId, 'Project', doc)).rejects.toThrow(/Push.*reset/);
-  await expect(assertPublishable(projectId, doc)).rejects.toThrow(/Unpushed component instance edits/); // Cloudflare ledger 38
+  await expect(buildFilesTruthZip(projectId, doc)).rejects.toThrow(/can't be published yet/);
+  await expect(projectFilesAsArtifacts(projectId, 'Project', doc)).rejects.toThrow(/Push changes to source.*Reset to master/);
+  await expect(assertPublishable(projectId, doc)).rejects.toThrow(/can't be published yet/); // Cloudflare ledger 38
+  await expect(assertPublishable(projectId, doc)).rejects.toMatchObject({ edits: [{ key, file: 'src/components/Hero.astro' }] }); // Show me selects it
   expect(new TextDecoder().decode((await db.projectFiles.toArray())[0].content)).toBe(master);
   doc.destroy();
 });
@@ -45,7 +47,7 @@ it('ignores registration, no-op and source-owned carriers and permits reset with
   const zip = await JSZip.loadAsync(await blob.arrayBuffer());
   expect(await zip.file('src/components/Hero.astro')!.async('string')).toBe(master);
   doc.getMap('sourceText').set(key, entry({ textContent: 'Unpushed' }));
-  await expect(projectFilesAsArtifacts(projectId, 'Project', doc)).rejects.toThrow(/Unpushed/);
+  await expect(projectFilesAsArtifacts(projectId, 'Project', doc)).rejects.toThrow(/can't be published yet/);
   doc.getMap('sourceText').delete(key);
   expect(new TextDecoder().decode((await projectFilesAsArtifacts(projectId, 'Project', doc)).binaries[0].data)).toBe(master);
   await expect(assertPublishable(projectId, doc)).resolves.toBeUndefined();
@@ -58,7 +60,7 @@ it('joins pending acceptance before deciding whether the export would omit an in
   const accepting = acceptProjectEdit(doc, { projectId, operationId: 'pending-overlay', commands: [],
     prepare: () => wait, mutate: staged => { staged.getMap('sourceText').set(key, entry({ textContent: 'Committed' })); } });
   const exporting = buildFilesTruthZip(projectId, doc);
-  const rejected = expect(exporting).rejects.toThrow(/Unpushed/);
+  const rejected = expect(exporting).rejects.toThrow(/can't be published yet/);
   release(); await Promise.all([accepting, rejected]); doc.destroy();
 });
 
@@ -80,7 +82,7 @@ it('an override written into the files as a page prop is exported, not refused (
   expect(await zip.file('src/components/Hero.astro')!.async('string')).toBe(propMaster);
   // An attribute a prop does not carry (alt on a non-img) is still refused.
   doc.getMap('sourceImageAttributes').set(key, entry({ alt: 'x' }));
-  await expect(buildFilesTruthZip(projectId, doc)).rejects.toThrow(/Unpushed/);
+  await expect(buildFilesTruthZip(projectId, doc)).rejects.toThrow(/can't be published yet/);
   doc.destroy();
 });
 
@@ -96,7 +98,7 @@ it('an edit whose location no longer starts an element (the file moved on) never
   edit('src/components/Card.astro:40:1~s2222222222222222'); // past the end of the file
   await expect(assertPublishable(projectId, doc)).resolves.toBeUndefined();
   edit('src/components/Card.astro:3:1~s2222222222222222'); // the <article> really starts here (static class: unshippable)
-  await expect(assertPublishable(projectId, doc)).rejects.toThrow(/Unpushed component instance edits/);
+  await expect(assertPublishable(projectId, doc)).rejects.toThrow(/can't be published yet/);
   doc.destroy();
 });
 
@@ -106,7 +108,7 @@ it('an element after non-ASCII text on its line is found by character OR byte co
   for (const column of [9, 10]) { // "<b" at character 9 / UTF-8 byte 10 ("é" is two bytes)
     const doc = makeDoc();
     doc.getMap('sourceClasses').set(`src/components/Note.astro:1:${column}~s3333333333333333`, entry({ edited: true, classes: 'x y', baseClasses: 'x' }));
-    await expect(assertPublishable(projectId, doc)).rejects.toThrow(/Unpushed component instance edits/);
+    await expect(assertPublishable(projectId, doc)).rejects.toThrow(/can't be published yet/);
     doc.destroy();
   }
 });
@@ -116,6 +118,14 @@ it('a multi-line opening tag keyed at the line it ENDS on is a live element and 
     content: new TextEncoder().encode('<section\n  class="tab"\n  id="tabs">\n  <p>x</p>\n</section>\n'), isText: true });
   const doc = makeDoc();
   doc.getMap('sourceClasses').set('src/components/Tab.astro:3:1~s4444444444444444', entry({ edited: true, classes: 'tab px-4', baseClasses: 'tab' }));
-  await expect(assertPublishable(projectId, doc)).rejects.toThrow(/Unpushed component instance edits/);
+  await expect(assertPublishable(projectId, doc)).rejects.toThrow(/can't be published yet/);
   doc.destroy();
+});
+
+it('names the component, the kind of change and how many more, in plain words (owner 2026-12-12)', () => {
+  const edits = [{ key, file: 'src/components/Hero.astro', change: 'text' as const },
+    { key: 'src/components/Footer.astro:2:1~s3333333333333333', file: 'src/components/Footer.astro', change: 'style' as const }] as const;
+  expect(instanceOverlayCopy(edits, 'publish').title).toBe("Your text change to Hero (and 1 more) can't be published yet.");
+  expect(instanceOverlayCopy([edits[0]], 'export').title).toBe("Your text change to Hero can't be exported yet.");
+  expect(instanceOverlayCopy(edits, 'publish').detail).toMatch(/updates Hero on every page/);
 });

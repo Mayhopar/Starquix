@@ -226,6 +226,31 @@ export function dynamicRoutePattern(route: string): RegExp {
   );
 }
 
+/** Component usages (the host's reverse-import walk) → the doc pages that show them. A dynamic route ('/works/[slug]')
+ *  matches its seeded concrete pages ('/works/inito', …) and the literal '[slug]' placeholder page (kept when no
+ *  instances were discovered); a content usage (an .mdx entry importing the component) maps by slug to the page
+ *  rendering that entry. */
+export function usagePagesOf<P extends { id: string; name: string }>(
+  body: { usages?: readonly { route: string; dynamic?: boolean }[]; contentUsages?: readonly { slug: string }[] },
+  pages: readonly P[],
+): P[] {
+  const out = new Set<P>();
+  for (const u of body.usages ?? []) {
+    if (u.dynamic) {
+      const pattern = dynamicRoutePattern(u.route);
+      for (const p of pages) if (pattern.test(p.name)) out.add(p);
+    } else {
+      const p = pages.find(pp => pp.id === localPageId(u.route));
+      if (p) out.add(p);
+    }
+  }
+  for (const cu of body.contentUsages ?? []) {
+    const p = pages.find(pp => pp.name.toLowerCase().endsWith('/' + cu.slug));
+    if (p) out.add(p);
+  }
+  return [...out];
+}
+
 /** A dynamic route whose posts — the entries of the collection it reads — unfold under its row in Pages (growth
  *  ledger, T1): it has one parameter, so an entry's id tells its address, and isn't the blog convention's
  *  `/<that collection>/[slug]`, whose posts are pages under the page that links them. ONE rule for discovery (no page
