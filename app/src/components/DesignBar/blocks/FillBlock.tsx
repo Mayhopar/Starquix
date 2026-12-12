@@ -27,7 +27,7 @@ import { isDrawnKey, parseKey } from '@/store/types';
 import { selectCurrentPageId, selectProjectId } from '@/store/selectors';
 import { useUndoContext, type AssetSideEffect } from '@/context/UndoContext';
 import { getActiveSaveProjectId } from '@/services/pendingProjectMutations';
-import { isLocalProjectId, localPageId, dynamicRoutePattern, SQ_DEFAULTS_DIR } from '@/utils/localMode';
+import { isLocalProjectId, usagePagesOf, SQ_DEFAULTS_DIR } from '@/utils/localMode';
 import { getLocalComponentViewFile, requestPageView } from '@/services/localComponentView';
 import type { ComponentUsages } from '@/vite-plugin/project-fs';
 import { usePages } from '@/context/PagesContext';
@@ -496,33 +496,8 @@ const LegacyFillBlock: React.FC<FillBlockProps> = ({
   }, [usageComponentFile, localProjectPath, usageRevision]);
 
   const { pages: docPages, setActivePage } = usePages();
-  // Usages → openable doc pages. A dynamic route ('/works/[slug]') matches
-  // its seeded concrete instances ('/works/inito', …); the literal '[slug]'
-  // placeholder page (kept when no instances were discovered) also matches
-  // the pattern. A content usage (component imported by an .mdx entry) maps
-  // by slug to the concrete page rendering that entry.
-  const usagePages = useMemo(() => {
-    if (!usageBody) return [];
-    const seen = new Set<string>();
-    const out: Array<{ id: string; name: string }> = [];
-    const push = (p: { id: string; name: string }): void => {
-      if (!seen.has(p.id)) { seen.add(p.id); out.push({ id: p.id, name: p.name }); }
-    };
-    for (const u of usageBody.usages ?? []) {
-      if (u.dynamic) {
-        const pattern = dynamicRoutePattern(u.route);
-        for (const p of docPages) if (pattern.test(p.name)) push(p);
-      } else {
-        const p = docPages.find(pp => pp.id === localPageId(u.route));
-        if (p) push(p);
-      }
-    }
-    for (const cu of usageBody.contentUsages ?? []) {
-      const p = docPages.find(pp => pp.name.toLowerCase().endsWith('/' + cu.slug));
-      if (p) push(p);
-    }
-    return out;
-  }, [usageBody, docPages]);
+  // Usages → openable doc pages (dynamic routes and .mdx entries included).
+  const usagePages = useMemo(() => (usageBody ? usagePagesOf(usageBody, docPages) : []), [usageBody, docPages]);
 
   const { select: selectElement } = useSelectionContext();
   const goToUsagePage = useCallback((usagePageId: string) => {

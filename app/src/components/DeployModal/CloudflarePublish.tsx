@@ -132,7 +132,7 @@ export function CloudflarePublish({ client, status: s, projectName, check, layer
     'file-too-big': e => ({ title: 'A file is too big for Cloudflare.', detail: `${e.extra.file ?? 'A file'} is over 25 MB. Make it smaller, then publish again.` }),
     'not-configured': () => ({ title: 'Cloudflare sign-in is not set up in this build.' }),
     'no-keychain': () => ({ title: 'No system keychain to keep the Cloudflare sign-in.' }),
-    refused: e => ({ title: e.message, detail: e.extra.detail }), // the Export guard's curated copy (ledger 38)
+    refused: e => ({ title: e.message, detail: e.extra.detail, action: e.extra.action }), // the Export guard's curated copy (ledger 38)
   };
   const notice = error && (NOTICE[error.code]?.(error) ?? github?.noticeFor(error) ?? { title: "That didn't work.", detail: error.message });
   const primary = (label: string, disabled = false) => (

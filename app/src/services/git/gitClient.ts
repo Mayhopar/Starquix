@@ -27,8 +27,9 @@ export interface GitErrorExtra {
   suggestion?: string; settingsUrl?: string; snippet?: string; branch?: string;
   /** Cloudflare: its HTTP status (never its body), a changed price, the file over the size limit. */
   status?: number; price?: string; currency?: string; file?: string;
-  /** 'refused': the curated detail line. */
+  /** 'refused': the curated detail line, and its one action (renderer-made, never from main). */
   detail?: string;
+  action?: { label: string; onClick: () => void };
 }
 export class GitError extends Error {
   constructor(public code: GitErrorCode, message: string, public extra: GitErrorExtra = {}) { super(message); this.name = 'GitError'; }

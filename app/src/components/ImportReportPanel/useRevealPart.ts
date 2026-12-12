@@ -1,24 +1,12 @@
 import { useCallback } from 'react';
 import { normalizeLocalRoute } from '@/components/Canvas/previewSrc';
 import { usePages } from '@/context/PagesContext';
-import { useScannedElementsRef, useSelectionContext } from '@/context/SelectionContext';
+import { useSelectionContext } from '@/context/SelectionContext';
 import { partOf, type Part, type ReportItem } from '@/services/wpImport/report';
 import { localPageId } from '@/utils/localMode';
-import { getLocalScannedRoute, subscribeLocalScan } from '@/utils/localPageSync';
-import { selectOptionsFor } from '@/utils/selectOptions';
+import { onRoute, useRevealScanned } from '@/hooks/useRevealKey';
 
-const PAGE_WAIT_MS = 15_000;
 const FIND_WAIT_MS = 3_000;
-const sameRoute = (a: string | null, b: string) => a !== null && normalizeLocalRoute(a) === normalizeLocalRoute(b);
-
-/** Resolves when the canvas has scanned `route` (false after the wait). */
-function onRoute(route: string): Promise<boolean> {
-  if (sameRoute(getLocalScannedRoute(), route)) return Promise.resolve(true);
-  return new Promise((resolve) => {
-    const off = subscribeLocalScan(() => { if (sameRoute(getLocalScannedRoute(), route)) { clearTimeout(timer); off(); resolve(true); } });
-    const timer = setTimeout(() => { off(); resolve(false); }, PAGE_WAIT_MS);
-  });
-}
 
 /** The part's key on the canvas (the bridge's FIND_ELEMENT through the canvas frame), null when it isn't there. */
 export function findOnCanvas(part: Part): Promise<string | null> {
@@ -41,7 +29,7 @@ export function findOnCanvas(part: Part): Promise<string | null> {
 export function useRevealPart(): (item: ReportItem) => Promise<'shown' | 'page' | 'missing'> {
   const { pages, activePageId, setActivePage } = usePages();
   const { select } = useSelectionContext();
-  const { scannedByKeyRef } = useScannedElementsRef();
+  const reveal = useRevealScanned();
   return useCallback(async (item: ReportItem) => {
     const route = item.pages[0];
     if (route === undefined) return 'page'; // a page that isn't in the copy: nothing to open
@@ -54,11 +42,7 @@ export function useRevealPart(): (item: ReportItem) => Promise<'shown' | 'page' 
     if (!part) return 'page';
     const key = await findOnCanvas(part);
     if (!key) return 'missing';
-    // A page just opened: its scan may reach the editor a moment after the canvas answered.
-    for (let k = 0; k < 10 && !scannedByKeyRef.current.get(key); k++) await new Promise((r) => setTimeout(r, 100));
-    const element = scannedByKeyRef.current.get(key);
-    select(key, element ? selectOptionsFor(element) : undefined);
-    if (element?.rect) window.dispatchEvent(new CustomEvent('sq:canvas-reveal', { detail: { top: element.rect.top } }));
+    if (!(await reveal(key))) select(key); // the canvas found it before its scan reached the editor
     return 'shown';
-  }, [pages, activePageId, setActivePage, select, scannedByKeyRef]);
+  }, [pages, activePageId, setActivePage, select, reveal]);
 }
