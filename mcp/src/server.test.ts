@@ -2,7 +2,7 @@ import { describe, it, expect } from 'vitest';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
 import { ToolListChangedNotificationSchema } from '@modelcontextprotocol/sdk/types.js';
-import { createMcpServer } from './server';
+import { createMcpServer, SERVER_INSTRUCTIONS } from './server';
 import { BridgeError } from './tabBridge';
 
 type Fake = { paired: boolean; tools: unknown[]; call: (n: string, a: unknown, t?: number) => Promise<unknown> };
@@ -28,6 +28,11 @@ async function connect(bridge: never, cache?: { load: () => never; save: (t: unk
 }
 
 describe('createMcpServer', () => {
+  it('sends the Starquix format rules as server instructions (Claude Code puts them in its system prompt)', async () => {
+    const client = await connect(fakeBridge());
+    expect(client.getInstructions()).toBe(SERVER_INSTRUCTIONS);
+  });
+
   it('notifies tools/list_changed when the tab pairs or unpairs (the client listed before the tab connected)', async () => {
     // Regression 2026-09-20: Claude Code lists tools at startup, BEFORE the tab
     // re-pairs; without this notification the catalogue stays at starquix_status only.

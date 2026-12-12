@@ -48,6 +48,23 @@ describe('post tools + Stack', () => {
   });
 });
 
+describe('post tools refuse a body the post editor cannot open', () => {
+  it('create_post with <br> (unclosed in MDX) writes nothing and says where', async () => {
+    const tools = generateCommandTools(makeCtx());
+    const r = await (tools.create_post as ExecTool).execute({ collectionName: 'blog', slug: 'd', frontmatter: {}, body: 'Line<br>next' });
+    expect(r.success).toBe(false);
+    expect(r.message).toMatch(/1:\d+.*<br>/);
+    expect(contentOps.createPost).not.toHaveBeenCalled();
+  });
+
+  it('update_post checks a new body; a frontmatter-only update keeps working on a broken body', async () => {
+    vi.mocked(contentOps.fetchCollections).mockResolvedValueOnce([{ name: 'blog', posts: [{ slug: 'a', frontmatter: {}, body: 'x {oops' }] }] as never);
+    const tools = generateCommandTools(makeCtx());
+    expect((await (tools.update_post as ExecTool).execute({ collectionName: 'blog', slug: 'a', frontmatter: { title: 'T' } })).success).toBe(true);
+    expect((await (tools.update_post as ExecTool).execute({ collectionName: 'blog', slug: 'a', body: 'x {oops' })).success).toBe(false);
+  });
+});
+
 describe('post tool descriptions', () => {
   it('create_post and update_post teach the <Stack format', async () => {
     const { commandRegistry: COMMAND_REGISTRY } = await import('../commandRegistry');
