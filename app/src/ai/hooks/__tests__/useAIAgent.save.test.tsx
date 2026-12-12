@@ -3,6 +3,7 @@ import { renderHook, act } from '@testing-library/react';
 import { useAIAgent } from '../useAIAgent';
 import { CONFIRM_RULE } from '../../tools/commandRegistry';
 import type { ToolExecutionContext } from '../../tools/commandTools';
+import { countWeekly } from '@/services/numbers';
 const h = vi.hoisted(() => ({ session: 'chat-1', abortRef: { current: null as AbortController | null }, save: vi.fn(), update: vi.fn(), error: vi.fn(), generating: vi.fn(), success: vi.fn(), generate: vi.fn(), snapshot: vi.fn(), commitSnapshot: vi.fn(), toolCtx: null as ToolExecutionContext | null }));
 vi.mock('@/store', () => ({ useEditorDoc: () => ({}), useDispatch: () => vi.fn(), useYjsValue: () => 'page-1' }));
 vi.mock('@/context', () => ({ useClassStore: () => ({ saveAll: h.save }) }));
@@ -20,6 +21,7 @@ const NO_PROMPT = { ...p };
 vi.mock('../../tools/autoContext', () => ({ buildAutoContext: () => '', formatAutoContext: () => p.state, buildPageStructureContext: () => p.page, buildVariablesContext: () => p.variables, buildBlogContext: () => p.blog }));
 vi.mock('../../prompts/userPrompts', () => ({ loadCustomPrompts: () => ({ systemPrompt: p.saved }), DEFAULT_SYSTEM_PROMPT: '' }));
 vi.mock('../../styles/styleLibrary', () => ({ getActiveStyleSection: () => p.style, loadBundledThemes: async () => {} }));
+vi.mock('@/services/numbers', () => ({ countWeekly: vi.fn() }));
 vi.mock('react-hot-toast', () => ({ default: Object.assign(vi.fn(), { success: h.success }) }));
 beforeEach(() => {
   vi.clearAllMocks();
@@ -51,6 +53,12 @@ it('forwards deferred Push snapshots without arming the AI batch until acceptanc
   await act(async () => { await result.current.submitAgentPrompt('Push'); });
   expect(h.commitSnapshot).toHaveBeenCalledTimes(1);
 });
+it('a submitted prompt counts Used AI (TELEMETRY.md)', async () => {
+  const { result } = renderHook(() => useAIAgent());
+  await act(async () => { await result.current.submitAgentPrompt('Change spacing'); });
+  expect(countWeekly).toHaveBeenCalledWith('Used AI');
+});
+
 it('AI completion awaits the save owner before publishing success', async () => {
   let finish!: () => void;
   h.save.mockImplementationOnce(() => new Promise<void>(r => { finish = r; }));

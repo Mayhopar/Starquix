@@ -99,7 +99,7 @@ Bug fixes need a regression test. Contributing: [CONTRIBUTING.md](CONTRIBUTING.m
 
 Projects and API keys are stored on your computer. The app goes online to:
 
-- count anonymous page views with [Plausible](https://plausible.io) (no cookies; `app/src/main.tsx`);
+- send usage counts to our own server, only if you say yes (on the first run, or later in Settings) ([TELEMETRY.md](TELEMETRY.md); switch it off under Settings on the project list, and we delete what was sent). The web demo counts anonymous page views with [Plausible](https://plausible.io) instead (no cookies);
 - check GitHub for a newer release (`desktop/src/update-check.mjs`);
 - load Google Fonts when you pick a font;
 - reach the AI provider and publishing services you connect, with your own keys and accounts.

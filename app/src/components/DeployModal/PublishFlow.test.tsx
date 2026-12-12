@@ -14,8 +14,10 @@ vi.mock('@/services/desktopDriver', () => ({ desktopDriver: {} }));
 vi.mock('@/services/durableEdits/sourceMaterialization', () => ({ awaitProjectFiles: vi.fn() }));
 const seo = vi.hoisted(() => ({ ensureSiteAddress: vi.fn(async (_url: string) => {}) }));
 vi.mock('@/store/seo/seoFiles', () => seo);
+vi.mock('@/services/numbers', () => ({ count: vi.fn(), countOnce: vi.fn(), countWeekly: vi.fn() }));
 
 import { PublishFlow } from './PublishFlow';
+import { count, countOnce, countWeekly } from '@/services/numbers';
 import { GitError, type DeployStatus, type GitClient, type GitStatus, type RepoPreview, type RepoSummary } from '@/services/git/gitClient';
 
 const USER = { login: 'oleg', name: 'Oleg', email: null, avatarUrl: '', id: 7 };
@@ -954,6 +956,77 @@ describe('PublishFlow — the current GitHub destination (sheet 43–64)', () =>
     const calls = c.deployStatus.mock.calls.length;
     await act(async () => { await vi.advanceTimersByTimeAsync(30_000); });
     expect(c.deployStatus.mock.calls.length).toBe(calls);
+  });
+
+  it('usage numbers (TELEMETRY.md): a build pushed from this window that goes live counts a publish; one live on open does not', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    vi.mocked(countWeekly).mockClear(); vi.mocked(countOnce).mockClear();
+    let build = D({ state: 'success', liveUrl: 'https://oleg.github.io/site/' });
+    const c = fakeClient(status({ ...REPO, host: 'pages', changed: 1 }), { deployStatus: vi.fn(async () => build) });
+    open(c);
+    expect(await screen.findByRole('img', { name: 'Live' })).toBeTruthy();
+    expect(countWeekly).not.toHaveBeenCalled();
+    build = D({ state: 'pending', liveUrl: 'https://oleg.github.io/site/' });
+    await click('Publish');
+    expect(await screen.findByRole('img', { name: 'Building' })).toBeTruthy();
+    build = D({ state: 'success', liveUrl: 'https://oleg.github.io/site/' });
+    await act(async () => { await vi.advanceTimersByTimeAsync(10_000); });
+    await waitFor(() => expect(countWeekly).toHaveBeenCalledWith('Published'));
+    expect(countOnce).toHaveBeenCalledWith('First Publish');
+  });
+
+  describe('usage numbers: only the build this window pushed is counted', () => {
+    const live = 'https://oleg.github.io/site/';
+    let build: DeployStatus;
+    let c: ReturnType<typeof fakeClient>;
+    /** Pages, live; Publish pushes and the build runs. */
+    const publishAndBuild = async () => {
+      vi.useFakeTimers({ shouldAdvanceTime: true });
+      vi.mocked(count).mockClear(); vi.mocked(countOnce).mockClear();
+      build = D({ state: 'success', liveUrl: live });
+      c = fakeClient(status({ ...REPO, host: 'pages', changed: 1 }), { deployStatus: vi.fn(async () => build) });
+      open(c);
+      expect(await screen.findByRole('img', { name: 'Live' })).toBeTruthy();
+      build = D({ state: 'pending', liveUrl: live });
+      c.set(status({ ...REPO, host: 'pages' })); // pushed: nothing unsaved now
+      await click('Publish');
+      expect(await screen.findByRole('img', { name: 'Building' })).toBeTruthy();
+    };
+    const branch = () => screen.getByRole('combobox', { name: 'Branch' }) as HTMLSelectElement;
+    const switchTo = async (name: string, state: DeployStatus['state']) => {
+      build = D({ state, liveUrl: live });
+      c.set(status({ ...REPO, host: 'pages', branch: name }));
+      fireEvent.change(branch(), { target: { value: name } });
+      await waitFor(() => expect(branch().value).toBe(name));
+      await act(async () => { await vi.advanceTimersByTimeAsync(100); });
+    };
+    it('a failed build switched away from and back to is counted once', async () => {
+      await publishAndBuild();
+      build = D({ state: 'failure', liveUrl: live });
+      await act(async () => { await vi.advanceTimersByTimeAsync(10_000); });
+      await waitFor(() => expect(vi.mocked(count).mock.calls).toEqual([['Publish Failed']]));
+      await switchTo('redesign', 'success'); // an old good build on this branch: no publish happened
+      await switchTo('main', 'failure');
+      expect(vi.mocked(count).mock.calls).toEqual([['Publish Failed']]);
+      expect(countOnce).not.toHaveBeenCalled();
+    });
+    it('a switch while the pushed build runs: the other branch\'s old build is not counted', async () => {
+      await publishAndBuild();
+      await switchTo('redesign', 'success');
+      expect(count).not.toHaveBeenCalled();
+      expect(countOnce).not.toHaveBeenCalled();
+    });
+  });
+
+  it('usage numbers: GitHub having newer versions on Publish is the Get latest step, not a failed publish', async () => {
+    vi.mocked(count).mockClear();
+    const c = fakeClient(status({ ...REPO, host: 'netlify', ahead: 1 }), {
+      publishChanges: vi.fn(async () => { c.set(status({ ...REPO, host: 'netlify', ahead: 1, behind: 1 })); throw new GitError('behind', 'Pull first'); }) });
+    open(c);
+    await click('Publish');
+    const gh = await screen.findByRole('group', { name: 'GitHub settings' });
+    expect(await within(gh).findByText('GitHub has 1 newer version')).toBeTruthy();
+    expect(count).not.toHaveBeenCalled();
   });
 
   it('48. never polls forever: after 10 minutes it stops and offers Check again; another destination picked stops it too', async () => {

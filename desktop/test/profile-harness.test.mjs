@@ -15,6 +15,10 @@ it('isolates the profiled app like an e2e launch (a run never repoints the real 
   for (const key of e2e) expect(profile, key).toContain(key);
 });
 
+it('a tagged build never counts a profiling run, and its first-run question never covers the page', async () => {
+  for (const script of ['profile.mjs', 'filmstrip.mjs']) expect(await fs.readFile(path.join(root, 'scripts', script), 'utf8'), script).toContain("SQ_NUMBERS: 'off'");
+});
+
 it('labels CPU time per process of the app and sums the deltas per label', () => {
   const ps = (main, editor, runner, esbuild, born) => [
     `  100     1 ${main} /x/Starquix.app/Contents/MacOS/Starquix`,

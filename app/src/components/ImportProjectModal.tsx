@@ -13,6 +13,7 @@ import { importFilesTruthProject } from '@/services/projectImport/createFilesTru
 import { importFeedback } from '@/services/projectImport/importFeedback';
 import { capturedOf, desktopWpImport, importFailure, importFromUrl, importMinutes, normalizeSiteUrl, pagesTaken, progressLabel, type ImportProgress, type PageGroup } from '@/services/wpImport/importFromUrl';
 import { plural } from '@/utils/plural';
+import { count, countOnce } from '@/services/numbers';
 import type { IssueCopy } from '@/utils/operationIssue';
 import headerImage from '@/assets/images/windows/import.webp';
 
@@ -96,12 +97,15 @@ export const ImportProjectModal: React.FC<ImportProjectModalProps> = ({ isOpen, 
         const choose = (found: PageGroup[]) => new Promise<string[]>((resolve) => {
           setGroups(found); setTicked(new Set(found.map((g) => g.key))); answer.current = resolve; setState('choosing');
         });
+        count('WordPress Import Started');
         const r = await importFromUrl(normalizeSiteUrl(url), name.trim(), { onProgress: setProgress, signal, choose });
         if (signal.aborted) return; // cancelled during the last write: the project is in the list, not opened
         reset();
+        count('WordPress Import Finished'); countOnce('First Project');
         onImported(r.projectId);
       } catch (err) {
         if (signal.aborted) return;
+        count('WordPress Import Failed');
         console.error('[Import] Website failed', err);
         setError(importFailure(err));
         setState('error');
@@ -122,6 +126,7 @@ export const ImportProjectModal: React.FC<ImportProjectModalProps> = ({ isOpen, 
       console.info('[import] done', r);
       const projectId = r.projectId;
       reset();
+      countOnce('First Project');
       onImported(projectId);
     } catch (err) {
       console.error('[Import] Failed', err);

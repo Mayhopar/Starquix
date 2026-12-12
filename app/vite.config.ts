@@ -23,6 +23,8 @@ export default defineConfig(({ mode }) => {
   return {
     define: {
       'import.meta.env.VITE_SNAPSHOT_VERSION': JSON.stringify(snapshotVersion),
+      // The release version every usage count carries (desktop/package.json is the one version).
+      'import.meta.env.VITE_SQ_VERSION': JSON.stringify(JSON.parse(readFileSync(resolve(__dirname, '../desktop/package.json'), 'utf8')).version),
       // starquix-mcp is not on npm yet: a dev server points the AI Settings → MCP
       // snippets at this checkout's relay build (cd mcp && npm run build).
       // Production builds leave it empty → `npx -y starquix-mcp`.

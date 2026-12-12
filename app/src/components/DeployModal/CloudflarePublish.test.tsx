@@ -11,8 +11,10 @@ vi.mock('@/services/desktopDriver', () => ({ desktopDriver: {} }));
 vi.mock('@/services/durableEdits/sourceMaterialization', () => ({ awaitProjectFiles: vi.fn() }));
 const seo = vi.hoisted(() => ({ ensureSiteAddress: vi.fn(async (_url: string) => {}) }));
 vi.mock('@/store/seo/seoFiles', () => seo);
+vi.mock('@/services/numbers', () => ({ count: vi.fn(), countOnce: vi.fn(), countWeekly: vi.fn() }));
 
 import { CloudflarePublish } from './CloudflarePublish';
+import { count, countOnce, countWeekly } from '@/services/numbers';
 import { LoggedIn, Window } from './publishParts';
 import { GitError, type CloudflareStatus, type GitClient, type GitStatus } from '@/services/git/gitClient';
 
@@ -280,6 +282,42 @@ describe('CloudflarePublish (sheet 15–28)', () => {
     open(fakeClient([LIVE]), status({ host: 'cloudflare', changed: 1, merging: true }));
     await waitFor(() => expect((screen.getByRole('button', { name: 'Publish' }) as HTMLButtonElement).disabled).toBe(true));
     expect(screen.queryByText('Some files changed both here and on GitHub')).toBeNull();
+  });
+});
+
+describe('CloudflarePublish — usage numbers (TELEMETRY.md)', () => {
+  beforeEach(() => { vi.mocked(count).mockClear(); vi.mocked(countOnce).mockClear(); vi.mocked(countWeekly).mockClear(); });
+  it('an upload counts a publish', async () => {
+    const c = fakeClient([S(), LIVE]);
+    open(c);
+    fireEvent.click(await enabled('Publish to Cloudflare'));
+    await waitFor(() => expect(countWeekly).toHaveBeenCalledWith('Published'));
+    expect(countOnce).toHaveBeenCalledWith('First Publish');
+    expect(count).not.toHaveBeenCalled();
+  });
+  it('a failed upload counts Publish Failed, and no publish', async () => {
+    open(fakeClient([S()], { cloudflarePublish: vi.fn(async () => { throw new GitError('not-static', 'This site needs a server'); }) }));
+    fireEvent.click(await enabled('Publish to Cloudflare'));
+    expect(await screen.findByText('This site needs a server.')).toBeTruthy();
+    expect(vi.mocked(count).mock.calls).toEqual([['Publish Failed']]);
+    expect(countOnce).not.toHaveBeenCalled();
+    expect(countWeekly).not.toHaveBeenCalled();
+  });
+  const nothingCounted = () => { expect(count).not.toHaveBeenCalled(); expect(countOnce).not.toHaveBeenCalled(); expect(countWeekly).not.toHaveBeenCalled(); };
+  it('closing the sign-in window counts nothing', async () => {
+    const c = fakeClient([S()], { cloudflarePublish: vi.fn(async () => { throw new GitError('cancelled', 'Cancelled'); }) });
+    open(c);
+    fireEvent.click(await enabled('Publish to Cloudflare'));
+    await waitFor(() => expect(c.cloudflarePublish).toHaveBeenCalled());
+    await enabled('Publish to Cloudflare');
+    nothingCounted();
+  });
+  it('the account question counts nothing', async () => {
+    const two = [ACCOUNT, { id: 'acc2', name: 'Work' }];
+    open(fakeClient([S({ account: null, accounts: two })]));
+    fireEvent.click(await enabled('Publish to Cloudflare'));
+    expect(await screen.findByText('Choose the Cloudflare account to publish to.')).toBeTruthy();
+    nothingCounted();
   });
 });
 

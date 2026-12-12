@@ -16,6 +16,7 @@ import { Button, Field, InputGroup, Labeled, Menu, MenuItem } from '@/components
 import { GitHubSignIn } from '@/components/VersionPanel/GitHubSignIn';
 import { GitError, parseGitError, type DeployStatus, type GitClient, type GitStatus, type Host, type TypeCheck } from '@/services/git/gitClient';
 import { CloudflarePublish, type GitHubStep } from './CloudflarePublish';
+import { count, countOnce, countWeekly } from '@/services/numbers';
 import { chooserLabel, chooserNote, chooserReady, chosenRef, linkChosen, RepoList, RepoRows, useChooser } from './RepoChooser';
 import { bare, Block, Cancel, SiteRow, destination, DESTINATIONS, Layer, Layers, LoadingFooter, isDestination, LoggedIn, noAccess, Notices, NoticeView, open,
   adoptSiteAddress, Pane, Prop, stamp, Status, SwitchConfirm, TypeErrors, useAdoptSiteAddress, usePoll, WATCH_MS, type Destination,
@@ -114,6 +115,17 @@ export function PublishFlow({ client, projectName, check, onOpenVersions, active
   const watching = state === 'pending' || now - since < WATCH_MS; // case 40
   const polling = active && live && pick !== 'cloudflare' && !settled && !offLive && watching && !switching;
   usePoll(polling, async () => { setNow(Date.now()); setDeploy(await client.deployStatus()); });
+  // Usage numbers (TELEMETRY.md): a build pushed from this window went live or failed, counted once. A state seen on open,
+  // after a branch switch or on a re-read is not counted.
+  const lastState = useRef(state);
+  const awaitingBuild = useRef(false);
+  useEffect(() => {
+    if (state === lastState.current) return;
+    lastState.current = state;
+    if (!awaitingBuild.current || !settled) return;
+    awaitingBuild.current = false;
+    if (state === 'success') { countOnce('First Publish'); countWeekly('Published'); } else count('Publish Failed');
+  }, [state, settled]);
 
   /** One op at a time; its error lands in the notice; status is re-read either way (case 39); `done` runs after the
    *  re-read when the op went through (`false` = it stopped on purpose) — the view never flips before the status does. */
@@ -140,7 +152,7 @@ export function PublishFlow({ client, projectName, check, onOpenVersions, active
     return false;
   }
   const watch = () => { setSince(Date.now()); setNow(Date.now()); };
-  const pushed = () => { watch(); setPushedAt(Date.now()); };
+  const pushed = () => { watch(); setPushedAt(Date.now()); awaitingBuild.current = true; };
   const justPushed = pushedAt !== null && now - pushedAt < WATCH_MS;
   const reset = () => { setSwitching(false); chooser.reset(); };
   const choosing = !linked || switching;
@@ -158,7 +170,7 @@ export function PublishFlow({ client, projectName, check, onOpenVersions, active
       const r = await publishToGitHub(anyway);
       setProgress(r === false ? {} : { github: 'done', deploy: 'running' }); // pushed: the host builds it
       return r;
-    } catch (e) { setProgress({ github: 'failed' }); throw e; }
+    } catch (e) { setProgress({ github: 'failed' }); if (!newerError(parseGitError(e))) count('Publish Failed'); throw e; } // newer versions: Get latest
   }, reset);
   const publishToGitHub = async (anyway: boolean) => {
     if (!(await typesPass(anyway))) return false;
@@ -311,11 +323,13 @@ export function PublishFlow({ client, projectName, check, onOpenVersions, active
   /** The Branch dropdown = the branch you're on (what Publish pushes): unsaved changes ask first, as in Versions. */
   const switchTo = (b: string) => {
     if (b === s.branch) return;
-    if (s.changed) setPendingSwitch(b); else void run('switch', () => client.switchBranch(b));
+    if (s.changed) setPendingSwitch(b); else switchBranch(() => client.switchBranch(b));
   };
+  /** Another branch's build is not the one this window pushed: it is never counted. */
+  const switchBranch = (op: () => Promise<unknown>) => { awaitingBuild.current = false; void run('switch', op); };
   const confirm = pendingSwitch ? (
     <SwitchConfirm client={client} changed={s.changed} to={pendingSwitch} size="lg" cancel={<Cancel onClick={() => setPendingSwitch(null)} />}
-      onSwitch={op => { setPendingSwitch(null); void run('switch', op); }} />
+      onSwitch={op => { setPendingSwitch(null); switchBranch(op); }} />
   ) : null;
 
   const options = [...new Set([s.branch, ...branches])].map(b => ({ value: b, label: short(b) }));

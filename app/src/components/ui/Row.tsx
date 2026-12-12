@@ -44,6 +44,8 @@ export interface RowProps {
   eyebrow?: React.ReactNode;
   /** Right-aligned text (e.g., value display) */
   rightText?: string;
+  /** Space between the left slots and the title, replacing the size's default (e.g. 'ml-4' for 16px) */
+  titleGap?: string;
 
   /** Typed slot controls before the title (or any ReactNode, rendered as-is) */
   left?: RowSlotSpec[] | React.ReactNode;
@@ -156,6 +158,7 @@ const RowBase = forwardRef<HTMLDivElement, RowProps & { dndState?: ReturnType<ty
       caption,
       eyebrow,
       rightText,
+      titleGap,
       left,
       right,
       leftIcons,
@@ -272,7 +275,7 @@ const RowBase = forwardRef<HTMLDivElement, RowProps & { dndState?: ReturnType<ty
           )}
 
           {/* Title section */}
-          <div className={cx('flex-1 min-w-0', (leftContent || (draggable && !skeleton)) ? config.titleGap : false)}>
+          <div className={cx('flex-1 min-w-0', (leftContent || (draggable && !skeleton)) ? (titleGap ?? config.titleGap) : false)}>
             {eyebrow && <div className="text-xs truncate text-text-secondary">{skeleton ? <SkeletonText line="h-4" bar="h-2.5">{eyebrow}</SkeletonText> : eyebrow}</div>}
             {title !== undefined && <div className={titleTextClass}>{skeleton ? <SkeletonText line={config.titleLine}>{title}</SkeletonText> : title}</div>}
             {caption && <div className="text-xs truncate text-text-secondary">{skeleton ? <SkeletonText line="h-4" bar="h-2.5">{caption}</SkeletonText> : caption}</div>}

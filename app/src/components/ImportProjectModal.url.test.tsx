@@ -1,6 +1,10 @@
 import { describe, it, expect, vi } from 'vitest';
 import { render, screen, fireEvent, waitFor } from '@testing-library/react';
 import { ImportProjectModal } from './ImportProjectModal';
+import { count, countOnce } from '@/services/numbers';
+import { importFromUrl } from '@/services/wpImport/importFromUrl';
+
+vi.mock('@/services/numbers', () => ({ count: vi.fn(), countOnce: vi.fn() }));
 
 vi.mock('@/services/wpImport/importFromUrl', async (original) => ({
   ...(await original<typeof import('@/services/wpImport/importFromUrl')>()), // its pure helpers (the page count, the minutes)
@@ -51,6 +55,29 @@ describe('ImportProjectModal — website URL (desktop)', () => {
     expect((screen.getByLabelText('Project name') as HTMLInputElement).value).toBe('ex.com');
     fireEvent.click(screen.getByRole('button', { name: 'Import' }));
     await waitFor(() => expect(onImported).toHaveBeenCalledWith('browser_w'));
+  });
+
+  it('counts the import: started, then finished, and the first project (TELEMETRY.md)', async () => {
+    vi.mocked(count).mockClear();
+    const onImported = vi.fn();
+    render(<ImportProjectModal isOpen onClose={() => {}} onImported={onImported} />);
+    fireEvent.click(screen.getByRole('tab', { name: 'WordPress' }));
+    fireEvent.change(screen.getByLabelText('Website URL'), { target: { value: 'ex.com' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Import' }));
+    await waitFor(() => expect(onImported).toHaveBeenCalled());
+    expect(vi.mocked(count).mock.calls).toEqual([['WordPress Import Started'], ['WordPress Import Finished']]);
+    expect(countOnce).toHaveBeenCalledWith('First Project');
+  });
+
+  it('counts a failed import: started, then failed, and no first project', async () => {
+    vi.mocked(count).mockClear(); vi.mocked(countOnce).mockClear();
+    vi.mocked(importFromUrl).mockRejectedValueOnce(new Error('site down'));
+    render(<ImportProjectModal isOpen onClose={() => {}} onImported={() => {}} />);
+    fireEvent.click(screen.getByRole('tab', { name: 'WordPress' }));
+    fireEvent.change(screen.getByLabelText('Website URL'), { target: { value: 'ex.com' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Import' }));
+    await waitFor(() => expect(vi.mocked(count).mock.calls).toEqual([['WordPress Import Started'], ['WordPress Import Failed']]));
+    expect(countOnce).not.toHaveBeenCalled();
   });
 
   it('is the window for both ways in; the ✕ while a website is being imported stops it: nothing is created, nothing is said', async () => {

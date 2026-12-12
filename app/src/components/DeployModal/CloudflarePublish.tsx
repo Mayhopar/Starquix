@@ -9,6 +9,7 @@ import { ChevronDownIcon } from '@/assets/icons';
 import { Button, Field, InputGroup, Labeled, Menu, MenuItem } from '@/components/ui';
 import { GitError, parseGitError, type CloudflareStatus, type DomainState, type GitClient, type GitErrorCode, type GitStatus } from '@/services/git/gitClient';
 import { CloudflareDomain, dash } from './CloudflareDomain';
+import { count, countOnce, countWeekly } from '@/services/numbers';
 import { bare, Cancel, LoadingFooter, LoggedIn, SiteRow, Notices, NoticeView, open, Pane, Prop, stamp, Status, usePoll, useReportBusy, WATCH_MS,
   adoptSiteAddress, type Notice, type StateBadge } from './publishParts';
 
@@ -85,7 +86,7 @@ export function CloudflarePublish({ client, status: s, projectName, check, layer
     let ok = false;
     try { await fn(); ok = true; } catch (e) {
       const g = parseGitError(e);
-      if (name === 'publish' && g.code !== 'choose-account' && g.code !== 'cancelled') setPublishFailed(true); // Deploy's circle: a red cross
+      if (name === 'publish' && g.code !== 'choose-account' && g.code !== 'cancelled') { setPublishFailed(true); count('Publish Failed'); } // Deploy's circle: a red cross
       if (g.code === 'choose-account') setWaiting(true); // the re-read shows the account select
       else if (g.code !== 'cancelled') setError(g); // ledger 2: closing the window is a choice
     } finally {
@@ -103,6 +104,7 @@ export function CloudflarePublish({ client, status: s, projectName, check, layer
     await adoptSiteAddress((await client.cloudflareAddress(projectName)).url); // before the build: the publish carries it
     const upload = async () => { await client.cloudflarePublish(projectName, st.worker ? stamp() : 'Publish site'); };
     if (github) { if (!(await github.publish(upload))) return; } else await upload();
+    countOnce('First Publish'); countWeekly('Published');
     watch();
   }
   /** Ledger 1/38: the guard, then the first click signs in and carries on. */

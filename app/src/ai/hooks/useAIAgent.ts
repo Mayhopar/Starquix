@@ -31,6 +31,7 @@ import { extractAffectedKey, extractTouchedKey } from '../utils/activityKeys';
 import { formatActivitiesForModel, upsertThought, closeThoughts } from '../utils/activityFeed';
 import { StreamPreviewFeed } from '../utils/partialArgs';
 import type { StreamPreviewEmit } from '../utils/partialArgs';
+import { countWeekly } from '@/services/numbers';
 
 /** Emit-time breakpoint stamping: a mid-run switch must retarget the preview
  *  to the frame the user is watching (run-start capture killed it — task-129). */
@@ -173,6 +174,8 @@ export function useAIAgent(
       if (!contextOverride) {
         clearContextElements();
       }
+
+      countWeekly('Used AI'); // at the start, so a failed run still counts as use
 
       // Reset state
       setError(null);

@@ -7,6 +7,7 @@ import { RouterProvider } from 'react-router-dom';
 import { Toaster } from 'react-hot-toast';
 import { router } from '@/routes';
 import { startAuthBoot } from '@/auth/bootAuth';
+import { NumbersQuestion } from '@/components/NumbersQuestion';
 
 export default function App() {
   useEffect(() => startAuthBoot(), []);
@@ -19,6 +20,7 @@ export default function App() {
       if (projectId && hasPendingUserAcceptance(projectId)) await router.navigate(`/editor/${projectId}`, { replace: true });
     }}>
       <RouterProvider router={router} />
+      <NumbersQuestion />
       <Toaster
         position="bottom-right"
         toastOptions={{
