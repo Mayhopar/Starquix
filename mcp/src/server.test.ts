@@ -63,6 +63,7 @@ describe('createMcpServer', () => {
     expect((await client.listTools()).tools.map(t => t.name)).toEqual(['starquix_status']);
     const r = await client.callTool({ name: 'starquix_status', arguments: {} });
     expect(JSON.stringify(r.content)).toContain('NOT_CONNECTED');
+    expect(JSON.stringify(r.content)).toContain('https://starquix.app/?utm_source=starquix-mcp&utm_medium=agent&utm_campaign=agent-plugin');
   });
   it('unpaired: lists the cached catalogue so a one-shot client still sees every tool; paired: refreshes the cache', async () => {
     const live = [{ name: 'add_page', description: 'd', inputSchema: { type: 'object', properties: {} } }];

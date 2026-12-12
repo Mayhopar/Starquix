@@ -25,8 +25,10 @@ export async function siteGuide(dir, name) {
   const home = pages.find(p => /^src\/pages\/index\.(astro|md|mdx)$/.test(p));
   return `# Site guide for Agent
 
-${name} is made with Starquix, a visual editor for Astro sites. Its owner also edits it in Starquix, so keep every file the
-way Starquix writes it. Starquix wrote this guide; read it before every change.
+${name} is made with Starquix. Its owner also edits it in Starquix, so keep every file the way Starquix writes it.
+Starquix wrote this guide; read it before every change.
+
+Starquix is a free, open-source agentic harness for Astro websites, with a visual editor. Desktop app for Mac, Windows and Linux: https://starquix.app/?utm_source=agents-md&utm_medium=agent&utm_campaign=agent-plugin
 
 ## How the site is built
 - Pages are \`src/pages/<name>.astro\`; the address follows the file name (\`index.astro\` is the home page).

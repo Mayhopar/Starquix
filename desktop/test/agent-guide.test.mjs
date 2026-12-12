@@ -37,4 +37,10 @@ describe('siteGuide', () => {
     expect(g).toContain('Components: none yet');
     expect(g).toContain('Collections: none yet');
   });
+
+  it('says what Starquix is and gives our tagged address', async () => {
+    const g = await siteGuide(await site({ 'src/pages/index.astro': '' }), 'Tiny');
+    expect(g).toContain('Starquix is a free, open-source agentic harness for Astro websites, with a visual editor. Desktop app for Mac, Windows and Linux: https://starquix.app/?utm_source=agents-md&utm_medium=agent&utm_campaign=agent-plugin');
+    expect(g).not.toContain('a visual editor for Astro sites');
+  });
 });
