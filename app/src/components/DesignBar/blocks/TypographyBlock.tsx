@@ -7,7 +7,7 @@ import { MoreIcon as SharedMoreIcon } from '@/assets/icons';
  */
 
 import React, { useState, useCallback, useRef, useMemo, useEffect } from 'react';
-import { findClass, setClass, parseClasses, cssColorToHex } from '../utils';
+import { findClass, setClass, parseClasses, cssColorToHex, splitLength } from '../utils';
 import { getClassesByGroup, removeClassesByGroup } from '@/core/classes/properties';
 import { ColorPicker } from '../ColorPicker';
 import { arrowStep, Field, FieldChevron, IconButton, Popover, Menu, MenuItem, OperationNotice, cx, type SelectOption } from '@/components/ui';
@@ -268,9 +268,14 @@ const typed = (prop: string, re: RegExp, bareUnit: string, valid: (n: number) =>
 
 const typedWeight = typed('font', /^(\d+)$/, '', n => n >= 1 && n <= 1000);
 
-/** Per field: its presets, what a typed value writes, and how it reads a suffix when not as `presetText`.
- *  A bare line height is CSS's multiplier. */
-const FIELDS: Record<string, { presets: SelectOption[]; write: (text: string) => string | null; read?: (value: string) => string }> = {
+/** Per field: its presets, what a typed value writes, how it reads a suffix when not as `presetText`, and the units its
+ *  number can take (the first is what a bare number means). A bare line height is CSS's multiplier, "×". */
+const FIELDS: Record<string, {
+  presets: SelectOption[];
+  write: (text: string) => string | null;
+  read?: (value: string) => string;
+  units?: string[];
+}> = {
   weight: {
     presets: FONT_STYLES,
     // Preset names ("Bold Italic") match before write; a typed number keeps a typed "italic": "650 italic".
@@ -286,13 +291,15 @@ const FIELDS: Record<string, { presets: SelectOption[]; write: (text: string) =>
     presets: FONT_SIZES,
     write: typed('text', /^(\d*\.?\d+)(px|rem|em)?$/, 'px', n => n > 0),
     read: (v: string) => presetText(FONT_SIZES, v).replace(/px$/, ''),
+    units: ['px', 'rem', 'em'],
   },
   lineHeight: {
     presets: LINE_HEIGHTS,
     write: typed('leading', /^(\d*\.?\d+)(px|rem|em|%)?$/, ''),
     read: (v: string) => (/^\d+$/.test(v) ? `${Number(v) * 4}px` : presetText(LINE_HEIGHTS, v)), // leading-6 = 1.5rem
+    units: ['×', 'px', '%', 'em'],
   },
-  letterSpacing: { presets: LETTER_SPACINGS, write: typed('tracking', /^(-?\d*\.?\d+)(px|rem|em)?$/, 'px') },
+  letterSpacing: { presets: LETTER_SPACINGS, write: typed('tracking', /^(-?\d*\.?\d+)(px|rem|em)?$/, 'px'), units: ['px', 'em', 'rem'] },
 };
 
 /** Pick a preset from the menu, or type any value: Enter / blur commits, Esc reverts, empty clears. */
@@ -310,13 +317,22 @@ const PresetField: React.FC<{
   const [open, setOpen] = useState(false);
   const menuRef = useRef<HTMLButtonElement>(null);
   const revert = useRef(false); // Esc: the blur it causes must not commit
-  const display = (v: string) => field.read?.(v) ?? presetText(field.presets, v);
-  const shown = display(value);
+  // A number shows apart from its unit, which the unit dropdown holds: "1.5" + rem. A preset name has no unit.
+  const parts = (v: string) => {
+    const text = field.read?.(v) ?? presetText(field.presets, v);
+    const l = field.units && splitLength(text, field.units[0]);
+    return l ? { text: l.num, unit: l.unit } : { text, unit: undefined };
+  };
+  const read = parts(value);
+  const shown = read.text;
+  const unit = mixed ? undefined : read.unit; // several selected: no one unit
+  /** A bare typed number takes the field's current unit ("×" writes none). */
+  const withUnit = (t: string, u = unit) => (u && /^-?\d*\.?\d+$/.test(t) ? t + (u === '×' ? '' : u) : t);
   const commit = (text: string) => {
     const t = text.trim();
     if (t === shown) return;
     const preset = field.presets.find(p => p.label.toLowerCase() === t.toLowerCase() || p.value === t);
-    const next = t === '' ? '' : preset ? preset.value : field.write(t);
+    const next = t === '' ? '' : preset ? preset.value : field.write(withUnit(t));
     if (next !== null) onChange(next);
   };
   return (
@@ -336,8 +352,8 @@ const PresetField: React.FC<{
           const at = Number.isFinite(num) ? -1 : field.presets.findIndex(p => p.label.toLowerCase() === text.toLowerCase());
           const n = at >= 0 ? arrowStep(e, at, 0, field.presets.length - 1) : arrowStep(e, num);
           if (n !== null) {
-            const next = at >= 0 ? field.presets[n].value : field.write(`${n}${text.replace(/^-?\d*\.?\d+/, '')}`);
-            if (next !== null && next !== value) { onChange(next); setDraft(display(next)); }
+            const next = at >= 0 ? field.presets[n].value : field.write(withUnit(`${n}${text.replace(/^-?\d*\.?\d+/, '')}`));
+            if (next !== null && next !== value) { onChange(next); setDraft(parts(next).text); }
             return;
           }
           if (e.key !== 'Enter' && e.key !== 'Escape') return;
@@ -349,6 +365,9 @@ const PresetField: React.FC<{
           revert.current = false;
           setDraft(null);
         }}
+        units={field.units}
+        unit={unit}
+        onUnitChange={(u) => { const next = field.write(withUnit(shown, u)); if (next !== null) onChange(next); }}
         trailing={
           <IconButton ref={menuRef} size="sm" aria-label={`${ariaLabel} options`} onClick={() => setOpen(!open)}
             className="w-4 h-4 bg-transparent hover:bg-transparent">
@@ -879,7 +898,7 @@ export const TypographyBlock: React.FC<TypographyBlockProps> = ({
 
       {/* Row 5: Text Alignment (icon buttons) + Three Dots Menu */}
       <div className="flex gap-1">
-        <div className="flex-1 flex border border-input-stroke rounded-sm overflow-hidden bg-input-fill">
+        <div className="flex-1 flex border border-input-stroke hover:border-input-stroke-hover transition-colors rounded-sm overflow-hidden bg-input-fill">
           {['left', 'center', 'right'].map(align => {
             const Icon = alignIcons[align];
             return (
@@ -888,7 +907,7 @@ export const TypographyBlock: React.FC<TypographyBlockProps> = ({
                 active={!mixed.align && textAlign === align}
                 className={cx(
                   'flex-1 w-auto h-auto py-1.5 px-2 rounded-none',
-                  (mixed.align || textAlign !== align) && 'bg-transparent text-text hover:text-text'
+                  (mixed.align || textAlign !== align) && 'bg-transparent'
                 )}
                 onClick={() => handleTextAlignChange(textAlign === align ? '' : align)}
                 title={`Align ${align}`}
@@ -905,7 +924,7 @@ export const TypographyBlock: React.FC<TypographyBlockProps> = ({
             ref={buttonRef}
             onClick={() => setIsMenuOpen(!isMenuOpen)}
             active={!!(hasAdvancedOptions || isMenuOpen)}
-            className="w-auto h-auto p-1.5 border border-stroke"
+            className="w-auto h-auto p-1.5 border border-input-stroke"
             title="More options"
           >
             <ThreeDotsIcon className="w-4 h-4" />

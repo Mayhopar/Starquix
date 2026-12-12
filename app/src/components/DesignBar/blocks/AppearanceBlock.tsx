@@ -11,7 +11,7 @@ import { OpacityIcon as SharedOpacityIcon } from '@/assets/icons';
  */
 
 import React, { useState, useCallback, useMemo } from 'react';
-import { findClass, setClass } from '../utils';
+import { findClass, setClass, splitLength, lengthProps } from '../utils';
 import { resolveToClass, optimizeBorderRadiusClasses } from '@/core/classes/vocabulary';
 import { IndividualIcon, ScaleIcon, RadiusTlIcon, RadiusTrIcon, RadiusBlIcon, RadiusBrIcon } from '@/assets/icons';
 import { SegmentedControl, Field, InputGroup, Row, IconButton } from '@/components/ui';
@@ -69,8 +69,17 @@ type Corner = 'tl' | 'tr' | 'bl' | 'br';
 const CORNERS: Corner[] = ['tl', 'tr', 'bl', 'br'];
 
 // Regex patterns - defined once for reuse
-const ROUNDED_GENERAL_PATTERN = /^rounded(-none|-sm|-md|-lg|-xl|-2xl|-3xl|-full|-\[\d+px\])?$/;
-const ROUNDED_ARBITRARY_PATTERN = /^rounded-\[(\d+)px\]$/;
+const ROUNDED_GENERAL_PATTERN = /^rounded(-none|-sm|-md|-lg|-xl|-2xl|-3xl|-full|-\[[^\]]+\])?$/;
+const RADIUS_UNITS = ['px', '%', 'rem'];
+/** A radius suffix as a length ("8px", "50%", "0.5rem"): the scale in px, `full` = 9999px. Null when not a radius. */
+const RADIUS_SCALE: Record<string, string> = { none: '0px', sm: '2px', '': '4px', md: '6px', lg: '8px', xl: '12px', '2xl': '16px', '3xl': '24px', full: '9999px' };
+const radiusOf = (suffix: string): string | null => {
+  const arbitrary = suffix.match(/^\[(\d*\.?\d+[a-z%]*)\]$/);
+  const l = arbitrary && splitLength(arbitrary[1]);
+  if (l) return l.num + l.unit;
+  return RADIUS_SCALE[suffix] ?? null;
+};
+const toLength = (text: string) => { const l = splitLength(text) ?? { num: '0', unit: 'px' }; return { value: Math.max(0, Number(l.num)), unit: l.unit }; };
 // Uniform scale only (scale-x-*/scale-y-* untouched)
 const SCALE_PATTERN = /^scale-(\d+|\[\d*\.?\d+%?\])$/;
 const TW_SCALE_STEPS = new Set([0, 50, 75, 90, 95, 100, 105, 110, 125, 150]);
@@ -125,50 +134,16 @@ const parseZIndex = (classes: string): string => {
   return match ? match[1] : '';
 };
 
-const parseRounded = (classes: string): number => {
-  // Check for arbitrary value: rounded-[8px]
-  const arbitraryToken = findClass(classes, ROUNDED_ARBITRARY_PATTERN);
-  if (arbitraryToken) {
-    const match = arbitraryToken.match(ROUNDED_ARBITRARY_PATTERN);
-    return match ? parseInt(match[1], 10) : 0;
-  }
-
-  // Check for scale values and convert to approximate px
-  if (findClass(classes, /^rounded-none$/)) return 0;
-  if (findClass(classes, /^rounded-sm$/)) return 2;
-  if (findClass(classes, /^rounded$/)) return 4;
-  if (findClass(classes, /^rounded-md$/)) return 6;
-  if (findClass(classes, /^rounded-lg$/)) return 8;
-  if (findClass(classes, /^rounded-xl$/)) return 12;
-  if (findClass(classes, /^rounded-2xl$/)) return 16;
-  if (findClass(classes, /^rounded-3xl$/)) return 24;
-  if (findClass(classes, /^rounded-full$/)) return 9999;
-
-  return 0;
+const parseRounded = (classes: string): string => {
+  const token = findClass(classes, ROUNDED_GENERAL_PATTERN);
+  return (token && radiusOf(token.replace(/^rounded-?/, ''))) || '0px';
 };
 
 // Parse corner-specific radius, returns null if not explicitly set
-const parseCornerRoundedExplicit = (classes: string, corner: Corner): number | null => {
-  // Check for arbitrary value: rounded-tl-[8px]
-  const arbitraryPattern = new RegExp(`^rounded-${corner}-\\[(\\d+)px\\]$`);
-  const arbitraryToken = findClass(classes, arbitraryPattern);
-  if (arbitraryToken) {
-    const match = arbitraryToken.match(arbitraryPattern);
-    return match ? parseInt(match[1], 10) : 0;
-  }
-
-  // Check for scale values
-  if (findClass(classes, new RegExp(`^rounded-${corner}-none$`))) return 0;
-  if (findClass(classes, new RegExp(`^rounded-${corner}-sm$`))) return 2;
-  if (findClass(classes, new RegExp(`^rounded-${corner}$`))) return 4;
-  if (findClass(classes, new RegExp(`^rounded-${corner}-md$`))) return 6;
-  if (findClass(classes, new RegExp(`^rounded-${corner}-lg$`))) return 8;
-  if (findClass(classes, new RegExp(`^rounded-${corner}-xl$`))) return 12;
-  if (findClass(classes, new RegExp(`^rounded-${corner}-2xl$`))) return 16;
-  if (findClass(classes, new RegExp(`^rounded-${corner}-3xl$`))) return 24;
-  if (findClass(classes, new RegExp(`^rounded-${corner}-full$`))) return 9999;
-
-  return null; // Not explicitly set
+const parseCornerRoundedExplicit = (classes: string, corner: Corner): string | null => {
+  const re = new RegExp(`^rounded-${corner}(?:-(.+))?$`);
+  const token = findClass(classes, re);
+  return token ? radiusOf(token.match(re)![1] ?? '') : null;
 };
 
 const hasCornerSpecificClasses = (classes: string): boolean => {
@@ -205,13 +180,13 @@ const removeAllRoundedClasses = (classes: string): string => {
   result = setClass(result, ROUNDED_GENERAL_PATTERN, null);
   // Remove corner-specific
   for (const corner of CORNERS) {
-    result = setClass(result, new RegExp(`^rounded-${corner}(-none|-sm|-md|-lg|-xl|-2xl|-3xl|-full|-\\[\\d+px\\])?$`), null);
+    result = setClass(result, new RegExp(`^rounded-${corner}(-none|-sm|-md|-lg|-xl|-2xl|-3xl|-full|-\\[[^\\]]+\\])?$`), null);
   }
   return result;
 };
 
 /** Each corner as the fields show it: its own token, else the general radius. */
-const cornerValues = (classes: string): Record<Corner, number> => {
+const cornerValues = (classes: string): Record<Corner, string> => {
   const general = parseRounded(classes);
   const value = (corner: Corner) => parseCornerRoundedExplicit(classes, corner) ?? general;
   return { tl: value('tl'), tr: value('tr'), bl: value('bl'), br: value('br') };
@@ -222,7 +197,7 @@ const cornerValues = (classes: string): Record<Corner, number> => {
 // each write owns (only those tokens change on every member, design §2)
 // ============================================================================
 
-const CORNER_READERS: Record<Corner, (classes: string) => number> = {
+const CORNER_READERS: Record<Corner, (classes: string) => string> = {
   tl: c => cornerValues(c).tl, tr: c => cornerValues(c).tr, bl: c => cornerValues(c).bl, br: c => cornerValues(c).br,
 };
 const ownsCorner = (corner: Corner): Owns => {
@@ -356,40 +331,33 @@ export const AppearanceBlock: React.FC<AppearanceBlockProps> = ({
     // Remove all rounded classes
     let newClasses = removeAllRoundedClasses(classes);
 
-    // Add new class if value is valid
-    const numValue = parseInt(value, 10);
-    if (!isNaN(numValue) && numValue > 0) {
-      const radiusClass = resolveToClass('rounded', numValue, 'px');
-      newClasses = newClasses + ' ' + radiusClass;
-    }
+    const r = toLength(value);
+    if (r.value > 0) newClasses += ' ' + resolveToClass('rounded', r.value, r.unit);
 
     onClassesChange(newClasses.trim(), OWNS.radius);
   }, [classes, onClassesChange]);
 
   const handleCornerRoundedChange = useCallback((corner: Corner, value: string) => {
-    const numValue = parseInt(value, 10);
-    const cornerValue = !isNaN(numValue) && numValue >= 0 ? numValue : 0;
+    const cornerValue = toLength(value);
 
     // Several selected: ONLY this corner's token (0 stays explicit: a member's general radius must not show
     // through) — never re-normalized from the shown values, which are Mixed/merged (design §2).
     if (isMulti) {
-      onClassesChange(resolveToClass(`rounded-${corner}`, cornerValue, 'px'), OWNS.corner[corner]);
+      onClassesChange(resolveToClass(`rounded-${corner}`, cornerValue.value, cornerValue.unit), OWNS.corner[corner]);
       return;
     }
 
     // Remove all rounded classes first
     let newClasses = removeAllRoundedClasses(classes);
 
-    // Get current effective values for all corners
+    // Current effective values for all corners, the changed one updated
     const currentValues = {
-      tl: cornerRounded.tl,
-      tr: cornerRounded.tr,
-      bl: cornerRounded.bl,
-      br: cornerRounded.br
+      tl: toLength(cornerRounded.tl),
+      tr: toLength(cornerRounded.tr),
+      bl: toLength(cornerRounded.bl),
+      br: toLength(cornerRounded.br),
+      [corner]: cornerValue,
     };
-
-    // Update the changed corner
-    currentValues[corner] = cornerValue;
 
     // Use vocabulary to optimize corner classes
     const optimizedClasses = optimizeBorderRadiusClasses(currentValues);
@@ -403,11 +371,10 @@ export const AppearanceBlock: React.FC<AppearanceBlockProps> = ({
     if (isMulti) { setExpanded(!expanded); return; } // UI-only while ≥2 are selected (design §2)
     if (!expanded) {
       // Expanding: convert single rounded to 4 corner classes
-      if (rounded > 0 && !hasCornerClasses) {
+      const r = toLength(rounded);
+      if (r.value > 0 && !hasCornerClasses) {
         let newClasses = removeAllRoundedClasses(classes);
-        const cornerClasses = optimizeBorderRadiusClasses({
-          tl: rounded, tr: rounded, bl: rounded, br: rounded
-        });
+        const cornerClasses = optimizeBorderRadiusClasses({ tl: r, tr: r, bl: r, br: r });
         newClasses = newClasses + ' ' + cornerClasses.join(' ');
         onClassesChange(newClasses.trim(), OWNS.radius);
       }
@@ -416,10 +383,8 @@ export const AppearanceBlock: React.FC<AppearanceBlockProps> = ({
       // Collapsing: always allow, convert to single if all same
       if (allCornersEqual) {
         let newClasses = removeAllRoundedClasses(classes);
-        if (cornerRounded.tl > 0) {
-          const radiusClass = resolveToClass('rounded', cornerRounded.tl, 'px');
-          newClasses = newClasses + ' ' + radiusClass;
-        }
+        const r = toLength(cornerRounded.tl);
+        if (r.value > 0) newClasses += ' ' + resolveToClass('rounded', r.value, r.unit);
         onClassesChange(newClasses.trim(), OWNS.radius);
       }
       // If corners are different, keep corner classes but collapse UI
@@ -506,8 +471,7 @@ export const AppearanceBlock: React.FC<AppearanceBlockProps> = ({
               icon={<RadiusTlIcon className="w-4 h-4" />}
               aria-label="Corner radius"
               mixed={mixed.radius}
-              value={allCornersEqual ? rounded : ''}
-              onChange={handleRoundedChange}
+              {...lengthProps(allCornersEqual ? cornerRounded.tl : '', RADIUS_UNITS, handleRoundedChange)}
               type="number"
               placeholder={allCornersEqual ? '0' : `${cornerRounded.tl}, ${cornerRounded.tr}, ${cornerRounded.bl}, ${cornerRounded.br}`}
               min={0}
@@ -520,8 +484,7 @@ export const AppearanceBlock: React.FC<AppearanceBlockProps> = ({
                 icon={<RadiusTlIcon className="w-4 h-4" />}
                 aria-label={`${CORNER_NAMES.tl} radius`}
                 mixed={mixed.tl}
-                value={cornerRounded.tl}
-                onChange={(v) => handleCornerRoundedChange('tl', v)}
+                {...lengthProps(cornerRounded.tl, RADIUS_UNITS, (v) => handleCornerRoundedChange('tl', v))}
                 type="number"
                 placeholder="0"
                 min={0}
@@ -530,8 +493,7 @@ export const AppearanceBlock: React.FC<AppearanceBlockProps> = ({
                 icon={<RadiusTrIcon className="w-4 h-4" />}
                 aria-label={`${CORNER_NAMES.tr} radius`}
                 mixed={mixed.tr}
-                value={cornerRounded.tr}
-                onChange={(v) => handleCornerRoundedChange('tr', v)}
+                {...lengthProps(cornerRounded.tr, RADIUS_UNITS, (v) => handleCornerRoundedChange('tr', v))}
                 type="number"
                 placeholder="0"
                 min={0}
@@ -540,8 +502,7 @@ export const AppearanceBlock: React.FC<AppearanceBlockProps> = ({
                 icon={<RadiusBlIcon className="w-4 h-4" />}
                 aria-label={`${CORNER_NAMES.bl} radius`}
                 mixed={mixed.bl}
-                value={cornerRounded.bl}
-                onChange={(v) => handleCornerRoundedChange('bl', v)}
+                {...lengthProps(cornerRounded.bl, RADIUS_UNITS, (v) => handleCornerRoundedChange('bl', v))}
                 type="number"
                 placeholder="0"
                 min={0}
@@ -550,8 +511,7 @@ export const AppearanceBlock: React.FC<AppearanceBlockProps> = ({
                 icon={<RadiusBrIcon className="w-4 h-4" />}
                 aria-label={`${CORNER_NAMES.br} radius`}
                 mixed={mixed.br}
-                value={cornerRounded.br}
-                onChange={(v) => handleCornerRoundedChange('br', v)}
+                {...lengthProps(cornerRounded.br, RADIUS_UNITS, (v) => handleCornerRoundedChange('br', v))}
                 type="number"
                 placeholder="0"
                 min={0}

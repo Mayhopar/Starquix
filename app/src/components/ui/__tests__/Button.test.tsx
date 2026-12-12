@@ -6,6 +6,7 @@ import { describe, it, expect, vi } from 'vitest';
 import { render, fireEvent, screen } from '@testing-library/react';
 import { Button } from '../Button';
 import { IconButton } from '../IconButton';
+import { fieldTrigger } from '../Field';
 
 describe('ui/Button', () => {
   it('label mode', () => {
@@ -145,5 +146,24 @@ describe('ui/Button weight', () => {
         unmount();
       }
     }
+  });
+});
+
+describe('hover lights a stroke, never swaps a field fill', () => {
+  // Owner 2026-12-11: the see-through bg-bg-hover on bg-input-fill read darker and brown; fields only light their edge.
+  it('IconButton keeps its fill and lights its ink and stroke', () => {
+    render(<IconButton aria-label="I"><svg /></IconButton>);
+    const cls = screen.getByRole('button').className;
+    expect(cls).toContain('bg-input-fill');
+    expect(cls).toContain('hover:border-input-stroke-hover');
+    expect(cls).not.toMatch(/(^|\s)hover:bg-/);
+  });
+
+  it('a field-shaped trigger (fieldTrigger) keeps the field fill on hover', () => {
+    render(<Button variant="outline" className={fieldTrigger}>Sans</Button>);
+    const cls = screen.getByRole('button').className;
+    expect(cls).toContain('hover:bg-input-fill');
+    expect(cls).not.toContain('hover:bg-bg-hover');
+    expect(cls).toContain('hover:border-input-stroke-hover');
   });
 });

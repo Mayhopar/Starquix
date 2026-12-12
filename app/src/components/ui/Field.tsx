@@ -23,7 +23,23 @@ import { Skeleton } from './Skeleton';
 export const FieldChevron = () => <ChevronDownIcon className="w-4 h-4 shrink-0 text-text-secondary" />;
 /** A Button that looks like a select Field: the Field's 1px edge (a real border, not the outline's inset ring) and its
  *  4px trailing gap, so a `<FieldChevron />` as the Button's last child sits exactly where a select Field's does. */
-export const fieldTrigger = 'h-7 py-0 pr-1 font-normal bg-input-fill inset-ring-0 border border-input-stroke';
+export const fieldTrigger = 'h-7 py-0 pr-1 font-normal bg-input-fill inset-ring-0 border border-input-stroke hover:bg-input-fill hover:border-input-stroke-hover';
+
+/** THE unit on a field's right ("px", "rem", "%"): dim text that opens its list, like Photoshop's; on hover a chip
+ *  (bg-btn-secondary-fill-hover: bg-bg-hover vanishes on the field fill), no chevron of its own: a field has one. Changing it keeps the
+ *  number. The current unit is always listed, even when the field doesn't offer it (a site's `w-[10em]`). */
+export const UnitSelect: React.FC<{
+  value: string;
+  units: readonly string[];
+  onChange: (unit: string) => void;
+  'aria-label': string;
+  disabled?: boolean;
+}> = ({ value, units, onChange, disabled, 'aria-label': ariaLabel }) => (
+  <select aria-label={ariaLabel} value={value} disabled={disabled} onChange={(e) => onChange(e.target.value)}
+    className="shrink-0 min-w-4 h-4 px-0.5 last:mr-1 rounded-sm text-3xs text-text-secondary hover:text-text hover:bg-btn-secondary-fill-hover transition-colors bg-transparent outline-none cursor-pointer appearance-none text-center">
+    {(units.includes(value) ? units : [...units, value]).map(u => <option key={u} value={u}>{u}</option>)}
+  </select>
+);
 
 const SKELETON_BOX: Record<InputSize, string> = { sm: 'h-6', md: 'h-7', lg: 'h-8' }; // InputContainer's heights
 
@@ -46,6 +62,9 @@ interface FieldBaseProps {
   leftSlot?: React.ReactNode;
   /** Trailing unit string (e.g. "px", "%") — input mode only */
   unit?: string;
+  /** The units the user can pick: `unit` becomes a UnitSelect (pass `onUnitChange`). Mixed shows none: no one unit. */
+  units?: readonly string[];
+  onUnitChange?: (unit: string) => void;
   /** Trailing element (e.g. a button) */
   trailing?: React.ReactNode;
   /** Alias for trailing */
@@ -188,9 +207,12 @@ export const Field = forwardRef<HTMLInputElement | HTMLSelectElement | HTMLTextA
     // A select's chevron lies OVER the select (pointer-events none), which spans the whole box: a click anywhere in the field
     // opens it (owner 2026-11-29: the chevron area beside it did nothing). Its padding keeps the text clear of the chevron.
     const chevron = props.as === 'select' && (props.showChevron ?? true) && !trailing;
-    if (props.as !== 'select' && props.as !== 'textarea' && (props.unit ?? suffix) && !trailing) {
-      trailing = props.unit ?? suffix;
-    }
+    const unitText = props.as !== 'select' && props.as !== 'textarea' ? props.unit ?? suffix : undefined;
+    const unitSelect = props.units && props.onUnitChange && unitText != null && !props.mixed && (
+      <UnitSelect value={unitText} units={props.units} onChange={props.onUnitChange} disabled={disabled}
+        aria-label={`${props['aria-label'] ?? label ?? ''} unit`.trim()} />
+    );
+    if (unitText && !props.units && !trailing) trailing = unitText;
 
     const opensOnClick = props.as === 'select' || (!!inputProps?.readOnly && !!inputProps.onClick);
     const lg = size === 'lg';
@@ -264,6 +286,7 @@ export const Field = forwardRef<HTMLInputElement | HTMLSelectElement | HTMLTextA
             className={cx(valueClasses, 'placeholder:text-text-secondary', props.readOnly && 'text-ellipsis', props.readOnly && props.onClick && 'cursor-pointer')}
           />
         )}
+        {unitSelect}
       </InputContainer>
     );
 

@@ -13,10 +13,10 @@
 import React, { useCallback, useContext, useMemo, useState, useEffect, useRef } from 'react';
 import { GestureHostContext, getGestureScope, useValueGesture } from '@/components/ui/valueGesture';
 import { useSelectedRectOptional } from '@/context/SelectionContext';
-import { findClass, setClass, parseDimension } from '../utils';
+import { findClass, setClass, parseDimension, splitLength, lengthProps } from '../utils';
 import { deriveAxisPlacement, buildAxisEdit, axisEditTokens } from './gridPlacement';
 import { resolveToClass } from '@/core/classes/vocabulary';
-import { arrowStep, SegmentedControl, Popover, Field, IconButton, MenuItem, fieldBox } from '@/components/ui';
+import { arrowStep, SegmentedControl, Popover, Field, IconButton, MenuItem, UnitSelect, fieldBox } from '@/components/ui';
 import { useMixedValue, useMultiMembers, ownsGroups, type Owns } from '../multi/mixed';
 import {
   WrapIcon,
@@ -86,6 +86,7 @@ interface SizeState {
 
 /** The units W / H and their min / max offer. */
 const SIZE_UNITS = ['px', '%', 'vw', 'vh'];
+const GAP_UNITS = ['px', '%', 'rem', 'em'];
 /** A Mixed constraint's field: no own value. */
 const NO_LENGTH: Length = { value: 0, unit: 'px' };
 /** `50`, `50%`, `100vh`: a typed size; a bare number keeps the field's unit. */
@@ -208,16 +209,17 @@ const parseDisplay = (classes: string): { mode: 'none' | 'flex' | 'grid' | 'othe
   return other ? { mode: 'other', other } : { mode: 'none', other: 'block' };
 };
 
-const parseGapValue = (token: string | undefined, prefix: string): number | null => {
+/** A gap token as a length: `gap-4` = 16px, `gap-[2rem]` = 2rem (its unit kept, never read as px). */
+const parseGapValue = (token: string | undefined, prefix: string): string | null => {
   if (!token) return null;
   const match = token.match(new RegExp(`^${prefix}-(.+)$`));
   if (!match) return null;
   const suffix = match[1];
-  if (suffix === '0') return 0;
-  const arbitrary = suffix.match(/^\[(\d+(?:\.\d+)?)(px|rem|em|%)?\]$/);
-  if (arbitrary) return parseFloat(arbitrary[1]);
+  if (suffix === '0') return '0px';
+  const arbitrary = suffix.match(/^\[(\d*\.?\d+)([a-z%]*)\]$/);
+  if (arbitrary) return `${arbitrary[1]}${arbitrary[2] || 'px'}`;
   const num = parseFloat(suffix);
-  return isNaN(num) ? null : num * 4;
+  return isNaN(num) ? null : `${num * 4}px`;
 };
 
 /** Gap fields as shown: X / Y fall back to the unified gap. */
@@ -225,8 +227,7 @@ const parseGaps = (classes: string) => {
   const gap = parseGapValue(findClass(classes, /^gap-(?![xy]-)/), 'gap');
   const gapX = parseGapValue(findClass(classes, /^gap-x-/), 'gap-x') ?? gap;
   const gapY = parseGapValue(findClass(classes, /^gap-y-/), 'gap-y') ?? gap;
-  const shown = (v: number | null) => (v !== null ? `${v}` : '');
-  return { gap: shown(gap), gapX: shown(gapX), gapY: shown(gapY) };
+  return { gap: gap ?? '', gapX: gapX ?? '', gapY: gapY ?? '' };
 };
 
 // ============================================================================
@@ -483,14 +484,6 @@ interface SizeInputProps {
   mixed: SizeMixed;
 }
 
-/** The unit of a W / H / min / max value: a sub-target in the field box (same look as SpacingBlock's unitSelectClass). */
-const UnitSelect: React.FC<{ value: string; onChange: (unit: string) => void; 'aria-label': string }> = ({ value, onChange, 'aria-label': ariaLabel }) => (
-  <select aria-label={ariaLabel} value={value} onChange={(e) => onChange(e.target.value)}
-    className="w-4 h-4 text-3xs text-text-secondary bg-transparent outline-none cursor-pointer appearance-none text-center">
-    {SIZE_UNITS.map(u => <option key={u} value={u}>{u}</option>)}
-  </select>
-);
-
 /** The selection's rendered size, muted, beside Fill / Hug / auto (owner 2026-10-06).
  *  A leaf of its own: the rect updates often (scroll, resize) — only this label re-renders.
  *  Hidden while ≥2 are selected: the rect is only the primary's (design C14). */
@@ -578,7 +571,7 @@ export const SizeInput: React.FC<SizeInputProps> = ({
 
   return (
     <div className="relative">
-      <div {...fieldBox} className="flex items-center h-7 rounded-inner bg-input-fill border border-input-stroke overflow-hidden cursor-text">
+      <div {...fieldBox} className="flex items-center h-7 rounded-inner bg-input-fill border border-input-stroke hover:border-input-stroke-hover focus-within:border-input-stroke-hover transition-colors overflow-hidden cursor-text">
         <span className="w-4 h-4 ml-1 flex items-center justify-center text-xs text-text-secondary shrink-0">
           {label}
         </span>
@@ -619,7 +612,7 @@ export const SizeInput: React.FC<SizeInputProps> = ({
           placeholder={mixed.size ? 'Mixed' : 'auto'}
         />
         {state.mode === 'fixed' && !mixed.size && (
-          <UnitSelect aria-label={`${name} unit`} value={state.unit} onChange={(unit) => onValueChange(state.value, unit)} />
+          <UnitSelect units={SIZE_UNITS} aria-label={`${name} unit`} value={state.unit} onChange={(unit) => onValueChange(state.value, unit)} />
         )}
         {!isFocused && state.mode !== 'fixed' && <MeasuredSize dimension={dimension} label={fullLabel} />}
         <IconButton
@@ -774,7 +767,7 @@ const ConstraintInput: React.FC<ConstraintInputProps> = ({
 
   return (
     <div className="relative">
-      <div {...fieldBox} className="flex items-center h-7 rounded-inner bg-input-fill border border-input-stroke overflow-hidden cursor-text">
+      <div {...fieldBox} className="flex items-center h-7 rounded-inner bg-input-fill border border-input-stroke hover:border-input-stroke-hover focus-within:border-input-stroke-hover transition-colors overflow-hidden cursor-text">
         <span className="w-4 h-4 ml-1 flex items-center justify-center text-text-secondary shrink-0">
           <Icon className="w-4 h-4" />
         </span>
@@ -800,7 +793,7 @@ const ConstraintInput: React.FC<ConstraintInputProps> = ({
           placeholder={mixed ? 'Mixed' : '0'}
           readOnly={isSpecialValue}
         />
-        {!isSpecialValue && !mixed && <UnitSelect aria-label={`${name} unit`} value={unit} onChange={(u) => onChange(value, u)} />}
+        {!isSpecialValue && !mixed && <UnitSelect units={SIZE_UNITS} aria-label={`${name} unit`} value={unit} onChange={(u) => onChange(value, u)} />}
         <IconButton
           ref={triggerRef}
           onClick={() => setIsOpen(!isOpen)}
@@ -1068,11 +1061,8 @@ export const LayoutAppearanceBlock: React.FC<LayoutAppearanceBlockProps> = ({
     newClasses = setClass(newClasses, /^gap-x-/, null);
     newClasses = setClass(newClasses, /^gap-y-/, null);
 
-    const numValue = parseFloat(trimmedValue);
-    if (trimmedValue !== '' && !isNaN(numValue) && numValue >= 0) {
-      const gapClass = resolveToClass('gap', numValue, 'px');
-      newClasses = newClasses + ' ' + gapClass;
-    }
+    const length = splitLength(trimmedValue);
+    if (length && Number(length.num) >= 0) newClasses += ' ' + resolveToClass('gap', Number(length.num), length.unit);
     onClassesChange(newClasses.trim(), OWNS.gap);
   }, [classes, onClassesChange]);
 
@@ -1083,11 +1073,8 @@ export const LayoutAppearanceBlock: React.FC<LayoutAppearanceBlockProps> = ({
     let newClasses = setClass(classes, /^gap-(?![xy]-)/, null);
     newClasses = setClass(newClasses, /^gap-x-/, null);
 
-    const numValue = parseFloat(trimmedValue);
-    if (trimmedValue !== '' && !isNaN(numValue) && numValue >= 0) {
-      const gapXClass = resolveToClass('gap-x', numValue, 'px');
-      newClasses = newClasses + ' ' + gapXClass;
-    }
+    const length = splitLength(trimmedValue);
+    if (length && Number(length.num) >= 0) newClasses += ' ' + resolveToClass('gap-x', Number(length.num), length.unit);
     onClassesChange(newClasses.trim(), OWNS.gapX);
   }, [classes, onClassesChange]);
 
@@ -1098,11 +1085,8 @@ export const LayoutAppearanceBlock: React.FC<LayoutAppearanceBlockProps> = ({
     let newClasses = setClass(classes, /^gap-(?![xy]-)/, null);
     newClasses = setClass(newClasses, /^gap-y-/, null);
 
-    const numValue = parseFloat(trimmedValue);
-    if (trimmedValue !== '' && !isNaN(numValue) && numValue >= 0) {
-      const gapYClass = resolveToClass('gap-y', numValue, 'px');
-      newClasses = newClasses + ' ' + gapYClass;
-    }
+    const length = splitLength(trimmedValue);
+    if (length && Number(length.num) >= 0) newClasses += ' ' + resolveToClass('gap-y', Number(length.num), length.unit);
     onClassesChange(newClasses.trim(), OWNS.gapY);
   }, [classes, onClassesChange]);
 
@@ -1461,7 +1445,7 @@ export const LayoutAppearanceBlock: React.FC<LayoutAppearanceBlockProps> = ({
         <div className="flex items-center pt-1">
           <div className="flex-1 grid grid-cols-2 gap-1">
             {/* Left: Alignment Grid */}
-            <div className="grid grid-cols-3 gap-y-[7px] gap-x-1 p-0.5 rounded-[6px] bg-input-fill border border-input-stroke">
+            <div className="grid grid-cols-3 gap-y-[7px] gap-x-1 p-0.5 rounded-[6px] bg-input-fill border border-input-stroke hover:border-input-stroke-hover transition-colors">
               {Array.from({ length: 9 }, (_, idx) => {
                 const row = Math.floor(idx / 3);
                 const col = idx % 3;
@@ -1484,7 +1468,7 @@ export const LayoutAppearanceBlock: React.FC<LayoutAppearanceBlockProps> = ({
                     key={idx}
                     active={isSelected}
                     className={`w-full h-6 ${
-                      isSelected ? '' : 'bg-transparent text-text-secondary hover:text-text-secondary'
+                      isSelected ? '' : 'bg-transparent'
                     }`}
                     onClick={() => handleAlignmentClick(idx)}
                     onDoubleClick={() => handleAlignmentDoubleClick(idx)}
@@ -1523,8 +1507,7 @@ export const LayoutAppearanceBlock: React.FC<LayoutAppearanceBlockProps> = ({
                     icon={<GapXIcon className="w-4 h-4" />}
                     aria-label="Horizontal gap"
                     mixed={mixed.gapX}
-                    value={gapX || gap}
-                    onChange={handleGapXChange}
+                    {...lengthProps(gapX || gap, GAP_UNITS, handleGapXChange)}
                     type="number"
                     placeholder="0"
                     min={0}
@@ -1533,8 +1516,7 @@ export const LayoutAppearanceBlock: React.FC<LayoutAppearanceBlockProps> = ({
                     icon={<GapYIcon className="w-4 h-4" />}
                     aria-label="Vertical gap"
                     mixed={mixed.gapY}
-                    value={gapY || gap}
-                    onChange={handleGapYChange}
+                    {...lengthProps(gapY || gap, GAP_UNITS, handleGapYChange)}
                     type="number"
                     placeholder="0"
                     min={0}
@@ -1546,8 +1528,7 @@ export const LayoutAppearanceBlock: React.FC<LayoutAppearanceBlockProps> = ({
                   icon={<GapIcon className="w-4 h-4" />}
                   aria-label="Gap"
                   mixed={mixed.gap}
-                  value={gap}
-                  onChange={handleGapChange}
+                  {...lengthProps(gap, GAP_UNITS, handleGapChange)}
                   type="number"
                   placeholder="0"
                   min={0}

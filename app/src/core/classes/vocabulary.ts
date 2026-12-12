@@ -573,25 +573,11 @@ export const COLOR_MAP: Map<string, string> = buildColorMap();
 // ============================================================================
 
 /**
- * Convert a value to pixels based on its unit.
- * Returns null for relative units that can't be converted (%, vh, vw, etc.)
- *
- * @param value - The numeric value
- * @param unit - The CSS unit (px, rem, em, %, vh, vw, etc.)
- * @returns The value in pixels, or null for unconvertible units
+ * The value in pixels, or null for any other unit. A unit the user picked is kept: `1rem` writes `p-[1rem]`, never
+ * the scale's `p-4` (the field would read that back as 16px, its unit snapping back), and `em` depends on the font.
  */
 export function convertToPixels(value: number, unit: string): number | null {
-  switch (unit) {
-    case 'px':
-      return value;
-    case 'rem':
-      return value * 16; // 1rem = 16px (default)
-    case 'em':
-      return value * 16; // Treat em like rem for conversion
-    default:
-      // %, vh, vw, svh, dvh, lvh, etc. cannot be converted
-      return null;
-  }
+  return unit === 'px' ? value : null;
 }
 
 // ============================================================================
@@ -805,109 +791,38 @@ export function optimizeSpacingClasses(
   sides: FourSides,
   version: TailwindVersion = 'unknown'
 ): string[] {
-  // Convert all values to pixels for comparison
-  const toPx = (s: SpacingValue): number | null => convertToPixels(s.value, s.unit);
+  const { top, right, bottom, left } = sides;
+  const same = (a: SpacingValue, b: SpacingValue) => a.value === b.value && a.unit === b.unit;
+  const cls = (suffix: string, s: SpacingValue) => resolveSpacingClass(`${property}${suffix}`, s.value, s.unit, version);
 
-  const topPx = toPx(sides.top);
-  const rightPx = toPx(sides.right);
-  const bottomPx = toPx(sides.bottom);
-  const leftPx = toPx(sides.left);
-
-  // If any value can't be converted to px, fall back to individual classes
-  if (topPx === null || rightPx === null || bottomPx === null || leftPx === null) {
-    return [
-      resolveSpacingClass(`${property}t`, sides.top.value, sides.top.unit, version),
-      resolveSpacingClass(`${property}r`, sides.right.value, sides.right.unit, version),
-      resolveSpacingClass(`${property}b`, sides.bottom.value, sides.bottom.unit, version),
-      resolveSpacingClass(`${property}l`, sides.left.value, sides.left.unit, version),
-    ];
-  }
-
-  // Check if all 4 sides are equal
-  if (topPx === rightPx && rightPx === bottomPx && bottomPx === leftPx) {
-    return [resolveSpacingClass(property, topPx, 'px', version)];
-  }
-
-  // Check if we can use x/y axes
-  const xEqual = leftPx === rightPx;
-  const yEqual = topPx === bottomPx;
-
-  if (xEqual && yEqual) {
-    // Both axes can be collapsed
-    return [
-      resolveSpacingClass(`${property}x`, leftPx, 'px', version),
-      resolveSpacingClass(`${property}y`, topPx, 'px', version),
-    ];
-  }
-
-  // Check if just x-axis can be collapsed
-  if (xEqual) {
-    return [
-      resolveSpacingClass(`${property}x`, leftPx, 'px', version),
-      resolveSpacingClass(`${property}t`, topPx, 'px', version),
-      resolveSpacingClass(`${property}b`, bottomPx, 'px', version),
-    ];
-  }
-
-  // Check if just y-axis can be collapsed
-  if (yEqual) {
-    return [
-      resolveSpacingClass(`${property}y`, topPx, 'px', version),
-      resolveSpacingClass(`${property}l`, leftPx, 'px', version),
-      resolveSpacingClass(`${property}r`, rightPx, 'px', version),
-    ];
-  }
-
-  // No optimization possible, return individual classes
-  return [
-    resolveSpacingClass(`${property}t`, topPx, 'px', version),
-    resolveSpacingClass(`${property}r`, rightPx, 'px', version),
-    resolveSpacingClass(`${property}b`, bottomPx, 'px', version),
-    resolveSpacingClass(`${property}l`, leftPx, 'px', version),
-  ];
+  if (same(top, right) && same(right, bottom) && same(bottom, left)) return [cls('', top)];
+  const xEqual = same(left, right);
+  const yEqual = same(top, bottom);
+  if (xEqual && yEqual) return [cls('x', left), cls('y', top)];
+  if (xEqual) return [cls('x', left), cls('t', top), cls('b', bottom)];
+  if (yEqual) return [cls('y', top), cls('l', left), cls('r', right)];
+  return [cls('t', top), cls('r', right), cls('b', bottom), cls('l', left)];
 }
 
 /**
  * Optimize border-radius classes by collapsing corners where possible.
  *
- * @param corners - Object with tl, tr, br, bl values in pixels
+ * @param corners - Each corner's value and unit
  * @param version - Tailwind version
  * @returns Array of optimized Tailwind classes
  */
 export function optimizeBorderRadiusClasses(
-  corners: { tl: number; tr: number; br: number; bl: number },
+  corners: { tl: SpacingValue; tr: SpacingValue; br: SpacingValue; bl: SpacingValue },
   version: TailwindVersion = 'unknown'
 ): string[] {
   const { tl, tr, br, bl } = corners;
+  const same = (a: SpacingValue, b: SpacingValue) => a.value === b.value && a.unit === b.unit;
+  const cls = (suffix: string, c: SpacingValue) => resolveToClass(`rounded${suffix}`, c.value, c.unit, version);
 
-  // All corners equal
-  if (tl === tr && tr === br && br === bl) {
-    return [resolveToClass('rounded', tl, 'px', version)];
-  }
-
-  // Top corners equal, bottom corners equal (but different from top)
-  if (tl === tr && bl === br) {
-    return [
-      resolveToClass('rounded-t', tl, 'px', version),
-      resolveToClass('rounded-b', bl, 'px', version),
-    ];
-  }
-
-  // Left corners equal, right corners equal
-  if (tl === bl && tr === br) {
-    return [
-      resolveToClass('rounded-l', tl, 'px', version),
-      resolveToClass('rounded-r', tr, 'px', version),
-    ];
-  }
-
-  // No optimization, return individual corners
-  return [
-    resolveToClass('rounded-tl', tl, 'px', version),
-    resolveToClass('rounded-tr', tr, 'px', version),
-    resolveToClass('rounded-br', br, 'px', version),
-    resolveToClass('rounded-bl', bl, 'px', version),
-  ];
+  if (same(tl, tr) && same(tr, br) && same(br, bl)) return [cls('', tl)];
+  if (same(tl, tr) && same(bl, br)) return [cls('-t', tl), cls('-b', bl)];
+  if (same(tl, bl) && same(tr, br)) return [cls('-l', tl), cls('-r', tr)];
+  return [cls('-tl', tl), cls('-tr', tr), cls('-br', br), cls('-bl', bl)];
 }
 
 // ============================================================================

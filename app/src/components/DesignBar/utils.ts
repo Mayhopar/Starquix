@@ -7,6 +7,29 @@
 import { resolveSpacingClass, resolveToClass as resolveClass } from '@/core/classes/vocabulary';
 
 // ============================================================================
+// Lengths: a number and its unit ("2rem")
+// ============================================================================
+
+/** "2rem" → { num: '2', unit: 'rem' }; a bare number takes `bare`; null when the text isn't a number. */
+export const splitLength = (text: string, bare = 'px') => {
+  const m = text.trim().match(/^(-?\d*\.?\d+)([a-z%]*)$/i);
+  return m ? { num: m[1], unit: m[2] || bare } : null;
+};
+
+/** A number Field's props for a length held as text ("2rem"): the number in the box, its unit in the UnitSelect.
+ *  Typing or stepping keeps the unit, picking a unit keeps the number; an empty field writes `units[0]`. */
+export const lengthProps = (text: string, units: readonly string[], write: (text: string) => void) => {
+  const l = splitLength(text, units[0]);
+  return {
+    value: l?.num ?? '',
+    units,
+    unit: l?.unit,
+    onChange: (v: string) => write(v.trim() === '' ? '' : `${v.trim()}${l?.unit ?? units[0]}`),
+    onUnitChange: (u: string) => { if (l) write(l.num + u); },
+  };
+};
+
+// ============================================================================
 // Class Manipulation
 // ============================================================================
 

@@ -5,6 +5,9 @@ import {
   COLOR_MAP,
   getColorClass,
   resolveColorClass,
+  resolveToClass,
+  optimizeSpacingClasses,
+  optimizeBorderRadiusClasses,
 } from './vocabulary';
 
 describe('COLOR_MAP', () => {
@@ -130,5 +133,28 @@ describe('COLOR_MAP', () => {
     it('returns null for unknown hex', () => {
       expect(resolveColorClass('#123456', 'bg')).toBeNull();
     });
+  });
+});
+
+describe('a picked unit is kept (the design bar unit dropdown)', () => {
+  it('px resolves to the scale; rem, em and % stay arbitrary', () => {
+    expect(resolveToClass('p', 16, 'px')).toBe('p-4');
+    expect(resolveToClass('p', 1, 'rem')).toBe('p-[1rem]');
+    expect(resolveToClass('gap', 2, 'em')).toBe('gap-[2em]');
+    expect(resolveToClass('text', 1.5, 'rem')).toBe('text-[1.5rem]');
+    expect(resolveToClass('rounded', 0.5, 'rem')).toBe('rounded-[0.5rem]');
+  });
+
+  it('spacing collapses equal sides of the same unit, never 16px with 1rem', () => {
+    const v = (value: number, unit: string) => ({ value, unit });
+    expect(optimizeSpacingClasses('p', { top: v(1, 'rem'), right: v(1, 'rem'), bottom: v(1, 'rem'), left: v(1, 'rem') })).toEqual(['p-[1rem]']);
+    expect(optimizeSpacingClasses('p', { top: v(16, 'px'), right: v(1, 'rem'), bottom: v(16, 'px'), left: v(1, 'rem') }))
+      .toEqual(['px-[1rem]', 'py-4']);
+  });
+
+  it('radius corners keep their units', () => {
+    const v = (value: number, unit: string) => ({ value, unit });
+    expect(optimizeBorderRadiusClasses({ tl: v(50, '%'), tr: v(50, '%'), br: v(50, '%'), bl: v(50, '%') })).toEqual(['rounded-[50%]']);
+    expect(optimizeBorderRadiusClasses({ tl: v(8, 'px'), tr: v(8, 'px'), br: v(0, 'px'), bl: v(0, 'px') })).toEqual(['rounded-t-lg', 'rounded-b-none']);
   });
 });

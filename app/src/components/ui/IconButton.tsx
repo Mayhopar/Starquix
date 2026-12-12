@@ -30,7 +30,9 @@ export const IconButton = forwardRef<HTMLButtonElement, IconButtonProps>(
           sizeStyles[size],
           active
             ? 'bg-btn-primary-fill-default text-btn-primary-text-default'
-            : 'bg-input-fill text-text-secondary hover:text-text hover:bg-bg-hover', // sits in fields: the field's own fill
+            // sits in fields: the field's own fill. Hovered, its ink lights (and its stroke, if it has one), like a field;
+            // the fill stays: the see-through bg-bg-hover swapped in on the panel read darker and brown (owner 2026-12-11)
+            : 'bg-input-fill text-text-secondary hover:text-text hover:border-input-stroke-hover',
           disabled && 'opacity-50 pointer-events-none',
           className,
         )}
