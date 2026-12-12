@@ -10,7 +10,7 @@ import { McpTab } from './McpTab';
 import { useAI } from '@/ai/AIContext';
 import { testConnection } from '@/ai/AIService';
 import type { AIConfig, AIProvider } from '@/ai/types';
-import { AVAILABLE_MODELS, DEFAULT_MODELS } from '@/ai/types';
+import { AVAILABLE_MODELS, DEFAULT_MODELS, customBaseURL, hasChatKey } from '@/ai/types';
 import { chatImageGen, IMAGE_CAPABLE_PROVIDERS, type ImageGenProvider } from '@/ai/imageGen';
 import { useMcpOptional } from '@/mcp/McpContext';
 import { loadCustomPrompts, saveCustomPrompts, DEFAULT_SYSTEM_PROMPT, type CustomPromptsStore } from '@/ai/prompts/userPrompts';
@@ -51,11 +51,12 @@ async function fetchOpenRouterModels(apiKey?: string): Promise<{ id: string; nam
 /** 'prompts' opens with the system prompt expanded. */
 export type SettingsTab = 'api' | 'prompts';
 
-// Ollama was dropped from the UI (2026-09-27).
+// Ollama was dropped from the UI (2026-09-27); Custom reaches it and any other OpenAI-compatible server.
 type ChatProvider = Exclude<AIProvider, 'ollama'>;
-const PROVIDER_LABELS: Record<ChatProvider, string> = { anthropic: 'Anthropic', openai: 'OpenAI', openrouter: 'OpenRouter' };
-const PROVIDERS: ChatProvider[] = ['anthropic', 'openai', 'openrouter'];
-const API_KEY_PLACEHOLDERS: Record<string, string> = { anthropic: 'sk-ant-...', openrouter: 'sk-or-...' };
+const PROVIDER_LABELS: Record<ChatProvider, string> = { anthropic: 'Anthropic', openai: 'OpenAI', openrouter: 'OpenRouter', custom: 'Custom' };
+const PROVIDERS: ChatProvider[] = ['anthropic', 'openai', 'openrouter', 'custom'];
+const API_KEY_PLACEHOLDERS: Record<string, string> = { anthropic: 'sk-ant-...', openrouter: 'sk-or-...', custom: 'Optional for servers on this computer' };
+const BASE_URL_RULE = 'OpenAI-compatible. https, or http on this computer.';
 const DEFAULT_KEY_PLACEHOLDER = 'sk-...';
 
 interface AISettingsProps {
@@ -81,6 +82,7 @@ function ApiForm({ onClose, bottom }: { onClose: () => void; bottom: React.React
   const [provider, setProvider] = useState<ChatProvider>((saved?.provider as ChatProvider) || 'anthropic');
   const [apiKey, setApiKey] = useState(saved?.apiKey || '');
   const [model, setModel] = useState(saved?.model || DEFAULT_MODELS[provider]);
+  const [baseURL, setBaseURL] = useState(saved?.baseURL || '');
   const [showKey, setShowKey] = useState(false);
   const [testing, setTesting] = useState(false);
   const [testResult, setTestResult] = useState<'success' | 'error' | null>(null);
@@ -107,27 +109,36 @@ function ApiForm({ onClose, bottom }: { onClose: () => void; bottom: React.React
     loadOpenRouterModels();
   }, [provider]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const handleProviderChange = (p: ChatProvider) => { setProvider(p); setModel(DEFAULT_MODELS[p]); setTestResult(null); };
+  const handleProviderChange = (p: ChatProvider) => {
+    // A key never crosses into or out of Custom: it would be sent to whatever address is typed there.
+    if (p !== provider && (p === 'custom' || provider === 'custom')) setApiKey('');
+    setProvider(p); setModel(DEFAULT_MODELS[p]); setTestResult(null);
+  };
+
+  // What Save stores and Test connection tries: the address as the chat will call it.
+  const draft: AIConfig = { provider, apiKey, model: model.trim(), baseURL: customBaseURL(baseURL) ?? undefined };
+  const ready = hasChatKey(draft);
+  const badAddress = !!baseURL.trim() && !draft.baseURL;
 
   const handleSave = () => {
     // Keep the Images section's keys: they live in the same config.
-    setConfig({ ...config, provider, apiKey, model });
+    setConfig({ ...config, ...draft });
     onClose();
   };
 
   const handleTest = async () => {
     setTesting(true);
     setTestResult(null);
-    setTestResult((await testConnection({ provider, apiKey, model })) ? 'success' : 'error');
+    setTestResult((await testConnection(draft)) ? 'success' : 'error');
     setTesting(false);
   };
 
   return (
     <Pane footer={<>
-      <Button variant="ghost" size="lg" onClick={handleTest} disabled={!apiKey || testing} label={testing ? 'Testing…' : 'Test connection'} />
+      <Button variant="ghost" size="lg" onClick={handleTest} disabled={!ready || testing} label={testing ? 'Testing…' : 'Test connection'} />
       {testResult === 'success' && <Badge variant="success">Connected</Badge>}
       <Spacer />
-      <Button variant="primary" size="lg" onClick={handleSave} disabled={!apiKey} label="Save" />
+      <Button variant="primary" size="lg" onClick={handleSave} disabled={!ready} label="Save" />
     </>}>
       <Form>
         <Labeled label="Provider">
@@ -138,22 +149,44 @@ function ApiForm({ onClose, bottom }: { onClose: () => void; bottom: React.React
             onChange={v => handleProviderChange(v as ChatProvider)}
           />
         </Labeled>
-        <Labeled label="Model" caption={provider === 'openrouter' && modelsFetchedAt ? `Updated ${new Date(modelsFetchedAt).toLocaleDateString()}` : undefined}>
-          <InputGroup layout="row" gap={2}>
+        {provider === 'custom' && (
+          <Labeled label="Base URL" caption={BASE_URL_RULE} error={badAddress ? BASE_URL_RULE : undefined}>
             <Field
               size="lg"
-              className="flex-1"
-              as="select"
+              aria-label="Base URL"
+              error={badAddress}
+              value={baseURL}
+              onChange={v => { setBaseURL(v); setTestResult(null); }}
+              placeholder="https://api.example.com/v1"
+            />
+          </Labeled>
+        )}
+        <Labeled label="Model" caption={provider === 'openrouter' && modelsFetchedAt ? `Updated ${new Date(modelsFetchedAt).toLocaleDateString()}` : undefined}>
+          {provider === 'custom' ? (
+            <Field
+              size="lg"
               aria-label="Model"
               value={model}
-              onChange={setModel}
-              disabled={loadingModels}
-              options={(provider === 'openrouter' && openRouterModels ? openRouterModels : AVAILABLE_MODELS[provider]).map(m => ({ value: m.id, label: m.name }))}
+              onChange={v => { setModel(v); setTestResult(null); }}
+              placeholder="The model name your provider gives"
             />
-            {provider === 'openrouter' && (
-              <Button variant="outline" size="md" onClick={() => loadOpenRouterModels(true)} disabled={loadingModels} label={loadingModels ? 'Refreshing…' : 'Refresh'} />
-            )}
-          </InputGroup>
+          ) : (
+            <InputGroup layout="row" gap={2}>
+              <Field
+                size="lg"
+                className="flex-1"
+                as="select"
+                aria-label="Model"
+                value={model}
+                onChange={setModel}
+                disabled={loadingModels}
+                options={(provider === 'openrouter' && openRouterModels ? openRouterModels : AVAILABLE_MODELS[provider]).map(m => ({ value: m.id, label: m.name }))}
+              />
+              {provider === 'openrouter' && (
+                <Button variant="outline" size="md" onClick={() => loadOpenRouterModels(true)} disabled={loadingModels} label={loadingModels ? 'Refreshing…' : 'Refresh'} />
+              )}
+            </InputGroup>
+          )}
         </Labeled>
         <Labeled label="API key">
           <Field
@@ -171,7 +204,7 @@ function ApiForm({ onClose, bottom }: { onClose: () => void; bottom: React.React
             )}
           />
         </Labeled>
-        {testResult === 'error' && <OperationNotice title="Connection failed." detail="Check your API key." />}
+        {testResult === 'error' && <OperationNotice title="Connection failed." detail={provider === 'custom' ? 'Check the base URL, model name and key.' : 'Check your API key.'} />}
         {bottom}
       </Form>
     </Pane>

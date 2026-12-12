@@ -1,17 +1,34 @@
 // src/ai/types.ts
 
-export type AIProvider = 'anthropic' | 'openai' | 'openrouter' | 'ollama';
+export type AIProvider = 'anthropic' | 'openai' | 'openrouter' | 'ollama' | 'custom';
 
-/** Can the built-in chat run? A key, or a legacy local Ollama config. The ONE
- *  check — the footer, the chat, the mode default and the model pill share it. */
+/** Can the built-in chat run? A key; for a custom endpoint an accepted address and a model name (its key is
+ *  optional); or a legacy local Ollama config. The ONE check — the footer, the chat, the mode default and the model
+ *  pill share it. */
 export function hasChatKey(config: AIConfig | null | undefined): boolean {
-  return !!config && (config.provider === 'ollama' || !!config.apiKey?.trim());
+  if (!config) return false;
+  if (config.provider === 'custom') return !!customBaseURL(config.baseURL) && !!config.model?.trim();
+  return config.provider === 'ollama' || !!config.apiKey?.trim();
+}
+
+const THIS_COMPUTER = ['localhost', '127.0.0.1', '[::1]'];
+
+/** The address a custom endpoint is called at, cleaned; null when it may not carry a key: https anywhere, plain http
+ *  only to this computer. The AI library appends `/chat/completions` (after any `?` too, so those are refused). */
+export function customBaseURL(raw: string | undefined): string | null {
+  let url: URL;
+  try { url = new URL((raw ?? '').trim()); } catch { return null; }
+  const safe = url.protocol === 'https:' || (url.protocol === 'http:' && THIS_COMPUTER.includes(url.hostname));
+  if (!safe || url.search || url.hash) return null;
+  return (url.origin + url.pathname).replace(/\/+$/, '').replace(/\/chat\/completions$/, '');
 }
 
 export interface AIConfig {
   provider: AIProvider;
   apiKey: string;
   model?: string;
+  /** Custom provider only: the OpenAI-compatible base address, as customBaseURL() cleaned it. */
+  baseURL?: string;
   /** Pexels API key — enables the search_stock_images AI tool */
   pexelsApiKey?: string;
   /** Separate image-generation provider; overrides chat-key reuse when set with imageApiKey */
@@ -94,6 +111,7 @@ export const DEFAULT_MODELS: Record<AIProvider, string> = {
   openai: 'gpt-4o',
   openrouter: 'google/gemini-2.5-flash-preview-05-20',
   ollama: 'llama3.2:1b',
+  custom: '', // typed by the user
 };
 
 /** Available models per provider */
@@ -122,4 +140,5 @@ export const AVAILABLE_MODELS: Record<AIProvider, { id: string; name: string }[]
     { id: 'llama3.1', name: 'Llama 3.1 8B' },
     { id: 'tinyllama', name: 'TinyLlama (smallest)' },
   ],
+  custom: [],
 };

@@ -8,7 +8,7 @@ This module implements the AI layer for Starquix: a multi-provider, tool-calling
 
 ```
 src/ai/
-├── AIService.ts          # Multi-provider streaming client (Anthropic, OpenAI, OpenRouter, Ollama)
+├── AIService.ts          # Multi-provider streaming client (Anthropic, OpenAI, OpenRouter, Ollama, Custom)
 ├── AIContext.tsx         # React context — global AI state (messages, config, context elements)
 ├── types.ts              # Shared TypeScript types and interfaces
 │
@@ -58,7 +58,7 @@ User message
 
 ### `AIService.ts`
 
-Thin wrapper around the Vercel AI SDK. Handles four providers:
+Thin wrapper around the Vercel AI SDK. Handles five providers:
 
 | Provider | Default model |
 |---|---|
@@ -66,6 +66,9 @@ Thin wrapper around the Vercel AI SDK. Handles four providers:
 | OpenAI | `gpt-4o` |
 | OpenRouter | `google/gemini-2.5-flash-preview-05-20` |
 | Ollama | `llama3.2:1b` |
+| Custom (any OpenAI-compatible endpoint) | typed by the user |
+
+Custom calls `<base URL>/chat/completions` (`customBaseURL()` in `types.ts`): https only, or plain http to this computer. On `api.deepseek.com` every request asks for thinking off; see `thinkingOffFetch`.
 
 **`generateWithTools(config, messages, tools, callbacks, signal)`** — the main entry point for agent mode. Calls the provider with tool definitions and streams text + tool results back via callbacks:
 - `onText(text)` — incremental text chunk
