@@ -13,6 +13,11 @@ const SYSTEM_RE = new RegExp(`^font-(${SYSTEM_FONT_VALUES.join('|')})$`);
 // font-[family-name:var(--x)] is in the slot but has no name to show.
 const FAMILY_NAME_RE = /^font-\[["']?([^\]"',:]+)["']?(?:,[^\]]*)?\]$/;
 
+/** The family a CSS font-family list renders first, unquoted: `"Inter", sans-serif` → Inter. */
+export function firstFamilyName(fontFamily: string): string {
+  return fontFamily.split(',')[0].trim().replace(/^["']|["']$/g, '');
+}
+
 export function familyToClass(family: string): string {
   return `font-["${family.replace(/ /g, '_')}"]`;
 }

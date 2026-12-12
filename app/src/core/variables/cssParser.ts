@@ -1,11 +1,17 @@
 // app/src/core/variables/cssParser.ts
 
-import type { VariableCollection, VariableMode, DesignVariable, VariableValue } from './types';
+import { EMPTY_TEXT_STYLE, TEXT_STYLE_CSS, TEXT_STYLE_PREFIX, variableRef, type VariableCollection, type VariableMode, type DesignVariable, type VariableValue, type TextStyleProps } from './types';
 
 interface ParsedBlock {
+  /** The mode's selector: `:root` or `[data-mode="x"]` (a text style rule carries its mode inside). */
   selector: string;
   variables: { name: string; value: string }[];
+  textStyle?: { name: string; value: VariableValue };
 }
+
+// cssGenerator's `:where([data-mode="x"] .ts-name):not(sq-text)`, or a plain `.ts-name` typed in the Code view.
+const TEXT_STYLE_SELECTOR = new RegExp(`^(?::where\\()?\\s*(?:(\\[data-mode="[^"]+"\\])\\s+)?\\.${TEXT_STYLE_PREFIX}([a-zA-Z0-9_-]+)\\s*\\)?(?::not\\(sq-text\\))?$`);
+const TEXT_STYLE_FIELD = Object.fromEntries(Object.entries(TEXT_STYLE_CSS).map(([field, prop]) => [prop, field])) as Record<string, keyof TextStyleProps>;
 
 function parseBlocks(css: string): ParsedBlock[] {
   const blocks: ParsedBlock[] = [];
@@ -14,8 +20,21 @@ function parseBlocks(css: string): ParsedBlock[] {
   let match;
 
   while ((match = blockRegex.exec(css)) !== null) {
-    const selector = match[1].trim();
+    const selector = match[1].replace(/\/\*[\s\S]*?\*\//g, '').trim();
     const body = match[2];
+
+    const text = selector.match(TEXT_STYLE_SELECTOR);
+    if (text) {
+      // Only the five fields are a text style; other declarations are dropped.
+      const value = { ...EMPTY_TEXT_STYLE };
+      for (const [, prop, val] of body.matchAll(/([a-z-]+)\s*:\s*([^;]+)/g)) {
+        const field = TEXT_STYLE_FIELD[prop];
+        if (field) value[field] = val.trim();
+      }
+      blocks.push({ selector: text[1] ?? ':root', variables: [], textStyle: { name: text[2], value } });
+      continue;
+    }
+
     const variables: { name: string; value: string }[] = [];
 
     // Match --name: value; lines
@@ -119,8 +138,9 @@ export function parseCSS(css: string, existing: VariableCollection): VariableCol
     });
   }
 
-  // Build variable map: name → { id, type, values: { modeId: value } }
-  const existingVarByName = new Map(existing.variables.map(v => [v.name, v]));
+  // Build variable map: name → { id, type, values: { modeId: value } }.
+  // Keyed by the CSS name: `ts-h1` and `--h1` are two variables.
+  const existingVarByName = new Map(existing.variables.map(v => [variableRef(v), v]));
   const variableMap = new Map<string, DesignVariable>();
 
   for (const block of blocks) {
@@ -130,19 +150,23 @@ export function parseCSS(css: string, existing: VariableCollection): VariableCol
     const modeId = modeMap.get(modeInfo.name.toLowerCase());
     if (!modeId) continue;
 
-    for (const { name, value } of block.variables) {
-      let variable = variableMap.get(name);
+    const entries: { name: string; type?: 'text'; raw: string; value: VariableValue }[] =
+      block.variables.map(({ name, value }) => ({ name, raw: value, value: parseValue(value) }));
+    if (block.textStyle) entries.push({ ...block.textStyle, type: 'text', raw: '' });
+    for (const { name, type, raw, value } of entries) {
+      const key = variableRef({ name, type });
+      let variable = variableMap.get(key);
       if (!variable) {
-        const existingVar = existingVarByName.get(name);
+        const existingVar = existingVarByName.get(key);
         variable = {
           id: existingVar?.id || crypto.randomUUID(),
           name,
-          type: existingVar?.type || inferType(value),
+          type: type ?? existingVar?.type ?? inferType(raw),
           values: {},
         };
-        variableMap.set(name, variable);
+        variableMap.set(key, variable);
       }
-      variable.values[modeId] = parseValue(value);
+      variable.values[modeId] = value;
     }
   }
 

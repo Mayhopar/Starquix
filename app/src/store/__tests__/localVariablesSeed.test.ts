@@ -34,6 +34,17 @@ describe('seedLocalVariables (files-truth: the CSS file re-seeds the panel)', ()
     unmarkFilesTruth('browser_v');
   });
 
+  it('a file with only text styles (no `--`) still seeds them', async () => {
+    const col = createDefaultCollection();
+    const light = col.modes.find((m) => m.isDefault)!.id;
+    col.variables.push({ id: 't', name: 'h1', type: 'text', values: { [light]: { type: 'text', fontFamily: '', fontSize: '48px', fontWeight: '700', lineHeight: '', letterSpacing: '' } } });
+    markFilesTruth('browser_t');
+    await putProjectFiles('browser_t', [{ path: 'src/styles/sq-variables.css', content: new TextEncoder().encode(generateCollectionsCSS([col])) }]);
+    const doc = new Y.Doc();
+    expect((await seedLocalVariables(doc, 'browser_t'))?.variables.map((v) => [v.name, v.type])).toEqual([['h1', 'text']]);
+    unmarkFilesTruth('browser_t');
+  });
+
   it('no file / no variables → nothing seeded', async () => {
     markFilesTruth('browser_e');
     const doc = new Y.Doc();

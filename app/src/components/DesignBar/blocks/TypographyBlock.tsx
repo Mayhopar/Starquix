@@ -12,7 +12,7 @@ import { getClassesByGroup, removeClassesByGroup } from '@/core/classes/properti
 import { ColorPicker } from '../ColorPicker';
 import { arrowStep, Field, FieldChevron, IconButton, Popover, Menu, MenuItem, OperationNotice, cx, type SelectOption } from '@/components/ui';
 import { resolveToClass, FONT_SIZE_SCALE } from '@/core/classes/vocabulary';
-import { familyToClass, classesToFamily, stripFontFamilyClasses, isSystemFontValue } from './fontFamilyClass';
+import { familyToClass, classesToFamily, stripFontFamilyClasses, isSystemFontValue, firstFamilyName } from './fontFamilyClass';
 import { FontFamilySelect } from './FontFamilySelect';
 import { pickGoogleFont } from '@/services/googleFonts';
 import { isLocalProjectId } from '@/utils/localMode';
@@ -37,6 +37,9 @@ import {
 } from '@/assets/icons';
 import type { ComputedStyles } from '../../../context/SelectionContext';
 import { useMixedValue, ownsGroups, type Owns } from '../multi/mixed';
+import { useDesignBarContext } from '../DesignBarContext';
+import { selectTextStyleNames } from '@/store/variableSelectors';
+import { TEXT_STYLE_PREFIX } from '@/core/variables/types';
 import { OPACITY_SUFFIX } from '../classPatterns';
 
 // ============================================================================
@@ -157,7 +160,13 @@ const OWNS = {
   decoration: ownsGroups('standalone:textDecoration'),
   overflow: ownsGroups('standalone:textOverflow'),
   whitespace: ownsGroups('standalone:whitespace'),
+  textStyle: (t: string) => t.startsWith(TEXT_STYLE_PREFIX),
 } satisfies Record<string, Owns>;
+
+// A text style sets family, size, weight, line height and letter spacing; utilities beside it override it,
+// so applying one also drops those utilities (Figma: picking a style clears local overrides).
+const OWNS_STYLED: Owns = t => [OWNS.textStyle, OWNS.family, OWNS.size, OWNS.weight, OWNS.lineHeight, OWNS.letterSpacing].some(owns => owns(t));
+const parseTextStyle = (classes: string): string => parseClasses(classes).find(OWNS.textStyle) ?? '';
 
 const parseTextColor = (classes: string): string => {
   // Check for CSS variable reference: text-[var(--name)] / text-[color:var(--name)]
@@ -472,8 +481,25 @@ export const TypographyBlock: React.FC<TypographyBlockProps> = ({
     };
   }, [classes, computedStyles]);
 
+  // Text styles (Variables, type "text"). `ts-x` is plain CSS with no breakpoint/dark/state variants:
+  // the picker writes only on the base layer.
+  const textStyleNames = useYjsValue(selectTextStyleNames);
+  const editsVariant = useDesignBarContext()?.isEditingVariant ?? false;
+  const textStyle = parseTextStyle(classes);
+  const textStyleName = textStyle.slice(TEXT_STYLE_PREFIX.length);
+  const textStyleOptions = [{ value: '', label: 'No text style' },
+    ...textStyleNames.map(n => ({ value: TEXT_STYLE_PREFIX + n, label: n })),
+    ...(textStyle && !textStyleNames.includes(textStyleName) ? [{ value: textStyle, label: `${textStyleName} (missing)` }] : [])];
+
+  const handleTextStyleChange = useCallback((value: string) => {
+    const owns = value ? OWNS_STYLED : OWNS.textStyle;
+    const kept = parseClasses(classes).filter(t => !owns(t));
+    onClassesChange([...kept, value].filter(Boolean).join(' '), owns);
+  }, [classes, onClassesChange]);
+
   // Several selected: each control compares its OWN reader across members (design C6).
   const mixed = {
+    textStyle: useMixedValue(parseTextStyle),
     family: useMixedValue(parseFontFamily),
     color: useMixedValue(parseTextColor),
     weight: useMixedValue(readWeight),
@@ -490,7 +516,7 @@ export const TypographyBlock: React.FC<TypographyBlockProps> = ({
   // No family class: name the family the element renders with when the picker lists it
   // (a generic or system stack stays "Default Font").
   const inheritedFamily = useMemo(() => {
-    const first = (computedStyles?.fontFamily ?? '').split(',')[0].trim().replace(/^["']|["']$/g, '');
+    const first = firstFamilyName(computedStyles?.fontFamily ?? '');
     return projectFonts[first] || siteFonts.includes(first) ? first : '';
   }, [computedStyles, projectFonts, siteFonts]);
 
@@ -713,6 +739,14 @@ export const TypographyBlock: React.FC<TypographyBlockProps> = ({
 
   return (
     <div className='pb-3 pr-8'>
+      {/* Row 0: Text style (only when the project has some) */}
+      {textStyleOptions.length > 1 && !editsVariant && (
+        <div className="mb-1">
+          <Field as="select" value={textStyle} mixed={mixed.textStyle} options={textStyleOptions}
+            onChange={handleTextStyleChange} aria-label="Text style" />
+        </div>
+      )}
+
       {/* Row 1: Font Family (full width) */}
       <div className="mb-1">
         <FontFamilySelect

@@ -47,7 +47,7 @@ export const DIRECT_MUTATION_OWNERS: Record<string, {
   'store/sourceOverrideEntries.ts': { kind: 'derived', transactions: 4, writes: 6, reason: 'Receipt/scan baseline bookkeeping and guarded markup/owner acknowledgement cleanup; not override edit intent.' },
   'store/sqId.ts': { kind: 'derived', writes: 3, reason: 'Stable source identity mint/clone/repair helpers.' },
   'store/useProjectSync.ts': { kind: 'bootstrap', transactions: 4, writes: 84, reason: 'Hydration and files-truth page/overlay discovery; editor mutations use accepted owners.' },
-  'store/variableCommands.ts': { kind: 'staged', writes: 45, reason: 'Variable reducer and detached Yjs constructors.' },
+  'store/variableCommands.ts': { kind: 'staged', writes: 40, reason: 'Variable reducer and detached Yjs constructors.' },
   'utils/bakeEditorMaster.ts': { kind: 'derived', transactions: 1, reason: 'Consolidate already accepted instance overrides/drawings into the renderable master projection.' },
   'utils/ensureBlogPostMaster.ts': { kind: 'derived', transactions: 2, reason: 'Missing-only/source-confirmed master and child projection.' },
   'utils/fillDrawnSlot.ts': { kind: 'staged', writes: 5, reason: 'Slot fill fields mutate only acceptance staging.' },

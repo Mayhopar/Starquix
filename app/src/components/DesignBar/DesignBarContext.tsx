@@ -17,6 +17,8 @@ export interface DesignBarContextValue {
   activeBreakpoint: string;
   /** Whether editing a non-primary breakpoint */
   isEditingBreakpoint: boolean;
+  /** Whether writes go to a breakpoint, dark or state layer (classes get a `md:`/`dark:`/`hover:` prefix) */
+  isEditingVariant: boolean;
   /** Callback to remove a breakpoint override for a utility prefix */
   onRemoveBreakpointOverride: (utilityPrefix: string) => void;
   /** What is selected and what kind of thing it is (deriveSelectionDescriptor).

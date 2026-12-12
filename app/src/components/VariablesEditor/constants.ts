@@ -1,30 +1,23 @@
 // app/src/components/VariablesEditor/constants.ts
 
-import type { VariableValue } from '@/core/variables/types';
+import type { VariableType } from '@/core/variables/types';
 
-export type VariableType = 'color' | 'number' | 'string';
-
-export const VARIABLE_TYPES: VariableType[] = ['color', 'number', 'string'];
+export { defaultValueForType, VARIABLE_TYPES } from '@/core/variables/types';
+export type { VariableType };
 
 export const TYPE_ICONS: Record<VariableType, string> = {
   color: '\u25D0',  // ◐
   number: '#',
   string: 'Aa',
+  text: 'Ag',
 };
 
 export const TYPE_LABELS: Record<VariableType, string> = {
   color: 'Color',
   number: 'Number',
   string: 'String',
+  text: 'Text style',
 };
-
-export function defaultValueForType(type: VariableType): VariableValue {
-  switch (type) {
-    case 'color': return { type: 'color', hex: '#000000', opacity: 100 };
-    case 'number': return { type: 'number', value: 0, unit: 'px' };
-    case 'string': return { type: 'string', value: '' };
-  }
-}
 
 // ── Shared class constants ─────────────────────────────────────────────
 

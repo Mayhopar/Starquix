@@ -5,6 +5,8 @@ import type { DesignVariable, VariableMode, VariableValue } from '@/core/variabl
 import { VariableColorCell } from './VariableColorCell';
 import { VariableNumberCell } from './VariableNumberCell';
 import { VariableStringCell } from './VariableStringCell';
+import { VariableTextCell } from './VariableTextCell';
+import { TEXT_STYLE_PREFIX } from '@/core/variables/types';
 import { Menu, MenuItem, IconButton, InlineEdit, fieldBox } from '@/components/ui';
 import { TYPE_ICONS, VARIABLE_TYPES, defaultValueForType, CELL_CLASS, type VariableType } from './constants';
 
@@ -33,6 +35,8 @@ function renderValueCell(val: VariableValue, onChange: (v: VariableValue) => voi
       return <VariableNumberCell value={val} onChange={onChange} />;
     case 'string':
       return <VariableStringCell value={val} onChange={onChange} />;
+    case 'text':
+      return <VariableTextCell value={val} onChange={onChange} />;
   }
 }
 
@@ -73,7 +77,7 @@ export const VariableRow = memo(function VariableRow({
             onClick={() => setIsEditing(true)}
             className="flex-1 min-w-0 flex items-center text-xs text-text font-mono hover:text-text-secondary cursor-text text-left"
           >
-            {!isEditing && <span className="shrink-0">--</span>}
+            {!isEditing && <span className="shrink-0">{variable.type === 'text' ? TEXT_STYLE_PREFIX : '--'}</span>}
             <InlineEdit
               value={variable.name}
               onCommit={handleRename}

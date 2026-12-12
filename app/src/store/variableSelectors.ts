@@ -24,3 +24,9 @@ export function selectAllColorVariables(doc: Y.Doc): DesignVariable[] {
     col.variables.filter(v => v.type === 'color')
   );
 }
+
+/** Names of every text style (type "text"; the class ts-<name>), once each. */
+export function selectTextStyleNames(doc: Y.Doc): string[] {
+  return [...new Set(selectVariableCollections(doc).flatMap(col =>
+    col.variables.filter(v => v.type === 'text').map(v => v.name)))];
+}

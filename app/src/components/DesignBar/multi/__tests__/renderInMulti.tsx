@@ -4,7 +4,7 @@ import { render } from '@testing-library/react';
 import { DesignBarProvider, type DesignBarContextValue } from '../../DesignBarContext';
 
 const value = (memberClasses: string[] | null): DesignBarContextValue => ({
-  breakpointOverrides: {}, activeBreakpoint: 'xs', isEditingBreakpoint: false, onRemoveBreakpointOverride: () => {},
+  breakpointOverrides: {}, activeBreakpoint: 'xs', isEditingBreakpoint: false, isEditingVariant: false, onRemoveBreakpointOverride: () => {},
   descriptor: {} as DesignBarContextValue['descriptor'],
   ...(memberClasses ? { multi: { memberClasses } } : {}),
 });
