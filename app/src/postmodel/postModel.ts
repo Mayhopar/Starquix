@@ -19,6 +19,7 @@ import remarkStringify from 'remark-stringify';
 import type { Root, RootContent } from 'mdast';
 import type { MdxJsxFlowElement, MdxJsxAttribute } from 'mdast-util-mdx-jsx';
 import type { StackDirection, StackRatio, StackWidth } from '@/core/stack/stackClasses';
+import { postSourceParts } from './frontmatterPatch';
 
 export type EditableKind = 'paragraph' | 'heading' | 'blockquote' | 'list';
 
@@ -335,6 +336,18 @@ export function parsePostBody(src: string, format: PostFormat = 'mdx'): PostDoc 
     eol,
     trailing: text.slice(end),
   };
+}
+
+/** Why the post editor cannot open this body ("line:col: reason"), or null when it can. `file` picks the format. */
+export function postBodyProblem(body: string, file: string): string | null {
+  try { parsePostBody(body, /\.mdx$/i.test(file) ? 'mdx' : 'md'); return null; } catch (e) { return String(e); }
+}
+
+/** The same check for a whole post file: frontmatter, then the body. */
+export function postFileProblem(file: string, source: string): string | null {
+  let body: string;
+  try { body = postSourceParts(source).body; } catch { return 'the frontmatter has no closing ---'; }
+  return postBodyProblem(body, file);
 }
 
 /** Stringify ONE mdast block node (used only for dirty blocks). */

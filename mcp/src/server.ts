@@ -12,6 +12,13 @@ const STATUS_TOOL = {
   inputSchema: { type: 'object' as const, properties: {}, additionalProperties: false },
 };
 
+/** Sent once at connect; clients such as Claude Code put it in the agent's system prompt,
+ *  so files the agent writes with its own tools follow the same formats the editor reads. */
+export const SERVER_INSTRUCTIONS = `Starquix is a visual editor for Astro + Tailwind sites. The user keeps editing everything you write in it, so only formats it reads work.
+- Call get_project first. Its designGuide holds the editor's rules (Tailwind classes only, no style="" or <style>/<script>, the project's design variables, the user's active style). Follow it for every file you write, also with your own file tools.
+- Prefer these tools over your own file edits: they check the format, keep the open editor in sync, and ⌘Z undoes them.
+- Blog posts: create_post / update_post. A post is one .mdx file in src/content/<collection>/. Frontmatter values are strings, using the collection's fields (read_collections). The body is Markdown that must also parse as MDX: self-close void tags (<br />, <img />, <hr />), write comments as {/* */} and never <!-- -->, escape a literal { or } as \\{ \\}. Images are Markdown: ![alt text](url). Column or colored layouts use <Stack> exactly as the create_post body field describes. Add no imports and no other components.`;
+
 export type BridgeLike = Pick<TabBridge, 'isPaired' | 'listTools' | 'callTool' | 'pairedProject' | 'onPairChange'>;
 
 /** generate_image is the only long-running tool (provider round-trip). */
@@ -26,7 +33,7 @@ function errorResult(e: unknown) {
 }
 
 export function createMcpServer(bridge: BridgeLike, cache: CatalogueCache = noCatalogueCache) {
-  const server = new Server({ name: 'starquix', version: '0.1.0' }, { capabilities: { tools: { listChanged: true } } });
+  const server = new Server({ name: 'starquix', version: '0.1.0' }, { capabilities: { tools: { listChanged: true } }, instructions: SERVER_INSTRUCTIONS });
 
   // The client (Claude Code) lists tools at startup, BEFORE the tab re-pairs
   // (the editor dials back a few seconds after the relay restarts). Without

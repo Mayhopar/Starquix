@@ -207,3 +207,26 @@ describe('write_file: a new file under src/pages is a page', () => {
     expect(c.doc.getArray('rootPages').toArray()).toEqual(['about']);
   });
 });
+
+// Owner 2026-12-12: Claude Code wrote posts the post editor could not open.
+describe('write_file / edit_file: a post file the editor cannot open is refused', () => {
+  const POST = '---\ntitle: X\n---\nHi <!-- note --> there\n';
+  const writeVia = async (path: string) => {
+    let written: string | null = null;
+    m(rewriteLocalFile).mockImplementation(async (_file: string, compute: (b: string | null) => string) => { written = compute(null); return { created: true, changed: true }; });
+    const r = await (generateCommandTools(ctx()) as Tools).write_file.execute({ path, content: POST });
+    return { r, written };
+  };
+
+  it('refuses an .mdx post with an HTML comment and names the MDX fix', async () => {
+    const { r, written } = await writeVia('src/content/blog/x.mdx');
+    expect(r.success).toBe(false);
+    expect(r.message).toContain('{/* text */}');
+    expect(written).toBeNull();
+  });
+
+  it('writes the same text as .md (plain Markdown allows it) and outside src/content', async () => {
+    expect((await writeVia('src/content/blog/x.md')).r.success).toBe(true);
+    expect((await writeVia('src/components/Note.mdx')).r.success).toBe(true);
+  });
+});

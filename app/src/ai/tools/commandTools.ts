@@ -39,6 +39,8 @@ import { formatValue } from '@/core/variables/cssGenerator';
 import { selectContentCollections } from '@/store/collectionSelectors';
 import { readBlogSlotBinding } from '@/core/collections/yjsAccessors';
 import { contentOps } from '@/core/collections/content-ops';
+import { contentEntryOf, postFileName } from '@/core/collections/postFileName';
+import { postBodyProblem, postFileProblem } from '@/postmodel/postModel';
 import { ensureSqComponent } from '@/components/PostEditor/ensureComponent';
 import { DEFAULT_FIELDS, BLOG_SLOT_COMPONENT_TYPE } from '@/core/collections/types';
 import type { ContentCollection, CollectionField } from '@/core/collections/types';
@@ -1166,10 +1168,13 @@ async function executeCommand(
         if (parts.length > 2 && !replaceAll) throw new Error(`oldString occurs ${parts.length - 1} times in ${path} — add context to make it unique, or pass replaceAll.`);
         return replaceAll ? parts.join(newString) : current.replace(oldString, () => newString);
       };
+      const isPost = contentEntryOf(path) !== null;
       // A posts loop the model writes gets its cards' post stamp here, not by its own memory (stampPostCards).
       let stamped = false;
       const stampedFrom = (current: string | null): string => {
         const next = nextFrom(current);
+        const problem = isPost ? postFileProblem(path, next) : null;
+        if (problem) throw new Error(cannotOpenPost(problem));
         const out = path.endsWith('.astro') ? stampPostCards(next) : next;
         stamped = out !== next;
         return out;
@@ -1773,8 +1778,9 @@ async function executeBlogCommand(
         frontmatter: Record<string, string>;
         body?: string;
       };
-      const stackRefusal = await ensureStackFor(ctx, body);
-      if (stackRefusal) { console.groupEnd(); return stackRefusal; }
+      const problem = postBodyProblem(body, postFileName({ slug }));
+      const refusal = problem ? fail(cannotOpenPost(problem)) : await ensureStackFor(ctx, body);
+      if (refusal) { console.groupEnd(); return refusal; }
       await contentOps.createPost(collectionName, slug, frontmatter, body);
       const result = { success: true, message: `Created post "${slug}" in "${collectionName}"` };
       console.log(result); console.groupEnd();
@@ -1799,8 +1805,10 @@ async function executeBlogCommand(
       }
       const mergedFrontmatter = { ...post.frontmatter, ...(newFrontmatter ?? {}) };
       const body = newBody ?? post.body;
-      const stackRefusal = await ensureStackFor(ctx, body);
-      if (stackRefusal) { console.groupEnd(); return stackRefusal; }
+      // Only a new body is checked: a frontmatter-only update never fails on the body already on disk.
+      const problem = newBody === undefined ? null : postBodyProblem(newBody, postFileName(post));
+      const refusal = problem ? fail(cannotOpenPost(problem)) : await ensureStackFor(ctx, body);
+      if (refusal) { console.groupEnd(); return refusal; }
       await contentOps.updatePost(collectionName, slug, mergedFrontmatter, body, { baseline: { frontmatter: post.frontmatter, body: post.body } });
       const result = { success: true, message: `Updated post "${slug}" in "${collectionName}"` };
       console.log(result); console.groupEnd();
@@ -2547,6 +2555,9 @@ async function ensureStackFor(ctx: ToolExecutionContext, body: string): Promise<
   if (await ensureSqComponent(path, 'Stack')) return null;
   return { success: false, message: 'The Stack layout component could not be added to this project, so the post was not written.' };
 }
+
+/** Post writes the editor could not open are refused (create_post, update_post, write_file, edit_file); the agent gets the parser's line and reason. */
+const cannotOpenPost = (problem: string) => `The post was not written: Starquix cannot open it (${problem}). Fix that spot and call again.`;
 
 /** Adds the optional `confirm` flag the confirm gate reads to a gated tool's schema. */
 export function withConfirmParam<T extends z.ZodObject<z.ZodRawShape>>(schema: T) {
