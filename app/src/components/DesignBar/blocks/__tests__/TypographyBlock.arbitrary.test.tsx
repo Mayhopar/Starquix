@@ -105,7 +105,8 @@ describe('TypographyBlock: typed values', () => {
     ['Line height', 'leading-[1.35]', false, 'ArrowUp', 'leading-[2.35]'],
     ['Letter spacing', 'tracking-[-0.02em]', false, 'ArrowUp', 'tracking-[0.98em]'],
     ['Letter spacing', '', false, 'ArrowUp', 'tracking-[1px]'],            // empty steps from what it means: 0
-    ['Font weight', 'font-normal', false, 'ArrowUp', 'font-medium'],
+    ['Font weight', 'font-normal', false, 'ArrowUp', 'italic'],          // the menu's order: Regular, Italic, Medium…
+    ['Font weight', 'italic', false, 'ArrowUp', 'font-medium'],
     ['Font weight', 'font-bold', true, 'ArrowDown', 'font-thin'],          // Shift runs to the end of the list
     ['Font weight', 'font-[650]', false, 'ArrowUp', 'font-[651]'],
   ])('%s: %s, Shift=%s %s writes %s', (label, classes, shiftKey, key, token) => {
@@ -119,7 +120,7 @@ describe('TypographyBlock: typed values', () => {
 
   it('↑ on the last preset writes nothing', () => {
     const spy = vi.fn();
-    render(<TypographyBlock classes="font-black" onClassesChange={spy} />);
+    render(<TypographyBlock classes="font-black italic" onClassesChange={spy} />);
     field('Font weight').focus();
     fireEvent.keyDown(field('Font weight'), { key: 'ArrowUp' });
     expect(spy).not.toHaveBeenCalled();
