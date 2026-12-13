@@ -1,11 +1,11 @@
 // @vitest-environment node
-import { beforeEach, expect, it } from 'vitest';
+import { afterEach, beforeEach, expect, it } from 'vitest';
 import 'fake-indexeddb/auto';
 import * as Y from 'yjs';
 import JSZip from 'jszip';
 import { db } from '@/db';
 import { acceptProjectEdit } from '@/services/durableEdits/acceptance';
-import { assertPublishable, buildFilesTruthZip, projectFilesAsArtifacts } from '../filesTruthZip';
+import { armRenderedCopies, assertPublishable, buildFilesTruthZip, projectFilesAsArtifacts } from '../filesTruthZip';
 import { instanceOverlayCopy } from '../instanceOverlayGuard';
 
 const projectId = 'browser_export_guard';
@@ -18,6 +18,7 @@ beforeEach(async () => {
   await db.projectFiles.put({ id: `${projectId}:src/components/Hero.astro`, projectId,
     path: 'src/components/Hero.astro', content: new TextEncoder().encode(master), isText: true });
 });
+afterEach(() => armRenderedCopies(null));
 
 it.each([
   ['sourceClasses', { edited: true, classes: 'text-center', baseClasses: 'text-left' }],
@@ -108,6 +109,22 @@ it('an edit on a component file the project no longer has never blocks: no page 
   await expect(assertPublishable(projectId, doc)).resolves.toBeUndefined();
   doc.getMap('sourceText').set(key, entry({ textContent: 'Edited', baseText: 'Original' })); // Hero.astro exists: still blocks, alone
   await expect(assertPublishable(projectId, doc)).rejects.toMatchObject({ edits: [{ key, file: 'src/components/Hero.astro' }] });
+  doc.destroy();
+});
+
+it('an edit on a copy no page renders any more is skipped once the pages are read; nothing read, or a copy still shown, blocks (owner 2026-12-13)', async () => {
+  const doc = makeDoc();
+  const gone = 'src/components/Hero.astro:1:1~s2222222222222222';
+  doc.getMap('sourceText').set(gone, entry({ textContent: 'Edited', baseText: 'Original' }));
+  await expect(assertPublishable(projectId, doc)).rejects.toThrow(/can't be published yet/); // no pages to read: can't tell
+  armRenderedCopies(async () => new Set(['s1111111111111111']));
+  await expect(assertPublishable(projectId, doc)).resolves.toBeUndefined();
+  doc.getMap('sourceText').set(key, entry({ textContent: 'Edited', baseText: 'Original' })); // its copy is on a page
+  await expect(assertPublishable(projectId, doc)).rejects.toMatchObject({ edits: [{ key }] });
+  doc.getMap('sourceText').delete(key);
+  armRenderedCopies(() => Promise.reject(new Error('/about answered 500'))); // a page could not be read
+  await expect(assertPublishable(projectId, doc)).rejects.toMatchObject({ edits: [{ key: gone }] });
+  expect(doc.getMap('sourceText').has(gone)).toBe(true); // skipped, never deleted
   doc.destroy();
 });
 

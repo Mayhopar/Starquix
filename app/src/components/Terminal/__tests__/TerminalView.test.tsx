@@ -1,9 +1,9 @@
 import { act, cleanup, render } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 const h = vi.hoisted(() => ({ holdWrite: false, finishWrite: null as null | (() => void), fits: 0, observed: null as null | (() => void), written: [] as string[], typed: null as null | ((d: string) => void), disposed: false,
-  output: null as null | ((id: string, d: string) => void), off: vi.fn(),
-  attach: vi.fn<(id: string) => Promise<string>>(), input: vi.fn(async (_id: string, _d: string) => {}),
-  resize: vi.fn(async (_id: string, _c: number, _r: number) => {}) }));
+  output: null as null | ((id: string, tid: string, d: string) => void), off: vi.fn(),
+  attach: vi.fn<(id: string, termId: string, resume: unknown) => Promise<string>>(), input: vi.fn(async (_id: string, _t: string, _d: string) => {}),
+  resize: vi.fn(async (_id: string, _t: string, _c: number, _r: number) => {}) }));
 vi.mock('@xterm/xterm', () => ({ Terminal: class {
   cols = 80; rows = 24; options = {};
   loadAddon(): void {} open(): void {} focus(): void {}
@@ -16,7 +16,7 @@ vi.mock('@xterm/xterm/css/xterm.css', () => ({}));
 vi.mock('@/hooks', () => ({ useTheme: () => ({ isDark: false }) }));
 vi.mock('@/services/desktopDriver', () => ({ isDesktop: () => true, desktopDriver: { terminal: {
   attach: h.attach, input: h.input, resize: h.resize,
-  onOutput: (cb: (id: string, d: string) => void) => { h.output = cb; return h.off; } } } }));
+  onOutput: (cb: (id: string, tid: string, d: string) => void) => { h.output = cb; return h.off; } } } }));
 import { TerminalView, themeOf } from '../TerminalView';
 
 beforeEach(() => {
@@ -32,25 +32,26 @@ async function mounted(): Promise<void> { while (!h.observed) await new Promise(
 
 it('replays the scrollback once attached, then streams only this project\'s output and sends keys', async () => {
   h.attach.mockResolvedValueOnce('$ before\r\n');
-  render(<TerminalView projectId="p" />);
+  render(<TerminalView projectId="p" termId="t1" />);
   await vi.waitFor(() => expect(h.written).toEqual(['$ before\r\n']));
-  act(() => { h.output?.('other', 'nope'); h.output?.('p', 'live'); });
+  act(() => { h.output?.('other', 't1', 'nope'); h.output?.('p', 't2', 'other tab'); h.output?.('p', 't1', 'live'); });
   expect(h.written).toEqual(['$ before\r\n', 'live']);
   h.typed?.('ls\r');
-  expect(h.input).toHaveBeenCalledWith('p', 'ls\r');
-  expect(h.resize).toHaveBeenCalledWith('p', 80, 24);
+  expect(h.input).toHaveBeenCalledWith('p', 't1', 'ls\r');
+  expect(h.attach).toHaveBeenCalledWith('p', 't1', null);
+  expect(h.resize).toHaveBeenCalledWith('p', 't1', 80, 24);
 });
 it('output that arrives before the attach answer is not printed twice (the replay has it)', async () => {
   let answer!: (r: string) => void; h.attach.mockReturnValueOnce(new Promise(r => { answer = r; }));
-  render(<TerminalView projectId="p" />);
+  render(<TerminalView projectId="p" termId="t1" />);
   await vi.waitFor(() => expect(h.output).toBeTruthy());
-  h.output?.('p', 'early'); answer('...early');
+  h.output?.('p', 't1', 'early'); answer('...early');
   await vi.waitFor(() => expect(h.written).toEqual(['...early']));
 });
 it('retries attach while the project is still opening; unmount unsubscribes and disposes', async () => {
   vi.useFakeTimers();
   h.attach.mockRejectedValueOnce(new DOMException('Desktop owner changed', 'AbortError')).mockResolvedValueOnce('');
-  const view = render(<TerminalView projectId="p" />);
+  const view = render(<TerminalView projectId="p" termId="t1" />);
   await mounted();
   await vi.waitFor(() => expect(h.attach).toHaveBeenCalledTimes(1));
   await vi.advanceTimersByTimeAsync(1000);
@@ -61,7 +62,7 @@ it('retries attach while the project is still opening; unmount unsubscribes and 
 it('the panel\'s resize animation reaches the shell once: the replay and the size wait for it to settle', async () => {
   vi.useFakeTimers();
   h.attach.mockResolvedValueOnce('$ scrollback');
-  render(<TerminalView projectId="p" />);
+  render(<TerminalView projectId="p" termId="t1" />);
   await mounted();
   for (let i = 0; i < 5; i++) { h.observed?.(); await vi.advanceTimersByTimeAsync(16); }
   expect(h.attach).not.toHaveBeenCalled(); // still animating
@@ -76,12 +77,12 @@ it('the panel\'s resize animation reaches the shell once: the replay and the siz
 });
 it('what xterm answers while replaying old output never reaches the shell; keys after it do', async () => {
   h.holdWrite = true; h.attach.mockResolvedValueOnce('\x1b[c');
-  render(<TerminalView projectId="p" />);
+  render(<TerminalView projectId="p" termId="t1" />);
   await vi.waitFor(() => expect(h.finishWrite).toBeTruthy());
   h.typed?.('\x1b[?1;2c');
   expect(h.input).not.toHaveBeenCalled();
   h.finishWrite?.(); h.typed?.('ls\r');
-  expect(h.input.mock.calls).toEqual([['p', 'ls\r']]);
+  expect(h.input.mock.calls).toEqual([['p', 't1', 'ls\r']]);
 });
 /** jsdom resolves no var(): hand back the token a probe asked for, so a test sees which token each key reads. */
 function themeTokens(): ReturnType<typeof themeOf> {
@@ -107,4 +108,9 @@ it('a translucent token reaches xterm with its own alpha (an opaque selection co
   const pixel = { fillStyle: '', fillRect(): void {}, getImageData: () => ({ data: [81, 162, 255, 102] }) };
   vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(pixel as unknown as CanvasRenderingContext2D);
   expect(themeTokens().selectionBackground).toBe('rgba(81, 162, 255, 0.4)');
+});
+it("an agent tab's Terminal side asks main to type its resume command into the new shell", async () => {
+  h.attach.mockResolvedValueOnce('');
+  render(<TerminalView projectId="p" termId="c1" resume={{ agent: 'claude', sessionId: 's-1' }} />);
+  await vi.waitFor(() => expect(h.attach).toHaveBeenCalledWith('p', 'c1', { agent: 'claude', sessionId: 's-1' }));
 });
