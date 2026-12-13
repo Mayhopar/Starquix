@@ -345,6 +345,7 @@ export function Footer({ projectId, onOpenModal, addOpen = false, onCloseAdd, on
   // A blank Starquix AI chat shows the agent launcher (desktop): a pick turns it into that agent's tab.
   const blankTab = chatTab && !chatTab.kind && !chatTab.messages.length ? chatTab : null;
   const launcher = !!blankTab && isDesktop();
+  const agentNotice = !!(agentTab?.agent && (agentTab.agent.permission || agentTab.agent.problem || agentTab.agent.status === 'starting'));
   const startTab = useCallback((kind: AgentKind | 'terminal') => {
     newSession(kind);
     if (blankTab) closeTab(blankTab);
@@ -717,7 +718,8 @@ export function Footer({ projectId, onOpenModal, addOpen = false, onCloseAdd, on
   const showsTerminal = chatTab?.kind === 'terminal' || chatTab?.view === 'terminal';
   const bigTab: BigTab = 'ai';
   bigTabRef.current = bigTab;
-  const panelHeight = dragged.ai.h ?? (showsTerminal ? TERMINAL_DEFAULT_HEIGHT : messages.length ? CHAT_HEIGHT
+  // A queued prompt is a conversation already: it gets the reading height too.
+  const panelHeight = dragged.ai.h ?? (showsTerminal ? TERMINAL_DEFAULT_HEIGHT : messages.length || queued !== null ? CHAT_HEIGHT
     : launcher ? CHAT_DEFAULT_HEIGHT + LAUNCHER_HEIGHT : CHAT_DEFAULT_HEIGHT);
   heightRef.current = panelHeight;
   const fullSize = bigPanel
@@ -985,7 +987,7 @@ export function Footer({ projectId, onOpenModal, addOpen = false, onCloseAdd, on
                 emptyNotice={null}
                 onOpenSettings={() => openSettings('api')}
                 placeholder={`Ask ${AGENT_NAMES[agentTab.kind as AgentKind]}…`}
-                above={<AgentTabNotices kind={agentTab.kind as AgentKind} agent={agentTab.agent ?? OFF}
+                tail={agentNotice && <AgentTabNotices kind={agentTab.kind as AgentKind} agent={agentTab.agent ?? OFF}
                   onAnswer={optionId => answerAgentPermission(agentTab, optionId)} onRetry={() => void startAgent(agentTab)} />}
                 pills={<Button variant="ghost" size="sm" icon={<TerminalIcon className="w-4 h-4" />} title="Open this session in a terminal"
                   className="text-text-secondary hover:text-text" disabled={holds || !agentTab.sessionId} onClick={() => void setAgentView(agentTab, 'terminal')}>Terminal</Button>}

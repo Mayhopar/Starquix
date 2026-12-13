@@ -2,7 +2,7 @@
 // code"; ledger docs/plans/2026-11-08-ai-chat-ux-ledger.md): prompts as filled blocks, replies as text with each step's
 // tool calls grouped (ReplyFeed), a working line, and ONE composer box holding the selected elements, the
 // model/style/prompt pills and send/stop. The draft and the queue live in Footer, so they survive the panel closing.
-import React, { useEffect, useRef } from 'react';
+import React, { useLayoutEffect, useRef } from 'react';
 import type { AIContextElement, AIFailureCode, AIMessage } from '@/ai/types';
 import { aiFailureCopy } from '@/ai/failure';
 import { Badge, Button, IconButton, Row, cx, fieldBox } from '@/components/ui';
@@ -32,8 +32,11 @@ type Props = {
   onRemoveContext: (key: string) => void;
   /** An empty chat's notice: no key yet (`configuration`), or the last request failed. */
   emptyNotice: { failure?: AIFailureCode } | null;
-  /** Agent tabs: an approval request or a notice, right above the composer. */
+  /** A blank chat's agent row, right above the composer. */
   above?: React.ReactNode;
+  /** Agent tabs: "Starting…", an approval request or why the agent isn't running. It belongs to the conversation, so it
+   *  is the transcript's last item (Paradev), scrolling with it. */
+  tail?: React.ReactNode;
   onOpenSettings: () => void;
   placeholder: string;
   /** The model / Style / Prompt pills, left in the composer's footer. */
@@ -81,22 +84,29 @@ function Reply({ message: m, onContinue, isGenerating, onOpenSettings }: {
 
 export function AIChat({
   messages, isGenerating, genSeconds, prompt, onPromptChange, queued, onUnqueue, onSubmit, onStop, onContinue,
-  contextElements, onRemoveContext, emptyNotice, above, onOpenSettings, placeholder, pills, trailing,
+  contextElements, onRemoveContext, emptyNotice, above, tail, onOpenSettings, placeholder, pills, trailing,
 }: Props): React.ReactElement {
   // Follow the bottom only while the reader is parked there: reasoning streams several updates a second, and a
   // reader who scrolled up to a thought block must not be yanked back mid-sentence.
+  // "Parked" is read on scroll, before new content lands: measured after, any item taller than STICK_PX (a long
+  // prompt, an approval card) looked like the reader had scrolled away, and the chat stopped following.
   const listRef = useRef<HTMLDivElement>(null);
-  const endRef = useRef<HTMLDivElement>(null);
-  useEffect(() => {
+  const parked = useRef(true);
+  const onScroll = () => {
     const list = listRef.current;
-    if (list && list.scrollHeight - list.scrollTop - list.clientHeight > STICK_PX) return;
-    endRef.current?.scrollIntoView?.({ behavior: 'smooth' }); // ?.(): jsdom has none
-  }, [messages, queued]);
-  const empty = messages.length === 0 && queued === null; // the composer is the whole panel, nothing above it
+    if (list) parked.current = list.scrollHeight - list.scrollTop - list.clientHeight <= STICK_PX;
+  };
+  // Layout effect: the scroll lands in the same task as the new content. After paint, a scroll event still queued from
+  // the last follow could read the grown list first, find the bottom out of reach, and unpark the chat.
+  useLayoutEffect(() => {
+    const list = listRef.current;
+    if (list && parked.current) list.scrollTop = list.scrollHeight;
+  });
+  const empty = messages.length === 0 && queued === null && !tail; // the composer is the whole panel, nothing above it
 
   return (
     <div className="flex-1 flex flex-col min-h-0">
-      <div ref={listRef} data-testid="chat-messages" className={cx('min-h-0 overflow-y-auto scrollbar-thin px-4 pt-4 flex-col gap-4', empty ? 'hidden' : 'flex flex-1')}>
+      <div ref={listRef} onScroll={onScroll} data-testid="chat-messages" className={cx('min-h-0 overflow-y-auto scrollbar-thin px-4 pt-4 pb-4 flex-col gap-4', empty ? 'hidden' : 'flex flex-1')}>
         {messages.map(m => (m.role === 'user'
           ? <div key={m.id} className={USER_BLOCK}>{m.content}</div>
           : <Reply key={m.id} message={m} onContinue={onContinue} isGenerating={isGenerating} onOpenSettings={onOpenSettings} />))}
@@ -112,11 +122,12 @@ export function AIChat({
             </IconButton>
           </div>
         )}
-        <div ref={endRef} />
+        {tail}
       </div>
 
-      {/* 8px from the panel's edge to the composer card: the card itself is the frame. */}
-      <div className={cx('flex flex-col gap-2 px-2 pb-2 pt-2', empty ? 'flex-1 min-h-0' : 'shrink-0')}>
+      {/* 8px from the panel's sides and bottom to the composer card, 4px above it: the transcript runs down to the card,
+          and its own 16px bottom padding keeps the last line clear of it. */}
+      <div className={cx('flex flex-col gap-2 px-2 pb-2 pt-1', empty ? 'flex-1 min-h-0' : 'shrink-0')}>
         {!isGenerating && messages.length === 0 && emptyNotice && <AIFailureNotice failure={emptyNotice.failure} onSettings={onOpenSettings} />}
         {above}
         {/* Paradev's composer card: the text on top with room to breathe, its controls in one footer row. */}

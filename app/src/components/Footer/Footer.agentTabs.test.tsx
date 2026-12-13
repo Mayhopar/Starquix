@@ -107,6 +107,9 @@ it('a prompt typed while the agent starts waits, then goes out once it is ready'
   fireEvent.keyDown(box, { key: 'Enter' });
   expect(ai.sendAgentPrompt).not.toHaveBeenCalled();
   expect(screen.getByTestId('chat-queued')).toHaveTextContent('hello');
+  // "Starting…" is the transcript's last item, under the queued prompt: it scrolls with the chat, never over it.
+  const list = screen.getByTestId('chat-messages');
+  expect(list.lastElementChild).toHaveTextContent(/^Starting .+…$/);
   tab = { ...tab, agent: { ...OFF, status: 'idle' } };
   view.rerender(<Footer projectId="browser_test" onOpenModal={vi.fn()} onExport={vi.fn()} onDeploy={vi.fn()} />);
   expect(ai.sendAgentPrompt).toHaveBeenCalledWith(tab, 'hello', []);

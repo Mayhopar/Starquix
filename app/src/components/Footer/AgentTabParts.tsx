@@ -1,7 +1,7 @@
-// Agent tab chrome above the composer: the agent's approval request, or why it isn't running. Sign-in always happens in
+// An agent tab's status at the end of its transcript: starting, the agent's approval request, or why it isn't running. Sign-in always happens in
 // the vendor's own CLI (ban-safety, agent tabs design): Starquix only says where.
 import React from 'react';
-import { Button, OperationNotice, Spinner } from '@/components/ui';
+import { Button, OperationNotice } from '@/components/ui';
 import { SparklesIcon, TerminalIcon } from '@/assets/icons';
 import { AGENT_KINDS, AGENT_NAMES, type AgentKind, type AgentState } from '@/ai/agentSessions';
 import { AgentMark } from './AgentMark';
@@ -44,9 +44,8 @@ export function AgentTabNotices({ kind, agent, onAnswer, onRetry }: {
     );
   }
   const p = agent.problem;
-  // Starting is a status, not a problem: a spinner line (Paradev), no notice box.
-  if (!p) return agent.status === 'starting'
-    ? <p className="flex items-center gap-2 px-2 text-xs text-text-muted"><Spinner />Starting {name}…</p> : null;
+  // Starting is a status, not a problem: the same live line as "Working for Ns" (Paradev), no box, no spinner.
+  if (!p) return agent.status === 'starting' ? <p className="w-fit px-1 text-xs sq-text-shimmer">Starting {name}…</p> : null;
   const detail = plainDetail(p.detail);
   if (p.code === 'not-installed') {
     return <OperationNotice title={`${name} isn't installed`} detail="Install it, then try again."
