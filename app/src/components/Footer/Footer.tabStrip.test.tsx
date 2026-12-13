@@ -117,11 +117,11 @@ describe('AI chat tab strip', () => {
     const plusButton = screen.getByLabelText('New chat');
     expect(plusButton.className.split(/\s+/)).toContain('opacity-100');
 
-    // Strip lifts 1px above the panel's padding box (mb-px) so the panel's
-    // top border stays visible as a line under the tabs; -mb-px hid it.
+    // The strip sits on the panel's padding box with no margin, so its fill covers the outline's top edge under it:
+    // strip and panel read as one surface (owner 2026-12-13: "it must be one single thing").
     const strip = tabButton.closest('div.absolute')!;
     const stripClasses = strip.className.split(/\s+/);
-    expect(stripClasses).toContain('mb-px');
-    expect(stripClasses).not.toContain('-mb-px');
+    expect(stripClasses).not.toContain('mb-px');
+    expect(stripClasses).toContain('bg-bg');
   });
 });

@@ -12,7 +12,7 @@ describe('agent tab helpers', () => {
     const saved = savedTabs(tabs, 'c1');
     expect(saved).toEqual({ activeId: 'c1', tabs: [{ id: 'b1', kind: 'builtin' }, { id: 't1', kind: 'terminal' },
       { id: 'c1', kind: 'claude', sessionId: 's-1', view: 'terminal' }] });
-    expect(restoreTabs(saved)).toEqual({ activeId: 'c1', sessions: [{ id: 'b1', kind: 'builtin', messages: [] },
+    expect(restoreTabs(saved)).toEqual({ activeId: 'c1', sessions: [{ id: 'b1', messages: [] },
       { id: 't1', kind: 'terminal', messages: [] }, { id: 'c1', kind: 'claude', sessionId: 's-1', view: 'terminal', agent: OFF, messages: [] }] });
     expect(restoreTabs({ tabs: [], activeId: null })).toBeNull();
   });

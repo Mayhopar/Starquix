@@ -863,21 +863,25 @@ export function Footer({ projectId, onOpenModal, addOpen = false, onCloseAdd, on
                 is overflow-hidden, so the strip clips for that beat. */}
             {/* mb-px: bottom-full anchors to the panel's padding box, so without
                 it the strip covers the panel's 1px top border */}
-            {/* Paradev's header tabs: one strip on the panel's edge; the open tab is a filled pill, the others plain text. */}
-            {chatTabs && <div className="absolute bottom-full -left-px mb-px flex items-center gap-1 h-9 px-1 max-w-[80%] overflow-x-auto rounded-t-lg border-t border-x border-stroke bg-bg">
-              {sessions.map(s => {
+            {/* The strip is the panel's own top: same fill, no line between (it covers the outline's top edge under
+                it). Tabs read like the kit Tabs: plain text, the open one darker with a 1px underline. */}
+            {chatTabs && <div className="absolute bottom-full -left-px flex items-stretch gap-1 h-9 px-2 max-w-[80%] overflow-x-auto rounded-t-lg border-t border-x border-stroke bg-bg">
+              {sessions.map((s, i) => {
                 const isActiveSession = s.id === activeSessionId;
                 const title = tabTitle(s);
                 // Paradev: a tab's status sits where its ✕ goes; hovering the tab swaps in the ✕.
                 const status = s.agent?.permission ? 'ask' : s.agent?.status === 'working' || s.agent?.status === 'starting' ? 'busy' : null;
                 return (
+                  <React.Fragment key={s.id}>
+                  {/* A 1px divider between neighbouring tabs: plain-text tabs would otherwise run together. */}
+                  {i > 0 && <span aria-hidden="true" className="self-center h-4 w-px shrink-0 bg-stroke" />}
                   <div
-                    key={s.id}
                     className={cx(
-                      'group/tab flex items-center shrink-0 h-7 max-w-[160px] rounded-outer transition-colors',
-                      isActiveSession ? 'bg-bg-selected text-text' : 'text-text-secondary hover:bg-bg-hover hover:text-text',
+                      'group/tab relative flex items-center shrink-0 max-w-[160px] transition-colors',
+                      isActiveSession ? 'text-text' : 'text-text-secondary hover:text-text',
                     )}
                   >
+                    {isActiveSession && <span className="absolute bottom-0 inset-x-1 h-px rounded-full bg-text" />}
                     <Button
                       variant="ghost"
                       size="sm"
@@ -886,7 +890,7 @@ export function Footer({ projectId, onOpenModal, addOpen = false, onCloseAdd, on
                       title={title}
                       className={cx(
                         // shrink beats Button's base shrink-0 so the truncate span can clip
-                        'pl-2 pr-1 min-w-0 shrink bg-transparent text-inherit hover:bg-transparent hover:text-inherit',
+                        'pl-1 pr-1 min-w-0 shrink bg-transparent text-inherit hover:bg-transparent hover:text-inherit',
                       )}
                     >
                       {isAgent(s.kind) ? <AgentMark kind={s.kind} />
@@ -910,6 +914,7 @@ export function Footer({ projectId, onOpenModal, addOpen = false, onCloseAdd, on
                       </IconButton>
                     </span>
                   </div>
+                  </React.Fragment>
                 );
               })}
               <Button
@@ -923,7 +928,7 @@ export function Footer({ projectId, onOpenModal, addOpen = false, onCloseAdd, on
                 icon={<PlusLargeIcon className="w-4 h-4" />}
                 // opacity-100 beats Button's disabled opacity-50: a translucent + over
                 // the tab strip reads as a gray box while generating
-                className="w-7 h-7 rounded-outer bg-transparent text-text-secondary hover:bg-bg-hover hover:text-text shrink-0 opacity-100"
+                className="self-center w-7 h-7 rounded-outer bg-transparent text-text-secondary hover:bg-bg-hover hover:text-text shrink-0 opacity-100"
               />
             </div>}
           </>
@@ -1000,10 +1005,11 @@ export function Footer({ projectId, onOpenModal, addOpen = false, onCloseAdd, on
                 onContinue={handleContinue}
                 contextElements={contextElements}
                 onRemoveContext={removeContextElement}
-                // Beside the launcher the missing key is no blocker: the agents bring their own, the model pill still says "No model".
-                emptyNotice={!hasApiKey && !launcher ? { failure: 'configuration' } : error ? {} : null}
+                // No "connect a provider" banner: the placeholder and the "No model" pill say it, the launcher's
+                // Starquix AI button opens the settings. A failed request still explains itself here.
+                emptyNotice={error ? {} : null}
                 onOpenSettings={() => openSettings('api')}
-                above={launcher ? <AgentLauncher onPick={startTab} /> : undefined}
+                above={launcher ? <AgentLauncher onPick={startTab} onConnect={hasApiKey ? undefined : () => openSettings('api')} /> : undefined}
                 placeholder={placeholder}
                 pills={<>
                   <AISettingsButton variant="model" onClick={() => openSettings('api')} />

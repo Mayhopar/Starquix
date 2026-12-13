@@ -2,7 +2,7 @@
 // the vendor's own CLI (ban-safety, agent tabs design): Starquix only says where.
 import React from 'react';
 import { Button, OperationNotice, Spinner } from '@/components/ui';
-import { TerminalIcon } from '@/assets/icons';
+import { SparklesIcon, TerminalIcon } from '@/assets/icons';
 import { AGENT_KINDS, AGENT_NAMES, type AgentKind, type AgentState } from '@/ai/agentSessions';
 import { AgentMark } from './AgentMark';
 
@@ -64,13 +64,17 @@ export function AgentTabNotices({ kind, agent, onAnswer, onRetry }: {
 }
 
 /** A blank chat's launcher (Paradev's agent row): each button turns the tab into that agent's chat, or a terminal. The agent
- *  runs as the user's own installed CLI with its own login; Starquix never signs anyone in. */
-export function AgentLauncher({ onPick }: { onPick: (kind: AgentKind | 'terminal') => void }): React.ReactElement {
+ *  runs as the user's own installed CLI with its own login; Starquix never signs anyone in. `onConnect`: the built-in
+ *  Starquix AI has no key yet, so its button opens the AI settings where the key goes. */
+export function AgentLauncher({ onPick, onConnect }: {
+  onPick: (kind: AgentKind | 'terminal') => void; onConnect?: () => void;
+}): React.ReactElement {
   return (
     <div role="group" aria-label="Start with" className="flex flex-wrap items-center gap-1">
       {AGENT_KINDS.map(k => (
         <Button key={k} variant="ghost" size="sm" icon={<AgentMark kind={k} />} label={AGENT_NAMES[k]} onClick={() => onPick(k)} />
       ))}
+      {onConnect && <Button variant="ghost" size="sm" icon={<SparklesIcon className="w-4 h-4" />} label="Starquix AI" onClick={onConnect} />}
       <Button variant="ghost" size="sm" icon={<TerminalIcon className="w-4 h-4" />} label="Terminal" onClick={() => onPick('terminal')} />
     </div>
   );

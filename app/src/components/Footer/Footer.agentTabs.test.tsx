@@ -48,7 +48,8 @@ vi.mock('@/utils/serverMode', () => ({
   getDevPreviewMode: () => 'wc',
   cycleDevPreviewMode: vi.fn(),
 }));
-vi.mock('./AISettings', () => ({ AISettings: () => null }));
+vi.mock('./AISettings', () => ({ AISettings: ({ isOpen, initialTab }: { isOpen: boolean; initialTab: string }) =>
+  (isOpen ? <div data-testid="ai-settings">{initialTab}</div> : null) }));
 vi.mock('./AISettingsButton', () => ({ AISettingsButton: () => null }));
 vi.mock('@/components/Terminal/TerminalView', () => ({ TerminalView: () => <div data-testid="terminal-view" /> }));
 
@@ -115,7 +116,10 @@ it('on desktop a blank chat offers the agents; a pick opens that tab in its plac
   tab = { id: 'b1', messages: [] };
   renderFooter();
   const launcher = screen.getByRole('group', { name: 'Start with' });
-  expect([...launcher.querySelectorAll('button')].map(b => b.textContent)).toEqual(['Claude', 'Codex', 'OpenCode', 'Terminal']);
+  expect([...launcher.querySelectorAll('button')].map(b => b.textContent)).toEqual(['Claude', 'Codex', 'OpenCode', 'Starquix AI', 'Terminal']);
+  expect(screen.queryByText('Connect an AI provider to continue.')).toBeNull(); // no banner: the buttons are the way in
+  fireEvent.click(screen.getByRole('button', { name: 'Starquix AI' })); // no key yet: its settings, where the key goes
+  expect(screen.getByTestId('ai-settings')).toHaveTextContent('api');
   fireEvent.click(screen.getByRole('button', { name: 'Codex' }));
   expect(ai.newSession).toHaveBeenCalledWith('codex');
   expect(ai.closeTab).toHaveBeenCalledWith(tab);

@@ -39,7 +39,8 @@ export function restoreTabs(saved: SavedTabs): { sessions: ChatSession[]; active
   if (!saved.tabs.length) return null;
   const sessions: ChatSession[] = saved.tabs.map(t => {
     const kind = t.kind as TabKind;
-    return { id: t.id, kind, messages: [], ...(t.sessionId ? { sessionId: t.sessionId } : {}),
+    // A built-in chat has no kind, as newSession makes it: "no kind" is what the Footer reads as built-in.
+    return { id: t.id, ...(kind === 'builtin' ? {} : { kind }), messages: [], ...(t.sessionId ? { sessionId: t.sessionId } : {}),
       ...(isAgent(kind) ? { view: t.view === 'terminal' ? 'terminal' as const : 'chat' as const, agent: OFF } : {}) };
   });
   return { sessions, activeId: saved.activeId ?? sessions[0].id };

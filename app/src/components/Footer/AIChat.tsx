@@ -115,7 +115,8 @@ export function AIChat({
         <div ref={endRef} />
       </div>
 
-      <div className={cx('flex flex-col gap-2 px-4 pb-4 pt-2', empty ? 'flex-1 min-h-0' : 'shrink-0')}>
+      {/* 8px from the panel's edge to the composer card: the card itself is the frame. */}
+      <div className={cx('flex flex-col gap-2 px-2 pb-2 pt-2', empty ? 'flex-1 min-h-0' : 'shrink-0')}>
         {!isGenerating && messages.length === 0 && emptyNotice && <AIFailureNotice failure={emptyNotice.failure} onSettings={onOpenSettings} />}
         {above}
         {isGenerating && (
