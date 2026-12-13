@@ -1,13 +1,15 @@
 // Agent tab chrome above the composer: the agent's approval request, or why it isn't running. Sign-in always happens in
 // the vendor's own CLI (ban-safety, agent tabs design): Starquix only says where.
 import React from 'react';
-import { OperationNotice } from '@/components/ui';
-import { AGENT_NAMES, type AgentKind, type AgentState } from '@/ai/agentSessions';
+import { Button, OperationNotice, Spinner } from '@/components/ui';
+import { TerminalIcon } from '@/assets/icons';
+import { AGENT_KINDS, AGENT_NAMES, type AgentKind, type AgentState } from '@/ai/agentSessions';
+import { AgentMark } from './AgentMark';
 
-// Check each link opens the vendor's install page before shipping (plan Task 21).
+// Each link opened the vendor's install page on 2026-12-13 (plan Task 21).
 const INSTALL: Record<AgentKind, string> = {
   claude: 'https://code.claude.com/docs/en/setup',
-  codex: 'https://developers.openai.com/codex/cli',
+  codex: 'https://learn.chatgpt.com/docs/codex/cli',
   opencode: 'https://opencode.ai/docs',
 };
 const SIGN_IN: Record<AgentKind, string> = { claude: 'run claude, then type /login', codex: 'run codex login', opencode: 'run opencode auth login' };
@@ -42,7 +44,9 @@ export function AgentTabNotices({ kind, agent, onAnswer, onRetry }: {
     );
   }
   const p = agent.problem;
-  if (!p) return agent.status === 'starting' ? <OperationNotice title={`Starting ${name}…`} /> : null;
+  // Starting is a status, not a problem: a spinner line (Paradev), no notice box.
+  if (!p) return agent.status === 'starting'
+    ? <p className="flex items-center gap-2 px-2 text-xs text-text-muted"><Spinner />Starting {name}…</p> : null;
   const detail = plainDetail(p.detail);
   if (p.code === 'not-installed') {
     return <OperationNotice title={`${name} isn't installed`} detail="Install it, then try again."
@@ -57,4 +61,22 @@ export function AgentTabNotices({ kind, agent, onAnswer, onRetry }: {
   }
   if (p.code === 'exited') return <OperationNotice title={`${name} stopped`} detail={detail} action={{ label: 'Restart', onClick: onRetry }} />;
   return <OperationNotice title={`${name} couldn't start`} detail={detail} action={{ label: 'Try again', onClick: onRetry }} />;
+}
+
+/** A blank chat's launcher (Paradev's agent row): each button turns the tab into that agent's chat, or a terminal. The agent
+ *  runs as the user's own installed CLI with its own login; Starquix never signs anyone in. */
+export function AgentLauncher({ onPick }: { onPick: (kind: AgentKind | 'terminal') => void }): React.ReactElement {
+  return (
+    <div role="group" aria-label="Start with" className="flex flex-wrap items-center gap-1">
+      {AGENT_KINDS.map(k => (
+        <Button key={k} variant="ghost" size="sm" icon={<AgentMark kind={k} />} label={AGENT_NAMES[k]} onClick={() => onPick(k)} />
+      ))}
+      <Button variant="ghost" size="sm" icon={<TerminalIcon className="w-4 h-4" />} label="Terminal" onClick={() => onPick('terminal')} />
+    </div>
+  );
+}
+
+/** Which agent a chat talks to, in its composer (Paradev puts the agent's mark in the model pill). */
+export function AgentLabel({ kind }: { kind: AgentKind }): React.ReactElement {
+  return <span className="flex items-center gap-1 px-1 text-xs text-text-secondary"><AgentMark kind={kind} />{AGENT_NAMES[kind]}</span>;
 }

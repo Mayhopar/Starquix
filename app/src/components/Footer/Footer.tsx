@@ -43,9 +43,10 @@ import {
 import type { ShapeKind } from '@/components/Canvas/shapeMarkup';
 import { TerminalView } from '@/components/Terminal/TerminalView';
 import { isDesktop } from '@/services/desktopDriver';
-import { Button, FloatingPanel, IconButton, Menu, MenuItem, Spinner, cx, type ButtonProps } from '@/components/ui';
-import { AGENT_KINDS, AGENT_NAMES, OFF, isAgent, tabTitle, type AgentKind } from '@/ai/agentSessions';
-import { AgentTabNotices } from './AgentTabParts';
+import { Button, FloatingPanel, IconButton, Spinner, cx, type ButtonProps } from '@/components/ui';
+import { AGENT_NAMES, OFF, isAgent, tabTitle, type AgentKind } from '@/ai/agentSessions';
+import { AgentLabel, AgentLauncher, AgentTabNotices } from './AgentTabParts';
+import { AgentMark } from './AgentMark';
 import { shortcutLabel } from '@/utils/platform';
 
 import { hasChatKey } from '@/ai/types';
@@ -340,8 +341,12 @@ export function Footer({ projectId, onOpenModal, addOpen = false, onCloseAdd, on
   // A prompt typed while the agent starts (the project may still be opening) or works waits in the queue.
   const holds = busy || agentTab?.agent?.status === 'starting';
   const anyWorking = isGenerating || sessions.some(s => s.agent?.status === 'working');
-  const addRef = useRef<HTMLButtonElement>(null);
-  const [addMenu, setAddMenu] = useState(false);
+  // A blank Starquix AI chat shows the agent launcher (desktop): a pick turns it into that agent's tab.
+  const blankTab = chatTab && !chatTab.kind && !chatTab.messages.length ? chatTab : null;
+  const startTab = useCallback((kind: AgentKind | 'terminal') => {
+    newSession(kind);
+    if (blankTab) closeTab(blankTab);
+  }, [newSession, closeTab, blankTab]);
 
   const [prompt, setPrompt] = useState('');
   const [aiSettingsOpen, setAiSettingsOpen] = useState(false);
@@ -886,6 +891,8 @@ export function Footer({ projectId, onOpenModal, addOpen = false, onCloseAdd, on
                         isActiveSession ? 'text-text' : 'text-text-muted hover:text-text',
                       )}
                     >
+                      {isAgent(s.kind) ? <AgentMark kind={s.kind} />
+                        : s.kind === 'terminal' ? <TerminalIcon className="w-4 h-4 shrink-0" /> : <SparklesIcon className="w-4 h-4 shrink-0" />}
                       <span className="truncate">{title}</span>
                     </Button>
                     <span className="relative mr-1.5 flex size-5 shrink-0 items-center justify-center">
@@ -908,11 +915,10 @@ export function Footer({ projectId, onOpenModal, addOpen = false, onCloseAdd, on
                 );
               })}
               <Button
-                ref={addRef}
                 variant="ghost"
                 iconOnly
                 size="sm"
-                onClick={() => (isDesktop() ? setAddMenu(true) : newSession())}
+                onClick={() => newSession()}
                 disabled={isGenerating}
                 title="New chat"
                 aria-label="New chat"
@@ -921,11 +927,6 @@ export function Footer({ projectId, onOpenModal, addOpen = false, onCloseAdd, on
                 // the tab strip reads as a gray box while generating
                 className="-ml-px w-9 h-8 self-end rounded-none rounded-tr-md border-t border-x border-stroke bg-bg text-text-muted hover:bg-bg-contrast hover:text-text shrink-0 opacity-100"
               />
-              <Menu isOpen={addMenu} onClose={() => setAddMenu(false)} triggerRef={addRef}>
-                {AGENT_KINDS.map(k => <MenuItem key={k} label={AGENT_NAMES[k]} onSelect={() => { setAddMenu(false); newSession(k); }} />)}
-                <MenuItem label="Terminal" onSelect={() => { setAddMenu(false); newSession('terminal'); }} />
-                <MenuItem label="Starquix AI" onSelect={() => { setAddMenu(false); newSession(); }} />
-              </Menu>
             </div>}
           </>
         )}
@@ -958,7 +959,9 @@ export function Footer({ projectId, onOpenModal, addOpen = false, onCloseAdd, on
               <div className="h-px bg-stroke shrink-0" />
               {/* The light of the session the terminal's agents (and outside ones) drive the editor through. */}
               <div className="flex items-center gap-1 h-11 p-1 shrink-0">
-                <span className="text-sm-medium text-text mx-2">{agentTab ? AGENT_NAMES[agentTab.kind as AgentKind] : 'Terminal'}</span>
+                <span className="flex items-center gap-1 text-sm-medium text-text mx-2">
+                  {agentTab ? <><AgentMark kind={agentTab.kind as AgentKind} />{AGENT_NAMES[agentTab.kind as AgentKind]}</> : 'Terminal'}
+                </span>
                 {agentTab && <Button variant="ghost" size="sm" onClick={() => void setAgentView(agentTab, 'chat')}>Chat</Button>}
                 <span className="flex-1" />
                 <AISettingsButton variant="mcp" onClick={() => openSettings('api')} />
@@ -982,8 +985,11 @@ export function Footer({ projectId, onOpenModal, addOpen = false, onCloseAdd, on
                 placeholder={`Ask ${AGENT_NAMES[agentTab.kind as AgentKind]}…`}
                 above={<AgentTabNotices kind={agentTab.kind as AgentKind} agent={agentTab.agent ?? OFF}
                   onAnswer={optionId => answerAgentPermission(agentTab, optionId)} onRetry={() => void startAgent(agentTab)} />}
-                pills={<Button variant="ghost" size="sm" icon={<TerminalIcon className="w-4 h-4" />} title="Open this session in a terminal"
-                  disabled={holds || !agentTab.sessionId} onClick={() => void setAgentView(agentTab, 'terminal')}>Terminal</Button>}
+                pills={<>
+                  <AgentLabel kind={agentTab.kind as AgentKind} />
+                  <Button variant="ghost" size="sm" icon={<TerminalIcon className="w-4 h-4" />} title="Open this session in a terminal"
+                    disabled={holds || !agentTab.sessionId} onClick={() => void setAgentView(agentTab, 'terminal')}>Terminal</Button>
+                </>}
               />
             ) : (
               <AIChat
@@ -1001,6 +1007,7 @@ export function Footer({ projectId, onOpenModal, addOpen = false, onCloseAdd, on
                 onRemoveContext={removeContextElement}
                 emptyNotice={!hasApiKey ? { failure: 'configuration' } : error ? {} : null}
                 onOpenSettings={() => openSettings('api')}
+                above={blankTab && isDesktop() ? <AgentLauncher onPick={startTab} /> : undefined}
                 placeholder={placeholder}
                 pills={<>
                   <AISettingsButton variant="model" onClick={() => openSettings('api')} />

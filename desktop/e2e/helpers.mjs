@@ -38,8 +38,8 @@ export async function importFixture(page, name, dir = fixture) {
   await expect(page).toHaveURL(/\/editor\/browser_/, { timeout: 30_000 });
   return new URL(page.url()).pathname.split('/').pop();
 }
-/** AI → + → kind: a new tab of the AI tab. The click repeats until the strip shows: an early click can land while the
- *  editor still mounts, and a click on the open AI tab would close it. */
+/** AI → + → kind: a blank tab of the AI tab, then its launcher's button. The AI click repeats until the strip shows: an
+ *  early click can land while the editor still mounts, and a click on the open AI tab would close it. */
 export async function addAITab(page, kind) {
   const add = page.locator('button[aria-label="New chat"]');
   await expect(async () => {
@@ -47,7 +47,7 @@ export async function addAITab(page, kind) {
     await expect(add).toBeVisible({ timeout: 2_000 });
   }).toPass({ timeout: BOOT });
   await add.click();
-  await page.getByRole('menuitem', { name: kind, exact: true }).click();
+  await page.getByRole('group', { name: 'Start with' }).getByRole('button', { name: kind, exact: true }).click();
 }
 export async function fail(app, temp, info, error) {
   await app?.windows()[0]?.screenshot({ path: info.outputPath('failure.png') }).catch(() => {});

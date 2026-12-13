@@ -7,9 +7,9 @@ import { OFF, type AgentState } from '@/ai/agentSessions';
 
 const ai = vi.hoisted(() => ({
   cancelAgent: vi.fn(), cancelGeneration: vi.fn(), setAgentView: vi.fn(), answerAgentPermission: vi.fn(),
-  startAgent: vi.fn(), newSession: vi.fn(), sendAgentPrompt: vi.fn(), desktop: false,
+  startAgent: vi.fn(), newSession: vi.fn(), sendAgentPrompt: vi.fn(), closeTab: vi.fn(), desktop: false,
 }));
-let tab: { id: string; kind: string; sessionId: string; view: string; agent: AgentState; messages: [] };
+let tab: { id: string; kind?: string; sessionId?: string; view?: string; agent?: AgentState; messages: [] };
 
 vi.mock('@/assets/icons', () => {
   const Stub = (props: Record<string, unknown>) => React.createElement('span', props);
@@ -37,7 +37,6 @@ vi.mock('@/ai/AIContext', () => ({
     removeContextElement: vi.fn(),
     clearContextElements: vi.fn(),
     switchSession: vi.fn(),
-    closeTab: vi.fn(),
     ...ai,
   }),
 }));
@@ -111,18 +110,23 @@ it('a prompt typed while the agent starts waits, then goes out once it is ready'
   expect(ai.sendAgentPrompt).toHaveBeenCalledWith(tab, 'hello', []);
 });
 
-it('on desktop the + lists every kind of tab', () => {
+it('on desktop a blank chat offers the agents; a pick opens that tab in its place', () => {
   ai.desktop = true;
+  tab = { id: 'b1', messages: [] };
   renderFooter();
-  fireEvent.click(screen.getAllByRole('button', { name: 'New chat' }).at(-1)!);
-  const items = screen.getAllByRole('menuitem').map(m => m.textContent);
-  expect(items).toEqual(['Claude', 'Codex', 'OpenCode', 'Terminal', 'Starquix AI']);
-  fireEvent.click(screen.getByRole('menuitem', { name: 'Codex' }));
+  const launcher = screen.getByRole('group', { name: 'Start with' });
+  expect([...launcher.querySelectorAll('button')].map(b => b.textContent)).toEqual(['Claude', 'Codex', 'OpenCode', 'Terminal']);
+  fireEvent.click(screen.getByRole('button', { name: 'Codex' }));
   expect(ai.newSession).toHaveBeenCalledWith('codex');
+  expect(ai.closeTab).toHaveBeenCalledWith(tab);
+  fireEvent.click(screen.getAllByRole('button', { name: 'New chat' }).at(-1)!);
+  expect(ai.newSession).toHaveBeenLastCalledWith(); // + opens a blank tab: its launcher picks the agent
 });
 
-it('on the web the + adds a Starquix AI chat', () => {
+it('on the web the + adds a Starquix AI chat, and a blank chat has no launcher', () => {
+  tab = { id: 'b1', messages: [] };
   renderFooter();
+  expect(screen.queryByRole('group', { name: 'Start with' })).toBeNull();
   fireEvent.click(screen.getAllByRole('button', { name: 'New chat' }).at(-1)!);
   expect(ai.newSession).toHaveBeenCalledWith();
   expect(screen.queryByRole('menuitem')).toBeNull();
