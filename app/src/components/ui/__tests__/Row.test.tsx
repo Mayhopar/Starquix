@@ -80,7 +80,9 @@ describe('ui/Row', () => {
     const onChange = vi.fn();
     render(<Row title="Sel" left={[{ type: 'checkbox', checked: false, onChange, 'aria-label': 'Select' }]} />);
     fireEvent.click(screen.getByRole('checkbox', { name: 'Select' }));
-    expect(onChange).toHaveBeenCalledWith(true);
+    expect(onChange).toHaveBeenCalledWith(true, false);
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Select' }), { shiftKey: true });
+    expect(onChange).toHaveBeenLastCalledWith(true, true); // controlled `checked: false`: the click asks for true again
   });
 
   it('radio slot is the Figma Radiobutton (no platform tint): a 16px filled circle, checked = an 8px dot; reports the pick', () => {

@@ -22,7 +22,8 @@ export type SlotSize = 'md' | 'sm';
 export type SlotSpec =
   | { type: 'icon'; icon: React.ReactNode; iconSize?: 16 | 24; className?: string }
   | { type: 'chevron'; expanded: boolean; visible?: boolean; onToggle?: (e: React.MouseEvent) => void }
-  | { type: 'checkbox'; checked: boolean; onChange?: (checked: boolean) => void; disabled?: boolean; 'aria-label'?: string }
+  | { type: 'checkbox'; checked: boolean; /** `shiftKey`: a shift-click, for range selection. */
+      onChange?: (checked: boolean, shiftKey: boolean) => void; disabled?: boolean; 'aria-label'?: string }
   | { type: 'radio'; checked: boolean; onChange?: () => void; disabled?: boolean; 'aria-label'?: string }
   | { type: 'toggle'; value: boolean; onChange?: (value: boolean) => void; disabled?: boolean; 'aria-label'?: string;
       /** Its two states as words either side of the switch: ['Off', 'On'] */
@@ -149,7 +150,7 @@ export function renderSlot(spec: SlotSpec, size: SlotSize = 'md'): React.ReactNo
             checked={spec.checked}
             disabled={spec.disabled}
             aria-label={spec['aria-label']}
-            onChange={(e) => spec.onChange?.(e.target.checked)}
+            onChange={(e) => spec.onChange?.(e.target.checked, (e.nativeEvent as MouseEvent).shiftKey === true)}
             className="w-3.5 h-3.5 accent-accent cursor-pointer disabled:cursor-default"
           />
         </SlotBox>

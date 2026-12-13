@@ -7,8 +7,9 @@ import { useDispatch } from '@/store/hooks';
 import { useUndoContext } from '@/context/UndoContext';
 import { usePostEditor } from '@/context/PostEditorContext';
 import { useVariables } from '@/context/VariablesContext';
-import { Row, IconButton } from '@/components/ui';
-import { PageIcon, FolderIcon, PlusIcon, TrashIcon } from '@/assets/icons';
+import { Row, IconButton, Button } from '@/components/ui';
+import { PageIcon, FolderIcon, PlusIcon, TrashIcon, CheckIcon } from '@/assets/icons';
+import { dateString, isScheduled, shortDate, todayUtc } from '@/core/schedule/schedule';
 
 
 interface CollectionTreeProps {
@@ -27,6 +28,26 @@ export const CollectionTree = memo(function CollectionTree({ collection, diskPos
   // A delete acts at once and ⌘Z brings the files back (owner 2026-11-10: delete anything AND undo). A second click
   // while one is in flight is ignored: it would fail and claim the post is "still available".
   const deleting = useRef(new Set<string>());
+  // Scheduled posts: the checked posts (a shift-click checks the range from the last click) and the Schedule window.
+  const [selected, setSelected] = useState<ReadonlySet<string>>(new Set());
+  const anchor = useRef<string | null>(null);
+  const [scheduling, setScheduling] = useState(false);
+  const picked = diskPosts.filter((p) => selected.has(p.slug));
+  const canSchedule = collection.fields.some((f) => f.name === 'date');
+  const today = todayUtc();
+
+  const handleCheck = useCallback((slug: string, checked: boolean, shift: boolean) => {
+    const slugs = diskPosts.map((p) => p.slug);
+    const from = shift && anchor.current ? slugs.indexOf(anchor.current) : -1;
+    const to = slugs.indexOf(slug);
+    const range = from < 0 ? [slug] : slugs.slice(Math.min(from, to), Math.max(from, to) + 1);
+    setSelected((prev) => {
+      const next = new Set(prev);
+      for (const s of range) if (checked) next.add(s); else next.delete(s);
+      return next;
+    });
+    anchor.current = slug;
+  }, [diskPosts]);
 
   const handleDeleteCollection = useCallback(async () => {
     if (deleting.current.has('collection')) return;
@@ -99,6 +120,19 @@ export const CollectionTree = memo(function CollectionTree({ collection, diskPos
             node: (
               <IconButton
                 size="sm"
+                title="Select all"
+                className="bg-transparent hover:bg-transparent text-text-muted hover:text-text"
+                onClick={(e) => { e.stopPropagation(); setSelected(new Set(diskPosts.map((p) => p.slug))); }}
+              ><CheckIcon className="w-4 h-4" /></IconButton>
+            ),
+          },
+          {
+            type: 'custom',
+            unboxed: true,
+            showOnHover: true,
+            node: (
+              <IconButton
+                size="sm"
                 title="New post"
                 className="bg-transparent hover:bg-transparent text-text-muted hover:text-text"
                 onClick={(e) => { e.stopPropagation(); handleNewPost(); }}
@@ -123,17 +157,40 @@ export const CollectionTree = memo(function CollectionTree({ collection, diskPos
         onClick={() => setIsExpanded(!isExpanded)}
       />
 
+      {picked.length > 0 && (
+        <Row
+          depth={1}
+          hover={false}
+          title={<span className="text-xs select-none font-normal">{picked.length} selected</span>}
+          right={[
+            { type: 'custom', unboxed: true, node: <Button variant="ghost" size="sm" label="Clear" onClick={() => setSelected(new Set())} /> },
+            {
+              type: 'custom',
+              unboxed: true,
+              node: (
+                <Button variant="primary" size="sm" label={`Schedule ${picked.length} post${picked.length === 1 ? '' : 's'}…`} disabled={!canSchedule}
+                  title={canSchedule ? undefined : 'Add a date field to schedule posts.'} onClick={() => setScheduling(true)} />
+              ),
+            },
+          ]}
+          className="h-8 px-2 rounded gap-1"
+        />
+      )}
+
       {isExpanded && diskPosts.map(post => (
         <Row
           key={post.slug}
           depth={1}
           selected={editingPost?.slug === post.slug && editingPost?.collection === collection.name}
           left={[
-            { type: 'chevron', expanded: false, visible: false },
+            { type: 'checkbox', checked: selected.has(post.slug), 'aria-label': `Select ${postFileName(post)}`,
+              onChange: (checked, shift) => handleCheck(post.slug, checked, shift) },
             { type: 'icon', icon: <PageIcon className="w-4 h-4" /> },
           ]}
           title={<span className="text-xs truncate select-none font-normal">{postFileName(post)}</span>}
           right={[
+            ...(isScheduled(post.frontmatter.date, today)
+              ? [{ type: 'badge' as const, label: `Scheduled · ${shortDate(dateString(post.frontmatter.date))}`, variant: 'info' as const }] : []),
             {
               type: 'custom',
               unboxed: true,

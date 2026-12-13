@@ -25,6 +25,10 @@ export const todayUtc = (now = new Date()): string => now.toISOString().slice(0,
 
 export const isScheduled = (date: unknown, today: string): boolean => dateString(date) > today;
 
+/** "Dec 20" for a YYYY-MM-DD date. */
+export const shortDate = (d: string): string =>
+  new Date(`${d}T00:00:00Z`).toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' });
+
 /** A list page with the gate after each fetch of `collection`. Returns `source` unchanged when there is nothing to do,
  *  and null when a slot reading it is hand-written (never rewritten; ungatedReads names the file). */
 export function gateListPage(source: string, collection: string): string | null {
