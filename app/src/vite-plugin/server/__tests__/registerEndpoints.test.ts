@@ -72,6 +72,8 @@ describe('sq endpoint registration surface', () => {
       // Layout list/create/delete/inline-delete (task-209) are planned here and
       // written by source-command file batches — no direct layout write routes.
       '/__sq/local/layout-plan',
+      // Motion tab: adds tailwindcss-animate to the site's package.json and Tailwind config, once.
+      '/__sq/local/motion-setup',
       // Files-truth receipt protocol establishes the runtime mutation session.
       '/__sq/local/mutation-session',
       // Page create/delete/rename/move/restore are planned here and written by
