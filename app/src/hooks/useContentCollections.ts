@@ -4,6 +4,9 @@ import type { PostMeta, DiscoveredCollection } from '@/core/collections/types';
 
 export type { PostMeta as DiscoveredPost, DiscoveredCollection };
 
+/** A run of outside writes (an agent adding 50 posts) waits for this much quiet: one re-read. */
+const QUIET_MS = 250;
+
 export function useContentCollections() {
   const [collections, setCollections] = useState<DiscoveredCollection[]>([]);
   const [isLoading, setIsLoading] = useState(true);
@@ -33,8 +36,21 @@ export function useContentCollections() {
     const handler = () => fetchCollections();
     window.addEventListener('sq:content-changed', handler);
 
+    // Outside writes (an agent, git, another app) arrive only as sq:files-changed (desktopDriver.applyDiskChange).
+    // src/content covers the posts and src/content.config.ts.
+    let quiet: ReturnType<typeof setTimeout> | undefined;
+    const onFiles = (e: Event) => {
+      const { files = [], gone = [] } = (e as CustomEvent<{ files?: string[]; gone?: string[] }>).detail ?? {};
+      if (![...files, ...gone].some(p => p.startsWith('src/content'))) return;
+      clearTimeout(quiet);
+      quiet = setTimeout(fetchCollections, QUIET_MS);
+    };
+    window.addEventListener('sq:files-changed', onFiles);
+
     return () => {
       window.removeEventListener('sq:content-changed', handler);
+      window.removeEventListener('sq:files-changed', onFiles);
+      clearTimeout(quiet);
       import.meta.hot?.off?.('sq:content-changed', hmrHandler);
     };
   }, [fetchCollections]);
