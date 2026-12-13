@@ -35,7 +35,9 @@
     },
     "files": [
       "package.json",
-      "src/**"
+      "src/**",
+      "!node_modules/@anthropic-ai/claude-agent-sdk-*{,/**}",
+      "!node_modules/@openai/codex-*{,/**}"
     ],
     "asar": false,
     "extraResources": [
