@@ -399,39 +399,47 @@ git commit -m "Scheduled posts: gate list pages and post routes, audit reads, fi
 
 ---
 
-### Task 4: Content tab multi-select and the Scheduled badge
+### Task 4: Content tab selection, "Schedule…" menu and the clock icon
+
+Owner change 2026-12-13 (replaces the first build, checkboxes and a selection bar, in d338e4a). The go-live date stays in
+the post's existing `date` frontmatter field.
 
 **Files:**
-- Modify: `app/src/components/CollectionsPanel/CollectionTree.tsx:126-153`
+- Modify: `app/src/components/CollectionsPanel/CollectionTree.tsx` (a `PostRow` per post)
+- Create: `app/src/assets/icons/clock.svg`, `ClockIcon = icon('clock')` in `app/src/assets/icons/index.ts`
 - Test: `app/src/components/CollectionsPanel/__tests__/CollectionTree.schedule.test.tsx` (copy the mocks from
-  `CollectionTree.newPost.test.tsx`)
+  `CollectionTree.newPost.test.tsx`; mock `ScheduleDialog` to read which posts it opens for)
 
 **Step 1: Write the failing tests:**
 
-1. With 3 posts, clicking the checkbox of post 1 and then shift-clicking post 3 shows "Schedule 3 posts".
-2. A post with `frontmatter.date` after today shows a badge "Scheduled · Dec 20". A post dated today shows none.
-3. Clicking a post title still calls `openPost`, so single select is unchanged.
+1. A plain click on a post calls `openPost`, as before.
+2. ⌘-click (Ctrl-click on Windows) toggles a post in the selection and opens nothing. Right-click, "Schedule…" opens
+   the dialog for the selected posts in list order.
+3. Shift-click adds the range from the last clicked post (else the open post) to the clicked one, and opens nothing.
+4. "Schedule…" on a post outside the selection opens the dialog for that post alone.
+5. A collection without a `date` field shows "Schedule…" disabled, with the title "Add a date field to schedule posts."
+6. A post dated after today shows `ClockIcon` in place of `PageIcon`, with the tooltip "Goes live Dec 20". A post dated
+   today keeps `PageIcon`. No badge.
 
 **Step 2:** Run it. Expected: FAIL.
 
 **Step 3: Implement**
 
-- Keep `selected: Set<string>` and `anchor: string | null` in state. A checkbox click toggles one slug. Shift-click
-  selects every slug between the anchor and the clicked one, in `diskPosts` order.
-- Put `{ type: 'checkbox', checked, onChange, 'aria-label': `Select ${postFileName(post)}` }` first in the post
-  Row's `left`. Use `{ type: 'badge', label: `Scheduled · ${short(date)}`, variant: 'info' }` in `right` when
-  `isScheduled(post.frontmatter.date, todayUtc())`. `short` gives "Dec 20" through
-  `toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' })`.
-- When `selected.size > 0`, render a Row under the collection header. Its title reads "N selected", and its right slot
-  holds a `ui/Button` "Schedule N posts…" plus a "Clear" Button. The Schedule button opens `ScheduleDialog` (Task 5).
-- Disable the Schedule button when the collection has no `date` field. Its tooltip reads "Add a date field to schedule
-  posts." Read the field list the same way the post editor does: grep `fields` in `CollectionTree.tsx` and its parent
-  `CollectionsPanel.tsx`.
-- Add a "Select all" item to the collection Row's existing right-side actions.
+- Selection is Finder's. `picked: Set<string> | null` in state, where null means the open post alone, plus an `anchor`
+  ref. A plain click sets `picked` to null and opens the post. ⌘-click toggles one slug. Shift-click adds
+  `diskPosts` slugs between the anchor and the clicked post. The Row's `selected` reads the selection.
+- Right-click opens a `Menu` with one `MenuItem` "Schedule…", the pattern of `PagesPanel/PageTreeNode.tsx:143`: a row
+  ref as `triggerRef`, `placement="bottom-end"`, `preventDefault` on the context menu event.
+- The icon slot holds `<Tooltip content="Goes live <shortDate>"><ClockIcon /></Tooltip>` when
+  `isScheduled(post.frontmatter.date, todayUtc())`, else `PageIcon`.
+- `clock.svg` is drawn like the other icons: a 16 drawing (circle r 5.5, hands `M8 5V8H10.5`) and a 20 drawing scaled .8
+  (circle r 6.875, hands `M10 6V10H13`). Rectilinear hands use square caps and miter joins. The icon contract test checks it.
+- The collection Row keeps "Select all" in its hover actions. It selects every post.
 
-**Step 4:** Run the new test and the 2 existing `CollectionTree` tests, then `npm run lint:ui-consistency`. Expected: PASS.
+**Step 4:** Run the new test, the other `CollectionTree` tests, the icon tests and `npm run lint:ui-consistency`.
+Expected: PASS.
 
-**Step 5: Commit** with `git commit -m "Scheduled posts: select many posts, Scheduled badge"`.
+**Step 5: Commit** with `git commit -m "Scheduled posts: Finder selection, Schedule… menu, clock icon"`.
 
 ---
 
