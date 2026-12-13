@@ -111,4 +111,11 @@ describe('motionNotes', () => {
     expect(motionNotes('-translate-x-1/2 transition-opacity')).toEqual({ ownTransform: true, transition: true });
     expect(motionNotes('p-4')).toEqual({ ownTransform: false, transition: false });
   });
+  it('reads and writes the back easings as arbitrary values', () => {
+    const classes = writeMotion('p-4', { ...MOTION_DEFAULTS, ease: 'in-out-back' });
+    expect(classes).toContain('ease-[cubic-bezier(0.68,-0.6,0.32,1.6)]');
+    expect(readMotion(classes).state.ease).toBe('in-out-back');
+    expect(readMotion(classes).custom).toEqual([]);
+    expect(writeMotion(classes, { ...MOTION_DEFAULTS, ease: 'out' })).not.toContain('cubic-bezier');
+  });
 });

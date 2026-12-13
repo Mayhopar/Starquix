@@ -51,7 +51,7 @@ const IGNORE = new Set<string>([
   // Insert placeholder (2026-12-03): localComponentInsert's stand-in; ViewportFrame translates them into the
   // registered SHOW_INSERT_PLACEHOLDER / CLEAR_INSERT_PLACEHOLDER bridge messages:
   'SYNC_SHOW_INSERT_PLACEHOLDER', 'SYNC_CLEAR_INSERT_PLACEHOLDER',
-  // Motion tab (2026-12-13): MotionPanel's preview; ViewportFrame translates it into the registered
+  // Motion tab (2026-12-13): the Animations section's and the timeline's preview (useMotion.ts); ViewportFrame translates it into the registered
   // MOTION_PREVIEW bridge message:
   'SYNC_MOTION_PREVIEW',
   // task-206 (verified 2026-08-11): MediaBlock demo knobs; ViewportFrame

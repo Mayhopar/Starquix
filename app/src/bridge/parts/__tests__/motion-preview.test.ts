@@ -47,14 +47,18 @@ describe('MOTION_PREVIEW', () => {
     expect(anims[0].currentTime).toBe(200);
   });
 
-  it('one preview at a time: a new one cancels the last, and stop cancels it', () => {
+  it('one preview per element: elements play together, a new one replaces that element\'s last, stop ends one or all', () => {
     const bridge = mount();
     bridge.handleMotionPreview({ key: 'title', action: 'play', from: FROM, duration: 700, delay: 0, easing: 'linear' });
     bridge.handleMotionPreview({ key: 'hero', action: 'seek', progress: 1, from: FROM, duration: 700, delay: 0, easing: 'linear' });
-    expect(anims[0].cancel).toHaveBeenCalledTimes(1);
-    bridge.handleMotionPreview({ key: 'hero', action: 'stop' });
+    expect(anims[0].cancel).not.toHaveBeenCalled();
+    bridge.handleMotionPreview({ key: 'hero', action: 'seek', progress: 0.5, from: FROM, duration: 700, delay: 0, easing: 'linear' });
     expect(anims[1].cancel).toHaveBeenCalledTimes(1);
-    expect(animate).toHaveBeenCalledTimes(2);
+    bridge.handleMotionPreview({ key: 'title', action: 'stop' });
+    expect(anims[0].cancel).toHaveBeenCalledTimes(1);
+    bridge.handleMotionPreview({ action: 'stop' });
+    expect(anims[2].cancel).toHaveBeenCalledTimes(1);
+    expect(animate).toHaveBeenCalledTimes(3);
   });
 
   it('finish, seek and stop re-measure rects, so the selection box leaves the animated position', () => {
@@ -67,7 +71,7 @@ describe('MOTION_PREVIEW', () => {
     bridge.handleMotionPreview({ key: 'title', action: 'seek', progress: 0.5, from: FROM, duration: 700, delay: 0, easing: 'linear' });
     expect(rects).toHaveBeenCalledTimes(2);
     bridge.handleMotionPreview({ key: 'title', action: 'stop' });
-    expect(rects).toHaveBeenCalledTimes(3);
+    expect(rects).toHaveBeenCalledTimes(3); // the seek's animation ended
   });
 
   it('an unknown key does nothing', () => {

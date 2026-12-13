@@ -1452,7 +1452,7 @@ export function ViewportFrame({ breakpoint, scale = 1, isDragging = false, isDra
       // task-206: component-viewer Media demo — MediaBlock's knobs mutate
       // the rendered media unit (no invocation to write in the master view).
       'SET_MEDIA_DEMO_TO_IFRAME': 'SET_MEDIA_DEMO',
-      // Motion tab: Play / the slider (MotionPanel) → every canvas frame.
+      // Motion tab: Play / the timeline (Footer/motion/useMotion.ts) → every canvas frame.
       'SYNC_MOTION_PREVIEW': 'MOTION_PREVIEW',
     };
 

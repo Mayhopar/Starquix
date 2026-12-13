@@ -780,7 +780,8 @@ export interface SetElementStyleMessage {
 export interface MotionPreviewMessage {
   type: 'MOTION_PREVIEW';
   payload: {
-    key: string;
+    /** Absent on stop = stop every element's preview. */
+    key?: string;
     action: 'play' | 'seek' | 'stop';
     from?: { opacity?: string; transform?: string; filter?: string };
     duration?: number;

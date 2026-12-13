@@ -44,7 +44,7 @@ import {
 } from '@/assets/icons';
 import type { ShapeKind } from '@/components/Canvas/shapeMarkup';
 import { TerminalView } from '@/components/Terminal/TerminalView';
-import { MotionPanel } from './motion/MotionPanel';
+import { MotionTimeline } from './motion/MotionTimeline';
 import { isDesktop } from '@/services/desktopDriver';
 import { isWebDemo } from '@/services/webDesktop';
 import { DesktopOnly } from '@/components/DesktopOnly';
@@ -1017,7 +1017,7 @@ export function Footer({ projectId, onOpenModal, addOpen = false, onCloseAdd, on
             </>
           )}
 
-          {displayedTab === 'motion' && <MotionPanel />}
+          {displayedTab === 'motion' && <MotionTimeline />}
 
           {displayedTab === 'settings' && (
             <>

@@ -94,3 +94,16 @@ resets `--tw-enter-opacity: initial` (`tailwindcss-animate/index.js:17`), so fad
   finishes, seeks or stops.
 - Still open: an edit made during the 1 to 3 s restart after the first setup can hit the same window. Every
   Starquix edit shares this; not Motion-specific.
+
+## Redesign after Figma Motion (owner: "make it like Figma Motion")
+
+- Right panel: an "Animations" section after Effects (DesignBar/blocks/AnimationsBlock.tsx). "+" adds Fade + Move,
+  then stacks Scale or Blur from a menu. Each effect is a row with its value and "−". Plays, Timing (duration,
+  delay) and Easing are shared rows: the effects compile to ONE tailwindcss-animate animation, so per-effect timing
+  (Figma's) is impossible.
+- Easing names follow Figma: Linear, Ease in, Ease out, Ease in and out, and the three back curves as arbitrary
+  `ease-[cubic-bezier(…)]` classes. Figma's springs are left out: CSS has no spring timing function.
+- Footer Motion tab: a timeline (Footer/motion/MotionTimeline.tsx). One row per animated element, a bar from delay
+  to delay + duration, drag to move the delay, drag the right edge for the duration, both snapped to Tailwind's
+  scale. The ruler scrubs every element; Play all runs them together. Scroll and custom entrances show as full bars.
+- The bridge keeps one preview per element (it was one per frame), so the timeline plays and scrubs many at once.

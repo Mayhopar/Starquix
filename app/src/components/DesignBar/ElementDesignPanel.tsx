@@ -32,6 +32,7 @@ import { FillBlock } from './blocks/FillBlock';
 import { PenStyleBlock } from './blocks/PenStyleBlock';
 import { StrokeBlock } from './blocks/StrokeBlock';
 import { EffectsBlock } from './blocks/EffectsBlock';
+import { AnimationsSection } from './blocks/AnimationsBlock';
 import { MultiFillControls } from './multi/MultiFillControls';
 import type { Owns } from './multi/mixed';
 
@@ -327,6 +328,9 @@ export default function ElementDesignPanel({ design }: { design: ElementDesignBu
           />
         </BlockErrorBoundary>
       </EffectsSection>}
+
+      {/* 10. Animations (Motion tab design, 2026-12-13): the entrance; one element at a time */}
+      {!multi && <BlockErrorBoundary blockName="Animations" resetKey={key}><AnimationsSection /></BlockErrorBoundary>}
     </>
   );
 }

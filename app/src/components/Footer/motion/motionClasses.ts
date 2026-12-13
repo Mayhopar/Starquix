@@ -13,7 +13,7 @@ import type { MotionPreviewMessage } from '@/bridge/types';
 
 export type MotionTrigger = 'none' | 'load' | 'scroll';
 export type SlideDir = 'top' | 'bottom' | 'left' | 'right';
-export type MotionEase = 'linear' | 'in' | 'out' | 'in-out';
+export type MotionEase = 'linear' | 'in' | 'out' | 'in-out' | 'in-back' | 'out-back' | 'in-out-back';
 
 export interface MotionState {
   trigger: MotionTrigger;
@@ -46,7 +46,19 @@ const BLUR_RE = /^\[--tw-enter-blur:([\d.]+)px\]$/;
 const isStart = (t: string) => [FADE_RE, ZOOM_RE, SLIDE_RE, BLUR_RE].some(re => re.test(t));
 const DURATION_RE = /^duration-(\d+)$/;
 const DELAY_RE = /^delay-(\d+)$/;
-const EASE_RE = /^ease-(linear|in|out|in-out)$/;
+/** Each easing as its Tailwind class and its CSS. The back curves are arbitrary values (easings.net), which set
+ *  tailwindcss-animate's animation-timing-function like the named ones. */
+export const EASES: Record<MotionEase, { label: string; css: string; token: string }> = {
+  linear: { label: 'Linear', css: 'linear', token: 'ease-linear' },
+  in: { label: 'Ease in', css: 'cubic-bezier(0.4, 0, 1, 1)', token: 'ease-in' },
+  out: { label: 'Ease out', css: 'cubic-bezier(0, 0, 0.2, 1)', token: 'ease-out' },
+  'in-out': { label: 'Ease in and out', css: 'cubic-bezier(0.4, 0, 0.2, 1)', token: 'ease-in-out' },
+  'in-back': { label: 'Ease in back', css: 'cubic-bezier(0.36, 0, 0.66, -0.56)', token: 'ease-[cubic-bezier(0.36,0,0.66,-0.56)]' },
+  'out-back': { label: 'Ease out back', css: 'cubic-bezier(0.34, 1.56, 0.64, 1)', token: 'ease-[cubic-bezier(0.34,1.56,0.64,1)]' },
+  'in-out-back': { label: 'Ease in and out back', css: 'cubic-bezier(0.68, -0.6, 0.32, 1.6)', token: 'ease-[cubic-bezier(0.68,-0.6,0.32,1.6)]' },
+};
+const EASE_OF_TOKEN = new Map(Object.entries(EASES).map(([ease, e]) => [e.token, ease as MotionEase]));
+const EASE_RE = /^ease-(linear|in|out|in-out|\[[^\]]+\])$/;
 /** Animation classes the tab did not write: shown as "Custom, from code" and never rewritten. */
 const ANIMATION_RE = /^animate-|^\[animation[\w-]*:/;
 
@@ -77,7 +89,7 @@ export function readMotion(classes: string | null | undefined): { state: MotionS
       blur: num(BLUR_RE),
       duration: num(DURATION_RE) ?? (trigger === 'scroll' ? MOTION_DEFAULTS.duration : PLUGIN_DURATION_MS),
       delay: num(DELAY_RE) ?? 0,
-      ease: (match(EASE_RE)?.[1] as MotionEase | undefined) ?? MOTION_DEFAULTS.ease,
+      ease: tokens.map(t => EASE_OF_TOKEN.get(t)).find(Boolean) ?? MOTION_DEFAULTS.ease,
     },
     custom: tokens.filter(isCustom),
   };
@@ -102,16 +114,12 @@ export function writeMotion(classes: string | null | undefined, state: MotionSta
     state.blur && `[--tw-enter-blur:${state.blur}px]`,
     state.trigger === 'load' && `duration-${state.duration}`,
     state.trigger === 'load' && state.delay > 0 && `delay-${state.delay}`,
-    `ease-${state.ease}`,
+    EASES[state.ease].token,
     ...(state.trigger === 'scroll' ? SCROLL : []),
     REDUCE,
   ].filter((t): t is string => !!t);
   return [...rest, ...motion].join(' ');
 }
-
-const EASE_CSS: Record<MotionEase, string> = {
-  linear: 'linear', in: 'cubic-bezier(0.4, 0, 1, 1)', out: 'cubic-bezier(0, 0, 0.2, 1)', 'in-out': 'cubic-bezier(0.4, 0, 0.2, 1)',
-};
 
 /** A Tailwind spacing key as CSS: '6' → 1.5rem, '1/2' → 50%, 'px' → 1px, '' and 'full' → 100%. */
 function spacingCss(key: string): string {
@@ -139,7 +147,7 @@ export function previewKeyframe(state: MotionState): MotionPreview {
   if (transform.length) from.transform = transform.join(' ');
   if (state.blur) from.filter = `blur(${state.blur}px)`;
   const scroll = state.trigger === 'scroll';
-  return { from, duration: scroll ? MOTION_DEFAULTS.duration : state.duration, delay: scroll ? 0 : state.delay, easing: EASE_CSS[state.ease] };
+  return { from, duration: scroll ? MOTION_DEFAULTS.duration : state.duration, delay: scroll ? 0 : state.delay, easing: EASES[state.ease].css };
 }
 
 /** Warnings for the panel: the enter keyframe replaces the element's own transform at the start, and duration, delay
