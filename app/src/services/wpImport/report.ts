@@ -409,7 +409,7 @@ export function promptFor(items: ReportItem[], report: ImportReport): string {
   };
   const kinds = KIND_ORDER.filter((k) => items.some((i) => i.kind === k));
   return [
-    `# ${items.length === 1 ? 'Rebuild one part' : `Rebuild ${items.length} parts`} the WordPress import couldn't copy`,
+    `# ${items.length === 1 ? 'Rebuild one part' : `Rebuild ${items.length} parts`} the site import couldn't copy`,
     '',
     '## Context',
     `This is an Astro + Tailwind project. Starquix imported it from ${report.site} and copied each page as it looks at rest: `

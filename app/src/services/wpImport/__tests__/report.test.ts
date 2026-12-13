@@ -207,7 +207,7 @@ describe('promptFor', () => {
   it('one task: context, how parts like it are rebuilt, where, what the live site does, its own text as quoted data', () => {
     const r = buildReport('https://ex.com/', [at('/', [{ kind: 'click', node: 3, sig: 'S', probed: true, changed: 1, content: 'About → /about/' }])]);
     const p = promptFor([r.items[0]], r);
-    expect(p).toMatch(/^# Rebuild one part the WordPress import couldn't copy/);
+    expect(p).toMatch(/^# Rebuild one part the site import couldn't copy/);
     expect(p).toContain('imported it from https://ex.com/');                       // context
     expect(p).toContain('.starquix/import-report.json');
     expect(p).toMatch(/- Reacts to clicks: Menus, dropdowns/);                      // the example for its kind…
