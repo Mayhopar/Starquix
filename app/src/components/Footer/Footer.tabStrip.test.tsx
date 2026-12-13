@@ -84,7 +84,7 @@ describe('AI chat tab strip', () => {
 
     // strip renders above the panel with active tab + subtle new-tab button
     expect(screen.getByLabelText('New chat')).toBeTruthy();
-    expect(screen.getByLabelText('Close chat')).toBeTruthy();
+    expect(screen.getByLabelText('Close tab')).toBeTruthy();
   });
 
   // Regression (2026-10-12): the AI width was seeded from the bar it replaced;

@@ -1,0 +1,105 @@
+// The AI tab's agent tabs: Stop, the Terminal pill, the approval card and the + menu reach the agent's own calls.
+import { it, expect, vi, beforeEach } from 'vitest';
+import { render, screen, fireEvent } from '@testing-library/react';
+import React from 'react';
+import { Footer } from './Footer';
+import { OFF, type AgentState } from '@/ai/agentSessions';
+
+const ai = vi.hoisted(() => ({
+  cancelAgent: vi.fn(), cancelGeneration: vi.fn(), setAgentView: vi.fn(), answerAgentPermission: vi.fn(),
+  startAgent: vi.fn(), newSession: vi.fn(), desktop: false,
+}));
+let tab: { id: string; kind: string; sessionId: string; view: string; agent: AgentState; messages: [] };
+
+vi.mock('@/assets/icons', () => {
+  const Stub = (props: Record<string, unknown>) => React.createElement('span', props);
+  return new Proxy({}, {
+    get: (_t, prop) => (prop === 'then' ? undefined : Stub),
+    has: () => true,
+  });
+});
+vi.mock('react-router-dom', () => ({ useNavigate: () => vi.fn() }));
+vi.mock('@/hooks', () => ({ useTheme: () => ({ isDark: false, setTheme: vi.fn() }) }));
+vi.mock('@/context/UndoContext', () => ({ useUndoContext: () => ({ undo: vi.fn(), redo: vi.fn() }) }));
+vi.mock('@/context', () => ({
+  useTool: () => ({ activeTool: 'ai', setActiveTool: vi.fn(), isPreview: false, setPreview: vi.fn() }),
+}));
+vi.mock('@/hooks/useCoverCapture', () => ({ useCoverCapture: () => ({ captureScreenshot: vi.fn() }) }));
+vi.mock('@/ai/AIContext', () => ({
+  useAI: () => ({
+    isGenerating: false,
+    error: null,
+    contextElements: [],
+    config: { apiKey: '' },
+    messages: [],
+    sessions: [tab],
+    activeSessionId: tab.id,
+    removeContextElement: vi.fn(),
+    clearContextElements: vi.fn(),
+    switchSession: vi.fn(),
+    closeTab: vi.fn(),
+    sendAgentPrompt: vi.fn(),
+    ...ai,
+  }),
+}));
+vi.mock('@/ai/hooks/useAIAgent', () => ({
+  useAIAgent: () => ({ submitAgentPrompt: vi.fn(), cancelGeneration: ai.cancelGeneration }),
+}));
+vi.mock('@/services/desktopDriver', async orig => ({ ...(await orig<object>()), isDesktop: () => ai.desktop }));
+vi.mock('@/utils/serverMode', () => ({
+  getDevPreviewMode: () => 'wc',
+  cycleDevPreviewMode: vi.fn(),
+}));
+vi.mock('./AISettings', () => ({ AISettings: () => null }));
+vi.mock('./AISettingsButton', () => ({ AISettingsButton: () => null }));
+vi.mock('@/components/Terminal/TerminalView', () => ({ TerminalView: () => <div data-testid="terminal-view" /> }));
+
+const renderFooter = () => render(<Footer projectId="browser_test" onOpenModal={vi.fn()} onExport={vi.fn()} onDeploy={vi.fn()} />);
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  ai.desktop = false;
+  Element.prototype.scrollIntoView = vi.fn();
+  tab = { id: 'c1', kind: 'claude', sessionId: 's', view: 'chat', agent: { ...OFF, status: 'working' }, messages: [] };
+});
+
+it('Stop cancels the agent turn, not the built-in run', () => {
+  renderFooter();
+  fireEvent.click(screen.getByRole('button', { name: 'Stop' }));
+  expect(ai.cancelAgent).toHaveBeenCalledWith(tab);
+  expect(ai.cancelGeneration).not.toHaveBeenCalled();
+});
+
+it('the Terminal pill waits for the turn, then opens the same session in a terminal', () => {
+  const { unmount } = renderFooter();
+  expect(screen.getByRole('button', { name: 'Terminal' })).toBeDisabled();
+  unmount();
+  tab.agent = { ...OFF, status: 'idle' };
+  renderFooter();
+  fireEvent.click(screen.getByRole('button', { name: 'Terminal' }));
+  expect(ai.setAgentView).toHaveBeenCalledWith(tab, 'terminal');
+});
+
+it('an approval option answers the agent', () => {
+  tab.agent = { ...OFF, status: 'working', permission: { id: 'p1', title: 'Run ls?', options: [{ optionId: 'ok', name: 'Allow', kind: 'allow_once' }] } };
+  renderFooter();
+  fireEvent.click(screen.getByRole('button', { name: 'Allow' }));
+  expect(ai.answerAgentPermission).toHaveBeenCalledWith(tab, 'ok');
+});
+
+it('on desktop the + lists every kind of tab', () => {
+  ai.desktop = true;
+  renderFooter();
+  fireEvent.click(screen.getAllByRole('button', { name: 'New chat' }).at(-1)!);
+  const items = screen.getAllByRole('menuitem').map(m => m.textContent);
+  expect(items).toEqual(['Claude', 'Codex', 'OpenCode', 'Terminal', 'Starquix AI']);
+  fireEvent.click(screen.getByRole('menuitem', { name: 'Codex' }));
+  expect(ai.newSession).toHaveBeenCalledWith('codex');
+});
+
+it('on the web the + adds a Starquix AI chat', () => {
+  renderFooter();
+  fireEvent.click(screen.getAllByRole('button', { name: 'New chat' }).at(-1)!);
+  expect(ai.newSession).toHaveBeenCalledWith();
+  expect(screen.queryByRole('menuitem')).toBeNull();
+});
