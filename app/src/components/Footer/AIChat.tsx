@@ -36,12 +36,17 @@ type Props = {
   above?: React.ReactNode;
   onOpenSettings: () => void;
   placeholder: string;
-  /** The model / Style / Prompt pills. */
+  /** The model / Style / Prompt pills, left in the composer's footer. */
   pills: React.ReactNode;
+  /** Right in the footer, before send (Paradev's model pill): the agent a tab talks to. */
+  trailing?: React.ReactNode;
 };
 
-// The user's turn: a bubble on the right (Paradev), so the replies read as the column under it.
-const USER_BLOCK = cx(PROSE, 'self-end max-w-[85%] whitespace-pre-wrap rounded-outer bg-bg-hover px-2 py-1.5');
+// The user's turn: a tinted bubble on the right (Paradev), so the replies read as the column under it.
+const USER_BLOCK = cx(PROSE, 'self-end max-w-[85%] whitespace-pre-wrap rounded-xl bg-text/8 px-3 py-2');
+// Send and stop: a filled circle; with nothing to send it greys out (Paradev) so it doesn't call for a click.
+const ROUND = 'size-7 rounded-full';
+const ROUND_ON = cx(ROUND, 'bg-text text-bg hover:bg-text hover:text-bg hover:opacity-90');
 const STICK_PX = 48; // within this much of the bottom still counts as "following"
 
 const workedFor = (m: AIMessage) => {
@@ -79,7 +84,7 @@ function Reply({ message: m, onContinue, isGenerating, onOpenSettings }: {
 
 export function AIChat({
   messages, isGenerating, genSeconds, prompt, onPromptChange, queued, onUnqueue, onSubmit, onStop, onContinue,
-  contextElements, onRemoveContext, emptyNotice, above, onOpenSettings, placeholder, pills,
+  contextElements, onRemoveContext, emptyNotice, above, onOpenSettings, placeholder, pills, trailing,
 }: Props): React.ReactElement {
   // Follow the bottom only while the reader is parked there: reasoning streams several updates a second, and a
   // reader who scrolled up to a thought block must not be yanked back mid-sentence.
@@ -94,7 +99,7 @@ export function AIChat({
 
   return (
     <div className="flex-1 flex flex-col min-h-0">
-      <div ref={listRef} data-testid="chat-messages" className={cx('min-h-0 overflow-y-auto scrollbar-thin px-3 pt-1 flex-col gap-2', empty ? 'hidden' : 'flex flex-1')}>
+      <div ref={listRef} data-testid="chat-messages" className={cx('min-h-0 overflow-y-auto scrollbar-thin px-4 pt-4 flex-col gap-4', empty ? 'hidden' : 'flex flex-1')}>
         {messages.map(m => (m.role === 'user'
           ? <div key={m.id} className={USER_BLOCK}>{m.content}</div>
           : <Reply key={m.id} message={m} onContinue={onContinue} isGenerating={isGenerating} onOpenSettings={onOpenSettings} />))}
@@ -110,14 +115,16 @@ export function AIChat({
         <div ref={endRef} />
       </div>
 
-      <div className={cx('flex flex-col gap-1 px-3 pb-3 pt-1', empty ? 'flex-1 min-h-0' : 'shrink-0')}>
+      <div className={cx('flex flex-col gap-2 px-4 pb-4 pt-2', empty ? 'flex-1 min-h-0' : 'shrink-0')}>
         {!isGenerating && messages.length === 0 && emptyNotice && <AIFailureNotice failure={emptyNotice.failure} onSettings={onOpenSettings} />}
         {above}
         {isGenerating && (
           <Row size="sm" className="h-6 px-1" hover={false} left={[{ type: 'spinner' }]} rightText="Esc to stop"
             title={<span className="text-text-secondary">Working…{genSeconds >= 2 ? ` ${genSeconds}s` : ''}</span>} />
         )}
-        <div {...fieldBox} className={cx('flex flex-col gap-1 rounded-outer border border-input-stroke bg-input-fill px-2 pt-1.5 pb-1 cursor-text', empty && 'flex-1 min-h-0')}>
+        {/* Paradev's composer card: the text on top with room to breathe, its controls in one footer row. */}
+        <div {...fieldBox} className={cx('flex flex-col gap-2 rounded-xl border border-input-stroke bg-input-fill cursor-text', empty && 'flex-1 min-h-0')}>
+          <div className={cx('flex flex-col gap-2 px-4 pt-3', empty && 'flex-1 min-h-0')}>
           {contextElements.length > 0 && (
             <div className="flex flex-wrap gap-1">
               {contextElements.map(el => (
@@ -141,17 +148,18 @@ export function AIChat({
             }}
             placeholder={placeholder}
             rows={1}
-            className={cx(PROSE, 'w-full resize-none bg-transparent placeholder-text-muted outline-none field-sizing-content', empty ? 'flex-1' : 'max-h-40')}
+            className={cx(PROSE, 'w-full resize-none bg-transparent placeholder-text-secondary outline-none field-sizing-content', empty ? 'flex-1' : 'max-h-40')}
           />
-          <div className="flex items-center gap-1">
+          </div>
+          <div className="flex items-center gap-1 px-2 pb-2">
             {pills}
             <span className="flex-1" />
+            {trailing}
             {isGenerating ? (
-              <Button iconOnly size="sm" onClick={onStop} title="Stop (Esc)" aria-label="Stop" icon={<StopIcon className="w-4 h-4" />}
-                className="rounded-full bg-text text-bg hover:bg-text hover:text-bg hover:opacity-90" />
+              <Button iconOnly size="sm" onClick={onStop} title="Stop (Esc)" aria-label="Stop" icon={<StopIcon className="w-4 h-4" />} className={ROUND_ON} />
             ) : (
               <Button iconOnly size="sm" onClick={onSubmit} disabled={!prompt.trim()} title="Send (Enter)" aria-label="Send"
-                icon={<ArrowUpIcon className="w-4 h-4" />} className="rounded-full bg-text text-bg hover:bg-text hover:text-bg hover:opacity-90" />
+                icon={<ArrowUpIcon className="w-4 h-4" />} className={prompt.trim() ? ROUND_ON : cx(ROUND, 'bg-bg-hover text-text-secondary')} />
             )}
           </div>
         </div>

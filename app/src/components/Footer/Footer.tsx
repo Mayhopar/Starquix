@@ -227,6 +227,7 @@ const switchFade = (hidden: boolean) => ({
 const AI_DEFAULT_WIDTH = 560;
 const CHAT_DEFAULT_HEIGHT = 160;
 const CHAT_HEIGHT = 360;
+const LAUNCHER_HEIGHT = 40; // a blank chat's agent row above its composer
 // Room for an agent's TUI (about 100 × 18).
 const TERMINAL_DEFAULT_WIDTH = 720;
 const TERMINAL_DEFAULT_HEIGHT = 320;
@@ -343,6 +344,7 @@ export function Footer({ projectId, onOpenModal, addOpen = false, onCloseAdd, on
   const anyWorking = isGenerating || sessions.some(s => s.agent?.status === 'working');
   // A blank Starquix AI chat shows the agent launcher (desktop): a pick turns it into that agent's tab.
   const blankTab = chatTab && !chatTab.kind && !chatTab.messages.length ? chatTab : null;
+  const launcher = !!blankTab && isDesktop();
   const startTab = useCallback((kind: AgentKind | 'terminal') => {
     newSession(kind);
     if (blankTab) closeTab(blankTab);
@@ -715,7 +717,8 @@ export function Footer({ projectId, onOpenModal, addOpen = false, onCloseAdd, on
   const showsTerminal = chatTab?.kind === 'terminal' || chatTab?.view === 'terminal';
   const bigTab: BigTab = 'ai';
   bigTabRef.current = bigTab;
-  const panelHeight = dragged.ai.h ?? (showsTerminal ? TERMINAL_DEFAULT_HEIGHT : messages.length ? CHAT_HEIGHT : CHAT_DEFAULT_HEIGHT);
+  const panelHeight = dragged.ai.h ?? (showsTerminal ? TERMINAL_DEFAULT_HEIGHT : messages.length ? CHAT_HEIGHT
+    : launcher ? CHAT_DEFAULT_HEIGHT + LAUNCHER_HEIGHT : CHAT_DEFAULT_HEIGHT);
   heightRef.current = panelHeight;
   const fullSize = bigPanel
     ? { w: dragged.ai.w ?? Math.min(showsTerminal ? TERMINAL_DEFAULT_WIDTH : AI_DEFAULT_WIDTH, window.innerWidth - 24), h: panelHeight }
@@ -860,23 +863,19 @@ export function Footer({ projectId, onOpenModal, addOpen = false, onCloseAdd, on
                 is overflow-hidden, so the strip clips for that beat. */}
             {/* mb-px: bottom-full anchors to the panel's padding box, so without
                 it the strip covers the panel's 1px top border */}
-            {chatTabs && <div className="absolute bottom-full -left-px mb-px flex items-end max-w-[80%] overflow-x-auto">
-              {sessions.map((s, i) => {
+            {/* Paradev's header tabs: one strip on the panel's edge; the open tab is a filled pill, the others plain text. */}
+            {chatTabs && <div className="absolute bottom-full -left-px mb-px flex items-center gap-1 h-9 px-1 max-w-[80%] overflow-x-auto rounded-t-lg border-t border-x border-stroke bg-bg">
+              {sessions.map(s => {
                 const isActiveSession = s.id === activeSessionId;
                 const title = tabTitle(s);
                 // Paradev: a tab's status sits where its ✕ goes; hovering the tab swaps in the ✕.
                 const status = s.agent?.permission ? 'ask' : s.agent?.status === 'working' || s.agent?.status === 'starting' ? 'busy' : null;
-                // Rounding only on OUTER strip edges: first tab's top-left
-                // (the + chip owns the top-right). Touching edges stay square
-                // and overlap -ml-px so shared borders collapse to 1px; the
-                // active tab paints above its neighbors' borders.
                 return (
                   <div
                     key={s.id}
                     className={cx(
-                      'group/tab flex items-center shrink-0 h-8 max-w-[160px] border-t border-x border-stroke',
-                      i === 0 ? 'rounded-tl-md' : '-ml-px',
-                      isActiveSession ? 'bg-bg relative' : 'bg-bg-contrast',
+                      'group/tab flex items-center shrink-0 h-7 max-w-[160px] rounded-outer transition-colors',
+                      isActiveSession ? 'bg-bg-selected text-text' : 'text-text-secondary hover:bg-bg-hover hover:text-text',
                     )}
                   >
                     <Button
@@ -887,15 +886,14 @@ export function Footer({ projectId, onOpenModal, addOpen = false, onCloseAdd, on
                       title={title}
                       className={cx(
                         // shrink beats Button's base shrink-0 so the truncate span can clip
-                        'px-2.5 min-w-0 shrink hover:bg-transparent',
-                        isActiveSession ? 'text-text' : 'text-text-muted hover:text-text',
+                        'pl-2 pr-1 min-w-0 shrink bg-transparent text-inherit hover:bg-transparent hover:text-inherit',
                       )}
                     >
                       {isAgent(s.kind) ? <AgentMark kind={s.kind} />
                         : s.kind === 'terminal' ? <TerminalIcon className="w-4 h-4 shrink-0" /> : <SparklesIcon className="w-4 h-4 shrink-0" />}
                       <span className="truncate">{title}</span>
                     </Button>
-                    <span className="relative mr-1.5 flex size-5 shrink-0 items-center justify-center">
+                    <span className="relative mr-1 flex size-5 shrink-0 items-center justify-center">
                       {status && (
                         <span data-testid={`tab-${status}`} className="flex group-hover/tab:opacity-0 group-focus-within/tab:opacity-0">
                           {status === 'busy' ? <Spinner /> : <span className="size-1.5 rounded-full bg-accent animate-pulse" />}
@@ -906,7 +904,7 @@ export function Footer({ projectId, onOpenModal, addOpen = false, onCloseAdd, on
                         onClick={() => closeTab(s)}
                         disabled={isGenerating}
                         aria-label="Close tab"
-                        className="absolute inset-0 opacity-0 group-hover/tab:opacity-100 focus-visible:opacity-100 bg-transparent text-text-muted hover:text-text hover:bg-text/10"
+                        className="absolute inset-0 opacity-0 group-hover/tab:opacity-100 focus-visible:opacity-100 bg-transparent text-text-secondary hover:text-text hover:bg-text/10"
                       >
                         <CloseIcon className="w-4 h-4" />
                       </IconButton>
@@ -925,7 +923,7 @@ export function Footer({ projectId, onOpenModal, addOpen = false, onCloseAdd, on
                 icon={<PlusLargeIcon className="w-4 h-4" />}
                 // opacity-100 beats Button's disabled opacity-50: a translucent + over
                 // the tab strip reads as a gray box while generating
-                className="-ml-px w-9 h-8 self-end rounded-none rounded-tr-md border-t border-x border-stroke bg-bg text-text-muted hover:bg-bg-contrast hover:text-text shrink-0 opacity-100"
+                className="w-7 h-7 rounded-outer bg-transparent text-text-secondary hover:bg-bg-hover hover:text-text shrink-0 opacity-100"
               />
             </div>}
           </>
@@ -957,12 +955,11 @@ export function Footer({ projectId, onOpenModal, addOpen = false, onCloseAdd, on
               <TerminalView key={activeSessionId} projectId={projectId} termId={activeSessionId}
                 resume={agentTab?.sessionId ? { agent: agentTab.kind as string, sessionId: agentTab.sessionId } : null} />
               <div className="h-px bg-stroke shrink-0" />
-              {/* The light of the session the terminal's agents (and outside ones) drive the editor through. */}
-              <div className="flex items-center gap-1 h-11 p-1 shrink-0">
-                <span className="flex items-center gap-1 text-sm-medium text-text mx-2">
-                  {agentTab ? <><AgentMark kind={agentTab.kind as AgentKind} />{AGENT_NAMES[agentTab.kind as AgentKind]}</> : 'Terminal'}
-                </span>
-                {agentTab && <Button variant="ghost" size="sm" onClick={() => void setAgentView(agentTab, 'chat')}>Chat</Button>}
+              {/* The light of the session the terminal's agents (and outside ones) drive the editor through. The tab
+                  above names the terminal, so the bar carries only actions. */}
+              <div className="flex items-center gap-1 h-9 px-2 shrink-0">
+                {agentTab && <Button variant="ghost" size="sm" className="text-text-secondary hover:text-text"
+                  onClick={() => void setAgentView(agentTab, 'chat')}>Chat</Button>}
                 <span className="flex-1" />
                 <AISettingsButton variant="mcp" onClick={() => openSettings('api')} />
               </div>
@@ -985,11 +982,9 @@ export function Footer({ projectId, onOpenModal, addOpen = false, onCloseAdd, on
                 placeholder={`Ask ${AGENT_NAMES[agentTab.kind as AgentKind]}…`}
                 above={<AgentTabNotices kind={agentTab.kind as AgentKind} agent={agentTab.agent ?? OFF}
                   onAnswer={optionId => answerAgentPermission(agentTab, optionId)} onRetry={() => void startAgent(agentTab)} />}
-                pills={<>
-                  <AgentLabel kind={agentTab.kind as AgentKind} />
-                  <Button variant="ghost" size="sm" icon={<TerminalIcon className="w-4 h-4" />} title="Open this session in a terminal"
-                    disabled={holds || !agentTab.sessionId} onClick={() => void setAgentView(agentTab, 'terminal')}>Terminal</Button>
-                </>}
+                pills={<Button variant="ghost" size="sm" icon={<TerminalIcon className="w-4 h-4" />} title="Open this session in a terminal"
+                  className="text-text-secondary hover:text-text" disabled={holds || !agentTab.sessionId} onClick={() => void setAgentView(agentTab, 'terminal')}>Terminal</Button>}
+                trailing={<AgentLabel kind={agentTab.kind as AgentKind} />}
               />
             ) : (
               <AIChat
@@ -1005,9 +1000,10 @@ export function Footer({ projectId, onOpenModal, addOpen = false, onCloseAdd, on
                 onContinue={handleContinue}
                 contextElements={contextElements}
                 onRemoveContext={removeContextElement}
-                emptyNotice={!hasApiKey ? { failure: 'configuration' } : error ? {} : null}
+                // Beside the launcher the missing key is no blocker: the agents bring their own, the model pill still says "No model".
+                emptyNotice={!hasApiKey && !launcher ? { failure: 'configuration' } : error ? {} : null}
                 onOpenSettings={() => openSettings('api')}
-                above={blankTab && isDesktop() ? <AgentLauncher onPick={startTab} /> : undefined}
+                above={launcher ? <AgentLauncher onPick={startTab} /> : undefined}
                 placeholder={placeholder}
                 pills={<>
                   <AISettingsButton variant="model" onClick={() => openSettings('api')} />
