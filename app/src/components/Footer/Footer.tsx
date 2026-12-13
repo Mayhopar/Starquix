@@ -859,6 +859,8 @@ export function Footer({ projectId, onOpenModal, addOpen = false, onCloseAdd, on
               {sessions.map((s, i) => {
                 const isActiveSession = s.id === activeSessionId;
                 const title = tabTitle(s);
+                // Paradev: a tab's status sits where its ✕ goes; hovering the tab swaps in the ✕.
+                const status = s.agent?.permission ? 'ask' : s.agent?.status === 'working' || s.agent?.status === 'starting' ? 'busy' : null;
                 // Rounding only on OUTER strip edges: first tab's top-left
                 // (the + chip owns the top-right). Touching edges stay square
                 // and overlap -ml-px so shared borders collapse to 1px; the
@@ -867,7 +869,7 @@ export function Footer({ projectId, onOpenModal, addOpen = false, onCloseAdd, on
                   <div
                     key={s.id}
                     className={cx(
-                      'flex items-center shrink-0 h-8 max-w-[160px] border-t border-x border-stroke',
+                      'group/tab flex items-center shrink-0 h-8 max-w-[160px] border-t border-x border-stroke',
                       i === 0 ? 'rounded-tl-md' : '-ml-px',
                       isActiveSession ? 'bg-bg relative' : 'bg-bg-contrast',
                     )}
@@ -886,15 +888,22 @@ export function Footer({ projectId, onOpenModal, addOpen = false, onCloseAdd, on
                     >
                       <span className="truncate">{title}</span>
                     </Button>
-                    <IconButton
-                      size="sm"
-                      onClick={() => closeTab(s)}
-                      disabled={isGenerating}
-                      aria-label="Close tab"
-                      className="mr-1.5 bg-transparent text-text-muted hover:text-text hover:bg-text/10"
-                    >
-                      <CloseIcon className="w-4 h-4" />
-                    </IconButton>
+                    <span className="relative mr-1.5 flex size-5 shrink-0 items-center justify-center">
+                      {status && (
+                        <span data-testid={`tab-${status}`} className="flex group-hover/tab:opacity-0 group-focus-within/tab:opacity-0">
+                          {status === 'busy' ? <Spinner /> : <span className="size-1.5 rounded-full bg-accent animate-pulse" />}
+                        </span>
+                      )}
+                      <IconButton
+                        size="sm"
+                        onClick={() => closeTab(s)}
+                        disabled={isGenerating}
+                        aria-label="Close tab"
+                        className="absolute inset-0 opacity-0 group-hover/tab:opacity-100 focus-visible:opacity-100 bg-transparent text-text-muted hover:text-text hover:bg-text/10"
+                      >
+                        <CloseIcon className="w-4 h-4" />
+                      </IconButton>
+                    </span>
                   </div>
                 );
               })}

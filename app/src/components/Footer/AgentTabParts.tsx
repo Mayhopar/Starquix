@@ -1,7 +1,7 @@
 // Agent tab chrome above the composer: the agent's approval request, or why it isn't running. Sign-in always happens in
 // the vendor's own CLI (ban-safety, agent tabs design): Starquix only says where.
 import React from 'react';
-import { Button, OperationNotice, Row } from '@/components/ui';
+import { OperationNotice } from '@/components/ui';
 import { AGENT_NAMES, type AgentKind, type AgentState } from '@/ai/agentSessions';
 
 // Check each link opens the vendor's install page before shipping (plan Task 21).
@@ -32,17 +32,12 @@ export function AgentTabNotices({ kind, agent, onAnswer, onRetry }: {
 }): React.ReactElement | null {
   const name = AGENT_NAMES[kind];
   if (agent.permission) {
-    // OperationNotice's own row, with the agent's options as its buttons (a notice holds one action).
+    // Paradev's approval card: the warning tint, the decline first, allow-once the one filled button.
+    const options = [...agent.permission.options].sort((a, b) => Number(a.kind.startsWith('allow')) - Number(b.kind.startsWith('allow')));
     return (
-      <div data-testid="agent-permission" role="status" aria-live="polite">
-        <Row hover={false} size="sm" className="h-auto min-h-8 py-2 px-2 border border-stroke rounded-inner"
-          title={<div className="whitespace-normal break-words font-normal">{agent.permission.title}</div>}
-          right={[{ type: 'custom', unboxed: true, node: <div className="flex items-center gap-2">
-            {agent.permission.options.map(o => (
-              <Button key={o.optionId} variant={o.kind.startsWith('allow') ? 'secondary' : 'ghost'} size="sm" label={o.name}
-                onClick={() => onAnswer(o.optionId)} />
-            ))}
-          </div> }]} />
+      <div data-testid="agent-permission">
+        <OperationNotice tone="warning" title={agent.permission.title} detail={`${name} asks before it does this`}
+          choices={options.map(o => ({ label: o.name, onClick: () => onAnswer(o.optionId), strong: o.kind === 'allow_once' }))} />
       </div>
     );
   }

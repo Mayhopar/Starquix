@@ -46,3 +46,15 @@ it('wraps long curated copy without moving focus', () => {
   expect(screen.getByText(title).parentElement).toHaveClass('whitespace-normal', 'break-words');
   expect(document.activeElement).toBe(before);
 });
+
+it('a warning notice asks for a choice: its options are buttons, the strong one filled, in the order given', () => {
+  const allow = vi.fn();
+  render(<OperationNotice tone="warning" title="Write hello.txt"
+    choices={[{ label: 'Decline', onClick: vi.fn() }, { label: 'Allow once', onClick: allow, strong: true }]} />);
+  const row = screen.getByText('Write hello.txt').closest('.border');
+  expect(row).toHaveClass('border-warning/40', 'bg-warning/5');
+  expect(screen.getAllByRole('button').map(b => b.textContent)).toEqual(['Decline', 'Allow once']);
+  expect(screen.getByRole('button', { name: 'Allow once' }).className).toContain('bg-btn-secondary');
+  fireEvent.click(screen.getByRole('button', { name: 'Allow once' }));
+  expect(allow).toHaveBeenCalledTimes(1);
+});

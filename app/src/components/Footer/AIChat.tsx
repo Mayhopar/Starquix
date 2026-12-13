@@ -40,7 +40,8 @@ type Props = {
   pills: React.ReactNode;
 };
 
-const USER_BLOCK = cx(PROSE, 'whitespace-pre-wrap rounded-outer bg-bg-hover px-2 py-1.5');
+// The user's turn: a bubble on the right (Paradev), so the replies read as the column under it.
+const USER_BLOCK = cx(PROSE, 'self-end max-w-[85%] whitespace-pre-wrap rounded-outer bg-bg-hover px-2 py-1.5');
 const STICK_PX = 48; // within this much of the bottom still counts as "following"
 
 const workedFor = (m: AIMessage) => {

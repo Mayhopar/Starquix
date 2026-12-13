@@ -62,6 +62,18 @@ beforeEach(() => {
   tab = { id: 'c1', kind: 'claude', sessionId: 's', view: 'chat', agent: { ...OFF, status: 'working' }, messages: [] };
 });
 
+it('a tab shows its agent working, or a dot when it waits on the user, where its close button goes', () => {
+  const view = renderFooter();
+  expect(screen.getByTestId('tab-busy')).toBeInTheDocument();
+  tab = { ...tab, agent: { ...OFF, status: 'working', permission: { id: 'p1', title: 'Run ls?', options: [] } } };
+  view.rerender(<Footer projectId="browser_test" onOpenModal={vi.fn()} onExport={vi.fn()} onDeploy={vi.fn()} />);
+  expect(screen.getByTestId('tab-ask')).toBeInTheDocument();
+  tab = { ...tab, agent: { ...OFF, status: 'idle' } };
+  view.rerender(<Footer projectId="browser_test" onOpenModal={vi.fn()} onExport={vi.fn()} onDeploy={vi.fn()} />);
+  expect(screen.queryByTestId('tab-busy')).toBeNull();
+  expect(screen.queryByTestId('tab-ask')).toBeNull();
+});
+
 it('Stop cancels the agent turn, not the built-in run', () => {
   renderFooter();
   fireEvent.click(screen.getByRole('button', { name: 'Stop' }));
