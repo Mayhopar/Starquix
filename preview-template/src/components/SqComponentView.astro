@@ -134,11 +134,16 @@ function smartStub(index = 0): unknown {
       }
       if (prop === 'toString') return () => 'Sample';
       if (prop === 'then') return undefined; // not a thenable — await passes through
+      // Astro marks its own objects with keys like 'astro:jsx': a truthy one makes it call the stub as a component.
+      if (prop.startsWith('astro:')) return undefined;
       // Collection entries: `const {Content} = await entry.render()` must hand
       // back a REAL component or `<Content/>` throws. SqStubContent is sample
       // prose in plain semantic tags, so the page's own styling applies.
+      // Astro renders any object with a render() as a render instance, calling it
+      // with an output to write to: that call prints the stub as "Sample".
       if (prop === 'render') {
-        return async () => ({ Content: SqStubContent, headings: [], remarkPluginFrontmatter: {} });
+        return (out?: { write?: (s: string) => void }) => out?.write ? out.write('Sample')
+          : Promise.resolve({ Content: SqStubContent, headings: [], remarkPluginFrontmatter: {} });
       }
       if (prop in EMPTY_ARRAY_METHODS) return EMPTY_ARRAY_METHODS[prop];
       // Boolean-ish flags alternate by entry index so BOTH filter directions

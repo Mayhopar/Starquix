@@ -36,4 +36,15 @@ describe('component view stub props', () => {
     expect(props.title).toBe('Placeholder');
     expect(Array.isArray(props.items) && props.items.length).toBe(3);
   });
+
+  // DoorQuestions' `{q}` threw "this.factory is not a function" in the component view (2026-12-13).
+  it('a list item field printed as text reads "Sample", and entry.render() still returns a Content', async () => {
+    const { items } = buildStubProps('---\nconst { items } = Astro.props;\n---\n{items.map(({ q }) => <h2>{q}</h2>)}');
+    const [item] = items as Array<Record<string, any>>;
+    expect(item.q['astro:jsx']).toBeUndefined();
+    const out: string[] = [];
+    item.q.render({ write: (s: string) => out.push(s) });
+    expect(out.join('')).toBe('Sample');
+    expect(await item.render()).toHaveProperty('Content');
+  });
 });
