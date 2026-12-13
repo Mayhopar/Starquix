@@ -3,11 +3,11 @@ import { ChevronDownIcon as SharedChevronDownIcon } from '@/assets/icons';
 
 import { memo, useState, useRef, useMemo } from 'react';
 import { useAI } from '@/ai/AIContext';
-import type { VariableCollection, VariableValue } from '@/core/variables/types';
+import { VARIABLE_TYPES, type VariableCollection, type VariableType, type VariableValue } from '@/core/variables/types';
 import { VariableRow } from './VariableRow';
 import { Menu, MenuItem, Button, IconButton, InlineEdit } from '@/components/ui';
 import { PlusIcon } from '@/assets/icons';
-import { VARIABLE_TYPES, TYPE_ICONS, TYPE_LABELS, CELL_CLASS, HEADER_CELL_CLASS, type VariableType } from './constants';
+import { TYPE_ICONS, TYPE_LABELS, CELL_CLASS, HEADER_CELL_CLASS } from './constants';
 
 interface VariablesTableProps {
   collection: VariableCollection;

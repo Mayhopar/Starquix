@@ -49,8 +49,8 @@ export const TEXT_STYLE_CSS: Record<keyof TextStyleProps, string> = {
 export const TEXT_STYLE_FIELDS = Object.keys(TEXT_STYLE_CSS) as (keyof TextStyleProps)[];
 
 /** How CSS names a variable: `--name`, or the class `ts-name` for a text style. */
-export const variableRef = ({ name, type }: { name: string; type?: VariableType }): string =>
-  (type === 'text' ? TEXT_STYLE_PREFIX : '--') + name;
+export const variablePrefix = (type?: VariableType): string => (type === 'text' ? TEXT_STYLE_PREFIX : '--');
+export const variableRef = ({ name, type }: { name: string; type?: VariableType }): string => variablePrefix(type) + name;
 
 export function defaultValueForType(type: VariableType): VariableValue {
   switch (type) {
