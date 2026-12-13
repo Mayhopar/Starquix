@@ -76,6 +76,7 @@ it('a tab shows its agent working, or a dot when it waits on the user, where its
 
 it('Stop cancels the agent turn, not the built-in run', () => {
   renderFooter();
+  expect(screen.getByTestId('chat-working')).toHaveTextContent('Working for 0s'); // Paradev's live line, no box
   fireEvent.click(screen.getByRole('button', { name: 'Stop' }));
   expect(ai.cancelAgent).toHaveBeenCalledWith(tab);
   expect(ai.cancelGeneration).not.toHaveBeenCalled();

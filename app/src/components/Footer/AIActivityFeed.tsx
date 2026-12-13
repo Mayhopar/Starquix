@@ -60,11 +60,12 @@ function highlight(key: string | undefined, on: boolean) {
 
 /** Whole seconds since `startedAt`, re-rendered every second while running so a
  *  long tool (image generation) is visibly counting up instead of looking hung.
- *  Shared with Footer's "Working… Ns" — one ticker implementation, not two. */
+ *  Shared with the chat's "Working for Ns" — one ticker implementation, not two. */
 export function useElapsed(active: boolean): number {
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
     if (!active) return;
+    setNow(Date.now()); // the last tick may be minutes old: a new run counts from now
     const id = setInterval(() => setNow(Date.now()), 1000);
     return () => clearInterval(id);
   }, [active]);

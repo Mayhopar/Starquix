@@ -49,11 +49,8 @@ const ROUND = 'size-7 rounded-full';
 const ROUND_ON = cx(ROUND, 'bg-text text-bg hover:bg-text hover:text-bg hover:opacity-90');
 const STICK_PX = 48; // within this much of the bottom still counts as "following"
 
-const workedFor = (m: AIMessage) => {
-  if (!m.endedAt) return null;
-  const s = Math.max(0, Math.round((m.endedAt - m.timestamp) / 1000));
-  return `Worked for ${s >= 60 ? `${Math.floor(s / 60)}m ${s % 60}s` : `${s}s`}`;
-};
+const duration = (s: number) => (s >= 60 ? `${Math.floor(s / 60)}m ${s % 60}s` : `${s}s`);
+const workedFor = (m: AIMessage) => (m.endedAt ? `Worked for ${duration(Math.max(0, Math.round((m.endedAt - m.timestamp) / 1000)))}` : null);
 
 function Reply({ message: m, onContinue, isGenerating, onOpenSettings }: {
   message: AIMessage; onContinue: () => void; isGenerating: boolean; onOpenSettings: () => void;
@@ -72,7 +69,7 @@ function Reply({ message: m, onContinue, isGenerating, onOpenSettings }: {
           ) }]} />
       )}
       {meta && m.content && (
-        <Row size="sm" className="h-6 px-1" hover={false} title={<span className="text-2xs text-text-secondary">{meta}</span>}
+        <Row size="sm" className="h-6 px-1" hover={false} title={<span className="text-xs text-text-secondary">{meta}</span>}
           right={[{ type: 'custom', unboxed: true, showOnHover: true, node: (
             <Button variant="ghost" size="sm" label="Copy" title="Copy the reply"
               onClick={() => void navigator.clipboard?.writeText(m.content).catch(() => {})} />
@@ -103,6 +100,9 @@ export function AIChat({
         {messages.map(m => (m.role === 'user'
           ? <div key={m.id} className={USER_BLOCK}>{m.content}</div>
           : <Reply key={m.id} message={m} onContinue={onContinue} isGenerating={isGenerating} onOpenSettings={onOpenSettings} />))}
+        {/* Paradev's live line at the end of the turn: plain text with a sweeping highlight, no box, no spinner. It
+            becomes the reply's "Worked for Ns" when the turn ends. */}
+        {isGenerating && <p data-testid="chat-working" className="w-fit px-1 text-xs sq-text-shimmer">Working for {duration(genSeconds)}</p>}
         {queued !== null && (
           <div data-testid="chat-queued" className={cx(USER_BLOCK, 'flex items-start gap-2 text-text-secondary')}>
             <span className="flex-1 min-w-0">{queued}<span className="block text-2xs text-text-muted">Queued — sends when this finishes</span></span>
@@ -119,10 +119,6 @@ export function AIChat({
       <div className={cx('flex flex-col gap-2 px-2 pb-2 pt-2', empty ? 'flex-1 min-h-0' : 'shrink-0')}>
         {!isGenerating && messages.length === 0 && emptyNotice && <AIFailureNotice failure={emptyNotice.failure} onSettings={onOpenSettings} />}
         {above}
-        {isGenerating && (
-          <Row size="sm" className="h-6 px-1" hover={false} left={[{ type: 'spinner' }]} rightText="Esc to stop"
-            title={<span className="text-text-secondary">Working…{genSeconds >= 2 ? ` ${genSeconds}s` : ''}</span>} />
-        )}
         {/* Paradev's composer card: the text on top with room to breathe, its controls in one footer row. */}
         <div {...fieldBox} className={cx('flex flex-col gap-2 rounded-xl border border-input-stroke bg-input-fill cursor-text', empty && 'flex-1 min-h-0')}>
           <div className={cx('flex flex-col gap-2 px-4 pt-3', empty && 'flex-1 min-h-0')}>

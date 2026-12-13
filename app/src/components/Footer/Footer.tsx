@@ -368,7 +368,7 @@ export function Footer({ projectId, onOpenModal, addOpen = false, onCloseAdd, on
   const genStartRef = useRef<number | null>(null);
   useEffect(() => { genStartRef.current = busy ? Date.now() : null; }, [busy]);
   const now = useElapsed(busy);
-  const genSeconds = genStartRef.current ? Math.floor((now - genStartRef.current) / 1000) : 0;
+  const genSeconds = genStartRef.current ? Math.max(0, Math.floor((now - genStartRef.current) / 1000)) : 0;
 
   const isAIMode = activeTool === 'ai';
   const [activeTab, setActiveTab] = useState<FooterTab>(isAIMode ? 'ai' : 'manual');
