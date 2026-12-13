@@ -6,6 +6,10 @@
  */
 export const BRIDGE_STYLES = `
 
+  // Design mode: pointer cursors, and Motion tab entrances (tailwindcss-animate's animate-in) held at their end state,
+  // so every element stays visible and selectable; the tab previews them with MOTION_PREVIEW (geometry.ts).
+  var SQ_DESIGN_MODE_CSS = 'body * { cursor: pointer !important; } body { cursor: default !important; } [class~="animate-in"] { animation: none !important; }';
+
   IFrameBridge.prototype.injectDesignModeStyles = function() {
     if (this.styleElement) return;
     var self = this;
@@ -14,7 +18,7 @@ export const BRIDGE_STYLES = `
       if (self.styleElement) return;
       self.styleElement = document.createElement('style');
       self.styleElement.id = 'sq-design-mode-styles';
-      self.styleElement.textContent = 'body * { cursor: pointer !important; } body { cursor: default !important; }';
+      self.styleElement.textContent = SQ_DESIGN_MODE_CSS;
       (document.head || document.documentElement).appendChild(self.styleElement);
       self.updateDesignModeStyles();
       self.injectMediaPlaceholderStyles();
@@ -47,7 +51,7 @@ export const BRIDGE_STYLES = `
   IFrameBridge.prototype.updateDesignModeStyles = function() {
     if (!this.styleElement) return;
     if (this.mode === 'design') {
-      this.styleElement.textContent = 'body * { cursor: pointer !important; } body { cursor: default !important; }';
+      this.styleElement.textContent = SQ_DESIGN_MODE_CSS;
     } else {
       this.styleElement.textContent = '';
     }

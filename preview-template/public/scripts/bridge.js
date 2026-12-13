@@ -1696,6 +1696,10 @@ IFrameBridge.prototype.updateAttribute = function(element, attr, value) {
 
   
 
+  // Design mode: pointer cursors, and Motion tab entrances (tailwindcss-animate's animate-in) held at their end state,
+  // so every element stays visible and selectable; the tab previews them with MOTION_PREVIEW (geometry.ts).
+  var SQ_DESIGN_MODE_CSS = 'body * { cursor: pointer !important; } body { cursor: default !important; } [class~="animate-in"] { animation: none !important; }';
+
   IFrameBridge.prototype.injectDesignModeStyles = function() {
     if (this.styleElement) return;
     var self = this;
@@ -1704,7 +1708,7 @@ IFrameBridge.prototype.updateAttribute = function(element, attr, value) {
       if (self.styleElement) return;
       self.styleElement = document.createElement('style');
       self.styleElement.id = 'sq-design-mode-styles';
-      self.styleElement.textContent = 'body * { cursor: pointer !important; } body { cursor: default !important; }';
+      self.styleElement.textContent = SQ_DESIGN_MODE_CSS;
       (document.head || document.documentElement).appendChild(self.styleElement);
       self.updateDesignModeStyles();
       self.injectMediaPlaceholderStyles();
@@ -1737,7 +1741,7 @@ IFrameBridge.prototype.updateAttribute = function(element, attr, value) {
   IFrameBridge.prototype.updateDesignModeStyles = function() {
     if (!this.styleElement) return;
     if (this.mode === 'design') {
-      this.styleElement.textContent = 'body * { cursor: pointer !important; } body { cursor: default !important; }';
+      this.styleElement.textContent = SQ_DESIGN_MODE_CSS;
     } else {
       this.styleElement.textContent = '';
     }
@@ -3040,6 +3044,7 @@ IFrameBridge.prototype.toggleDesignModeListeners = function(add) {
     this._handlers['PICK_ELEMENT_AT_POINT'] = function(p) { self.handlePickElementAtPoint(p); };
     this._handlers['FIND_ELEMENT'] = function(p) { self.handleFindElement(p); };
     this._handlers['SET_ELEMENT_STYLE'] = function(p) { self.handleSetElementStyle(p); };
+    this._handlers['MOTION_PREVIEW'] = function(p) { self.handleMotionPreview(p); };
 
 
     // Asset transfer (blob from editor → iframe-origin blob URL)
@@ -3447,6 +3452,28 @@ IFrameBridge.prototype.toggleDesignModeListeners = function(add) {
       });
       self.reportContentHeight();
     });
+  };
+
+  // Motion tab (MOTION_PREVIEW): play the selected element's entrance, or pause it at the slider's point, with the Web
+  // Animations API built from the panel's state, so it works before the project's CSS has the new classes. The one
+  // keyframe is the start state; the end is the element's own look. One preview at a time.
+  IFrameBridge.prototype.handleMotionPreview = function(payload) {
+    if (this._motionPreview) { this._motionPreview.cancel(); this._motionPreview = null; }
+    if (!payload || !payload.key || payload.action === 'stop') return;
+    var element = this.findElementByKey(payload.key);
+    if (!element || typeof element.animate !== 'function') return;
+    var seek = payload.action === 'seek';
+    var duration = Math.max(1, payload.duration || 0);
+    var anim = element.animate([Object.assign({ offset: 0 }, payload.from || {})],
+      { duration: duration, delay: seek ? 0 : (payload.delay || 0), easing: payload.easing || 'linear', fill: 'both' });
+    this._motionPreview = anim;
+    if (seek) {
+      anim.pause();
+      anim.currentTime = Math.max(0, Math.min(1, payload.progress || 0)) * duration;
+      return;
+    }
+    var self = this;
+    anim.onfinish = function() { if (self._motionPreview === anim) { anim.cancel(); self._motionPreview = null; } };
   };
 
   IFrameBridge.prototype.handleSetElementStyle = function(payload) {

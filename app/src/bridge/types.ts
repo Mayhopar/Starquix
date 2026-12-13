@@ -776,6 +776,21 @@ export interface SetElementStyleMessage {
   payload: { key: string; styles: Record<string, string> };
 }
 
+/** Motion tab: play or pause the element's entrance (Web Animations); `from` is the start keyframe. */
+export interface MotionPreviewMessage {
+  type: 'MOTION_PREVIEW';
+  payload: {
+    key: string;
+    action: 'play' | 'seek' | 'stop';
+    from?: { opacity?: string; transform?: string; filter?: string };
+    duration?: number;
+    delay?: number;
+    easing?: string;
+    /** seek: 0–1 */
+    progress?: number;
+  };
+}
+
 export interface TransferAssetMessage {
   type: 'TRANSFER_ASSET';
   payload: TransferAssetPayload;
@@ -1009,6 +1024,7 @@ export type ParentToIframeMessage =
   | UnwrapLinkMessage
   | CaptureScreenshotMessage
   | SetElementStyleMessage
+  | MotionPreviewMessage
   | TransferAssetMessage
   | UpdateTextMessage
   | UpdateInstanceOverrideMessage
