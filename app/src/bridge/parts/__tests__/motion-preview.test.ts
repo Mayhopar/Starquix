@@ -57,6 +57,19 @@ describe('MOTION_PREVIEW', () => {
     expect(animate).toHaveBeenCalledTimes(2);
   });
 
+  it('finish, seek and stop re-measure rects, so the selection box leaves the animated position', () => {
+    const bridge = mount();
+    const rects = vi.spyOn(bridge as unknown as { scheduleRectsUpdate(): void }, 'scheduleRectsUpdate');
+    bridge.handleMotionPreview({ key: 'title', action: 'play', from: FROM, duration: 700, delay: 0, easing: 'linear' });
+    expect(rects).not.toHaveBeenCalled();
+    anims[0].onfinish!();
+    expect(rects).toHaveBeenCalledTimes(1);
+    bridge.handleMotionPreview({ key: 'title', action: 'seek', progress: 0.5, from: FROM, duration: 700, delay: 0, easing: 'linear' });
+    expect(rects).toHaveBeenCalledTimes(2);
+    bridge.handleMotionPreview({ key: 'title', action: 'stop' });
+    expect(rects).toHaveBeenCalledTimes(3);
+  });
+
   it('an unknown key does nothing', () => {
     mount().handleMotionPreview({ key: 'gone', action: 'play', from: FROM, duration: 700, delay: 0, easing: 'linear' });
     expect(animate).not.toHaveBeenCalled();

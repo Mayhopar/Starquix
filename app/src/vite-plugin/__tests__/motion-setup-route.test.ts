@@ -43,7 +43,7 @@ function site(config: string, { name = 'tailwind.config.mjs', plugin = true } = 
         exit: { to: { opacity: 'var(--tw-exit-opacity, 1)' } } } } } } };`);
   }
 }
-const post = async () => { const res = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' }); return { status: res.status, body: await res.json() }; };
+const post = async (body: object = {}) => { const res = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }); return { status: res.status, body: await res.json() }; };
 const read = (file: string) => readFileSync(join(root, file), 'utf8');
 
 describe('/__sq/local/motion-setup', () => {
@@ -100,6 +100,15 @@ describe('/__sq/local/motion-setup', () => {
     expect(await post()).toEqual({ status: 200, body: { status: 'ready', files: [] } });
     expect(read('tailwind.config.mjs')).toBe(config);
     expect(journal.since(0).entries).toHaveLength(2);
+  });
+
+  it('a dry run answers like the real call and writes nothing', async () => {
+    site(TEMPLATE_CONFIG);
+    expect(await post({ dryRun: true })).toEqual({ status: 200, body: { status: 'needed', files: [] } });
+    expect(read('tailwind.config.mjs')).toBe(TEMPLATE_CONFIG);
+    expect(journal.since(0).entries).toHaveLength(0);
+    site('export default {\n  plugins: parts.flatMap((p) => p.plugins ?? []),\n};\n');
+    expect((await post({ dryRun: true })).status).toBe(422);
   });
 
   it('refuses a plugins list it cannot edit (the landing site\'s parts.flatMap) and hands back the lines', async () => {

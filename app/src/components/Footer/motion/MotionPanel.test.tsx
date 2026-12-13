@@ -37,16 +37,20 @@ beforeEach(() => {
   vi.clearAllMocks();
   Object.assign(h, { key: 'src/pages/index.astro:5:3', classes: 'p-4', store: null, scanned: [], projectId: `p${++project}` });
   h.localFetch.mockImplementation(ok);
+  h.setClasses.mockResolvedValue(true);
   posted = [];
   vi.spyOn(window, 'postMessage').mockImplementation((m: unknown) => { posted.push(m as (typeof posted)[number]); });
 });
 
 describe('MotionPanel', () => {
-  it('Page load: sets the project up once, writes the default entrance, and plays it', async () => {
+  it('Page load: checks setup, writes the default entrance, then edits the config, and plays it', async () => {
+    const order: string[] = [];
+    h.localFetch.mockImplementation((_: string, init: RequestInit) => { order.push(JSON.parse(String(init.body)).dryRun ? 'check' : 'setup'); return ok(); });
+    h.setClasses.mockImplementation(() => { order.push('classes'); return Promise.resolve(true); });
     render(<MotionPanel />);
     fireEvent.click(screen.getByText('Page load'));
-    await waitFor(() => expect(h.setClasses).toHaveBeenCalledTimes(1));
-    expect(h.localFetch).toHaveBeenCalledWith('/__sq/local/motion-setup', expect.objectContaining({ method: 'POST', body: JSON.stringify({ path: '/Users/me/Starquix/site' }) }));
+    await waitFor(() => expect(order).toEqual(['check', 'classes', 'setup']));
+    expect(h.localFetch).toHaveBeenLastCalledWith('/__sq/local/motion-setup', expect.objectContaining({ method: 'POST', body: JSON.stringify({ path: '/Users/me/Starquix/site', dryRun: false }) }));
     expect(h.setClasses).toHaveBeenCalledWith(h.key, 'p-4 animate-in fill-mode-both fade-in slide-in-from-bottom-6 duration-700 ease-out motion-reduce:animate-none');
     expect(posted.at(-1)).toEqual({ type: 'SYNC_MOTION_PREVIEW', payload: expect.objectContaining({ key: h.key, action: 'play', duration: 700 }) });
   });
@@ -59,7 +63,16 @@ describe('MotionPanel', () => {
     expect(h.setClasses).toHaveBeenLastCalledWith(h.key, 'p-4 text-lg animate-in fill-mode-both fade-in-50 duration-700 ease-out motion-reduce:animate-none');
     fireEvent.change(screen.getByLabelText('Delay'), { target: { value: '200' } });
     await waitFor(() => expect(h.setClasses).toHaveBeenCalledTimes(2));
+    expect(h.localFetch).toHaveBeenCalledTimes(2); // the check and the setup, once
+  });
+
+  it('a class write that fails leaves the config alone', async () => {
+    h.setClasses.mockResolvedValue(false);
+    render(<MotionPanel />);
+    fireEvent.click(screen.getByText('Page load'));
+    await waitFor(() => expect(h.setClasses).toHaveBeenCalledTimes(1));
     expect(h.localFetch).toHaveBeenCalledTimes(1);
+    expect(JSON.parse(h.localFetch.mock.calls[0][1].body).dryRun).toBe(true);
   });
 
   it('a refused setup shows the reason and the lines to copy, and writes nothing', async () => {

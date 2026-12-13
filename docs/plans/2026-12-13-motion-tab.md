@@ -84,3 +84,13 @@ resets `--tw-enter-opacity: initial` (`tailwindcss-animate/index.js:17`), so fad
 - `node scripts/build-snapshot.js` (preview-template changed).
 - Gates: `npx vitest run` vs the baseline, `npx tsc --noEmit -p app`, `npm run lint:*` in `app`.
 - Run the Electron app (`env -u ELECTRON_RUN_AS_NODE`), check Play, slider, ▶ preview, the written classes and config.
+
+## Found in the real app (Playwright probe, isolated instance)
+
+- The config edit restarts the site's Astro server, which reloads the canvas. A class write in flight then was lost
+  (1 of 2 runs). Order now: setup dry run (a refusal writes nothing), class write awaited until durable, real setup.
+  A setup that fails after a passing dry run leaves the classes in place with the error and the lines to copy.
+- The selection box kept the start position of a played slide. The bridge now re-measures rects when a preview
+  finishes, seeks or stops.
+- Still open: an edit made during the 1 to 3 s restart after the first setup can hit the same window. Every
+  Starquix edit shares this; not Motion-specific.

@@ -1231,9 +1231,11 @@ export class MotionSetupError extends Error {
  * Motion tab, once per site: declare tailwindcss-animate in package.json and add it to the Tailwind config's plugins,
  * wrapped so its enter keyframe takes a start blur. The package comes from the shared runtime (desktop/runtime), so
  * nothing is installed. Refuses BEFORE writing when the package does not resolve (a config importing a missing
- * package breaks the site's CSS) or when the config has a shape a text edit could get wrong.
+ * package breaks the site's CSS) or when the config has a shape a text edit could get wrong. `dryRun` runs every
+ * check and writes nothing: the Motion tab checks first, writes the element's classes, then edits the config, because
+ * the config edit restarts the site's server and a class write in flight during that restart is lost.
  */
-export async function ensureMotionPlugin(dir) {
+export async function ensureMotionPlugin(dir, { dryRun = false } = {}) {
   const configName = TAILWIND_CONFIGS.find(name => existsSync(path.join(dir, name)));
   if (!configName) throw new MotionSetupError('This site has no tailwind.config file, so Starquix cannot add animations to it.');
   const configAbs = path.join(dir, configName);
@@ -1256,6 +1258,7 @@ export async function ensureMotionPlugin(dir) {
   else if (keys === 0 && source.match(objectStart)?.length === 1) body = source.replace(objectStart, m => `${m}\n  plugins: [sqMotion],`);
   else throw refuse();
   if (!esm && !/\bmodule\.exports\s*=/.test(source)) throw refuse();
+  if (dryRun) return { status: 'needed', files: [] };
 
   const files = [];
   // package.json first: hosts that build the site install from it.

@@ -63,25 +63,23 @@ function pick(label: string, values: string[], value: number | null, unit: (v: s
 }
 
 type SetupProblem = { error: string; manual: string | null };
-/** One setup call per project per session; the route itself is idempotent. */
-const setups = new Map<string, Promise<SetupProblem | null>>();
-function ensureMotionSetup(projectId: string | null): Promise<SetupProblem | null> {
-  if (!projectId) return Promise.resolve({ error: PROJECT_NOT_READY, manual: null });
-  const cached = setups.get(projectId);
-  if (cached) return cached;
-  const entry = findLocalProjectEntry(projectId);
-  if (!entry) return Promise.resolve({ error: PROJECT_NOT_READY, manual: null });
-  const run = localFetch('/__sq/local/motion-setup', {
-    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ path: entry.path }),
-  }).then(async (res) => {
-    if (res.ok) return null;
+/** Projects whose setup succeeded this session; the route itself is idempotent. */
+const ready = new Set<string>();
+/** The setup route. A dry run checks only; a refusal is asked again next time (the user may have fixed the config). */
+async function motionSetup(projectId: string | null, dryRun: boolean): Promise<SetupProblem | null> {
+  if (projectId && ready.has(projectId)) return null;
+  const entry = projectId ? findLocalProjectEntry(projectId) : null;
+  if (!projectId || !entry) return { error: PROJECT_NOT_READY, manual: null };
+  try {
+    const res = await localFetch('/__sq/local/motion-setup', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ path: entry.path, dryRun }),
+    });
+    if (res.ok) { if (!dryRun) ready.add(projectId); return null; }
     const body = (await res.json().catch(() => ({}))) as { error?: string; manual?: string | null };
     return { error: body.error || `Adding animations failed (${res.status}).`, manual: body.manual ?? null };
-  }, (e: unknown) => ({ error: e instanceof Error ? e.message : String(e), manual: null }));
-  // A refusal or a failure is asked again next time (the user may have fixed the config); success is kept.
-  const kept = run.then((problem) => { if (problem) setups.delete(projectId); return problem; });
-  setups.set(projectId, kept);
-  return kept;
+  } catch (e) {
+    return { error: e instanceof Error ? e.message : String(e), manual: null };
+  }
 }
 
 function postPreview(payload: MotionPreviewMessage['payload']) {
@@ -124,14 +122,16 @@ export const MotionPanel = React.memo(function MotionPanel() {
 
   const apply = async (next: MotionState) => {
     if (!key) return;
-    if (next.trigger !== 'none') {
-      const refused = await ensureMotionSetup(projectId);
-      setProblem(refused);
-      if (refused) return;
-    }
+    const on = next.trigger !== 'none';
+    // A refusal writes nothing. The config edit comes after the class write: it restarts the site's server, and a
+    // class write in flight during that restart is lost.
+    const refused = on ? await motionSetup(projectId, true) : null;
+    setProblem(refused);
+    if (refused) return;
     // The merge base at write time, never the render's (a quick second change must not drop the first).
-    void setClasses(key, writeMotion(getStoredClasses(key) ?? scanned, next));
+    const written = setClasses(key, writeMotion(getStoredClasses(key) ?? scanned, next));
     play(next);
+    if (on && await written) setProblem(await motionSetup(projectId, false));
   };
 
   const set = (patch: Partial<MotionState>) => void apply({ ...state, ...patch });
