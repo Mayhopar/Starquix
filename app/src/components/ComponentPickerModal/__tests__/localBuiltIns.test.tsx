@@ -50,7 +50,7 @@ vi.mock('@/hooks/useLayoutLibrary', () => ({
 }));
 
 vi.mock('@/context/ThemesLibraryContext', () => ({
-  useThemesLibrary: () => ({ themes: [], activeTheme: 'starquix', getThemeComponents: vi.fn() }),
+  useThemesLibrary: () => ({ themes: [], activeTheme: 'starquix', enabledUploads: [], getThemeComponents: vi.fn() }),
   useActiveLibraryTheme: () => 'starquix',
 }));
 
