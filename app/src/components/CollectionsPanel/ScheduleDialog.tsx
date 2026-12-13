@@ -20,16 +20,16 @@ const Line = ({ children }: { children: React.ReactNode }) => <p className="text
  *  workflow, Cloudflare the desktop catch-up. `setup` undefined = still checking. */
 function HostLines({ setup, onCheck }: { setup: ScheduleSetup | undefined; onCheck: () => void }) {
   if (setup === undefined) return <Line>Checking how the site publishes…</Line>;
-  const { host } = setup;
+  const { host, secretUrl } = setup;
   return (
     <div className="flex flex-col gap-1">
       {host === 'pages' && <Line>{setup.own ? `Add schedule: - cron: '0 6 * * *' to ${setup.own}.` : 'GitHub rebuilds the site every day at 06:00 UTC.'}</Line>}
-      {host && HOOK_STEP[host] && (setup.secretUrl ? (<>
+      {host && HOOK_STEP[host] && (secretUrl ? (<>
         <Line>1. Copy the deploy hook ({HOOK_STEP[host]}).</Line>
         <Line>2. Open GitHub, name it STARQUIX_DEPLOY_HOOK, paste, Add secret.</Line>
         <Line>3. Check again.</Line>
         <div className="flex gap-2">
-          <Button variant="secondary" size="sm" label="Open GitHub" onClick={() => open(setup.secretUrl!)} />
+          <Button variant="secondary" size="sm" label="Open GitHub" onClick={() => open(secretUrl)} />
           <Button variant="secondary" size="sm" label="Check again" onClick={onCheck} />
         </div>
       </>) : <Line>Deploy hook saved in GitHub. GitHub calls it every day at 06:00 UTC.</Line>)}
@@ -52,6 +52,8 @@ export function ScheduleDialog({ collection, posts, allPosts, onClose, onDone }:
   const { takeSnapshot, claimSnapshot } = useUndoContext();
   const client = useGitClient();
   const [setup, setSetup] = useState<ScheduleSetup | undefined>();
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
   const check = useCallback(() => {
     if (!client) return;
     setSetup(undefined);
@@ -61,8 +63,6 @@ export function ScheduleDialog({ collection, posts, allPosts, onClose, onDone }:
   const [start, setStart] = useState(() => todayUtc(new Date(Date.now() + 86_400_000)));
   const [weekdays, setWeekdays] = useState<number[]>([0, 1, 2, 3, 4, 5, 6]);
   const [perDay, setPerDay] = useState(1);
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
 
   const dates = useMemo(() => {
     try { return spreadDates(start, weekdays, perDay, posts.length); } catch { return null; }
@@ -106,7 +106,7 @@ export function ScheduleDialog({ collection, posts, allPosts, onClose, onDone }:
           <Labeled label="Posts per day">
             <Field size="lg" type="number" aria-label="Posts per day" min={1} value={perDay} onChange={(v) => setPerDay(Math.max(1, parseInt(v, 10) || 1))} />
           </Labeled>
-          {dates ? <p className="text-xs text-text-secondary">Last post {shortDate(dates[n - 1])}</p>
+          {dates ? <Line>Last post {shortDate(dates[n - 1])}</Line>
             : <p className="text-xs text-error">Pick at least one day and a start date.</p>}
           {links.map((l) => <p key={`${l.from}>${l.to}`} className="text-xs text-warning">{l.from} links to {l.to}, which goes live later</p>)}
           {client && <HostLines setup={setup} onCheck={check} />}

@@ -9,7 +9,7 @@ import { PAGES_BRANCH_VAR, PAGES_WORKFLOW } from './pages.mjs';
 export const SCHEDULE_WORKFLOW = 'starquix-schedule.yml';
 export const HOOK_SECRET = 'STARQUIX_DEPLOY_HOOK';
 // shortcut: one go-live hour (06:00 UTC) for every site; make it a setting when users ask for another hour.
-export const GO_LIVE_CRON = '0 6 * * *';
+const GO_LIVE_CRON = '0 6 * * *';
 
 export function scheduleYaml(host) {
   const pages = host === 'pages';

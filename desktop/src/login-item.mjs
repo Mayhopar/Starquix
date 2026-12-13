@@ -4,4 +4,4 @@ export const HIDDEN_ARG = '--hidden';
 /** With Open at login on, closing the window leaves the app in the menu bar. */
 export const keepRunning = ({ openAtLogin }) => openAtLogin === true;
 /** A launch at login starts with no window, only the menu bar icon. */
-export const launchHidden = ({ wasOpenedAtLogin = false, argv }) => wasOpenedAtLogin === true || argv.includes(HIDDEN_ARG);
+export const launchHidden = ({ wasOpenedAtLogin, argv }) => wasOpenedAtLogin === true || argv.includes(HIDDEN_ARG);

@@ -286,7 +286,8 @@ else {
   app.on('window-all-closed', () => { if (!staysRunning()) app.quit(); });
   // Open at login: with no window, the menu bar icon is the way back in (and out).
   let tray = null;
-  function showTray() {
+  function toMenuBar() {
+    app.dock?.hide();
     if (tray) return;
     tray = new Tray(nativeImage.createFromPath(path.join(here, 'tray-icon.png')));
     tray.setToolTip('Starquix');
@@ -302,9 +303,8 @@ else {
       protocol.handle('starquix', request => editorResponse(root, request.url, href => net.fetch(href)));
     }
     sessionRules();
-    if (launchHidden({ wasOpenedAtLogin: app.getLoginItemSettings().wasOpenedAtLogin, argv: process.argv })) {
-      showTray(); app.dock?.hide();
-    } else openWindow();
+    if (launchHidden({ wasOpenedAtLogin: app.getLoginItemSettings().wasOpenedAtLogin, argv: process.argv })) toMenuBar();
+    else openWindow();
   });
   let updatesStarted = false;
   function openWindow() {
@@ -330,7 +330,7 @@ else {
       win = null;
       if (!staysRunning() || quitting) { app.quit(); return; }
       void sessions.releaseAll(); // the editor is gone: its projects stop after the grace period
-      showTray(); app.dock?.hide();
+      toMenuBar();
     });
     // A new editor document (reload / navigation) can never call stop for the
     // old one's leases: its async unmount dies with the page. Release them here.

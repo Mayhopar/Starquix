@@ -115,7 +115,7 @@ export const CollectionTree = memo(function CollectionTree({ collection, diskPos
     openPost(collection.name, post.slug);
   }, [collection.name, openPost, setActiveCollectionId]);
 
-  const handlePostClick = useCallback((post: DiscoveredPost, e: React.MouseEvent) => {
+  const handlePostClick = (post: DiscoveredPost, e: React.MouseEvent) => {
     const slugs = diskPosts.map((p) => p.slug);
     if (e.shiftKey) {
       const from = slugs.indexOf(anchor.current ?? openHere ?? post.slug);
@@ -132,12 +132,11 @@ export const CollectionTree = memo(function CollectionTree({ collection, diskPos
     }
     setPicked(null);
     handleSelectPost(post);
-  }, [diskPosts, openHere, selection, handleSelectPost]);
+  };
 
   /** "Schedule…" acts on the selection when the right-clicked post is in it, else on that post alone. */
-  const handleSchedule = useCallback((post: DiscoveredPost) => {
+  const handleSchedule = (post: DiscoveredPost) =>
     setScheduleFor(selection.has(post.slug) ? diskPosts.filter((p) => selection.has(p.slug)) : [post]);
-  }, [diskPosts, selection]);
 
   const handleDeletePost = useCallback(async (post: DiscoveredPost) => {
     const key = `post:${post.slug}`;

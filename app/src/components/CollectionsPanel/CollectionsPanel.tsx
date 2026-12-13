@@ -35,7 +35,8 @@ export const CollectionsPanel = memo(function CollectionsPanel() {
   // back on) or a person turns it off. Either way no post goes live: say so. Offline or signed out says nothing.
   const git = useGitClient();
   const projectId = useYjsValue(selectProjectId);
-  const anyScheduled = diskCollections.some((c) => c.posts.some((p) => isScheduled(p.frontmatter.date, todayUtc())));
+  const today = todayUtc();
+  const anyScheduled = diskCollections.some((c) => c.posts.some((p) => isScheduled(p.frontmatter.date, today)));
   const [schedulePaused, setSchedulePaused] = useState(false);
   useEffect(() => {
     if (!git || !projectId || !anyScheduled || scheduleChecked.has(projectId)) return;

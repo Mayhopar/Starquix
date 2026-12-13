@@ -59,10 +59,10 @@ export interface GitStatus {
    *  pagesWorkflow = the repo's own workflow that deploys Pages: it stays the deployer, Publish writes none of ours. */
   host: Host | null; pagesStale: boolean; pagesWorkflow: string | null;
 }
-/** A repository the signed-in user can publish into. */
 /** host null = not published; `own` = the repo's own Pages workflow (it needs the cron line); `secretUrl` = the deploy
  *  hook secret is missing (GitHub's page that adds it). */
 export interface ScheduleSetup { host: Host | null; public?: boolean; wrote: boolean; own?: string; secretUrl?: string }
+/** A repository the signed-in user can publish into. */
 export interface RepoSummary { owner: string; repo: string; private: boolean; pushedAt: string }
 /** What publishing into a repo would change (counts vs the project's files; `removed` = the first 20 of `removedCount`;
  *  `dropped` = GitHub paths the project folder can't hold, per top folder; `kept` = GitHub's own files, top-level names). */

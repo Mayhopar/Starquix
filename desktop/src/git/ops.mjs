@@ -134,7 +134,6 @@ async function signedInAccount(cf) {
   if (account) return account;
   throw await cf.connected() ? fail('choose-account', 'Choose a Cloudflare account') : fail('cloudflare-signed-out', 'Connect Cloudflare');
 }
-/** The project's Worker on `account`, or null — another account's Worker is not this account's (ledger 15). */
 /** What "Live" and the catch-up read after an upload: the Worker tag, the probe page, the upload day. */
 async function recordUpload(engine, files, tag) {
   await engine.setConfig(CF.tag, tag);
@@ -144,6 +143,7 @@ async function recordUpload(engine, files, tag) {
   await engine.setConfig(CF.uploadedOn, todayUtc());
   await engine.setConfig(CF.catchUpError, undefined); // any upload that worked clears the scheduled-post notice
 }
+/** The project's Worker on `account`, or null — another account's Worker is not this account's (ledger 15). */
 const ownWorker = async (engine, account) => (await engine.config(CF.account) === account.id ? await engine.config(CF.worker) : null);
 /** Ledger 20/61: Live = `origin` serves the page the last publish uploaded, byte for byte. Once true per origin + page it
  *  stays true for the app's life (a new publish = a new page hash = checked again); "not yet" is asked again. */
