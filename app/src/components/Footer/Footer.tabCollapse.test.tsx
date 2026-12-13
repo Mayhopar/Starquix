@@ -56,7 +56,7 @@ vi.mock('./AISettingsButton', () => ({ AISettingsButton: () => null }));
 vi.mock('@/components/Terminal/TerminalView', () => ({ TerminalView: () => null }));
 
 function renderFooter() {
-  return render(<Footer projectId="browser_test" onOpenModal={vi.fn()} onExport={vi.fn()} onDeploy={vi.fn()} onHome={vi.fn()} />);
+  return render(<Footer projectId="browser_test" onOpenModal={vi.fn()} onExport={vi.fn()} />);
 }
 const tab = (name: string) => screen.getByRole('button', { name });
 const outlineD = () => (screen.getByTestId('footer-outline').style as unknown as { d: string }).d;
@@ -65,7 +65,7 @@ const fade = () => screen.getByTestId('footer-tools').parentElement!.parentEleme
 /** Frames, one act() each, so every state update lands before the next frame (the motion is rAF-driven). */
 const frames = (ms: number) => { for (let t = 0; t < ms; t += 16) act(() => vi.advanceTimersByTime(16)); };
 const settle = () => frames(PANEL_MOTION.closeMs + PANEL_MOTION.openMs + 120);
-const BAR = 202; // 🏠 | [AI · Add · Design · Settings] | ▶ in its border box
+const BAR = 128; // [AI · Add · Design · Settings] in its border box (▶ is in the title bar)
 const PILL = `path("${footerOutlinePath({ bar: { w: BAR, h: 38 }, panel: null })}")`;
 
 beforeEach(() => {

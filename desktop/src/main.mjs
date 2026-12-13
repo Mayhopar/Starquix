@@ -318,7 +318,9 @@ else {
       protocol.handle('starquix', request => editorResponse(root, request.url, href => net.fetch(href)));
     }
     // Windows/Linux: the default menu bar (File Edit View…) stays hidden until Alt; its shortcuts keep working.
-    win = new BrowserWindow({ width: 1440, height: 900, minWidth: 900, minHeight: 600, autoHideMenuBar: true, ...probeWindowOptions(process.env), webPreferences: {
+    // macOS: no native title bar; the editor's TitleBar is it (Home and Publish beside the window buttons, centered in its 40px).
+    win = new BrowserWindow({ width: 1440, height: 900, minWidth: 900, minHeight: 600, autoHideMenuBar: true,
+      ...(process.platform === 'darwin' && { titleBarStyle: 'hidden', trafficLightPosition: { x: 14, y: 14 } }), ...probeWindowOptions(process.env), webPreferences: {
       preload: path.join(here, 'preload.cjs'), contextIsolation: true, nodeIntegration: false, sandbox: true,
     } });
     guard(win.webContents);

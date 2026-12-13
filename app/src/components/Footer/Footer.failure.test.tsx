@@ -58,7 +58,6 @@ function renderFooter() {
      
       onOpenModal={vi.fn()}
       onExport={vi.fn()}
-      onDeploy={vi.fn()}
     />,
   );
 }
@@ -138,7 +137,7 @@ describe('chat: typing while the agent works (ledger #27-31)', () => {
     return box;
   };
   // A fresh element per render: an identical one lets React skip Footer, and the mocked run state never reaches it.
-  const footer = () => <Footer projectId="browser_test" onOpenModal={vi.fn()} onExport={vi.fn()} onDeploy={vi.fn()} />;
+  const footer = () => <Footer projectId="browser_test" onOpenModal={vi.fn()} onExport={vi.fn()} />;
 
   it('Enter while running queues the prompt (shown as Queued), not sent; a clean finish sends it', () => {
     aiState.isGenerating = true;
