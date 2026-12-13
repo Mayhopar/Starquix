@@ -1,6 +1,7 @@
 // src/ai/AIContext.tsx
 import React, { useContext, useState, useCallback, useRef, useEffect } from 'react';
 import type { AIConfig, AIMessage, AIContextElement } from './types';
+import type { AgentState, TabKind } from './agentSessions';
 import { parseKey } from '@/store/types';
 import { selectResolvedStaticMarkup } from '@/store/selectors';
 import { useEditorDoc } from '@/store';
@@ -57,6 +58,12 @@ function settled(m: AIMessage, updates: Partial<AIMessage>): AIMessage {
 export interface ChatSession {
   id: string;
   messages: AIMessage[];
+  /** Missing = 'builtin' (the built-in agent): old callers and test mocks keep working. */
+  kind?: TabKind;
+  /** Agent tabs: the agent's own session id (ACP), kept across reloads and the Terminal toggle. */
+  sessionId?: string;
+  view?: 'chat' | 'terminal';
+  agent?: AgentState;
 }
 
 const newChatId = (): string =>
