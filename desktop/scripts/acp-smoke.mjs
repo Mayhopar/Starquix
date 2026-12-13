@@ -3,30 +3,23 @@
 // SIGNED_OUT=1 (claude only): an empty CLAUDE_CONFIG_DIR, to see how a signed-out agent fails.
 // MODEL=<id>: session/set_model first, for when the agent's own default model fails on your plan.
 import { spawn } from 'node:child_process';
-import { createRequire } from 'node:module';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { createRpc } from '../src/acp-rpc.mjs';
-import { findProgram, loginPath } from '../src/agent-path.mjs';
+import { ADAPTERS, agentSpec, resumeCommand } from '../src/agent-chat.mjs';
+import { adapterScript, findProgram, loginPath } from '../src/agent-path.mjs';
 
 const agent = process.argv[2];
 const cwd = fs.mkdtempSync(path.join(os.tmpdir(), 'acp-smoke-'));
-const require = createRequire(import.meta.url);
-const adapter = pkg => {
-  const file = require.resolve(`${pkg}/package.json`); // open question 5
-  const { bin } = JSON.parse(fs.readFileSync(file, 'utf8'));
-  return path.join(path.dirname(file), typeof bin === 'string' ? bin : Object.values(bin)[0]);
-};
 const PATH = await loginPath();
 const relayHome = process.env.STARQUIX_MCP_HOME || path.join(os.homedir(), '.starquix-mcp');
 const program = findProgram(agent, PATH, { skipDirs: [path.join(relayHome, 'shims')] });
 if (!program) { console.log(`${agent} is not on your login PATH`); process.exit(1); }
-const env = { ...Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.startsWith('CLAUDE') && k !== 'ELECTRON_RUN_AS_NODE')), PATH,
-  ...(process.env.SIGNED_OUT ? { CLAUDE_CONFIG_DIR: fs.mkdtempSync(path.join(os.tmpdir(), 'acp-empty-')) } : {}) };
-const spec = agent === 'opencode' ? { command: program, args: ['acp'], env }
-  : { command: process.execPath, env: { ...env, ELECTRON_RUN_AS_NODE: '1', ...(agent === 'claude' ? { CLAUDE_CODE_EXECUTABLE: program } : { CODEX_PATH: program }) },
-      args: [adapter(agent === 'claude' ? '@agentclientprotocol/claude-agent-acp' : '@agentclientprotocol/codex-acp')] };
+const spec = agentSpec(agent, { programs: { [agent]: program }, adapters: ADAPTERS[agent] ? { [agent]: await adapterScript(ADAPTERS[agent]) } : {},
+  execPath: process.execPath, env: process.env, path: PATH });
+// After agentSpec, which drops every CLAUDE* variable it inherits.
+if (process.env.SIGNED_OUT) spec.env.CLAUDE_CONFIG_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'acp-empty-'));
 console.log('program:', program, '\nspawn:', spec.command, spec.args.join(' '), '\ncwd:', cwd);
 
 const child = spawn(spec.command, spec.args, { cwd, env: spec.env, stdio: ['pipe', 'pipe', 'inherit'] });
@@ -57,6 +50,6 @@ try {
   for (const text of ['Reply with one word: ok. Then name the MCP servers you can use.', 'Create a file hello.txt containing hi.']) {
     console.log('\n[stop]', (await rpc.request('session/prompt', { sessionId, prompt: [{ type: 'text', text }] })).stopReason);
   }
-  console.log(`\nResume check, in ${cwd}:`, { claude: `claude --resume ${sessionId}`, codex: `codex resume ${sessionId}`, opencode: `opencode -s ${sessionId}` }[agent]);
+  console.log(`\nResume check, in ${cwd}:`, resumeCommand(agent, sessionId));
 } catch (error) { console.log('\nFAILED:', error.code, error.message); }
 child.kill();

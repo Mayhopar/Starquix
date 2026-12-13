@@ -1,6 +1,7 @@
 // ACP session updates (desktop/src/agent-chat.mjs forwards them raw) → the chat's AIMessage list, so ReplyFeed draws
 // every agent like the built-in one: text, thoughts, and tool rows in the order they happened.
 import type { AIActivity, AIMessage } from './types';
+import { closeThoughts } from './utils/activityFeed';
 
 export interface AgentUpdate {
   sessionUpdate: string;
@@ -21,7 +22,7 @@ export function endAgentTurn(messages: AIMessage[], ok: boolean, now = Date.now(
   if (last?.role !== 'assistant' || last.status !== 'streaming') return messages;
   return [...messages.slice(0, -1), { ...last, status: 'complete', endedAt: now,
     activities: (last.activities ?? []).map(a => (a.status === 'running' ? { ...a, status: ok ? 'done' : 'error' } : a)),
-    thoughts: (last.thoughts ?? []).map(t => (t.endedAt ? t : { ...t, endedAt: now })) }];
+    thoughts: closeThoughts(last.thoughts ?? [], now) }];
 }
 
 /** replay: a reloaded session replays the user's turns too; live, the composer already added them. */

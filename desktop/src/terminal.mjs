@@ -74,7 +74,7 @@ export function shellSpec(env, hook, platform = process.platform) {
  * reopens the same project within the grace, so the user's agents survive it.
  */
 export function createTerminals({ spawnPty, emit, graceMs = 30_000 }) {
-  const shells = new Map(); const graces = new Map();
+  const shells = new Map();
   const key = (id, termId) => `${id}\u0000${termId}`;
   const print = (s, text) => { s.mirror.write(text); emit('terminal-output', s.id, s.termId, text); };
 
@@ -96,7 +96,6 @@ export function createTerminals({ spawnPty, emit, graceMs = 30_000 }) {
     const pty = s.pty; s.pty = null;
     try { pty?.kill(); } catch { /* already gone */ } // SIGHUP: the shell hangs up its jobs, the agent with them
   }
-  const killProject = id => { for (const [k, s] of [...shells]) if (s.id === id) kill(k); };
 
   return {
     /** A tab's shell (started on first attach, `command` typed into it once) → its screen + scrollback to replay. */
@@ -121,18 +120,18 @@ export function createTerminals({ spawnPty, emit, graceMs = 30_000 }) {
     },
     /** One tab closed, or its agent went back to Chat. */
     close(id, termId) { kill(key(id, termId)); },
-    keepOnly(id) {
-      for (const [k, s] of [...shells]) if (s.id !== id) kill(k);
-      clearTimeout(graces.get(id)); graces.delete(id);
-    },
-    release(id) {
-      clearTimeout(graces.get(id));
-      graces.set(id, setTimeout(() => { graces.delete(id); killProject(id); }, graceMs));
-    },
-    closeAll() {
-      for (const timer of graces.values()) clearTimeout(timer);
-      graces.clear();
-      for (const k of [...shells.keys()]) kill(k);
-    },
+    ...projectLifetime(graceMs, stops => { for (const [k, s] of [...shells]) if (stops(s.id)) kill(k); }),
+  };
+}
+
+/** The keepOnly / release / closeAll above, for shells and agents (agent-chat.mjs) alike. stopWhere(test) stops what
+ *  belongs to every project id that passes test. */
+export function projectLifetime(graceMs, stopWhere) {
+  const graces = new Map();
+  const cancel = id => { clearTimeout(graces.get(id)); graces.delete(id); };
+  return {
+    keepOnly(id) { stopWhere(other => other !== id); cancel(id); },
+    release(id) { cancel(id); graces.set(id, setTimeout(() => { graces.delete(id); stopWhere(other => other === id); }, graceMs)); },
+    closeAll() { [...graces.keys()].forEach(cancel); stopWhere(() => true); },
   };
 }

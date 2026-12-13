@@ -1,10 +1,11 @@
 // Agent tabs (docs/plans/2026-12-13-agent-tabs-design.md): one ACP agent process per Claude / Codex / OpenCode tab,
 // owned by Electron main. Each runs the vendor's own program, signed in by the user; Starquix never handles a login.
 import { createRpc } from './acp-rpc.mjs';
+import { projectLifetime } from './terminal.mjs';
 
 export const AGENTS = ['claude', 'codex', 'opencode'];
 export const ADAPTERS = { claude: '@agentclientprotocol/claude-agent-acp', codex: '@agentclientprotocol/codex-acp' };
-const ID = /^[\w-]{1,100}$/; // tab and session ids (UUIDs, ses_…): this check is also what keeps resumeCommand shell-safe
+export const ID = /^[\w-]{1,100}$/; // tab, terminal and session ids (UUIDs, ses_…); also what keeps resumeCommand shell-safe
 
 /**
  * How to start `agent`'s ACP server, or null when its program is not installed. programs: the user's CLIs
@@ -40,18 +41,23 @@ const tailOf = tab => tab.stderr.trim().split('\n').slice(-3).join('\n');
  * One ACP agent process per agent tab. spawn(spec, cwd) → a ChildProcess. specFor(agent) → Promise<spec | null>.
  * emit(channel, projectId, tabId, payload): 'agent-update' | 'agent-permission' | 'agent-exit'. mcpServers: what every
  * session gets (the Starquix relay). Results are plain objects, never throws: an Error's fields don't survive IPC.
- * Lifetime mirrors terminal.mjs: keepOnly(projectId) on open, release(projectId) on close, closeAll on quit.
+ * Lifetime: terminal.mjs projectLifetime, as the AI tab's shells.
  */
 export function createAgentChats({ spawn, specFor, emit, mcpServers, clientInfo, graceMs = 30_000 }) {
-  const tabs = new Map(); const graces = new Map();
+  const tabs = new Map();
   const key = (projectId, tabId) => `${projectId}\u0000${tabId}`;
-  const failure = (error, code) => ({ error: error?.code === AUTH_REQUIRED ? 'signed-out' : code, detail: String(error?.message ?? error) });
+  const failure = error => ({ error: error?.code === AUTH_REQUIRED ? 'signed-out' : error?.code === 'exited' ? 'exited' : 'failed',
+    detail: String(error?.message ?? error) });
+  /** Forget the tab first (so its exit after a deliberate stop stays silent), fail its requests, decline its asks. */
+  const end = (k, tab, message) => {
+    tabs.delete(k);
+    tab.rpc.close(Object.assign(new Error(message), { code: 'exited' }));
+    for (const answer of [...tab.permissions.values()]) answer(null);
+  };
 
   function stop(projectId, tabId) {
     const k = key(projectId, tabId); const tab = tabs.get(k); if (!tab) return;
-    tabs.delete(k); // first: the exit that follows is a deliberate one, so it stays silent
-    tab.rpc.close(Object.assign(new Error('The agent stopped'), { code: 'exited' }));
-    for (const answer of [...tab.permissions.values()]) answer(null);
+    end(k, tab, 'The agent stopped');
     try { tab.child.kill(); } catch { /* already gone */ }
   }
 
@@ -61,9 +67,9 @@ export function createAgentChats({ spawn, specFor, emit, mcpServers, clientInfo,
     }
     stop(projectId, tabId);
     let spec, child;
-    try { spec = await specFor(agent); } catch (error) { return failure(error, 'failed'); }
+    try { spec = await specFor(agent); } catch (error) { return failure(error); }
     if (!spec) return { error: 'not-installed' };
-    try { child = spawn(spec, cwd); } catch (error) { return failure(error, 'failed'); }
+    try { child = spawn(spec, cwd); } catch (error) { return failure(error); }
     const k = key(projectId, tabId);
     const tab = { projectId, tabId, child, sessionId: null, permissions: new Map(), asked: 0, stderr: '', spoke: false };
     tab.rpc = createRpc({
@@ -91,9 +97,7 @@ export function createAgentChats({ spawn, specFor, emit, mcpServers, clientInfo,
     child.stdin.on('error', () => {}); // EPIPE once the agent died: 'close' reports it
     const gone = code => {
       if (tabs.get(k) !== tab) return; // a deliberate stop is silent
-      tabs.delete(k);
-      tab.rpc.close(Object.assign(new Error(tailOf(tab) || 'The agent stopped'), { code: 'exited' }));
-      for (const answer of [...tab.permissions.values()]) answer(null);
+      end(k, tab, tailOf(tab) || 'The agent stopped');
       emit('agent-exit', projectId, tabId, { code, detail: tailOf(tab) });
     };
     child.on('close', code => gone(code)); // 'close': after stdio drained, so the stderr tail is complete
@@ -107,7 +111,7 @@ export function createAgentChats({ spawn, specFor, emit, mcpServers, clientInfo,
       tab.sessionId = sessionId;
       return { sessionId };
     } catch (error) {
-      const result = failure(error, error?.code === 'exited' ? 'exited' : 'failed');
+      const result = failure(error);
       stop(projectId, tabId);
       return result;
     }
@@ -125,11 +129,7 @@ export function createAgentChats({ spawn, specFor, emit, mcpServers, clientInfo,
       // real agent's reason shows up late in the chat.
       await new Promise(resolve => setTimeout(resolve, 50));
       return { ...done, noReply: true, detail: tailOf(tab) };
-    } catch (error) { return failure(error, error?.code === 'exited' ? 'exited' : 'failed'); }
-  }
-
-  function stopProject(projectId) {
-    for (const tab of [...tabs.values()]) if (tab.projectId === projectId) stop(projectId, tab.tabId);
+    } catch (error) { return failure(error); }
   }
 
   return {
@@ -142,18 +142,6 @@ export function createAgentChats({ spawn, specFor, emit, mcpServers, clientInfo,
     answer(projectId, tabId, id, optionId) {
       tabs.get(key(projectId, tabId))?.permissions.get(String(id))?.(typeof optionId === 'string' ? optionId : null);
     },
-    keepOnly(projectId) {
-      for (const tab of [...tabs.values()]) if (tab.projectId !== projectId) stop(tab.projectId, tab.tabId);
-      clearTimeout(graces.get(projectId)); graces.delete(projectId);
-    },
-    release(projectId) {
-      clearTimeout(graces.get(projectId));
-      graces.set(projectId, setTimeout(() => { graces.delete(projectId); stopProject(projectId); }, graceMs));
-    },
-    closeAll() {
-      for (const timer of graces.values()) clearTimeout(timer);
-      graces.clear();
-      for (const tab of [...tabs.values()]) stop(tab.projectId, tab.tabId);
-    },
+    ...projectLifetime(graceMs, stops => { for (const tab of [...tabs.values()]) if (stops(tab.projectId)) stop(tab.projectId, tab.tabId); }),
   };
 }

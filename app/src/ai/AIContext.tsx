@@ -1,7 +1,7 @@
 // src/ai/AIContext.tsx
 import React, { useContext, useState, useCallback, useRef, useEffect } from 'react';
 import type { AIConfig, AIMessage, AIContextElement } from './types';
-import { OFF, isAgent, onAgentEvent, restoreTabs, savedTabs, type AgentState, type TabKind } from './agentSessions';
+import { OFF, isAgent, isAgentTab, newTab, onAgentEvent, restoreTabs, savedTabs, type AgentState, type TabKind } from './agentSessions';
 import { endAgentTurn } from './agentFeed';
 import { withContextElements } from './utils/contextPrompt';
 import { desktopDriver, isDesktop, type AgentStartResult } from '@/services/desktopDriver';
@@ -150,6 +150,8 @@ async function whenOpen<T>(call: () => Promise<T>, alive: () => boolean): Promis
   }
 }
 
+const failed = (e: unknown) => ({ error: 'failed' as const, detail: String((e as Error)?.message ?? e) });
+
 function saveConfig(config: AIConfig): void {
   try {
     localStorage.setItem(STORAGE_KEY, JSON.stringify(config));
@@ -206,8 +208,7 @@ export const AIProvider: React.FC<{ children: React.ReactNode; projectId?: strin
 
   const newSession = useCallback((kind: TabKind = 'builtin') => {
     setError(null);
-    const fresh: ChatSession = { id: newChatId(), messages: [], ...(kind === 'builtin' ? {} : { kind }),
-      ...(isAgent(kind) ? { view: 'chat' as const, agent: OFF } : {}) };
+    const fresh = newTab(newChatId(), kind);
     setChatState(prev => ({ sessions: [...prev.sessions, fresh], activeId: fresh.id }));
   }, []);
 
@@ -264,14 +265,14 @@ export const AIProvider: React.FC<{ children: React.ReactNode; projectId?: strin
 
   const starting = useRef(new Set<string>()); // StrictMode runs effects twice: one start per tab at a time
   const startAgent = useCallback(async (tab: ChatSession) => {
-    if (!desktop || !isAgent(tab.kind) || starting.current.has(tab.id)) return;
+    if (!desktop || !isAgentTab(tab) || starting.current.has(tab.id)) return;
     starting.current.add(tab.id);
     patchTab(tab.id, s => ({ ...s, messages: [], agent: { ...OFF, status: 'starting', replaying: !!s.sessionId } }));
     try {
       const r: AgentStartResult | undefined = await whenOpen(
-        () => desktopDriver.agents.start(projectId!, tab.id, tab.kind as string, tab.sessionId ?? null),
+        () => desktopDriver.agents.start(projectId!, tab.id, tab.kind, tab.sessionId ?? null),
         () => mounted.current && openTabs.current.has(tab.id),
-      ).catch((e: unknown) => ({ error: 'failed' as const, detail: String((e as Error)?.message ?? e) }));
+      ).catch(failed);
       if (!r) return; // the tab closed while the project opened
       patchTab(tab.id, s => ('sessionId' in r
         ? { ...s, sessionId: r.sessionId, messages: endAgentTurn(s.messages, true), agent: { ...OFF, status: 'idle' } }
@@ -285,7 +286,7 @@ export const AIProvider: React.FC<{ children: React.ReactNode; projectId?: strin
       messages: [...s.messages, { id: `msg-${Date.now().toString(36)}`, role: 'user', content: text, timestamp: Date.now(), ...(elements.length ? { contextElements: elements } : {}) }],
       agent: { ...(s.agent ?? OFF), status: 'working', problem: null } }));
     const r = await desktopDriver.agents.prompt(projectId!, tab.id, withContextElements(text, elements))
-      .catch((e: unknown) => ({ error: 'failed' as const, detail: String((e as Error)?.message ?? e) }));
+      .catch(failed);
     patchTab(tab.id, s => {
       const agent = s.agent ?? OFF;
       if (agent.status === 'off') return { ...s, messages: endAgentTurn(s.messages, false) }; // the exit event already told why

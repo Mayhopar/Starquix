@@ -27,8 +27,8 @@ import { createUpdateCheck, feedUrl } from './update-check.mjs';
 import { createWpCapture } from './wp-import/capture.mjs';
 import { httpUrl, urlList, fontSources, captureOptions, widthList, byteBudget } from './wp-import/validate.mjs';
 import { execFile, spawn as spawnChild } from 'node:child_process';
-import { ADAPTERS, agentSpec, createAgentChats, resumeCommand } from './agent-chat.mjs';
-import { findProgram, loginPath } from './agent-path.mjs';
+import { ADAPTERS, ID, agentSpec, createAgentChats, resumeCommand } from './agent-chat.mjs';
+import { adapterScript, findProgram, loginPath } from './agent-path.mjs';
 import { readTabs, writeTabs } from './ai-tabs.mjs';
 import { createRequire } from 'node:module';
 import os from 'node:os';
@@ -119,11 +119,6 @@ try { shellHook = mcpHost.writeShellHook(); } catch (error) { console.error('[te
 // Agent tabs (agent-chat.mjs): the user's own claude / codex / opencode, found on their login PATH (read once).
 const fakeAgent = !app.isPackaged && process.env.SQ_AGENT_FAKE; // e2e: desktop/test/fixtures/fake-acp-agent.mjs
 let agentPath = null;
-async function adapterScript(agent) {
-  const file = require.resolve(`${ADAPTERS[agent]}/package.json`);
-  const { bin } = JSON.parse(await fsp.readFile(file, 'utf8'));
-  return path.join(path.dirname(file), typeof bin === 'string' ? bin : Object.values(bin)[0]);
-}
 const agentChats = createAgentChats({
   // shortcut: a .cmd agent (npm installs on Windows) runs through cmd.exe; a path with & or ^ breaks it. Upgrade when a
   // Windows user reports it.
@@ -135,7 +130,7 @@ const agentChats = createAgentChats({
     agentPath ??= loginPath();
     const PATH = await agentPath;
     const program = findProgram(agent, PATH, { skipDirs: [path.join(relayHome, 'shims')] });
-    return agentSpec(agent, { programs: { [agent]: program }, adapters: ADAPTERS[agent] ? { [agent]: await adapterScript(agent) } : {},
+    return agentSpec(agent, { programs: { [agent]: program }, adapters: ADAPTERS[agent] ? { [agent]: await adapterScript(ADAPTERS[agent]) } : {},
       execPath: process.execPath, env: process.env, path: PATH });
   },
   emit: (channel, ...args) => { if (win && !win.isDestroyed()) win.webContents.send(`sq:${channel}`, ...args); },
@@ -258,9 +253,8 @@ handle('git', (id, lease, op, args) => {
   return ACCOUNT_OPS.has(op) ? run() : projects.serial(id, run);
 });
 // The AI tab's terminals and agents: the lease proves the editor document owns the project; both start in its folder.
-const TERM_ID = /^[\w-]{1,100}$/;
 handle('terminal-attach', async (id, lease, termId, resume) => { const owner = sessions.get(id, lease); await owner.seeded;
-  if (!TERM_ID.test(String(termId))) throw new Error('Invalid terminal id');
+  if (!ID.test(String(termId))) throw new Error('Invalid terminal id');
   return terminals.attach(id, termId, projectDirFor(projectsRoot, id), resume ? toggleCommand(resume.agent, resume.sessionId) : null); });
 handle('terminal-input', (id, lease, termId, data) => { sessions.get(id, lease); terminals.input(id, termId, data); });
 handle('terminal-resize', (id, lease, termId, cols, rows) => { sessions.get(id, lease); terminals.resize(id, termId, cols, rows); });

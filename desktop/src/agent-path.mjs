@@ -2,6 +2,7 @@
 // asks the user's login shell for theirs, once per launch.
 import { execFile } from 'node:child_process';
 import fs from 'node:fs';
+import { createRequire } from 'node:module';
 import path from 'node:path';
 import { promisify } from 'node:util';
 
@@ -30,6 +31,14 @@ export function findProgram(name, pathList, { skipDirs = [], platform = process.
     }
   }
   return null;
+}
+
+const require = createRequire(import.meta.url);
+/** An ACP adapter package's script (agent-chat.mjs ADAPTERS): its package.json `bin`. */
+export async function adapterScript(pkg) {
+  const file = require.resolve(`${pkg}/package.json`);
+  const { bin } = JSON.parse(await fs.promises.readFile(file, 'utf8'));
+  return path.join(path.dirname(file), typeof bin === 'string' ? bin : Object.values(bin)[0]);
 }
 
 function isExecutable(file) {

@@ -1,9 +1,9 @@
 // The AI tab's session tabs per project: <project>/.sq/ai-tabs.json (.sq stays out of the snapshot, the watcher and git).
 import fs from 'node:fs/promises';
 import path from 'node:path';
+import { AGENTS, ID } from './agent-chat.mjs';
 
-const KINDS = new Set(['builtin', 'terminal', 'claude', 'codex', 'opencode']);
-const ID = /^[\w-]{1,100}$/; // session ids end up in a typed resume command (agent-chat.mjs resumeCommand)
+const KINDS = new Set(['builtin', 'terminal', ...AGENTS]);
 const MAX_TABS = 20;
 const file = dir => path.join(dir, '.sq', 'ai-tabs.json');
 

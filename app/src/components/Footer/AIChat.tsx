@@ -30,7 +30,7 @@ type Props = {
   onContinue: () => void;
   contextElements: AIContextElement[];
   onRemoveContext: (key: string) => void;
-  /** An empty chat's notice: no key yet (`configuration`), or the last request failed. */
+  /** An empty chat's notice: the last request failed. */
   emptyNotice: { failure?: AIFailureCode } | null;
   /** A blank chat's agent row, right above the composer. */
   above?: React.ReactNode;
