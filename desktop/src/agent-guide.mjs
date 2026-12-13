@@ -51,6 +51,13 @@ Starquix is a free, open-source agentic harness for Astro websites, with a visua
   \`<Question h2Text="Is it free?" pText="Yes." />\`. Starquix writes the owner's canvas edits into these props.
 - Props hold plain text only, no markup. A picture that differs per item goes in a \`<slot />\`.
 
+## Entrance animations
+- Write them as classes on the element, the ones the Motion tab reads: \`animate-in fill-mode-both fade-in
+  slide-in-from-bottom-6 zoom-in-95 [--tw-enter-blur:8px] duration-700 delay-150 ease-out motion-reduce:animate-none\`.
+  On scroll into view: no duration or delay, add \`[animation-timeline:view()] [animation-range:entry]\`.
+- They need \`sqMotion\` (tailwindcss-animate) in the Tailwind config. Without it, ask the owner to pick an entrance in
+  the Motion tab once: Starquix adds it.
+
 ## Rules
 - Do only what was asked; leave everything else as it is. Offer more in your answer instead of doing it.
 - Change text in place: keep the markup, classes and structure around it.

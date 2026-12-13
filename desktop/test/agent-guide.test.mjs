@@ -31,6 +31,7 @@ describe('siteGuide', () => {
     expect(g).toMatch(/big\s+headline[\s\S]*component/);
     expect(g).toMatch(/Do only what was asked/);
     expect(g).toContain('{Astro.props.h2Text ?? "Question"}');
+    expect(g).toContain('animate-in fill-mode-both fade-in');
   });
 
   it('a site without components or collections says so instead of listing nothing', async () => {
