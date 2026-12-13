@@ -1,4 +1,6 @@
 /** Scheduled posts (docs/plans/2026-12-13-scheduled-posts-design.md). Dates are YYYY-MM-DD and mean midnight UTC. */
+import { DATE_GATE, GATE_FILTER, parseBlogBindings, squash } from '@/utils/blogBinding';
+import { escapeRegex } from '@/utils/regex';
 
 /** `count` dates from `start`, `perDay` posts on each picked weekday (0 = Sunday), in order. */
 export function spreadDates(start: string, weekdays: readonly number[], perDay: number, count: number): string[] {
@@ -22,3 +24,41 @@ export function dateString(v: unknown): string {
 export const todayUtc = (now = new Date()): string => now.toISOString().slice(0, 10);
 
 export const isScheduled = (date: unknown, today: string): boolean => dateString(date) > today;
+
+/** A list page with the gate after each fetch of `collection`. Returns `source` unchanged when there is nothing to do,
+ *  and null when a slot reading it is hand-written (never rewritten; ungatedReads names the file). */
+export function gateListPage(source: string, collection: string): string | null {
+  const slots = parseBlogBindings(source).filter((b) => b.collection === collection);
+  if (slots.some((b) => b.custom)) return null;
+  if (slots.every((b) => b.gated)) return source;
+  const c = escapeRegex(collection);
+  const fetch = new RegExp(`\\(await getCollection\\('${c}'(?:, \\(p\\) => !?p\\.data\\.[\\w$]+)?\\)\\)(?!\\s*\\.filter\\(\\(p\\) => !import)`, 'g');
+  return source.replace(fetch, (m) => `${m}\n  ${GATE_FILTER}`);
+}
+
+/** The post route postRouteSource writes, gated. Returns `source` when already gated, null for any other shape. */
+export function gateRoute(source: string, collection: string): string | null {
+  const plain = `const posts = await getCollection('${collection}');`;
+  const gated = `const posts = await getCollection('${collection}', (p) => ${DATE_GATE});`;
+  if (source.includes(gated)) return source;
+  return source.includes(plain) ? source.replace(plain, gated) : null;
+}
+
+/** Files that read `collection` without the gate: each `getCollection('<c>'` statement, up to its `;`, must hold it.
+ *  shortcut: only getCollection calls are found (not getEntry or import.meta.glob); widen when a theme needs it. */
+export function ungatedReads(collection: string, files: Record<string, string>): string[] {
+  const call = new RegExp(`getCollection\\(\\s*['"]${escapeRegex(collection)}['"]`, 'g');
+  const gate = squash(DATE_GATE);
+  return Object.keys(files).filter((f) => [...files[f].matchAll(call)].some((m) => {
+    const end = files[f].indexOf(';', m.index);
+    return !squash(files[f].slice(m.index, end < 0 ? undefined : end)).includes(gate);
+  }));
+}
+
+/** Links from a post to a post of the same collection dated later: live readers would get a 404 until that date. */
+export function earlyLinks(posts: ReadonlyArray<{ slug: string; date: string; body: string }>, collection: string): Array<{ from: string; to: string }> {
+  const dateOf = new Map(posts.map((p) => [p.slug, p.date]));
+  const link = new RegExp(`/${escapeRegex(collection)}/([\\w-]+)`, 'g');
+  return posts.flatMap((p) => [...new Set([...p.body.matchAll(link)].map((m) => m[1]))]
+    .filter((to) => (dateOf.get(to) ?? '') > p.date).map((to) => ({ from: p.slug, to })));
+}
