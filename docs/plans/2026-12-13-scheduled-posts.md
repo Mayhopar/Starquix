@@ -49,11 +49,12 @@ Design: [`2026-12-13-scheduled-posts-design.md`](2026-12-13-scheduled-posts-desi
 
 ### Task 0: Install and record the baseline
 
-**Step 1:** Install.
+**Step 1:** Install the libraries the project already uses. `npm ci` takes the exact versions in the lockfiles and
+adds nothing new. The feature adds no package.
 
 ```bash
 cd ~/Projects/starquix/app-worktrees/scheduled-posts-design
-npm install && (cd desktop && npm install)
+npm ci && (cd desktop && npm ci)
 ```
 
 **Step 2:** Record the baseline. Write the pass and fail counts, and the names of failing tests, into the PR notes.
@@ -612,29 +613,24 @@ export const todayUtc = (now = new Date()) => now.toISOString().slice(0, 10);
 
 ---
 
-### Task 7: GitHub secret, workflow state and re-enable
+### Task 7: Secret check, workflow state and re-enable
+
+No new package. The user saves the deploy hook as a GitHub secret on GitHub's own page. Starquix only checks that the
+secret exists. Writing a secret through the API needs libsodium encryption. A plain Actions variable would print the
+hook in public repos' run logs.
 
 **Files:**
-- Modify: `desktop/package.json` (add `libsodium-wrappers` to `dependencies`, because GitHub's docs use it for secret encryption)
 - Modify: `desktop/src/git/github.mjs` (add 3 functions and return them from `createGithub`)
 - Test: `desktop/test/git-github.test.mjs` (append; reuse its `api(routes)` fake)
 
 **Step 1: Write the failing tests**
 
 ```js
-it('setSecret: seals the value with the repo key and PUTs it with key_id', async () => {
-  const sodium = (await import('libsodium-wrappers')).default; await sodium.ready;
-  const kp = sodium.crypto_box_keypair();
-  const key = sodium.to_base64(kp.publicKey, sodium.base64_variants.ORIGINAL);
-  const { gh, calls } = api({
-    'GET /repos/o/r/actions/secrets/public-key': json({ key, key_id: 'k1' }),
-    'PUT /repos/o/r/actions/secrets/STARQUIX_DEPLOY_HOOK': json({}, 201),
-  });
-  await gh.setSecret('o', 'r', 'STARQUIX_DEPLOY_HOOK', 'https://api.netlify.com/build_hooks/x');
-  const { encrypted_value, key_id } = calls[1].body;
-  expect(key_id).toBe('k1');
-  const open = sodium.crypto_box_seal_open(sodium.from_base64(encrypted_value, sodium.base64_variants.ORIGINAL), kp.publicKey, kp.privateKey);
-  expect(sodium.to_string(open)).toBe('https://api.netlify.com/build_hooks/x');
+it('hasSecret: true on 200, false on 404', async () => {
+  const yes = api({ 'GET /repos/o/r/actions/secrets/STARQUIX_DEPLOY_HOOK': json({ name: 'STARQUIX_DEPLOY_HOOK' }) });
+  expect(await yes.gh.hasSecret('o', 'r', 'STARQUIX_DEPLOY_HOOK')).toBe(true);
+  const no = api({ 'GET /repos/o/r/actions/secrets/STARQUIX_DEPLOY_HOOK': json({}, 404) });
+  expect(await no.gh.hasSecret('o', 'r', 'STARQUIX_DEPLOY_HOOK')).toBe(false);
 });
 
 it('workflowState: the state, or missing on 404; enableWorkflow PUTs enable', async () => {
@@ -650,20 +646,14 @@ it('workflowState: the state, or missing on 404; enableWorkflow PUTs enable', as
 });
 ```
 
-**Step 2:** Run `cd desktop && npm install libsodium-wrappers && npx vitest run test/git-github.test.mjs`. Expected:
-FAIL, `gh.setSecret` is not a function.
+**Step 2:** Run `cd desktop && npx vitest run test/git-github.test.mjs`. Expected: FAIL, `gh.hasSecret` is not a function.
 
 **Step 3: Implement** in `createGithub`:
 
 ```js
-  /** A repo Actions secret: sealed with the repo's public key (libsodium sealed box, as GitHub's docs show). */
-  async function setSecret(owner, repo, name, value) {
-    const { key, key_id } = (await api(`/repos/${owner}/${repo}/actions/secrets/public-key`)).body;
-    await sodium.ready;
-    const b64 = sodium.base64_variants.ORIGINAL;
-    const sealed = sodium.crypto_box_seal(sodium.from_string(value), sodium.from_base64(key, b64));
-    await api(`/repos/${owner}/${repo}/actions/secrets/${name}`, { method: 'PUT', body: JSON.stringify({ encrypted_value: sodium.to_base64(sealed, b64), key_id }) });
-  }
+  /** The secret exists (its value is never readable). */
+  const hasSecret = async (owner, repo, name) =>
+    (await api(`/repos/${owner}/${repo}/actions/secrets/${name}`, {}, { allow: [404] })).status === 200;
   async function workflowState(owner, repo, file) {
     const { status, body } = await api(`/repos/${owner}/${repo}/actions/workflows/${file}`, {}, { allow: [404] });
     return status === 404 ? 'missing' : body.state;
@@ -671,12 +661,11 @@ FAIL, `gh.setSecret` is not a function.
   const enableWorkflow = (owner, repo, file) => api(`/repos/${owner}/${repo}/actions/workflows/${file}/enable`, { method: 'PUT' });
 ```
 
-Import it with `import sodium from 'libsodium-wrappers';` at the top, and add the 3 names to the returned object.
+Add the 3 names to the returned object.
 
 **Step 4:** Run the file. Expected: PASS. Then run `cd desktop && npm test` and compare against the baseline.
 
-**Step 5: Commit** `desktop/package.json`, `desktop/package-lock.json`, `github.mjs` and the test with
-`git commit -m "Scheduled posts: GitHub secret, workflow state and enable"`.
+**Step 5: Commit** `github.mjs` and the test with `git commit -m "Scheduled posts: secret check, workflow state and enable"`.
 
 ---
 
@@ -690,35 +679,30 @@ Import it with `import sodium from 'libsodium-wrappers';` at the top, and add th
 
 **Step 1: Write the failing desktop tests.** Copy the fake ctx and engine from the existing `git-ops.test.mjs` tests:
 
-1. `scheduleSetup` on host `pages` writes `starquix-schedule.yml` and never calls `setSecret`.
-2. `scheduleSetup` on `netlify` with `{ hook: 'https://api.netlify.com/build_hooks/x' }` calls
-   `setSecret(owner, repo, 'STARQUIX_DEPLOY_HOOK', hook)` and writes the file.
-3. `scheduleSetup` on `vercel` with `http://...` or `not a url` throws `invalid` and writes nothing.
+1. `scheduleSetup` on host `pages` writes `starquix-schedule.yml` and never calls `hasSecret`.
+2. `scheduleSetup` on `netlify` when `hasSecret` is true writes the file.
+3. `scheduleSetup` on `vercel` when `hasSecret` is false writes nothing and returns
+   `{ wrote: false, secretUrl: 'https://github.com/o/r/settings/secrets/actions/new' }`.
 4. `scheduleSetup` on `pages` when `ownPagesWorkflow` finds the repo's own workflow writes nothing and returns
    `{ wrote: false, own: '<file>' }`.
 5. `scheduleStatus` when the state is `disabled_inactivity` calls `enableWorkflow` and returns `{ state: 'active', reenabled: true }`.
-6. `scheduleSetup` on `netlify` with no hook, when `starquix-schedule.yml` already exists, calls no `setSecret` and
-   succeeds. With no hook and no file, it throws `invalid`.
 
 **Step 2:** Run. Expected: FAIL.
 
 **Step 3: Implement** in `OPS`:
 
 ```js
-  /** Scheduled posts: the daily workflow (and, for hook hosts, the deploy hook secret). Written into the folder; the next
-   *  Publish sends it. */
-  async scheduleSetup(ctx, engine, a) {
+  /** Scheduled posts: the daily workflow, written into the folder; the next Publish sends it. Hook hosts first need the
+   *  STARQUIX_DEPLOY_HOOK secret, which the user saves on GitHub's page (Starquix never holds the hook). */
+  async scheduleSetup(ctx, engine) {
     const host = await engine.config(HOST);
     const gh = parseRemote(await engine.remote());
     if (!['pages', 'netlify', 'vercel', 'github'].includes(host) || !gh) throw fail('invalid', 'Publish the site to GitHub first');
     if (host === 'pages') {
       const own = await ownPagesWorkflow(engine.dir);
       if (own) return { wrote: false, own };
-    } else if (a.hook || !(await scheduleFileExists(engine.dir))) { // a saved hook is reused: no paste on the next schedule
-      const hook = str(a.hook, 'deploy hook URL', 2000);
-      let https = false; try { https = new URL(hook).protocol === 'https:'; } catch { /* not a URL */ }
-      if (!https) throw fail('invalid', 'Paste the deploy hook URL. It starts with https://');
-      await ctx.github.setSecret(gh.owner, gh.repo, HOOK_SECRET, hook);
+    } else if (!(await ctx.github.hasSecret(gh.owner, gh.repo, HOOK_SECRET))) {
+      return { wrote: false, secretUrl: `https://github.com/${gh.owner}/${gh.repo}/settings/secrets/actions/new` };
     }
     return { wrote: await writeScheduleFile(engine.dir, host) };
   },
@@ -733,8 +717,7 @@ Import it with `import sodium from 'libsodium-wrappers';` at the top, and add th
   },
 ```
 
-Add `scheduleFileExists(dir)` to `schedule.mjs`, which checks that `.github/workflows/starquix-schedule.yml` exists.
-Import it with `HOOK_SECRET`, `SCHEDULE_WORKFLOW` and `writeScheduleFile` from `./schedule.mjs`. `parseRemote` and
+Import `HOOK_SECRET`, `SCHEDULE_WORKFLOW` and `writeScheduleFile` from `./schedule.mjs`. `parseRemote` and
 `ownPagesWorkflow` are already imported (`ops.mjs:7,9`). Check that `ownPagesWorkflow` returns the file name. If it
 returns another shape, adapt `own`.
 
@@ -742,7 +725,7 @@ Renderer, `gitClient.ts`: add `'scheduleSetup', 'scheduleStatus'` to the op set 
 `cloudflarePublish` at :176:
 
 ```ts
-    scheduleSetup: (hook?: string) => run<{ wrote: boolean; own?: string }>('scheduleSetup', { hook }),
+    scheduleSetup: () => run<{ wrote: boolean; own?: string; secretUrl?: string }>('scheduleSetup', {}),
     scheduleStatus: () => run<{ state: string; reenabled?: boolean }>('scheduleStatus', {}),
 ```
 
@@ -751,7 +734,7 @@ Dialog host section. Read the host from the status call `PublishFlow.tsx` alread
 | Host | The dialog shows | On Apply |
 |---|---|---|
 | `pages` | "GitHub rebuilds the site every day at 06:00 UTC." | `scheduleSetup()`. If `own` comes back: "Add `schedule: - cron: '0 6 * * *'` to `<own>`." |
-| `netlify`, `vercel`, `github` | First schedule: a "Deploy hook URL" Field, with help text: Netlify: Site configuration, Build hooks. Vercel: Settings, Git, Deploy Hooks. Later schedules (`scheduleStatus().state` is not `missing` or `none`): "Deploy hook saved", plus a "Change" link that shows the Field. | `scheduleSetup(hook)` before any file write. An error leaves everything unwritten. |
+| `netlify`, `vercel`, `github` | When `scheduleSetup()` returns `secretUrl`, 3 steps: "1. Copy the deploy hook (Netlify: Site configuration, Build hooks. Vercel: Settings, Git, Deploy Hooks). 2. Open GitHub, name it STARQUIX_DEPLOY_HOOK, paste, Add secret. 3. Check again." The "Open GitHub" Button opens `secretUrl`. Once the secret exists, the line reads "Deploy hook saved in GitHub." | `scheduleSetup()` before any file write. Apply stays disabled until it returns without `secretUrl`. |
 | `cloudflare` | "Starquix publishes due posts while it runs. Turn on Open at login in Settings." | Nothing |
 | none | "Publish the site once. The schedule starts with that publish." | Nothing |
 
@@ -931,7 +914,7 @@ the menu bar icon and that no window opens. Close the window and confirm the app
 3. Manual, GitHub Pages: schedule 3 posts in a test site (yesterday, today, tomorrow), publish, and open the live
    site: 2 posts. Run the "Scheduled posts" workflow by hand and confirm it dispatches `starquix-pages.yml`. Check
    again the next day: 3 posts.
-4. Manual, Netlify: paste a build hook, publish, and run the workflow by hand. The Netlify deploy log shows a hook-triggered build.
+4. Manual, Netlify: save a build hook as the STARQUIX_DEPLOY_HOOK secret on GitHub, publish, and run the workflow by hand. The Netlify deploy log shows a hook-triggered build.
 5. Manual, Cloudflare: publish with a post dated tomorrow, leave Starquix open overnight or set the Mac clock
    forward, and confirm the upload and the post on the workers.dev address.
 6. Manual, canvas: the scheduled post still shows and edits in the editor.

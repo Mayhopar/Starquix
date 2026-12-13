@@ -52,8 +52,9 @@ deploy hook, and the date field must be named `date`.
 - The canvas runs the dev server, so future posts stay visible and editable there.
 - Scheduling changes local files only. One Publish after scheduling sends every post. Each appears on its date.
 - GitHub Pages: `workflowYaml()` gains `schedule: - cron: '0 6 * * *'`. Each daily run rebuilds the site.
-- Netlify and Vercel: the user pastes a deploy hook URL from the host dashboard once. Starquix saves it as a GitHub
-  repo secret and writes a daily cron workflow that calls it.
+- Netlify and Vercel: the user copies a deploy hook URL from the host dashboard once and saves it as the
+  `STARQUIX_DEPLOY_HOOK` secret on GitHub's page, which Starquix opens. Starquix checks the secret exists and writes a
+  daily cron workflow that calls it. No package: writing a secret through GitHub's API needs an encryption library.
 - Cloudflare: Starquix checks on launch, hourly, and on wake from sleep. When a post's date passed after the last upload,
   it rebuilds the last published commit in a temporary git worktree and uploads it. Unpublished edits in the working
   folder never ship. The last published commit must be recorded at publish time (today only the Worker tag is kept).
