@@ -1,7 +1,10 @@
 // src/ai/AIContext.tsx
 import React, { useContext, useState, useCallback, useRef, useEffect } from 'react';
 import type { AIConfig, AIMessage, AIContextElement } from './types';
-import type { AgentState, TabKind } from './agentSessions';
+import { OFF, isAgent, onAgentEvent, restoreTabs, savedTabs, type AgentState, type TabKind } from './agentSessions';
+import { endAgentTurn } from './agentFeed';
+import { withContextElements } from './utils/contextPrompt';
+import { desktopDriver, isDesktop } from '@/services/desktopDriver';
 import { parseKey } from '@/store/types';
 import { selectResolvedStaticMarkup } from '@/store/selectors';
 import { useEditorDoc } from '@/store';
@@ -106,9 +109,16 @@ interface AIContextValue extends AIState {
   addMessage: (msg: AIMessage) => void;
   updateMessage: (id: string, updates: Partial<AIMessage>) => void;
   truncateMessagesAfter: (id: string) => void;
-  newSession: () => void;
+  newSession: (kind?: TabKind) => void;
   switchSession: (id: string) => void;
   closeSession: (id: string) => void;
+  /** Closes any tab kind: an agent tab's agent and terminal stop with it. */
+  closeTab: (tab: ChatSession) => void;
+  startAgent: (tab: ChatSession) => Promise<void>;
+  sendAgentPrompt: (tab: ChatSession, text: string, elements: AIContextElement[]) => Promise<void>;
+  cancelAgent: (tab: ChatSession) => void;
+  answerAgentPermission: (tab: ChatSession, optionId: string | null) => void;
+  setAgentView: (tab: ChatSession, view: 'chat' | 'terminal') => Promise<void>;
   addContextElement: (el: AIContextElement) => void;
   removeContextElement: (key: string) => void;
   clearContextElements: () => void;
@@ -138,7 +148,7 @@ function saveConfig(config: AIConfig): void {
   }
 }
 
-export const AIProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
+export const AIProvider: React.FC<{ children: React.ReactNode; projectId?: string }> = ({ children, projectId }) => {
   const doc = useEditorDoc();
   const { activeTool } = useTool();
   const [isGenerating, setIsGenerating] = useState(false);
@@ -184,9 +194,10 @@ export const AIProvider: React.FC<{ children: React.ReactNode }> = ({ children }
     }));
   }, []);
 
-  const newSession = useCallback(() => {
+  const newSession = useCallback((kind: TabKind = 'builtin') => {
     setError(null);
-    const fresh: ChatSession = { id: newChatId(), messages: [] };
+    const fresh: ChatSession = { id: newChatId(), messages: [], ...(kind === 'builtin' ? {} : { kind }),
+      ...(isAgent(kind) ? { view: 'chat' as const, agent: OFF } : {}) };
     setChatState(prev => ({ sessions: [...prev.sessions, fresh], activeId: fresh.id }));
   }, []);
 
@@ -210,6 +221,83 @@ export const AIProvider: React.FC<{ children: React.ReactNode }> = ({ children }
       };
     });
   }, []);
+
+  // Agent tabs (agentSessions.ts). Desktop only: the agents and terminals live in Electron main.
+  const desktop = !!projectId && isDesktop();
+  const patchTab = useCallback((tabId: string, patch: (s: ChatSession) => ChatSession) => {
+    setChatState(prev => ({ ...prev, sessions: prev.sessions.map(s => (s.id === tabId ? patch(s) : s)) }));
+  }, []);
+
+  // The saved strip comes back once; every structural change after that is saved.
+  const [restored, setRestored] = useState(false);
+  useEffect(() => {
+    if (!desktop) return;
+    let live = true;
+    void desktopDriver.aiTabs.read(projectId!).then(saved => { const r = restoreTabs(saved); if (live && r) setChatState(r); })
+      .catch(() => {}).finally(() => { if (live) setRestored(true); });
+    return () => { live = false; };
+  }, [desktop, projectId]);
+  const saveKey = JSON.stringify(savedTabs(sessions, activeSessionId));
+  useEffect(() => {
+    if (desktop && restored) void desktopDriver.aiTabs.write(projectId!, JSON.parse(saveKey)).catch(() => {});
+  }, [desktop, restored, projectId, saveKey]);
+
+  useEffect(() => (desktop ? desktopDriver.agents.onEvent((channel, id, tabId, payload) => {
+    if (id === projectId) patchTab(tabId, s => onAgentEvent(s, channel, payload));
+  }) : undefined), [desktop, projectId, patchTab]);
+
+  const starting = useRef(new Set<string>()); // StrictMode runs effects twice: one start per tab at a time
+  const startAgent = useCallback(async (tab: ChatSession) => {
+    if (!desktop || !isAgent(tab.kind) || starting.current.has(tab.id)) return;
+    starting.current.add(tab.id);
+    patchTab(tab.id, s => ({ ...s, messages: [], agent: { ...OFF, status: 'starting', replaying: !!s.sessionId } }));
+    try {
+      const r = await desktopDriver.agents.start(projectId!, tab.id, tab.kind, tab.sessionId ?? null)
+        .catch((e: unknown) => ({ error: 'failed' as const, detail: String((e as Error)?.message ?? e) }));
+      patchTab(tab.id, s => ('sessionId' in r
+        ? { ...s, sessionId: r.sessionId, messages: endAgentTurn(s.messages, true), agent: { ...OFF, status: 'idle' } }
+        : { ...s, agent: { ...OFF, problem: { code: r.error, detail: r.detail } } }));
+    } finally { starting.current.delete(tab.id); }
+  }, [desktop, projectId, patchTab]);
+
+  const sendAgentPrompt = useCallback(async (tab: ChatSession, text: string, elements: AIContextElement[]) => {
+    if (!desktop) return;
+    patchTab(tab.id, s => ({ ...s,
+      messages: [...s.messages, { id: `msg-${Date.now().toString(36)}`, role: 'user', content: text, timestamp: Date.now(), ...(elements.length ? { contextElements: elements } : {}) }],
+      agent: { ...(s.agent ?? OFF), status: 'working', problem: null } }));
+    const r = await desktopDriver.agents.prompt(projectId!, tab.id, withContextElements(text, elements))
+      .catch((e: unknown) => ({ error: 'failed' as const, detail: String((e as Error)?.message ?? e) }));
+    patchTab(tab.id, s => {
+      const agent = s.agent ?? OFF;
+      if (agent.status === 'off') return { ...s, messages: endAgentTurn(s.messages, false) }; // the exit event already told why
+      const problem = 'error' in r ? { code: r.error, detail: r.detail }
+        : r.noReply ? { code: 'no-reply' as const, detail: r.detail || undefined } : null;
+      return { ...s, messages: endAgentTurn(s.messages, !('error' in r)), agent: { ...agent, status: 'idle', permission: null, problem } };
+    });
+  }, [desktop, projectId, patchTab]);
+
+  const cancelAgent = useCallback((tab: ChatSession) => {
+    if (desktop) void desktopDriver.agents.cancel(projectId!, tab.id).catch(() => {});
+  }, [desktop, projectId]);
+
+  const answerAgentPermission = useCallback((tab: ChatSession, optionId: string | null) => {
+    const ask = tab.agent?.permission; if (!desktop || !ask) return;
+    patchTab(tab.id, s => ({ ...s, agent: { ...(s.agent ?? OFF), permission: null } }));
+    void desktopDriver.agents.answer(projectId!, tab.id, ask.id, optionId).catch(() => {});
+  }, [desktop, projectId, patchTab]);
+
+  /** Chat ⇄ Terminal on the same session: one side holds it at a time (the toggle is offered only while idle). */
+  const setAgentView = useCallback(async (tab: ChatSession, view: 'chat' | 'terminal') => {
+    if (!desktop || !isAgent(tab.kind)) return;
+    await (view === 'terminal' ? desktopDriver.agents.stop(projectId!, tab.id) : desktopDriver.terminal.close(projectId!, tab.id)).catch(() => {});
+    patchTab(tab.id, s => ({ ...s, view, agent: OFF })); // back in Chat, the Footer starts it again: session/load
+  }, [desktop, projectId, patchTab]);
+
+  const closeTab = useCallback((tab: ChatSession) => {
+    if (desktop && isAgent(tab.kind)) void desktopDriver.agents.stop(projectId!, tab.id).catch(() => {});
+    if (desktop && (isAgent(tab.kind) || tab.kind === 'terminal')) void desktopDriver.terminal.close(projectId!, tab.id).catch(() => {});
+    closeSession(tab.id);
+  }, [desktop, projectId, closeSession]);
 
   const truncateMessagesAfter = useCallback((id: string) => {
     setMessages(prev => {
@@ -354,6 +442,12 @@ export const AIProvider: React.FC<{ children: React.ReactNode }> = ({ children }
         newSession,
         switchSession,
         closeSession,
+        closeTab,
+        startAgent,
+        sendAgentPrompt,
+        cancelAgent,
+        answerAgentPermission,
+        setAgentView,
         addContextElement,
         removeContextElement,
         clearContextElements,
