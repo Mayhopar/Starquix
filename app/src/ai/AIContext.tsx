@@ -4,7 +4,7 @@ import type { AIConfig, AIMessage, AIContextElement } from './types';
 import { OFF, isAgent, onAgentEvent, restoreTabs, savedTabs, type AgentState, type TabKind } from './agentSessions';
 import { endAgentTurn } from './agentFeed';
 import { withContextElements } from './utils/contextPrompt';
-import { desktopDriver, isDesktop } from '@/services/desktopDriver';
+import { desktopDriver, isDesktop, type AgentStartResult } from '@/services/desktopDriver';
 import { parseKey } from '@/store/types';
 import { selectResolvedStaticMarkup } from '@/store/selectors';
 import { useEditorDoc } from '@/store';
@@ -140,6 +140,16 @@ export function loadAIConfig(): AIConfig | null {
   }
 }
 
+/** A desktop call made while the project is still opening rejects with AbortError (no desktop owner yet): try again every
+ *  second, like TerminalView's attach, while `alive()` holds. Undefined: it stopped waiting. Other errors reject. */
+async function whenOpen<T>(call: () => Promise<T>, alive: () => boolean): Promise<T | undefined> {
+  for (;;) {
+    try { return await call(); } catch (e) { if ((e as Error)?.name !== 'AbortError') throw e; }
+    await new Promise(resolve => setTimeout(resolve, 1000));
+    if (!alive()) return undefined;
+  }
+}
+
 function saveConfig(config: AIConfig): void {
   try {
     localStorage.setItem(STORAGE_KEY, JSON.stringify(config));
@@ -224,6 +234,11 @@ export const AIProvider: React.FC<{ children: React.ReactNode; projectId?: strin
 
   // Agent tabs (agentSessions.ts). Desktop only: the agents and terminals live in Electron main.
   const desktop = !!projectId && isDesktop();
+  // The tabs still open and the provider still mounted: a call waiting for the project to open stops when this is false.
+  const openTabs = useRef(new Set<string>());
+  openTabs.current = new Set(sessions.map(s => s.id));
+  const mounted = useRef(true);
+  useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []); // StrictMode remounts
   const patchTab = useCallback((tabId: string, patch: (s: ChatSession) => ChatSession) => {
     setChatState(prev => ({ ...prev, sessions: prev.sessions.map(s => (s.id === tabId ? patch(s) : s)) }));
   }, []);
@@ -233,8 +248,9 @@ export const AIProvider: React.FC<{ children: React.ReactNode; projectId?: strin
   useEffect(() => {
     if (!desktop) return;
     let live = true;
-    void desktopDriver.aiTabs.read(projectId!).then(saved => { const r = restoreTabs(saved); if (live && r) setChatState(r); })
-      .catch(() => {}).finally(() => { if (live) setRestored(true); });
+    void whenOpen(() => desktopDriver.aiTabs.read(projectId!), () => live)
+      .then(saved => { const r = saved && restoreTabs(saved); if (live && r) setChatState(r); })
+      .catch(() => {}).finally(() => { if (live) setRestored(true); }); // unreadable: the default strip, saved from now on
     return () => { live = false; };
   }, [desktop, projectId]);
   const saveKey = JSON.stringify(savedTabs(sessions, activeSessionId));
@@ -252,8 +268,11 @@ export const AIProvider: React.FC<{ children: React.ReactNode; projectId?: strin
     starting.current.add(tab.id);
     patchTab(tab.id, s => ({ ...s, messages: [], agent: { ...OFF, status: 'starting', replaying: !!s.sessionId } }));
     try {
-      const r = await desktopDriver.agents.start(projectId!, tab.id, tab.kind, tab.sessionId ?? null)
-        .catch((e: unknown) => ({ error: 'failed' as const, detail: String((e as Error)?.message ?? e) }));
+      const r: AgentStartResult | undefined = await whenOpen(
+        () => desktopDriver.agents.start(projectId!, tab.id, tab.kind as string, tab.sessionId ?? null),
+        () => mounted.current && openTabs.current.has(tab.id),
+      ).catch((e: unknown) => ({ error: 'failed' as const, detail: String((e as Error)?.message ?? e) }));
+      if (!r) return; // the tab closed while the project opened
       patchTab(tab.id, s => ('sessionId' in r
         ? { ...s, sessionId: r.sessionId, messages: endAgentTurn(s.messages, true), agent: { ...OFF, status: 'idle' } }
         : { ...s, agent: { ...OFF, problem: { code: r.error, detail: r.detail } } }));

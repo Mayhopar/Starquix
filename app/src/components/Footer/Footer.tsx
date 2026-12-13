@@ -337,6 +337,8 @@ export function Footer({ projectId, onOpenModal, addOpen = false, onCloseAdd, on
   const chatTab = sessions.find(s => s.id === activeSessionId);
   const agentTab = chatTab && isAgent(chatTab.kind) ? chatTab : null;
   const busy = agentTab ? agentTab.agent?.status === 'working' : isGenerating;
+  // A prompt typed while the agent starts (the project may still be opening) or works waits in the queue.
+  const holds = busy || agentTab?.agent?.status === 'starting';
   const anyWorking = isGenerating || sessions.some(s => s.agent?.status === 'working');
   const addRef = useRef<HTMLButtonElement>(null);
   const [addMenu, setAddMenu] = useState(false);
@@ -519,9 +521,9 @@ export function Footer({ projectId, onOpenModal, addOpen = false, onCloseAdd, on
       return;
     }
     setPrompt('');
-    if (busy) { setQueued(q => (q ? `${q}\n${text}` : text)); return; }
+    if (holds) { setQueued(q => (q ? `${q}\n${text}` : text)); return; }
     send(text);
-  }, [prompt, agentTab, config, busy, send]);
+  }, [prompt, agentTab, config, holds, send]);
   const unqueue = useCallback(() => {
     if (queued === null) return;
     setPrompt(p => (p ? `${queued}\n${p}` : queued));
@@ -530,14 +532,15 @@ export function Footer({ projectId, onOpenModal, addOpen = false, onCloseAdd, on
   // The run ended: a clean finish sends what was queued; a failure or a step-capped pause hands it back to the
   // composer — the user decides. (Stop hands it back first, so a cancelled run never sends it.)
   // Another tab: the queue belongs to the one it was typed in, so it goes back to the composer.
-  const wasBusyRef = useRef(busy);
-  useEffect(() => { wasBusyRef.current = busy; if (queued !== null) unqueue(); }, [activeSessionId]); // eslint-disable-line react-hooks/exhaustive-deps
+  const wasHoldingRef = useRef(holds);
+  useEffect(() => { wasHoldingRef.current = holds; if (queued !== null) unqueue(); }, [activeSessionId]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
-    const ended = wasBusyRef.current && !busy;
-    wasBusyRef.current = busy;
+    const ended = wasHoldingRef.current && !holds;
+    wasHoldingRef.current = holds;
     if (!ended || queued === null) return;
-    if (messages[messages.length - 1]?.status === 'complete') { setQueued(null); send(queued); } else unqueue();
-  }, [busy]); // eslint-disable-line react-hooks/exhaustive-deps
+    const clean = agentTab ? agentTab.agent?.status === 'idle' && !agentTab.agent.problem : messages[messages.length - 1]?.status === 'complete';
+    if (clean) { setQueued(null); send(queued); } else unqueue();
+  }, [holds]); // eslint-disable-line react-hooks/exhaustive-deps
   const handleStop = useCallback(() => { unqueue(); if (agentTab) cancelAgent(agentTab); else cancelGeneration(); },
     [unqueue, agentTab, cancelAgent, cancelGeneration]);
   // An agent tab shown in Chat starts (or reloads) its agent; a problem waits for Try again.
@@ -971,7 +974,7 @@ export function Footer({ projectId, onOpenModal, addOpen = false, onCloseAdd, on
                 above={<AgentTabNotices kind={agentTab.kind as AgentKind} agent={agentTab.agent ?? OFF}
                   onAnswer={optionId => answerAgentPermission(agentTab, optionId)} onRetry={() => void startAgent(agentTab)} />}
                 pills={<Button variant="ghost" size="sm" icon={<TerminalIcon className="w-4 h-4" />} title="Open this session in a terminal"
-                  disabled={busy || !agentTab.sessionId} onClick={() => void setAgentView(agentTab, 'terminal')}>Terminal</Button>}
+                  disabled={holds || !agentTab.sessionId} onClick={() => void setAgentView(agentTab, 'terminal')}>Terminal</Button>}
               />
             ) : (
               <AIChat

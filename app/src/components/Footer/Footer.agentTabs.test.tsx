@@ -7,7 +7,7 @@ import { OFF, type AgentState } from '@/ai/agentSessions';
 
 const ai = vi.hoisted(() => ({
   cancelAgent: vi.fn(), cancelGeneration: vi.fn(), setAgentView: vi.fn(), answerAgentPermission: vi.fn(),
-  startAgent: vi.fn(), newSession: vi.fn(), desktop: false,
+  startAgent: vi.fn(), newSession: vi.fn(), sendAgentPrompt: vi.fn(), desktop: false,
 }));
 let tab: { id: string; kind: string; sessionId: string; view: string; agent: AgentState; messages: [] };
 
@@ -38,7 +38,6 @@ vi.mock('@/ai/AIContext', () => ({
     clearContextElements: vi.fn(),
     switchSession: vi.fn(),
     closeTab: vi.fn(),
-    sendAgentPrompt: vi.fn(),
     ...ai,
   }),
 }));
@@ -85,6 +84,19 @@ it('an approval option answers the agent', () => {
   renderFooter();
   fireEvent.click(screen.getByRole('button', { name: 'Allow' }));
   expect(ai.answerAgentPermission).toHaveBeenCalledWith(tab, 'ok');
+});
+
+it('a prompt typed while the agent starts waits, then goes out once it is ready', () => {
+  tab.agent = { ...OFF, status: 'starting' };
+  const view = renderFooter();
+  const box = screen.getByRole('textbox', { name: 'Message' });
+  fireEvent.change(box, { target: { value: 'hello' } });
+  fireEvent.keyDown(box, { key: 'Enter' });
+  expect(ai.sendAgentPrompt).not.toHaveBeenCalled();
+  expect(screen.getByTestId('chat-queued')).toHaveTextContent('hello');
+  tab = { ...tab, agent: { ...OFF, status: 'idle' } };
+  view.rerender(<Footer projectId="browser_test" onOpenModal={vi.fn()} onExport={vi.fn()} onDeploy={vi.fn()} />);
+  expect(ai.sendAgentPrompt).toHaveBeenCalledWith(tab, 'hello', []);
 });
 
 it('on desktop the + lists every kind of tab', () => {
