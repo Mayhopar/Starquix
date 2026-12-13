@@ -24,7 +24,7 @@ it('allowlist: exactly the planned ops; unknown op and non-object args are refus
   expect(GIT_OPS.sort()).toEqual(['abort', 'agentBuilt', 'agentConnect', 'agentDeploy', 'agentGitHub', 'agentGitHubStart', 'agentKick', 'agentSite', 'agentStatus', 'agentUpdate', 'branches', 'cloudflareAccount', 'cloudflareAddress', 'cloudflareConnect', 'cloudflareDisconnect',
     'cloudflareDomain', 'cloudflarePublish', 'cloudflareSearch', 'cloudflareStatus', 'cloudflareUnpublish', 'createBranch', 'deployStatus', 'disconnect', 'discard',
     'finish', 'history', 'inspectRepo', 'makePublic', 'pagesBranch', 'publish', 'publishChanges', 'publishInto', 'pull', 'push', 'refresh', 'repos', 'resolve', 'restore', 'save',
-    'setHost', 'signIn', 'signInCancel', 'signInWait', 'signOut', 'status', 'switchBranch', 'typeCheck', 'user'].sort());
+    'scheduleSetup', 'scheduleStatus', 'setHost', 'signIn', 'signInCancel', 'signInWait', 'signOut', 'status', 'switchBranch', 'typeCheck', 'user'].sort());
   const ctx = createGitContext({ auth: signedOut, http });
   const dir = await tmp();
   await rejectsWith(runGitOp(ctx, dir, 'constructor', {}), 'invalid');
@@ -745,4 +745,61 @@ it('48. GitHub does not let the site branch deploy → siteBlocked; a wildcard e
     const fresh = await pagesSite({ github: { defaultBranch: async () => 'debugging', pagesRule: async () => r } });
     expect((await runGitOp(fresh.ctx, fresh.dir, 'deployStatus')).siteBlocked).toBe(false);
   }
+});
+
+const SCHEDULE = '.github/workflows/starquix-schedule.yml';
+const scheduled = async (host, github, files = {}) => {
+  const ctx = createGitContext({ auth: signedOut, http, github: { repo: async () => ({ private: false }), ...github } }); const dir = await tmp(); await onGithub(ctx, dir);
+  if (host) await createEngine(dir, { http }).setConfig('starquix.host', host);
+  for (const [f, t] of Object.entries(files)) { await fsp.mkdir(path.dirname(path.join(dir, f)), { recursive: true }); await fsp.writeFile(path.join(dir, f), t); }
+  const exists = () => fsp.access(path.join(dir, SCHEDULE)).then(() => true, () => false);
+  return { ctx, dir, exists };
+};
+
+it('scheduleSetup pages: a check writes nothing; write: true writes the workflow; the hook secret is never asked', async () => {
+  const { ctx, dir, exists } = await scheduled('pages', { hasSecret: async () => { throw new Error('asked'); } });
+  expect(await runGitOp(ctx, dir, 'scheduleSetup')).toEqual({ host: 'pages', public: true, wrote: false });
+  expect(await exists()).toBe(false);
+  expect(await runGitOp(ctx, dir, 'scheduleSetup', { write: true })).toEqual({ host: 'pages', public: true, wrote: true });
+  expect(await exists()).toBe(true);
+});
+
+it('scheduleSetup netlify: writes the workflow once the hook secret exists', async () => {
+  const asked = [];
+  const { ctx, dir, exists } = await scheduled('netlify', { repo: async () => ({ private: true }), hasSecret: async (...a) => { asked.push(a); return true; } });
+  expect(await runGitOp(ctx, dir, 'scheduleSetup', { write: true })).toEqual({ host: 'netlify', public: false, wrote: true });
+  expect(asked).toEqual([['o', 'site', 'STARQUIX_DEPLOY_HOOK']]);
+  expect(await exists()).toBe(true);
+});
+
+it('scheduleSetup vercel without the secret: writes nothing, returns the page that adds it', async () => {
+  const { ctx, dir, exists } = await scheduled('vercel', { hasSecret: async () => false });
+  expect(await runGitOp(ctx, dir, 'scheduleSetup', { write: true }))
+    .toEqual({ host: 'vercel', public: true, wrote: false, secretUrl: 'https://github.com/o/site/settings/secrets/actions/new' });
+  expect(await exists()).toBe(false);
+});
+
+it("scheduleSetup pages with the repo's own Pages workflow: writes nothing, names that workflow", async () => {
+  const { ctx, dir, exists } = await scheduled('pages', {}, { '.github/workflows/deploy.yml': 'steps:\n  - uses: actions/deploy-pages@v4\n' });
+  expect(await runGitOp(ctx, dir, 'scheduleSetup', { write: true })).toEqual({ host: 'pages', public: true, wrote: false, own: 'deploy.yml' });
+  expect(await exists()).toBe(false);
+});
+
+it('scheduleSetup: cloudflare and an unpublished site get no workflow', async () => {
+  const cf = await scheduled('cloudflare', { repo: async () => { throw new Error('asked'); } });
+  expect(await runGitOp(cf.ctx, cf.dir, 'scheduleSetup', { write: true })).toEqual({ host: 'cloudflare', wrote: false });
+  expect(await cf.exists()).toBe(false);
+  const none = await scheduled(null, {});
+  expect(await runGitOp(none.ctx, none.dir, 'scheduleSetup', { write: true })).toEqual({ host: null, wrote: false });
+});
+
+it('scheduleStatus: a workflow GitHub turned off for inactivity is turned back on', async () => {
+  const enabled = [];
+  const { ctx, dir } = await scheduled('pages', { workflowState: async () => 'disabled_inactivity', enableWorkflow: async (...a) => { enabled.push(a); } });
+  expect(await runGitOp(ctx, dir, 'scheduleStatus')).toEqual({ state: 'active', reenabled: true });
+  expect(enabled).toEqual([['o', 'site', 'starquix-schedule.yml']]);
+  const on = await scheduled('pages', { workflowState: async () => 'active', enableWorkflow: async () => { throw new Error('enabled'); } });
+  expect(await runGitOp(on.ctx, on.dir, 'scheduleStatus')).toEqual({ state: 'active' });
+  const refused = await scheduled('pages', { workflowState: async () => 'disabled_inactivity', enableWorkflow: async () => { throw new Error('403'); } });
+  expect(await runGitOp(refused.ctx, refused.dir, 'scheduleStatus')).toEqual({ state: 'disabled_inactivity' });
 });

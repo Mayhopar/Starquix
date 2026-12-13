@@ -9,6 +9,7 @@ import { lfs, partition } from './into.mjs';
 import { deploysPages, ownPagesWorkflow, PAGES_WORKFLOW, pagesFilesCurrent, writePagesFiles } from './pages.mjs';
 import { ASSET_CONFIG, COMPATIBILITY_DATE, freeName, pageHash, siteSlug } from '../cloudflare.mjs';
 import { siteGuide } from '../agent-guide.mjs';
+import { HOOK_SECRET, SCHEDULE_WORKFLOW, writeScheduleFile } from './schedule.mjs';
 
 const fail = (code, message, extra) => Object.assign(new Error(message), { code }, extra);
 const str = (v, name, max = 200) => {
@@ -317,6 +318,31 @@ const OPS = {
     await saveEdits(engine, message, commitAuthor(await currentUser(ctx)));
     if (await engine.tip('HEAD') !== await engine.tip(`refs/remotes/origin/${await engine.branch()}`)) await engine.push();
     return { wrote };
+  },
+  /** Scheduled posts: what the Schedule window says for this site's host, and with `write` the daily workflow written into
+   *  the folder (the next Publish sends it). Hook hosts first need the STARQUIX_DEPLOY_HOOK secret, which the user saves on
+   *  GitHub's page: Starquix never holds the hook. Cloudflare and a site not on GitHub get no workflow. */
+  async scheduleSetup(ctx, engine, a) {
+    const host = await engine.config(HOST);
+    const gh = parseRemote(await engine.remote());
+    if (!['pages', 'netlify', 'vercel', 'github'].includes(host) || !gh) return { host: host === 'cloudflare' ? host : null, wrote: false };
+    const base = { host, public: !(await ctx.github.repo(gh.owner, gh.repo)).private, wrote: false };
+    if (host === 'pages') {
+      const own = await ownPagesWorkflow(engine.dir);
+      if (own) return { ...base, own };
+    } else if (!(await ctx.github.hasSecret(gh.owner, gh.repo, HOOK_SECRET))) {
+      return { ...base, secretUrl: `https://github.com/${gh.owner}/${gh.repo}/settings/secrets/actions/new` };
+    }
+    return { ...base, wrote: a.write === true && await writeScheduleFile(engine.dir, host) };
+  },
+  /** GitHub turns off scheduled workflows in public repos after 60 days without activity: turn ours back on. */
+  async scheduleStatus(ctx, engine) {
+    const gh = parseRemote(await engine.remote());
+    if (!gh) return { state: 'none' };
+    const state = await ctx.github.workflowState(gh.owner, gh.repo, SCHEDULE_WORKFLOW);
+    if (state !== 'disabled_inactivity') return { state };
+    try { await ctx.github.enableWorkflow(gh.owner, gh.repo, SCHEDULE_WORKFLOW); } catch { return { state }; } // the Content tab warns
+    return { state: 'active', reenabled: true };
   },
   /** Before a publish that can start a host build: what the site's own `astro check` says about the folder, run on a copy
    *  (docs/plans/2026-10-20-prepublish-type-check-design.md). */

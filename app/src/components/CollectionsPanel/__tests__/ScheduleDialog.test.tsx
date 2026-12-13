@@ -12,6 +12,8 @@ vi.mock('@/core/collections/content-ops', async (importOriginal) => ({
   contentOps: { schedulePosts: (...a: unknown[]) => mockSchedule(...a) },
 }));
 vi.mock('@/context/UndoContext', () => ({ useUndoContext: () => ({ takeSnapshot: mockTake, claimSnapshot: () => snapshot }) }));
+let mockClient: { scheduleSetup: ReturnType<typeof vi.fn> } | null = null;
+vi.mock('@/services/git/useGitClient', () => ({ useGitClient: () => mockClient }));
 
 import { ScheduleDialog } from '../ScheduleDialog';
 
@@ -26,7 +28,7 @@ function open(posts = ['a', 'b', 'c', 'd', 'e'].map((s) => post(s)), onDone = vi
 }
 
 describe('ScheduleDialog', () => {
-  beforeEach(() => { vi.clearAllMocks(); mockSchedule.mockResolvedValue(undefined); });
+  beforeEach(() => { vi.clearAllMocks(); mockClient = null; mockSchedule.mockResolvedValue(undefined); });
 
   it('Mon+Thu, 2 a day from Dec 14: 5 posts end on Dec 21, each row shows its date', () => {
     const { getByText, getAllByText } = open();
@@ -60,4 +62,47 @@ describe('ScheduleDialog', () => {
     expect(getByText('a links to b, which goes live later')).toBeTruthy();
     expect((getByRole('button', { name: 'Schedule 3 posts' }) as HTMLButtonElement).disabled).toBe(false);
   });
+
+  describe('the host section (desktop)', () => {
+    const client = (...answers: object[]) => {
+      const fn = vi.fn();
+      for (const a of answers) fn.mockResolvedValueOnce(a);
+      mockClient = { scheduleSetup: fn };
+      return fn;
+    };
+
+    it('GitHub Pages: says when it rebuilds; Apply writes the workflow after the dates', async () => {
+      const setup = client({ host: 'pages', public: true, wrote: false }, { host: 'pages', wrote: true });
+      const onDone = vi.fn();
+      const { findByText, getByText, getByRole } = open(undefined, onDone);
+      expect(await findByText('GitHub rebuilds the site every day at 06:00 UTC.')).toBeTruthy();
+      expect(getByText('Scheduled posts are readable in your public GitHub repo before their date.')).toBeTruthy();
+      fireEvent.click(getByRole('button', { name: 'Schedule 5 posts' }));
+      await vi.waitFor(() => expect(onDone).toHaveBeenCalled());
+      expect(setup.mock.calls).toEqual([[], [true]]);
+      expect(mockSchedule.mock.invocationCallOrder[0]).toBeLessThan(setup.mock.invocationCallOrder[1]);
+    });
+
+    it('Vercel without the hook secret: 3 steps, Apply off; Check again finds the secret and turns Apply on', async () => {
+      const setup = client({ host: 'vercel', wrote: false, secretUrl: 'https://github.com/o/r/settings/secrets/actions/new' }, { host: 'vercel', wrote: false });
+      const { findByText, getByText, getByRole } = open();
+      expect(await findByText('2. Open GitHub, name it STARQUIX_DEPLOY_HOOK, paste, Add secret.')).toBeTruthy();
+      expect((getByRole('button', { name: 'Schedule 5 posts' }) as HTMLButtonElement).disabled).toBe(true);
+      fireEvent.click(getByText('Check again'));
+      expect(await findByText('Deploy hook saved in GitHub. GitHub calls it every day at 06:00 UTC.')).toBeTruthy();
+      expect((getByRole('button', { name: 'Schedule 5 posts' }) as HTMLButtonElement).disabled).toBe(false);
+      expect(setup).toHaveBeenCalledTimes(2);
+    });
+
+    it('Cloudflare: no workflow is written on Apply', async () => {
+      const setup = client({ host: 'cloudflare', wrote: false });
+      const onDone = vi.fn();
+      const { findByText, getByRole } = open(undefined, onDone);
+      expect(await findByText('Starquix publishes due posts while it runs. Turn on Open at login in Settings.')).toBeTruthy();
+      fireEvent.click(getByRole('button', { name: 'Schedule 5 posts' }));
+      await vi.waitFor(() => expect(onDone).toHaveBeenCalled());
+      expect(setup).toHaveBeenCalledTimes(1);
+    });
+  });
 });
+
