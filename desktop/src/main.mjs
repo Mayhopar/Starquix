@@ -1,6 +1,6 @@
 // Electron main: owns project dirs and Astro children; the editor renderer gets
 // a scoped preload API, never Node, never an instance secret.
-import { app, BrowserWindow, ipcMain, net, protocol, safeStorage, session, shell } from 'electron';
+import { app, BrowserWindow, ipcMain, net, powerMonitor, protocol, safeStorage, session, shell } from 'electron';
 import fsp from 'node:fs/promises';
 import gitHttp from 'isomorphic-git/http/node';
 import path from 'node:path';
@@ -24,6 +24,7 @@ import { createTerminals, shellSpec } from './terminal.mjs';
 import { createWatchers } from './watch.mjs';
 import { installCrashLog } from './crash-log.mjs';
 import { createUpdateCheck, feedUrl } from './update-check.mjs';
+import { startCatchUp } from './schedule-loop.mjs';
 import { createWpCapture } from './wp-import/capture.mjs';
 import { httpUrl, urlList, fontSources, captureOptions, widthList, byteBudget } from './wp-import/validate.mjs';
 import { execFile } from 'node:child_process';
@@ -218,6 +219,16 @@ handle('git', (id, lease, op, args) => {
   const run = () => runGitOp(git, projectDirFor(projectsRoot, id), op, args);
   return ACCOUNT_OPS.has(op) ? run() : projects.serial(id, run);
 });
+// Scheduled posts on Cloudflare: due posts go up on launch, hourly and after sleep, each in its project's op lane (never
+// beside a Publish). Only folders with versions can have published to Cloudflare.
+const catchUp = () => startCatchUp({
+  list: async () => {
+    const ids = (await fsp.readdir(projectsRoot, { withFileTypes: true }).catch(() => []))
+      .filter(e => e.isDirectory() && /^[\w-]+$/.test(e.name)).map(e => e.name);
+    return (await Promise.all(ids.map(id => fsp.access(path.join(projectsRoot, id, '.git')).then(() => id, () => null)))).filter(Boolean);
+  },
+  run: id => projects.serial(id, () => runGitOp(git, projectDirFor(projectsRoot, id), 'cloudflareCatchUp')),
+  every: cb => setInterval(cb, 3_600_000), onResume: cb => powerMonitor.on('resume', cb) });
 // The open project's shell: the lease proves the editor document owns the project; it starts in the seeded folder.
 handle('terminal-attach', async (id, lease) => { const owner = sessions.get(id, lease); await owner.seeded;
   return terminals.attach(id, projectDirFor(projectsRoot, id)); });
@@ -266,6 +277,7 @@ else {
   });
   app.on('window-all-closed', () => app.quit());
   app.whenReady().then(() => {
+    setTimeout(() => { if (!quitting) void catchUp(); }, 5_000); // after the window's first work, as the update check
     // macOS app menu → About Starquix (Electron's default menu); Windows has none — the Projects footer carries the same line.
     app.setAboutPanelOptions({ copyright: 'Starquix © 2026 Oleg Maykhopar and Nikita Osadchiy. Licensed under MIT', credits: 'https://github.com/Mayhopar/starquix' });
     if (app.isPackaged) {
