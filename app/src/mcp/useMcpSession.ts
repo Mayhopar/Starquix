@@ -1,8 +1,10 @@
-// React glue for McpSession: pulls the SAME hooks useAIAgent pulls, builds the
-// ctx through buildToolCtx (parity) per request from live refs, and mirrors
-// each call into the chat's activity feed. Mounted by McpProvider only while
-// a pairing code is stored.
-import { useCallback, useEffect, useRef } from 'react';
+// React glue for the agent transports: useMcpTools pulls the SAME hooks
+// useAIAgent pulls, builds the ctx through buildToolCtx (parity) per request
+// from live refs, owns the ONE dispatcher (call queue) and mirrors each call
+// into the chat's activity feed. useRelaySession serves it to the starquix-mcp
+// relay (while a pairing code is stored); useWebMcp registers it on
+// navigator.modelContext (web demo).
+import { useCallback, useEffect, useMemo, useRef } from 'react';
 import { useDispatch, useEditorDoc } from '@/store';
 import { useUndoContext } from '@/context/UndoContext';
 import { useScannedElementsRef, useSelectionRefs } from '@/context/SelectionContext';
@@ -14,11 +16,14 @@ import { desktopDriver } from '@/services/desktopDriver';
 import { awaitJournaledFiles } from '@/services/durableEdits/sourceMaterialization';
 import { buildToolCtx } from '@/ai/tools/buildToolCtx';
 import { formatToolCallAction } from '@/ai/hooks/useAIAgent';
-import { buildCatalogue } from './catalogue';
+import { buildCatalogue, type Catalogue } from './catalogue';
+import { createDispatcher, type Dispatcher } from './dispatcher';
 import { McpSession, type McpCallReport, type McpStatus, type SocketLike } from './session';
+import { getModelContext, registerWebMcpTools, type ModelContextLike } from './webMcp';
 
 export interface McpSessionHostOptions {
-  code: string;
+  /** null = no relay pairing (the WebMCP layer may still serve the tools). */
+  code: string | null;
   projectId: string;
   projectName: string;
   componentLibrary?: ScannedComponent[];
@@ -31,8 +36,19 @@ export interface McpSessionHostOptions {
 
 const realSocket = (url: string) => new WebSocket(url) as unknown as SocketLike;
 
+export interface McpTools {
+  getCatalogue: () => Catalogue;
+  dispatcher: Dispatcher;
+  onCall: (r: McpCallReport) => void;
+}
+
+/** Relay session only (the hook the tests drive). */
 export function useMcpSession(opts: McpSessionHostOptions): void {
-  const { code, projectId, makeSocket = realSocket } = opts;
+  useRelaySession(opts, useMcpTools(opts));
+}
+
+export function useMcpTools(opts: McpSessionHostOptions): McpTools {
+  const { projectId } = opts;
   const doc = useEditorDoc();
   const dispatch = useDispatch();
   const { takeSnapshot, claimSnapshot, undo, redo, canUndo, canRedo, pushStructuralUndo } = useUndoContext();
@@ -84,31 +100,75 @@ export function useMcpSession(opts: McpSessionHostOptions): void {
         toolName: r.name,
         label: formatToolCallAction(r.name, r.args),
         status: r.ok ? 'done' : 'error',
-        detail: r.ok ? 'via MCP' : r.error,
+        detail: r.ok ? (r.id.startsWith('webmcp-') ? 'via WebMCP' : 'via MCP') : r.error,
         startedAt: r.at,
       }],
     });
   }, []);
 
+  const dispatcher = useMemo(() => createDispatcher({
+    getCatalogue,
+    // Files are truth: materialize the accepted edit into the instance AND
+    // pull the change journal into Dexie, so read_file after a write sees
+    // the write (saveAll alone stops at the instance — live-proven 2026-09-20).
+    flush: () => awaitJournaledFiles(projectId, { agent: true }),   // an agent call never commits the user's typed draft
+    isReady: async () => {
+      const s = await desktopDriver.status();
+      return s?.status === 'running' ? { ready: true } : { ready: false, reason: s?.error ?? s?.status ?? 'idle' };
+    },
+  }), [getCatalogue, projectId]);
+
+  return useMemo(() => ({ getCatalogue, dispatcher, onCall }), [getCatalogue, dispatcher, onCall]);
+}
+
+export function useRelaySession(opts: McpSessionHostOptions, tools: McpTools): void {
+  const { code, projectId, makeSocket = realSocket } = opts;
+  const live = useRef(opts);
+  live.current = opts;
+  const { getCatalogue, dispatcher, onCall } = tools;
   useEffect(() => {
+    if (!code) return;
     const session = new McpSession({
       code,
       projectId,
-      projectName: live.current.opts.projectName,
+      projectName: live.current.projectName,
       makeSocket,
       getCatalogue,
-      // Files are truth: materialize the accepted edit into the instance AND
-      // pull the change journal into Dexie, so read_file after a write sees
-      // the write (saveAll alone stops at the instance — live-proven 2026-09-20).
-      flush: () => awaitJournaledFiles(projectId, { agent: true }),   // an agent call never commits the user's typed draft
-      isReady: async () => {
-        const s = await desktopDriver.status();
-        return s?.status === 'running' ? { ready: true } : { ready: false, reason: s?.error ?? s?.status ?? 'idle' };
-      },
-      onStatus: s => live.current.opts.onStatus(s),
+      flush: async () => {}, // unused: the shared dispatcher flushes
+      dispatcher,
+      onStatus: s => live.current.onStatus(s),
       onCall,
     });
     session.connect();
     return () => session.close();
-  }, [code, projectId, makeSocket, getCatalogue, onCall]);
+  }, [code, projectId, makeSocket, getCatalogue, dispatcher, onCall]);
+}
+
+/** Registers the tools on document.modelContext while `enabled` and the browser has it.
+ *  Registration follows the tool LIST only (names + read-only flags), not the catalogue's identity: that changes
+ *  whenever the editor's doc is swapped (a project load), and dropping and re-adding every tool then left a gap in
+ *  which an agent got "no tool" (seen in Chrome 158). Calls reach the latest dispatcher and onCall through a ref. */
+export function useWebMcp(tools: McpTools, enabled: boolean, modelContext: ModelContextLike | null = getModelContext()): void {
+  const live = useRef(tools);
+  live.current = tools;
+  const { getCatalogue } = tools;
+  const listKey = useMemo(() => {
+    if (!enabled || !modelContext) return null;
+    // Cheap: callables only, no JSON-Schema conversion (descriptors() is the expensive part).
+    return [...getCatalogue().callables].map(([name, c]) => `${name}${c.mutating ? '' : ':ro'}`).sort().join(',');
+  }, [enabled, modelContext, getCatalogue]);
+  useEffect(() => {
+    if (!listKey || !modelContext) return;
+    const catalogue = live.current.getCatalogue();
+    const readOnly = new Set([...catalogue.callables].filter(([, c]) => !c.mutating).map(([name]) => name));
+    const descriptors = catalogue.descriptors();
+    console.info(`[webmcp] registering ${descriptors.length} Starquix tools`); // the one line to look for when a browser agent sees none
+    return registerWebMcpTools({
+      modelContext,
+      dispatcher: { run: (...a) => live.current.dispatcher.run(...a) },
+      descriptors,
+      readOnly,
+      onCall: r => live.current.onCall(r),
+    });
+  }, [listKey, modelContext]);
 }

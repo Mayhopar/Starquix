@@ -9,6 +9,9 @@ import { BreakpointBar } from './BreakpointBar';
 import { DragGutter } from './DragGutter';
 import { DropIndicator } from './DropIndicator';
 import { PreviewHealthBanner, type RuntimeFailureKind } from './PreviewHealthBanner';
+import { WebBootCover } from './WebTourSnapshot';
+import { SampleGuide } from './SampleGuide';
+import { isWebDemo } from '@/services/webDesktop';
 import { useYjsValue, useDispatch } from '@/store/hooks';
 import { useUndoContext } from '@/context/UndoContext';
 import { selectCurrentBreakpoint, selectCurrentPageId, selectPageComponents, selectPageDrawnCount } from '@/store/selectors';
@@ -845,6 +848,13 @@ export function Canvas({ activeDragId, isReorderPending, localInstance, runtimeF
             {hasError ? (
               <PreviewHealthBanner key={routeProjectId} status={activeStatus} detail={localInstance?.error}
                 reason={runtimeFailureKind} onRetry={localInstance?.retry} />
+            ) : isWebDemo() ? (
+              <WebBootCover projectId={routeProjectId} pagePath={currentPagePath} frame={{
+                // Where ViewportFrame will put the live frame (viewportFrameLeft/Top), before the canvas is measured: centred.
+                left: canvasWidth > 0 ? viewportFrameLeft : `calc(50% - ${(viewportWidth * scale) / 2}px)`,
+                top: viewportFrameTop, width: viewportWidth, scale,
+                height: `calc((100% - ${viewportFrameTop}px) / ${scale})`,
+              }} />
             ) : (
               <div className="flex flex-col items-center gap-3">
                 <div className="w-8 h-8 border-2 border-text-secondary border-t-transparent rounded-full animate-spin" />
@@ -915,6 +925,7 @@ export function Canvas({ activeDragId, isReorderPending, localInstance, runtimeF
               onElementDeleted={handlePenElementDeleted}
               onEditExit={handlePenEditExit}
             />
+            {isWebDemo() && <SampleGuide projectId={routeProjectId} />}
             </>}
 
             <div

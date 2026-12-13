@@ -132,3 +132,27 @@ it('does not grant adoption identity to an undiscovered route', () => {
   expect(ctx.actions.setActivePage).not.toHaveBeenCalled();
   expect(warn).toHaveBeenCalledWith(expect.stringContaining('/later'));
 });
+
+describe('PREVIEW_NAVIGATE follow (a data-sq-follow link clicked in design mode)', () => {
+  it('switches to the page when the link is a page of this project, without recording a native route', async () => {
+    const { localNativeRoute } = await import('../../previewSrc');
+    localNativeRoute.current = null;
+    const ctx = localCtx();
+    handlePreviewNavigate(ctx, { href: '/about/', follow: true });
+    expect(ctx.actions.setActivePage).toHaveBeenCalledWith('about');
+    expect(localNativeRoute.current).toBeNull(); // the frame did not navigate: the editor's src loads the page
+  });
+
+  it('stays put for a link that is not a page of this project', () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const ctx = localCtx();
+    handlePreviewNavigate(ctx, { href: '/missing', follow: true });
+    expect(ctx.actions.setActivePage).not.toHaveBeenCalled();
+  });
+
+  it('does nothing for the page already open', () => {
+    const ctx = localCtx({ currentPageId: 'about' });
+    handlePreviewNavigate(ctx, { href: '/about', follow: true });
+    expect(ctx.actions.setActivePage).not.toHaveBeenCalled();
+  });
+});
