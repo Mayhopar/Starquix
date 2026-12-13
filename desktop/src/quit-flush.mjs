@@ -8,7 +8,7 @@ import { validateSender } from './ipc.mjs';
 export const QUIT_FLUSH_MS = 2000;
 
 export function createQuitFlush({ getWindow, ipcMain, editorOrigin, timeoutMs = QUIT_FLUSH_MS }) {
-  let pending = null;   // memoized: one handshake per app lifetime; later callers join it
+  let pending = null; let pendingFor = null; // memoized per window: later callers join it; a reopened window gets its own
   let ack = null;
   ipcMain.on('sq:quit-flushed', event => {
     const win = getWindow();
@@ -16,9 +16,10 @@ export function createQuitFlush({ getWindow, ipcMain, editorOrigin, timeoutMs = 
     ack?.();
   });
   function flush() {
-    if (pending) return pending;
+    const win = getWindow();
+    if (pending && pendingFor === win) return pending;
+    pendingFor = win;
     pending = new Promise(resolve => {
-      const win = getWindow();
       if (!win || win.isDestroyed() || win.webContents.isDestroyed()) { resolve('no-window'); return; }
       const timer = setTimeout(() => done('timeout'), timeoutMs);
       const done = reason => { clearTimeout(timer); ack = null; resolve(reason); };

@@ -4,6 +4,7 @@
 // it through get_project's designGuide. Images and the prompt save on their own.
 import React, { useState, useCallback, useEffect } from 'react';
 import { Badge, Button, Field, IconButton, InputGroup, Labeled, OperationNotice, Row, SegmentedControl } from '@/components/ui';
+import { OpenAtLogin } from './OpenAtLogin';
 import { HiddenIcon, VisibleIcon } from '@/assets/icons';
 import { Form, Pane, Spacer, Window } from '@/components/DeployModal/publishParts';
 import { McpTab } from './McpTab';
@@ -74,7 +75,7 @@ export const AISettings: React.FC<AISettingsProps> = ({ isOpen, onClose, initial
   // it through WebMCP: the line says whether this browser has it, and how to get it.
   const bottom = <>{isWebDemo()
     ? <><BrowserAgentsLine /><DesktopOnlyCard feature="mcp" className="py-3" /></>
-    : mcp && <McpTab />}<ImagesSection /><SystemPrompt initiallyOpen={initialTab === 'prompts'} /></>;
+    : mcp && <McpTab />}<ImagesSection /><SystemPrompt initiallyOpen={initialTab === 'prompts'} /><OpenAtLogin /></>;
 
   return (
     <Window isOpen={isOpen} onClose={onClose} title="AI settings" closeButton>{/* the Window recipe, like every popup (owner 2026-12-01) */}

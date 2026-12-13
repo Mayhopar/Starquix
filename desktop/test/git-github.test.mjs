@@ -273,3 +273,22 @@ it('12/22/28. dispatchPages: starts the workflow on a branch; refused → pages-
       message: "GitHub didn't start the build.", settingsUrl: 'https://github.com/o/r/actions/workflows/starquix-pages.yml' });
   }
 });
+
+it('hasSecret: true on 200, false on 404', async () => {
+  const yes = api({ 'GET /repos/o/r/actions/secrets/STARQUIX_DEPLOY_HOOK': json({ name: 'STARQUIX_DEPLOY_HOOK' }) });
+  expect(await yes.gh.hasSecret('o', 'r', 'STARQUIX_DEPLOY_HOOK')).toBe(true);
+  const no = api({ 'GET /repos/o/r/actions/secrets/STARQUIX_DEPLOY_HOOK': json({}, 404) });
+  expect(await no.gh.hasSecret('o', 'r', 'STARQUIX_DEPLOY_HOOK')).toBe(false);
+});
+
+it('workflowState: the state, or missing on 404; enableWorkflow PUTs enable', async () => {
+  const { gh, calls } = api({
+    'GET /repos/o/r/actions/workflows/starquix-schedule.yml': json({ state: 'disabled_inactivity' }),
+    'PUT /repos/o/r/actions/workflows/starquix-schedule.yml/enable': json({}, 204),
+  });
+  expect(await gh.workflowState('o', 'r', 'starquix-schedule.yml')).toBe('disabled_inactivity');
+  await gh.enableWorkflow('o', 'r', 'starquix-schedule.yml');
+  expect(calls[1].key).toBe('PUT /repos/o/r/actions/workflows/starquix-schedule.yml/enable');
+  const missing = api({ 'GET /repos/o/r/actions/workflows/starquix-schedule.yml': json({}, 404) });
+  expect(await missing.gh.workflowState('o', 'r', 'starquix-schedule.yml')).toBe('missing');
+});
