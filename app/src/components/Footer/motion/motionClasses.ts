@@ -8,6 +8,9 @@
  * and zoom would do nothing.
  */
 
+import { parseClasses } from '@/components/DesignBar/utils';
+import type { MotionPreviewMessage } from '@/bridge/types';
+
 export type MotionTrigger = 'none' | 'load' | 'scroll';
 export type SlideDir = 'top' | 'bottom' | 'left' | 'right';
 export type MotionEase = 'linear' | 'in' | 'out' | 'in-out';
@@ -36,14 +39,17 @@ const PLUGIN_DURATION_MS = 150; // tailwindcss-animate's animationDuration.DEFAU
 const REDUCE = 'motion-reduce:animate-none';
 const SCROLL = ['[animation-timeline:view()]', '[animation-range:entry]'];
 const FIXED = new Set(['animate-in', 'fill-mode-both', REDUCE, ...SCROLL]);
-const START_RE = /^(fade-in|zoom-in)(-\d+)?$|^slide-in-from-(top|bottom|left|right)(-.+)?$|^\[--tw-enter-blur:[\d.]+px\]$/;
+const FADE_RE = /^fade-in(?:-(\d+))?$/;
+const ZOOM_RE = /^zoom-in(?:-(\d+))?$/;
+const SLIDE_RE = /^slide-in-from-(top|bottom|left|right)(?:-(.+))?$/;
+const BLUR_RE = /^\[--tw-enter-blur:([\d.]+)px\]$/;
+const isStart = (t: string) => [FADE_RE, ZOOM_RE, SLIDE_RE, BLUR_RE].some(re => re.test(t));
 const DURATION_RE = /^duration-(\d+)$/;
 const DELAY_RE = /^delay-(\d+)$/;
 const EASE_RE = /^ease-(linear|in|out|in-out)$/;
 /** Animation classes the tab did not write: shown as "Custom, from code" and never rewritten. */
 const ANIMATION_RE = /^animate-|^\[animation[\w-]*:/;
 
-const tokensOf = (classes: string | null | undefined) => (classes || '').split(/\s+/).filter(Boolean);
 const lastSegment = (token: string) => token.slice(token.lastIndexOf(':') + 1);
 const hasTransition = (tokens: string[]) => tokens.some(t => /^transition(-|$)/.test(t));
 
@@ -52,43 +58,39 @@ function isCustom(token: string): boolean {
   if (!token.includes(':') || token.startsWith('[')) return ANIMATION_RE.test(token);
   // A variant on an animation class (md:animate-in, motion-safe:animate-x): not one the tab can edit.
   const base = lastSegment(token);
-  return ANIMATION_RE.test(base) || FIXED.has(base) || START_RE.test(base);
+  return ANIMATION_RE.test(base) || FIXED.has(base) || isStart(base);
 }
 
 export function readMotion(classes: string | null | undefined): { state: MotionState; custom: string[] } {
-  const tokens = tokensOf(classes);
-  const custom = tokens.filter(isCustom);
-  const has = (t: string) => tokens.includes(t);
-  const num = (re: RegExp) => { const t = tokens.find(x => re.test(x)); return t ? Number(re.exec(t)![1]) : null; };
-  const trigger: MotionTrigger = !has('animate-in') ? 'none' : has(SCROLL[0]) ? 'scroll' : 'load';
-  const fadeToken = tokens.find(t => /^fade-in(-\d+)?$/.test(t));
-  const zoomToken = tokens.find(t => /^zoom-in(-\d+)?$/.test(t));
-  const slideMatch = tokens.map(t => /^slide-in-from-(top|bottom|left|right)(?:-(.+))?$/.exec(t)).find(Boolean);
-  const blur = num(/^\[--tw-enter-blur:([\d.]+)px\]$/);
-  const ease = tokens.map(t => EASE_RE.exec(t)?.[1]).find(Boolean) as MotionEase | undefined;
+  const tokens = parseClasses(classes);
+  const match = (re: RegExp) => tokens.map(t => re.exec(t)).find(Boolean);
+  // A bare fade-in / zoom-in is the plugin's 0.
+  const num = (re: RegExp) => { const m = match(re); return m ? Number(m[1] ?? 0) : null; };
+  const trigger: MotionTrigger = !tokens.includes('animate-in') ? 'none' : tokens.includes(SCROLL[0]) ? 'scroll' : 'load';
+  const slide = match(SLIDE_RE);
   return {
     state: {
       trigger,
-      fade: fadeToken ? Number(fadeToken.slice('fade-in-'.length) || 0) : null,
-      slide: slideMatch ? { dir: slideMatch[1] as SlideDir, distance: slideMatch[2] ?? '' } : null,
-      zoom: zoomToken ? Number(zoomToken.slice('zoom-in-'.length) || 0) : null,
-      blur,
+      fade: num(FADE_RE),
+      slide: slide ? { dir: slide[1] as SlideDir, distance: slide[2] ?? '' } : null,
+      zoom: num(ZOOM_RE),
+      blur: num(BLUR_RE),
       duration: num(DURATION_RE) ?? (trigger === 'scroll' ? MOTION_DEFAULTS.duration : PLUGIN_DURATION_MS),
       delay: num(DELAY_RE) ?? 0,
-      ease: ease ?? MOTION_DEFAULTS.ease,
+      ease: (match(EASE_RE)?.[1] as MotionEase | undefined) ?? MOTION_DEFAULTS.ease,
     },
-    custom,
+    custom: tokens.filter(isCustom),
   };
 }
 
 /** The element's classes with its motion replaced by `state` (None removes it). Other classes keep their order. */
 export function writeMotion(classes: string | null | undefined, state: MotionState): string {
-  const tokens = tokensOf(classes);
+  const tokens = parseClasses(classes);
   const transition = hasTransition(tokens);
   // Timing classes are shared with transitions: replaced while a trigger uses them, kept for a transition otherwise.
   const ownsDuration = state.trigger === 'load' || !transition;
   const ownsEase = state.trigger !== 'none' || !transition;
-  const rest = tokens.filter(t => !(FIXED.has(t) || START_RE.test(t)
+  const rest = tokens.filter(t => !(FIXED.has(t) || isStart(t)
     || (ownsDuration && (DURATION_RE.test(t) || DELAY_RE.test(t)))
     || (ownsEase && EASE_RE.test(t))));
   if (state.trigger === 'none') return rest.join(' ');
@@ -120,12 +122,7 @@ function spacingCss(key: string): string {
   return /^\d+(\.\d+)?$/.test(key) ? `${Number(key) * 0.25}rem` : key.replace(/^\[|\]$/g, '');
 }
 
-export interface MotionPreview {
-  from: { opacity?: string; transform?: string; filter?: string };
-  duration: number;
-  delay: number;
-  easing: string;
-}
+export type MotionPreview = Required<Pick<MotionPreviewMessage['payload'], 'from' | 'duration' | 'delay' | 'easing'>>;
 
 /** The start state as one Web Animations keyframe, so the canvas can play it before the project's CSS has the classes.
  *  A scroll animation previews on a clock. */
@@ -148,7 +145,7 @@ export function previewKeyframe(state: MotionState): MotionPreview {
 /** Warnings for the panel: the enter keyframe replaces the element's own transform at the start, and duration, delay
  *  and ease also time the element's transitions. */
 export function motionNotes(classes: string | null | undefined): { ownTransform: boolean; transition: boolean } {
-  const tokens = tokensOf(classes);
+  const tokens = parseClasses(classes);
   return {
     ownTransform: tokens.some(t => /^-?(translate|scale|rotate|skew)-|^transform$/.test(lastSegment(t))),
     transition: hasTransition(tokens),

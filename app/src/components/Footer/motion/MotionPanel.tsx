@@ -3,7 +3,7 @@
  * Writes through the class store like the Classes tab (one undo step); previews in every canvas frame through
  * MOTION_PREVIEW (forwarded by ViewportFrame), so Play works before the project's CSS has the new classes.
  */
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { Button, Field, Labeled, SegmentedControl, type SelectOption } from '@/components/ui';
 import { PlayIcon } from '@/assets/icons';
 import { useSelectedElement, useSelectionContext, useScannedElements } from '@/context/SelectionContext';
@@ -13,10 +13,12 @@ import { useProjectId } from '@/store/hooks';
 import { findLocalProjectEntry, PROJECT_NOT_READY } from '@/utils/localMode';
 import { localFetch } from '@/utils/sqLocalBase';
 import { selectOptionsFor } from '@/utils/selectOptions';
+import { DURATION_SCALE } from '@/core/classes/vocabulary';
 import {
   readMotion, writeMotion, previewKeyframe, motionNotes, MOTION_DEFAULTS,
   type MotionState, type MotionTrigger, type SlideDir, type MotionEase,
 } from './motionClasses';
+import type { MotionPreviewMessage } from '@/bridge/types';
 
 const TRIGGERS = [
   { value: 'none', label: 'None' },
@@ -33,8 +35,8 @@ const SLIDE_DIRS: { value: SlideDir | typeof OFF; label: string }[] = [
 const DISTANCES = ['2', '4', '6', '8', '12', '16', '24', ''];
 const ZOOMS = [OFF, '0', '50', '75', '90', '95', '105', '110', '125', '150'];
 const BLURS = [OFF, '4', '8', '12', '16', '24'];
-const DURATIONS = ['150', '200', '300', '500', '700', '1000'];
-const DELAYS = ['0', '75', '100', '150', '200', '300', '500', '700', '1000'];
+const DELAYS = [...DURATION_SCALE.values()];
+const DURATIONS = DELAYS.filter(v => Number(v) >= 150);
 const EASES: { value: MotionEase; label: string }[] = [
   { value: 'out', label: 'Ease out' }, { value: 'in-out', label: 'Ease in-out' }, { value: 'in', label: 'Ease in' }, { value: 'linear', label: 'Linear' },
 ];
@@ -45,11 +47,26 @@ function options(values: string[], current: string, label: (v: string) => string
   return all.map(v => ({ value: v, label: v === OFF ? 'Off' : label(v) }));
 }
 const distanceLabel = (k: string) => (k ? `${Number(k) * 4 || k}px` : '100%');
+const percent = (v: string) => `${v}%`;
+const ms = (v: string) => `${v} ms`;
+const NOTE = 'text-xs text-text-secondary px-1';
+
+/** A labelled select over a nullable number (null = Off). */
+function pick(label: string, values: string[], value: number | null, unit: (v: string) => string, onChange: (v: number | null) => void) {
+  const current = value === null ? OFF : String(value);
+  return (
+    <Labeled label={label}>
+      <Field as="select" aria-label={label} value={current} options={options(values, current, unit)}
+        onChange={v => onChange(v === OFF ? null : Number(v))} />
+    </Labeled>
+  );
+}
 
 type SetupProblem = { error: string; manual: string | null };
 /** One setup call per project per session; the route itself is idempotent. */
 const setups = new Map<string, Promise<SetupProblem | null>>();
-function ensureMotionSetup(projectId: string): Promise<SetupProblem | null> {
+function ensureMotionSetup(projectId: string | null): Promise<SetupProblem | null> {
+  if (!projectId) return Promise.resolve({ error: PROJECT_NOT_READY, manual: null });
   const cached = setups.get(projectId);
   if (cached) return cached;
   const entry = findLocalProjectEntry(projectId);
@@ -62,15 +79,16 @@ function ensureMotionSetup(projectId: string): Promise<SetupProblem | null> {
     return { error: body.error || `Adding animations failed (${res.status}).`, manual: body.manual ?? null };
   }, (e: unknown) => ({ error: e instanceof Error ? e.message : String(e), manual: null }));
   // A refusal or a failure is asked again next time (the user may have fixed the config); success is kept.
-  setups.set(projectId, run.then((problem) => { if (problem) setups.delete(projectId); return problem; }));
-  return setups.get(projectId)!;
+  const kept = run.then((problem) => { if (problem) setups.delete(projectId); return problem; });
+  setups.set(projectId, kept);
+  return kept;
 }
 
-function postPreview(payload: Record<string, unknown>) {
+function postPreview(payload: MotionPreviewMessage['payload']) {
   window.postMessage({ type: 'SYNC_MOTION_PREVIEW', payload }, '*');
 }
 
-export function MotionPanel() {
+export const MotionPanel = React.memo(function MotionPanel() {
   const { key, classes: selectedClasses } = useSelectedElement();
   const { select } = useSelectionContext();
   const { scannedElements, scannedByKey } = useScannedElements();
@@ -78,8 +96,9 @@ export function MotionPanel() {
   const { setPreview } = useTool();
   const projectId = useProjectId();
   const storeClasses = useElementClasses(key);
+  const scanned = scannedByKey.get(key ?? '')?.classes ?? selectedClasses ?? '';
   // `??`: an entry holding '' is the user's deliberate empty class list (DesignBar.fullClasses).
-  const classes = storeClasses ?? scannedByKey.get(key ?? '')?.classes ?? selectedClasses ?? '';
+  const classes = storeClasses ?? scanned;
   const { state, custom } = readMotion(classes);
   const notes = motionNotes(classes);
   const [problem, setProblem] = useState<SetupProblem | null>(null);
@@ -92,32 +111,35 @@ export function MotionPanel() {
     return () => { if (key) postPreview({ key, action: 'stop' }); };
   }, [key]);
 
-  const play = useCallback((next: MotionState) => {
+  const animated = useMemo(() => scannedElements.filter((e) => {
+    const m = readMotion(e.classes);
+    return m.state.trigger !== 'none' || m.custom.length > 0;
+  }), [scannedElements]);
+
+  const play = (next: MotionState) => {
     if (!key) return;
     setProgress(100);
     postPreview(next.trigger === 'none' ? { key, action: 'stop' } : { key, action: 'play', ...previewKeyframe(next) });
-  }, [key]);
+  };
 
-  const apply = useCallback(async (next: MotionState) => {
+  const apply = async (next: MotionState) => {
     if (!key) return;
     if (next.trigger !== 'none') {
-      const refused = projectId ? await ensureMotionSetup(projectId) : { error: PROJECT_NOT_READY, manual: null };
+      const refused = await ensureMotionSetup(projectId);
       setProblem(refused);
       if (refused) return;
     }
     // The merge base at write time, never the render's (a quick second change must not drop the first).
-    const fresh = getStoredClasses(key) ?? scannedByKey.get(key)?.classes ?? selectedClasses ?? '';
-    void setClasses(key, writeMotion(fresh, next));
+    void setClasses(key, writeMotion(getStoredClasses(key) ?? scanned, next));
     play(next);
-  }, [key, projectId, getStoredClasses, scannedByKey, selectedClasses, setClasses, play]);
+  };
 
   const set = (patch: Partial<MotionState>) => void apply({ ...state, ...patch });
 
   if (!key) {
-    const animated = scannedElements.filter(e => readMotion(e.classes).state.trigger !== 'none' || readMotion(e.classes).custom.length);
     return (
       <div data-testid="motion-panel" className="flex flex-col gap-1 p-1 max-w-[480px]">
-        <span className="text-xs text-text-secondary px-1">
+        <span className={NOTE}>
           {animated.length ? 'Animated on this page. Select one, or any element, to change its entrance.' : 'Select an element to give it an entrance animation.'}
         </span>
         {animated.slice(0, 8).map(e => (
@@ -148,11 +170,7 @@ export function MotionPanel() {
             onChange={v => set(v !== 'none' && !on ? { ...MOTION_DEFAULTS, trigger: v as MotionTrigger } : { trigger: v as MotionTrigger })} />
         </Labeled>
         {on && (<>
-          <Labeled label="Fade from">
-            <Field as="select" aria-label="Fade from" value={state.fade === null ? OFF : String(state.fade)}
-              options={options(FADES, state.fade === null ? OFF : String(state.fade), v => `${v}%`)}
-              onChange={v => set({ fade: v === OFF ? null : Number(v) })} />
-          </Labeled>
+          {pick('Fade from', FADES, state.fade, percent, fade => set({ fade }))}
           <Labeled label="Slide">
             <div className="flex gap-1">
               <Field as="select" aria-label="Slide direction" value={state.slide?.dir ?? OFF} options={SLIDE_DIRS}
@@ -164,29 +182,15 @@ export function MotionPanel() {
               )}
             </div>
           </Labeled>
-          <Labeled label="Zoom from">
-            <Field as="select" aria-label="Zoom from" value={state.zoom === null ? OFF : String(state.zoom)}
-              options={options(ZOOMS, state.zoom === null ? OFF : String(state.zoom), v => `${v}%`)}
-              onChange={v => set({ zoom: v === OFF ? null : Number(v) })} />
-          </Labeled>
-          <Labeled label="Blur from">
-            <Field as="select" aria-label="Blur from" value={state.blur === null ? OFF : String(state.blur)}
-              options={options(BLURS, state.blur === null ? OFF : String(state.blur), v => `${v}px`)}
-              onChange={v => set({ blur: v === OFF ? null : Number(v) })} />
-          </Labeled>
+          {pick('Zoom from', ZOOMS, state.zoom, percent, zoom => set({ zoom }))}
+          {pick('Blur from', BLURS, state.blur, v => `${v}px`, blur => set({ blur }))}
         </>)}
       </div>
-      {on && (
+      {on && (<>
         <div className="flex items-end gap-2">
           {load && (<>
-            <Labeled label="Duration">
-              <Field as="select" aria-label="Duration" value={String(state.duration)}
-                options={options(DURATIONS, String(state.duration), v => `${v} ms`)} onChange={v => set({ duration: Number(v) })} />
-            </Labeled>
-            <Labeled label="Delay">
-              <Field as="select" aria-label="Delay" value={String(state.delay)}
-                options={options(DELAYS, String(state.delay), v => `${v} ms`)} onChange={v => set({ delay: Number(v) })} />
-            </Labeled>
+            {pick('Duration', DURATIONS, state.duration, ms, duration => set({ duration: duration ?? MOTION_DEFAULTS.duration }))}
+            {pick('Delay', DELAYS, state.delay, ms, delay => set({ delay: delay ?? 0 }))}
           </>)}
           <Labeled label="Easing">
             <Field as="select" aria-label="Easing" value={state.ease} options={EASES} onChange={v => set({ ease: v as MotionEase })} />
@@ -197,10 +201,10 @@ export function MotionPanel() {
               onChange={e => { const p = Number(e.target.value); setProgress(p); postPreview({ key, action: 'seek', progress: p / 100, ...previewKeyframe(state) }); }} />
           </Labeled>
         </div>
-      )}
-      {on && !load && <span className="text-xs text-text-secondary px-1">Scrolling sets the timing: the element finishes as it fully enters the screen.</span>}
-      {on && notes.ownTransform && <span className="text-xs text-text-secondary px-1">This element has its own transform, so slide and zoom start a little off.</span>}
-      {on && notes.transition && <span className="text-xs text-text-secondary px-1">Duration, delay and easing also time this element&apos;s transitions.</span>}
+        {!load && <span className={NOTE}>Scrolling sets the timing: the element finishes as it fully enters the screen.</span>}
+        {notes.ownTransform && <span className={NOTE}>This element has its own transform, so slide and zoom start a little off.</span>}
+        {notes.transition && <span className={NOTE}>Duration, delay and easing also time this element&apos;s transitions.</span>}
+      </>)}
       {problem && (
         <div className="flex items-start gap-2 px-1 max-w-[640px]">
           <span className="text-xs text-error">{problem.error}</span>
@@ -211,4 +215,4 @@ export function MotionPanel() {
       )}
     </div>
   );
-}
+});

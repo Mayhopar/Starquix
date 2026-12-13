@@ -16,7 +16,7 @@ function useRealStyles(bridge: HarnessBridge): void {
 }
 
 // Cursors, and Motion tab entrances held at their end state (motion-preview.test.ts).
-const DESIGN_CURSOR_CSS = 'body * { cursor: pointer !important; } body { cursor: default !important; } [class~="animate-in"] { animation: none !important; }';
+const DESIGN_CURSOR_CSS = 'body * { cursor: pointer !important; } body { cursor: default !important; } .animate-in { animation: none !important; }';
 
 function mountWithStyleElement(): HarnessBridge {
   const bridge = mountBridgeForTest();

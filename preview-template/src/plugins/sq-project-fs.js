@@ -1252,9 +1252,7 @@ export async function ensureMotionPlugin(dir) {
   const keys = source.match(/\bplugins\s*:/g)?.length ?? 0;
   const lists = source.match(/\bplugins\s*:\s*\[/g)?.length ?? 0;
   let body;
-  if (keys === 1 && lists === 1) body = /\bplugins\s*:\s*\[\s*\]/.test(source)
-    ? source.replace(/\bplugins\s*:\s*\[\s*\]/, 'plugins: [sqMotion]')
-    : source.replace(/\bplugins\s*:\s*\[/, 'plugins: [sqMotion, ');
+  if (keys === 1 && lists === 1) body = source.replace(/\bplugins\s*:\s*\[(\s*\])?/, (_, empty) => (empty ? 'plugins: [sqMotion]' : 'plugins: [sqMotion, '));
   else if (keys === 0 && source.match(objectStart)?.length === 1) body = source.replace(objectStart, m => `${m}\n  plugins: [sqMotion],`);
   else throw refuse();
   if (!esm && !/\bmodule\.exports\s*=/.test(source)) throw refuse();

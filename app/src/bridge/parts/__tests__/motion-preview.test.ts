@@ -69,7 +69,7 @@ describe('design mode holds entrances at their end state', () => {
     delete (bridge as unknown as Record<string, unknown>).updateDesignModeStyles; // the real BRIDGE_STYLES method
     bridge.styleElement = document.createElement('style');
     bridge.updateDesignModeStyles();
-    expect(bridge.styleElement.textContent).toContain('[class~="animate-in"] { animation: none !important; }');
+    expect(bridge.styleElement.textContent).toContain('.animate-in { animation: none !important; }');
     bridge.mode = 'preview';
     bridge.updateDesignModeStyles();
     expect(bridge.styleElement.textContent).toBe('');

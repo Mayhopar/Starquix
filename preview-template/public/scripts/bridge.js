@@ -1698,7 +1698,7 @@ IFrameBridge.prototype.updateAttribute = function(element, attr, value) {
 
   // Design mode: pointer cursors, and Motion tab entrances (tailwindcss-animate's animate-in) held at their end state,
   // so every element stays visible and selectable; the tab previews them with MOTION_PREVIEW (geometry.ts).
-  var SQ_DESIGN_MODE_CSS = 'body * { cursor: pointer !important; } body { cursor: default !important; } [class~="animate-in"] { animation: none !important; }';
+  var SQ_DESIGN_MODE_CSS = 'body * { cursor: pointer !important; } body { cursor: default !important; } .animate-in { animation: none !important; }';
 
   IFrameBridge.prototype.injectDesignModeStyles = function() {
     if (this.styleElement) return;
