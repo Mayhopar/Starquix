@@ -54,7 +54,7 @@ export interface SqDesktop {
   };
   agents: {
     start(id: string, lease: string, tabId: string, agent: string, sessionId: string | null): Promise<AgentStartResult>;
-    prompt(id: string, lease: string, tabId: string, text: string): Promise<AgentPromptResult>;
+    prompt: (id: string, lease: string, tabId: string, text: string) => Promise<AgentPromptResult>; // property form: noNativeDialogs reads `prompt(` as window.prompt
     cancel(id: string, lease: string, tabId: string): Promise<void>;
     answer(id: string, lease: string, tabId: string, requestId: string, optionId: string | null): Promise<void>;
     stop(id: string, lease: string, tabId: string): Promise<void>;
