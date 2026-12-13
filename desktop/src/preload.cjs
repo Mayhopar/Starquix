@@ -45,16 +45,37 @@ contextBridge.exposeInMainWorld('sqDesktop', {
   abort: (...args) => ipcRenderer.invoke('sq:abort', ...args),
   /** Versions + GitHub: one op allowlist in main (src/git/ops.mjs). */
   git: (id, lease, op, args) => ipcRenderer.invoke('sq:git', id, lease, op, args),
-  /** MCP-mode terminal (desktop/src/terminal.mjs): the open project's shell; its output is pushed. */
+  /** The AI tab's terminals (desktop/src/terminal.mjs): one shell per tab; output is pushed. */
   terminal: {
-    attach: (id, lease) => ipcRenderer.invoke('sq:terminal-attach', id, lease),
-    input: (id, lease, data) => ipcRenderer.invoke('sq:terminal-input', id, lease, data),
-    resize: (id, lease, cols, rows) => ipcRenderer.invoke('sq:terminal-resize', id, lease, cols, rows),
+    attach: (id, lease, termId, resume) => ipcRenderer.invoke('sq:terminal-attach', id, lease, termId, resume),
+    input: (id, lease, termId, data) => ipcRenderer.invoke('sq:terminal-input', id, lease, termId, data),
+    resize: (id, lease, termId, cols, rows) => ipcRenderer.invoke('sq:terminal-resize', id, lease, termId, cols, rows),
+    close: (id, lease, termId) => ipcRenderer.invoke('sq:terminal-close', id, lease, termId),
     onOutput: callback => {
-      const listener = (_event, id, data) => callback(id, data);
+      const listener = (_event, id, termId, data) => callback(id, termId, data);
       ipcRenderer.on('sq:terminal-output', listener);
       return () => ipcRenderer.removeListener('sq:terminal-output', listener);
     },
+  },
+  /** Agent tabs (desktop/src/agent-chat.mjs): one ACP agent per tab; its updates, asks and exit are pushed. */
+  agents: {
+    start: (id, lease, tabId, agent, sessionId) => ipcRenderer.invoke('sq:agent-start', id, lease, tabId, agent, sessionId),
+    prompt: (id, lease, tabId, text) => ipcRenderer.invoke('sq:agent-prompt', id, lease, tabId, text),
+    cancel: (id, lease, tabId) => ipcRenderer.invoke('sq:agent-cancel', id, lease, tabId),
+    answer: (id, lease, tabId, requestId, optionId) => ipcRenderer.invoke('sq:agent-answer', id, lease, tabId, requestId, optionId),
+    stop: (id, lease, tabId) => ipcRenderer.invoke('sq:agent-stop', id, lease, tabId),
+    onEvent: callback => {
+      const offs = ['agent-update', 'agent-permission', 'agent-exit'].map(channel => {
+        const listener = (_event, id, tabId, payload) => callback(channel, id, tabId, payload);
+        ipcRenderer.on(`sq:${channel}`, listener);
+        return () => ipcRenderer.removeListener(`sq:${channel}`, listener);
+      });
+      return () => offs.forEach(off => off());
+    },
+  },
+  aiTabs: {
+    read: (id, lease) => ipcRenderer.invoke('sq:ai-tabs-read', id, lease),
+    write: (id, lease, value) => ipcRenderer.invoke('sq:ai-tabs-write', id, lease, value),
   },
   /** Outside edits under an open terminal's project: the changed files' bytes and the gone paths. */
   onDiskChanged: callback => {
