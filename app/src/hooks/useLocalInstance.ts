@@ -132,6 +132,32 @@ async function collectionInstances(
     .map(name => `/${collection}/${slugify(name)}`);
 }
 
+const COPY_ID = /data-sq-(?:placement|lq|lp)="([pqs][0-9a-f]{16})"/g;
+
+/** Every component copy id (all three schemes) the pages render: each static page, and one page per dynamic route (its
+ *  copies come from its template, the same on every page); throws when a page can't be read. A dynamic route with no
+ *  known page holds no edit: an edit is only made on a page the editor showed. shortcut: a copy only some of a route's
+ *  pages render (a condition on the post) is checked on the first; read every page of the route when that is reported. */
+export async function renderedCopyIds(
+  url: string,
+  pages: LocalPage[],
+  dynamicInstances: LocalDynamicInstances[],
+  firstPost: (route: string) => Promise<string | null>,
+  captureDocumentReader: DocumentReaderFactory = nativeDocumentReader,
+): Promise<Set<string>> {
+  const dynamic = await Promise.all(pages.filter(p => p.dynamic).map(p => dynamicInstances.find(d => d.route === p.route)?.paths[0]
+    ?? (p.collection && unfoldsPosts(p.route, p.collection) ? firstPost(p.route) : null)));
+  const routes = [...pages.filter(p => !p.dynamic).map(p => p.route), ...dynamic.filter((r): r is string => !!r)];
+  const ids = new Set<string>();
+  await mapLimit(routes, DISCOVERY_READS, async route => {
+    const response = await captureDocumentReader(`${url}${route}`)({ cache: 'no-store', headers: { accept: 'text/html' }, signal: AbortSignal.timeout(15_000) });
+    // An error page answers its own status by design (/404 → 404): still a page to read.
+    if (!response.ok && route !== `/${response.status}`) throw new Error(`${route} answered ${response.status}`);
+    for (const m of (await response.text()).matchAll(COPY_ID)) ids.add(m[1]);
+  });
+  return ids;
+}
+
 /** Scan each static page's rendered HTML for links matching each dynamic
  *  route's pattern ([...rest] → .+, [param] → [^/]+). First static page with
  *  a match becomes the parent (the listing page). Exported for tests. */

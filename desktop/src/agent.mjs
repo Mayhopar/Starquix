@@ -85,7 +85,7 @@ export function createAgent({ cloudflare, store, crypto, bundle, fetch = globalT
         const r = await fetch(`${url}/`, timeout(5000)).catch(() => null);
         if (r?.status === 404 && (await r.text()).trim() === 'not found') break; // the bot's own answer
         await r?.body?.cancel?.();
-        if (i >= WAIT_TRIES) throw fail('cloudflare', "The bot was uploaded but doesn't answer yet. Try again in a minute.");
+        if (i >= WAIT_TRIES) throw fail('not-answering', "The bot was uploaded but doesn't answer yet. Try again in a minute.");
         await wait(WAIT_MS);
       }
       await save({ token, bot: me.username, admin, webhook, url, shipped: await shipped(a, js) });
