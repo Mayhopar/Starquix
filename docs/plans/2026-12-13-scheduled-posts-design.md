@@ -4,7 +4,9 @@ Goal: generate hundreds of MDX posts (by hand or with an AI agent), select many 
 go-live dates on a cadence. Each post appears on the live site on its date, with no click from the user that day.
 
 Status: agreed with the owner 2026-12-13 (brainstorm). Not built. Items marked **unverified** need a check before they
-are built on.
+are built on. The plan, [`2026-12-13-scheduled-posts.md`](2026-12-13-scheduled-posts.md), changes 4 points: the cron
+moves to its own `starquix-schedule.yml`, the gate is applied only by the Schedule action, the `github` host takes a
+deploy hook, and the date field must be named `date`.
 
 ## Decisions
 
