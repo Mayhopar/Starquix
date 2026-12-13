@@ -233,6 +233,7 @@ export function CloudflarePublish({ client, status: s, projectName, check, layer
         <Notices flush>
           {waiting && n.connected && !account && <NoticeView notice={{ title: 'Choose the Cloudflare account to publish to.' }} />}
           {view?.notice && <NoticeView notice={view.notice} />}
+          {n.catchUpError && <NoticeView notice={{ title: `Scheduled post not published: ${n.catchUpError}` }} />}
           {notice && <NoticeView notice={notice} />}
         </Notices>
       </>, account && ( // the account (case 5): "Deploy to [Cloudflare] as Oleg" once logged in (owner 2026-11-29), Log out on hover

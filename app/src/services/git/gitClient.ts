@@ -100,6 +100,8 @@ export interface CloudflareStatus {
   domain: { name: string; state: DomainState; sentTo: string | null; holder?: string | null } | null;
   /** Unpublished: the address "Publish again" brings back (the Worker name + domain are kept). */
   offline: string | null;
+  /** Why the last scheduled-post upload failed (desktop catch-up); cleared by the next one that works. */
+  catchUpError?: string;
 }
 /** A search row: buy (price per year) · owned (active zone in the account) · inactive (a zone not active yet) · taken ·
  *  dashboard (buy on Cloudflare) · unavailable. */
