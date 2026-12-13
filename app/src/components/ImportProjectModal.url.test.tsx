@@ -34,11 +34,11 @@ describe('ImportProjectModal — website URL (desktop)', () => {
     fireEvent.change(input);
     expect(screen.getByLabelText('Project name')).toHaveValue('site');
 
-    fireEvent.click(screen.getByRole('tab', { name: 'WordPress' }));
+    fireEvent.click(screen.getByRole('tab', { name: 'Website address' }));
     expect(screen.queryByLabelText('Folder')).toBeNull();
     expect(screen.getByLabelText('Project name')).toHaveValue('');
     expect(screen.getByRole('button', { name: 'Import' })).toBeDisabled(); // the folder picked on the other tab doesn't count
-    expect(screen.getByText('Any public WordPress site. Up to 500 pages.')).toBeInTheDocument();
+    expect(screen.getByText('Any public website. Up to 500 pages.')).toBeInTheDocument();
     fireEvent.change(screen.getByLabelText('Website URL'), { target: { value: 'ex.com' } });
     expect(screen.getByLabelText('Project name')).toHaveValue('ex.com');
 
@@ -50,7 +50,7 @@ describe('ImportProjectModal — website URL (desktop)', () => {
   it('names the project after the host and imports the site', async () => {
     const onImported = vi.fn();
     render(<ImportProjectModal isOpen onClose={() => {}} onImported={onImported} />);
-    fireEvent.click(screen.getByRole('tab', { name: 'WordPress' }));
+    fireEvent.click(screen.getByRole('tab', { name: 'Website address' }));
     fireEvent.change(screen.getByLabelText('Website URL'), { target: { value: 'ex.com' } });
     expect((screen.getByLabelText('Project name') as HTMLInputElement).value).toBe('ex.com');
     fireEvent.click(screen.getByRole('button', { name: 'Import' }));
@@ -61,7 +61,7 @@ describe('ImportProjectModal — website URL (desktop)', () => {
     vi.mocked(count).mockClear();
     const onImported = vi.fn();
     render(<ImportProjectModal isOpen onClose={() => {}} onImported={onImported} />);
-    fireEvent.click(screen.getByRole('tab', { name: 'WordPress' }));
+    fireEvent.click(screen.getByRole('tab', { name: 'Website address' }));
     fireEvent.change(screen.getByLabelText('Website URL'), { target: { value: 'ex.com' } });
     fireEvent.click(screen.getByRole('button', { name: 'Import' }));
     await waitFor(() => expect(onImported).toHaveBeenCalled());
@@ -73,7 +73,7 @@ describe('ImportProjectModal — website URL (desktop)', () => {
     vi.mocked(count).mockClear(); vi.mocked(countOnce).mockClear();
     vi.mocked(importFromUrl).mockRejectedValueOnce(new Error('site down'));
     render(<ImportProjectModal isOpen onClose={() => {}} onImported={() => {}} />);
-    fireEvent.click(screen.getByRole('tab', { name: 'WordPress' }));
+    fireEvent.click(screen.getByRole('tab', { name: 'Website address' }));
     fireEvent.change(screen.getByLabelText('Website URL'), { target: { value: 'ex.com' } });
     fireEvent.click(screen.getByRole('button', { name: 'Import' }));
     await waitFor(() => expect(vi.mocked(count).mock.calls).toEqual([['WordPress Import Started'], ['WordPress Import Failed']]));
@@ -84,7 +84,7 @@ describe('ImportProjectModal — website URL (desktop)', () => {
     const [onImported, onClose] = [vi.fn(), vi.fn()];
     render(<ImportProjectModal isOpen onClose={onClose} onImported={onImported} />);
     expect(screen.getByText('Import project')).toBeTruthy();
-    fireEvent.click(screen.getByRole('tab', { name: 'WordPress' }));
+    fireEvent.click(screen.getByRole('tab', { name: 'Website address' }));
     fireEvent.change(screen.getByLabelText('Website URL'), { target: { value: 'slow.example' } });
     fireEvent.click(screen.getByRole('button', { name: 'Import' }));
     await waitFor(() => expect(screen.getByRole('button', { name: /Capturing 1 of 2…/ })).toBeTruthy()); // it says what it is doing
@@ -98,7 +98,7 @@ describe('ImportProjectModal — website URL (desktop)', () => {
   it('a big site: the window lists what was found, group by group with its count, all ticked; unticking takes a group out; the primary says how many pages', async () => {
     const onImported = vi.fn();
     render(<ImportProjectModal isOpen onClose={() => {}} onImported={onImported} />);
-    fireEvent.click(screen.getByRole('tab', { name: 'WordPress' }));
+    fireEvent.click(screen.getByRole('tab', { name: 'Website address' }));
     fireEvent.change(screen.getByLabelText('Website URL'), { target: { value: 'big.example' } });
     fireEvent.click(screen.getByRole('button', { name: 'Import' }));
     await waitFor(() => expect(screen.getByRole('button', { name: 'Import 432 pages' })).toBeTruthy());

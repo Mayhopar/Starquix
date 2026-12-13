@@ -14,7 +14,7 @@ const SENT = [
   'You made a project', // First Project
   'You used AI', // Used AI
   'You published a site, or a publish failed', // First Publish, Published, Publish Failed
-  'You imported a WordPress site, and if it worked', // WordPress Import Started / Finished / Failed
+  'You imported a website by its address, and if it worked', // WordPress Import Started / Finished / Failed
   "The desktop app's version, and Mac, Windows, Linux or other", // version, os, surface
   'The week you said yes, how many weeks ago that was, and a random ID (not your name)', // cohort, week, install
 ];
