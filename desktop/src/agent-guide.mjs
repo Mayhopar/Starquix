@@ -42,6 +42,15 @@ Starquix is a free, open-source agentic harness for Astro websites, with a visua
 - Never touch \`.sq/\`, \`.starquix/\`, \`.astro/\`, \`dist/\`, \`node_modules/\`, \`package.json\`, \`astro.config.mjs\`,
   \`wrangler.jsonc\` or this file.
 
+## Components the owner can edit in Starquix
+- Write every text, link and image the owner may change as a literal in the markup, list items one by one. Starquix
+  cannot edit text from a frontmatter array, \`.map()\`, a variable or a \`{x && …}\` condition on its canvas; \`.map()\`
+  is for collection entries such as blog posts.
+- A block repeated on several pages with different text is one item component whose text reads a prop, its default as
+  the fallback: \`<h2 class="text-xl">{Astro.props.h2Text ?? "Question"}</h2>\`. Each page places one tag per item:
+  \`<Question h2Text="Is it free?" pText="Yes." />\`. Starquix writes the owner's canvas edits into these props.
+- Props hold plain text only, no markup. A picture that differs per item goes in a \`<slot />\`.
+
 ## Rules
 - Do only what was asked; leave everything else as it is. Offer more in your answer instead of doing it.
 - Change text in place: keep the markup, classes and structure around it.

@@ -19,7 +19,7 @@ vi.mock('../../dev/mockRunner', () => ({ isMockEnabled: () => false, runMockAgen
 const p = vi.hoisted(() => ({ saved: undefined as string | undefined, style: '', state: '', variables: '', blog: '', page: '' }));
 const NO_PROMPT = { ...p };
 vi.mock('../../tools/autoContext', () => ({ buildAutoContext: () => '', formatAutoContext: () => p.state, buildPageStructureContext: () => p.page, buildVariablesContext: () => p.variables, buildBlogContext: () => p.blog }));
-vi.mock('../../prompts/userPrompts', () => ({ loadCustomPrompts: () => ({ systemPrompt: p.saved }), DEFAULT_SYSTEM_PROMPT: '' }));
+vi.mock('../../prompts/userPrompts', () => ({ loadCustomPrompts: () => ({ systemPrompt: p.saved }), DEFAULT_SYSTEM_PROMPT: '', EDITABLE_COMPONENTS_RULE: 'EDITABLE RULE' }));
 vi.mock('../../styles/styleLibrary', () => ({ getActiveStyleSection: () => p.style, loadBundledThemes: async () => {} }));
 vi.mock('@/services/numbers', () => ({ countWeekly: vi.fn() }));
 vi.mock('react-hot-toast', () => ({ default: Object.assign(vi.fn(), { success: h.success }) }));
@@ -201,13 +201,13 @@ it('a tool held for the user\'s OK reads "waiting for your OK", not a red failur
   }));
   expect(errors).not.toHaveBeenCalled();
 });
-it('measures the stable start of the system prompt — saved prompt, confirm rule, style — for the provider prompt cache; the text and its order stay as they were', async () => {
+it('measures the stable start of the system prompt — saved prompt, editable-components rule, confirm rule, style — for the provider prompt cache; the text and its order stay as they were', async () => {
   Object.assign(p, { saved: 'SAVED PROMPT', style: '## Style Prompt', state: '## Current Editor State', variables: '## Design Variables', blog: '## Blog & Collections', page: '## Page Structure' });
   let system!: { content: string; stableChars?: number };
   h.generate.mockImplementationOnce(async (_c, messages, _t, cb) => { system = messages[0]; cb.onComplete('Done'); });
   const { result } = renderHook(() => useAIAgent());
   await act(async () => { await result.current.submitAgentPrompt('Change spacing'); });
-  const stable = `SAVED PROMPT\n\n${CONFIRM_RULE}\n\n## Style Prompt`;
+  const stable = `SAVED PROMPT\n\nEDITABLE RULE\n\n${CONFIRM_RULE}\n\n## Style Prompt`;
   expect(system.content).toBe(`${stable}\n\n## Current Editor State\n\n## Design Variables\n\n## Blog & Collections\n\n## Page Structure`);
   expect(system.content.slice(0, system.stableChars)).toBe(stable);
 });

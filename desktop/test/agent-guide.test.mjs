@@ -30,6 +30,7 @@ describe('siteGuide', () => {
     expect(g).toMatch(/Tailwind classes only/);
     expect(g).toMatch(/big\s+headline[\s\S]*component/);
     expect(g).toMatch(/Do only what was asked/);
+    expect(g).toContain('{Astro.props.h2Text ?? "Question"}');
   });
 
   it('a site without components or collections says so instead of listing nothing', async () => {

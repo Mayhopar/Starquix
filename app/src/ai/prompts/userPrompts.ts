@@ -67,6 +67,12 @@ When the user asks to connect/link pages, or you notice pages are unreachable:
 5. Post pages are dynamic detail routes: never put them in a nav; link the page containing their blog listing instead.
 6. Do not restructure or restyle pages beyond the linking work — this is a wiring task.`;
 
+// Rides outside the user-editable base prompt (like CONFIRM_RULE): a custom prompt must not drop it.
+export const EDITABLE_COMPONENTS_RULE = `## Components the Editor Can Edit (when you write .astro files)
+- Write every text, link and image the owner may change as a literal in the markup, list items one by one. The canvas cannot edit text from a frontmatter array, .map(), a variable or a {x && …} condition; .map() is for collection entries such as blog posts.
+- A block repeated on several pages with different text is one item component whose text reads a prop, its default as the fallback: <h2 class='text-xl'>{Astro.props.h2Text ?? "Question"}</h2>. Each page places one tag per item: <Question h2Text="Is it free?" pText="Yes." />. Canvas edits on a page write these props.
+- Props hold plain text only, no markup. A picture that differs per item goes in a <slot />.`;
+
 const STORAGE_KEY = 'starquix:ai-prompts';
 
 export type CustomPromptsStore = {
