@@ -80,7 +80,7 @@ import { useLocalProjectPath } from '@/hooks/useLocalProjectPath';
 import { useLocalScanVersion } from '@/hooks/useLocalPageLayout';
 import { getFilesTruthSyncStatus, subscribeFilesTruthSyncStatus } from '@/services/filesTruthSync';
 import { McpProvider } from '@/mcp/McpContext';
-import { findLocalProjectEntry, localPageId, resolveLocalPagePath, resolveLocalPageFile } from '@/utils/localMode';
+import { findLocalProjectEntry, localPageId, postPath, resolveLocalPagePath, resolveLocalPageFile } from '@/utils/localMode';
 import { watchLocalPageFiles } from '@/store/localPages';
 import { setLocalExpectedRoute, setLocalPageFile } from '@/utils/localPageSync';
 import { useLocalCrossFileToast } from './useLocalCrossFileToast';
@@ -94,12 +94,12 @@ import { isLayoutComponent, applyLocalPageLayout } from '@/components/Editor/loc
 import { moveLocalElement, planGutterLocalMove, isSourceKeyedElementKey } from '@/components/Editor/localStructuralOps';
 import { clearLocalPendingSelection } from '@/utils/localPendingSelection';
 import { getLocalComponentViewFile } from '@/services/localComponentView';
-import { setLocalContentSource } from '@/core/collections/content-ops';
-import { useLocalInstance } from '@/hooks/useLocalInstance';
+import { fetchRoutePosts, setLocalContentSource } from '@/core/collections/content-ops';
+import { renderedCopyIds, useLocalInstance } from '@/hooks/useLocalInstance';
 import { useFilesTruthMirror } from '@/hooks/useFilesTruthMirror';
 import { useRevealKey } from '@/hooks/useRevealKey';
 import { desktopDriver } from '@/services/desktopDriver';
-import { downloadFilesTruthZip } from '@/export/filesTruthZip';
+import { armRenderedCopies, downloadFilesTruthZip } from '@/export/filesTruthZip';
 import { ExportActionError, exportFailureMessage } from '@/export/operationFailure';
 import { setServerWriteMode } from '@/services/serverWriteMode';
 import { setLocalComponentViewFile } from '@/services/localComponentView';
@@ -143,6 +143,9 @@ export async function exportFilesTruthProject(projectId: string, projectName: st
   try { await downloadFilesTruthZip(projectId, projectName, doc); }
   catch (cause) { throw new ExportActionError('archive', cause); }
 }
+
+/** A blog route's first post address: the page Publish reads for that route's component copies. */
+const firstPostPath = async (route: string) => { const post = (await fetchRoutePosts(route))?.posts[0]; return post ? postPath(route, post.id) : null; };
 
 function EditorContent({ projectId, onProjectMissing }: EditorContentProps) {
   const doc = useEditorDoc();
@@ -305,6 +308,14 @@ function EditorContent({ projectId, onProjectMissing }: EditorContentProps) {
     }
   }, [localInstance.status, localInstance.discoveryDone,
       localInstance.dynamicInstances, localInstance.pages, doc]);
+  // Export/Publish reads the pages to tell a removed component copy from a live one (owner 2026-12-13); only once the
+  // dynamic routes are known, else a copy on an undiscovered page would look removed.
+  useEffect(() => {
+    const { status, url, discoveryDone, pages, dynamicInstances } = localInstance;
+    if (status !== 'running' || !url || !discoveryDone) return;
+    armRenderedCopies(() => renderedCopyIds(url, pages, dynamicInstances, firstPostPath, desktopDriver.captureDocumentReader));
+    return () => armRenderedCopies(null);
+  }, [localInstance.status, localInstance.url, localInstance.discoveryDone, localInstance.pages, localInstance.dynamicInstances]); // eslint-disable-line react-hooks/exhaustive-deps
   // task-270: a page file an agent or git creates or removes outside Add /
   // Delete Page becomes / stops being a page without a reopen.
   useEffect(() => watchLocalPageFiles(doc, projectId, localInstance.pages), [doc, projectId, localInstance.pages]);
