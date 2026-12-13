@@ -6,7 +6,7 @@
 import { useState } from 'react';
 import { Button, InputGroup, Row, SearchField } from '@/components/ui';
 import { parseGitError, type CloudflareAccount, type DomainRow, type GitClient, type GitError, type GitErrorCode } from '@/services/git/gitClient';
-import { Block, Form, Notices, NoticeView, open, Pane, Status, useWindowView, type Notice } from './publishParts';
+import { Block, Form, Notices, NoticeView, open, Pane, Status, unexpectedNotice, useWindowView, type Notice } from './publishParts';
 
 /** C9 — OWNER DECISION: false = the API's explicit opt-in (unticked); true = Cloudflare's dashboard default. */
 export const AUTO_RENEW_DEFAULT = false;
@@ -66,7 +66,7 @@ export function CloudflareDomain({ client, account, onDone, onBack }: Props) {
     'cloudflare-signed-out': { title: 'Connect Cloudflare again.', action: { label: 'Connect Cloudflare', onClick: () => { setError(null); void client.cloudflareConnect().catch(e => setError(parseGitError(e))); } } },
   };
   const inline = error?.code === 'invalid-domain' ? 'Use letters, numbers and dashes — no accents or symbols.' : null;
-  const notice = error && !inline && (NOTICE[error.code] ?? { title: "That didn't work.", detail: error.message });
+  const notice = error && !inline && (NOTICE[error.code] ?? unexpectedNotice(error));
 
   const actionOf = (r: DomainRow) => { // one primary per view: Buy is secondary (a list can offer several)
     if (r.kind === 'buy') return <Button variant="secondary" size="md" label={`Buy ${money(r.price!, r.currency)}`} loading={busy === r.name} disabled={!!busy} onClick={() => void take(r)} />;

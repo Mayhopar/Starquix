@@ -234,6 +234,11 @@ describe('PublishFlow — the two layers (the owner\'s drawing, 2026-11-29)', ()
     fireEvent.click(logIn);
     expect(await within(gh).findByText('Enter this code on GitHub')).toBeTruthy();
     expect((within(gh).getByLabelText('GitHub code') as HTMLInputElement).value).toBe('ABCD-1234');
+    const writeText = vi.fn(async () => {}); Object.assign(navigator, { clipboard: { writeText } });
+    fireEvent.click(within(gh).getByRole('button', { name: 'Copy code' })); // owner 2026-12-12: copy, a check for a moment
+    expect(writeText).toHaveBeenCalledWith('ABCD-1234');
+    expect((await within(gh).findByRole('button', { name: 'Copied' })).querySelector('[data-icon="CheckIcon"]')).toBeTruthy();
+    await waitFor(() => expect(within(gh).getByRole('button', { name: 'Copy code' })).toBeTruthy(), { timeout: 3000 });
     await act(async () => { release(); });
     await waitFor(() => expect(within(line('Push to GitHub')).getByTestId('account').textContent).toBe('as oleg'));
   });
@@ -1064,7 +1069,8 @@ describe('PublishFlow — the current GitHub destination (sheet 43–64)', () =>
     build = D({ state: 'success', liveUrl: 'https://oleg.github.io/site/' });
     await act(async () => { await vi.advanceTimersByTimeAsync(10_000); });
     expect(await screen.findByText('How did your first publish go?')).toBeTruthy();
-    expect(screen.getByRole('button', { name: 'Add to showcase' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Tell us on Discord' })).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Add to showcase' })).toBeNull(); // owner 2026-12-12: nobody adds to it
     build = D({ state: 'pending', liveUrl: 'https://oleg.github.io/site/' });
     await click('Publish'); // the next publish: the note goes, and never comes back
     expect(await screen.findByRole('img', { name: 'Building' })).toBeTruthy();

@@ -110,6 +110,18 @@ describe('CloudflarePublish (sheet 15–28)', () => {
     expect(c.log).toEqual([]);
   });
 
+  it('an error no window has words for → plain words, the raw message only behind Copy details (owner 2026-12-12)', async () => {
+    const raw = 'Unexpected token \'/\', "// Cloudfl"... is not valid JSON';
+    const writeText = vi.fn(async () => {}); Object.assign(navigator, { clipboard: { writeText } });
+    const c = fakeClient([S()], { cloudflarePublish: vi.fn(async () => { throw new GitError('error', raw); }) });
+    open(c);
+    fireEvent.click(await screen.findByRole('button', { name: 'Publish to Cloudflare' }));
+    expect(await screen.findByText("That didn't work.")).toBeTruthy();
+    expect(screen.queryByText(raw)).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Copy details' }));
+    expect(writeText).toHaveBeenCalledWith(`error: ${raw}`);
+  });
+
   it('18. publishing → the footer says so and the parent re-reads after; another host leaving says what stays', async () => {
     let release!: () => void;
     const onChanged = vi.fn();
@@ -197,10 +209,15 @@ describe('CloudflarePublish (sheet 15–28)', () => {
     const c = fakeClient([S({ worker: { ...WORKER, reachable: false }, published: true }), LIVE]);
     open(c, status({ host: 'cloudflare' }), { onBadge });
     expect(await screen.findByText('Going live at')).toBeTruthy(); // the row's title over the address (the circle spins)
-    expect(screen.queryByRole('button', { name: 'my-site.oleg.workers.dev' })).toBeNull(); // not answering yet: plain text
+    expect(screen.getByRole('button', { name: 'my-site.oleg.workers.dev' })).toBeTruthy(); // ↗ opens it even before it answers (owner 2026-12-12)
+    // A long address shrinks to "…" with its ↗ in view: the kit Button's shrink-0 kept it full width, under "Get a domain" (owner 2026-12-12)
+    expect(screen.getByRole('button', { name: 'my-site.oleg.workers.dev' })).toHaveClass('shrink');
+    expect(screen.getByRole('button', { name: 'my-site.oleg.workers.dev' })).not.toHaveClass('shrink-0');
+    expect(screen.getByRole('button', { name: 'Get a domain' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'my-site.oleg.workers.dev' }).parentElement).toHaveClass('pr-4'); // 16 px before the button (owner 2026-12-13)
     await waitFor(() => expect(onBadge).toHaveBeenLastCalledWith({ label: 'Going live', variant: 'info' }));
     await act(async () => { await vi.advanceTimersByTimeAsync(10_000); });
-    await waitFor(() => expect(screen.getByRole('button', { name: 'my-site.oleg.workers.dev' })).toBeTruthy());
+    await waitFor(() => expect(screen.getByText('Live at')).toBeTruthy());
     const calls = c.cloudflareStatus.mock.calls.length;
     await act(async () => { await vi.advanceTimersByTimeAsync(30_000); });
     expect(c.cloudflareStatus.mock.calls.length).toBe(calls);
@@ -496,13 +513,13 @@ describe('the first-publish note', () => {
   const NOTE = 'How did your first publish go?';
   beforeEach(() => { localStorage.removeItem('sq:first-publish-note'); });
 
-  it('the first upload → the note with the Discord and showcase links; another window, another upload → no note', async () => {
+  it('the first upload → the note with the Discord link, no showcase (owner 2026-12-12); another window, another upload → no note', async () => {
     const first = open(fakeClient([S(), LIVE]));
     fireEvent.click(await enabled('Publish to Cloudflare'));
     expect(await screen.findByText(NOTE)).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'Tell us on Discord' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Add to showcase' }));
-    expect(opened()).toEqual(['https://discord.gg/Fpuwzbd48V', 'https://github.com/Mayhopar/Starquix/issues/new?template=showcase.yml']);
+    expect(screen.queryByRole('button', { name: 'Add to showcase' })).toBeNull();
+    expect(opened()).toEqual(['https://discord.gg/Fpuwzbd48V']);
     first.unmount();
     const c = fakeClient([S(), LIVE]);
     open(c);

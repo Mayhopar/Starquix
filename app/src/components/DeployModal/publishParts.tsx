@@ -6,7 +6,7 @@ import { Children, createContext, useContext, useEffect, useRef, useState, type 
 import { ArrowLeftIcon, ArrowUpRightIcon, CheckIcon, ChevronDownIcon, CircleBigIcon, CircleDashedIcon, CloseIcon } from '@/assets/icons';
 import { Button, cx, Field, InputGroup, Labeled, Menu, MenuItem, Modal, OperationNotice, Row, SkeletonText, Spinner, type RowSlotSpec } from '@/components/ui';
 import type { GitClient, GitError, Host, TypeCheck } from '@/services/git/gitClient';
-import { DISCORD_URL, SHOWCASE_FORM_URL } from '@/utils/supportLinks';
+import { DISCORD_URL } from '@/utils/supportLinks';
 
 const POLL_MS = 10_000;
 /** Watch this long after a publish / choice / open, then "Check again" — never poll forever. */
@@ -258,7 +258,7 @@ export const act = (label: string, onClick: () => void, o: { disabled?: boolean;
  *  spinner beside it (going live, a domain setting up); `right`: the domain's menu. */
 /** A page outside the app: ink text and a dimmed ↗, opened in the browser. */
 const OutLink = ({ href, children }: { href: string; children: ReactNode }) => (
-  <Button variant="link" size="sm" title={href} className="h-5 min-w-0 gap-1.5 text-sm text-text" onClick={() => open(href)}
+  <Button variant="link" size="sm" title={href} className="h-5 min-w-0 shrink gap-1.5 text-sm text-text" onClick={() => open(href)}
     iconRight={<ArrowUpRightIcon className="w-4 h-4 shrink-0 text-text-secondary" />}>{children}</Button>
 );
 export function SiteRow({ title, address, href = null, live = false, pending = false, right, testId = 'publish-state' }: {
@@ -269,7 +269,8 @@ export function SiteRow({ title, address, href = null, live = false, pending = f
     <div data-testid={testId}>
       <Row hover={false} className="px-0"
         eyebrow={<span className={live ? 'text-success' : undefined}>{title}</span>}
-        title={<span className="flex items-center gap-1.5 min-w-0 text-text">
+        // pr-4: 16 px between the address and the button beside it (owner 2026-12-13)
+        title={<span className={`flex items-center gap-1.5 min-w-0 text-text${right ? ' pr-4' : ''}`}>
           {href ? <OutLink href={href}>{text}</OutLink> : text}
           {pending && <Spinner className="w-4 h-4 shrink-0" />}
         </span>}
@@ -331,18 +332,22 @@ export const noAccess = (e: GitError, owner: string, login: string): Notice => (
   ? { title: e.message, detail: `If ${owner} is an organization, ask an owner to approve Starquix, or request access.`,
     links: [{ href: 'https://github.com/settings/applications', label: 'Request access' }] }
   : { title: e.message });
+/** An error no window has words for: plain words, the raw message only behind Copy details (owner 2026-12-12: a raw
+ *  "Unexpected token '/' … is not valid JSON" reached the Publish window). */
+export const unexpectedNotice = (e: GitError): Notice => ({
+  title: "That didn't work.", detail: 'Something unexpected went wrong. Try again, and if it keeps happening, tell us on Discord.',
+  action: { label: 'Copy details', onClick: () => void navigator.clipboard?.writeText(`${e.code}: ${e.message}`).catch(() => {}) },
+  links: [{ href: DISCORD_URL, label: 'Tell us on Discord' }],
+});
 export const NoticeView = ({ notice }: { notice: Notice }) => (
   <OperationNotice title={notice.title} detail={notice.detail} action={notice.action} links={notice.links} />
 );
 /** The one-time note after a first successful publish (owner 2026-12-12): drawn like the site row above it, a dimmed
- *  question over two ↗ links. The app sends nothing: the links open the browser. */
+ *  question over a ↗ link. The app sends nothing: the link opens the browser. No showcase link (owner 2026-12-12: nobody adds to it). */
 export const FirstPublishNote = () => (
   <div role="status">
     <Row hover={false} className="px-0" eyebrow="How did your first publish go?"
-      title={<span className="flex items-center gap-6">
-        <OutLink href={DISCORD_URL}>Tell us on Discord</OutLink>
-        <OutLink href={SHOWCASE_FORM_URL}>Add to showcase</OutLink>
-      </span>} />
+      title={<OutLink href={DISCORD_URL}>Tell us on Discord</OutLink>} />
   </div>
 );
 const NOTE_KEY = 'sq:first-publish-note';

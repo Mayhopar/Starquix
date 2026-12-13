@@ -24,7 +24,7 @@ const siteWrangler = worker => `${JSON.stringify({ name: worker, compatibility_d
   build: { command: BUILD_COMMAND }, workers_dev: true, preview_urls: true, previews: {} }, null, 2)}\n`;
 // The site's wrangler.jsonc turns preview URLs on (siteWrangler, for Agent). shortcut: plain JSON only, as siteWrangler
 // writes it; a hand-edited one with comments counts as off — parse JSONC if owners start editing it.
-const previewUrls = dir => fsp.readFile(path.join(dir, 'wrangler.jsonc'), 'utf8').then(t => JSON.parse(t).preview_urls === true, () => false);
+const previewUrls = dir => fsp.readFile(path.join(dir, 'wrangler.jsonc'), 'utf8').then(t => JSON.parse(t).preview_urls === true).catch(() => false);
 const httpsUrl = v => { if (typeof v !== 'string' || !/^https:\/\/[^\s/]+$/.test(v)) throw fail('invalid', 'Invalid address'); return v; };
 const oid = v => { if (typeof v !== 'string' || !/^[0-9a-f]{40}$/.test(v)) throw fail('invalid', 'Invalid version id'); return v; };
 const OFFLINE = ['ENOTFOUND', 'ECONNREFUSED', 'ECONNRESET', 'ETIMEDOUT', 'EAI_AGAIN', 'ENETUNREACH'];
