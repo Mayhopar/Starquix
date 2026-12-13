@@ -32,6 +32,8 @@ type Props = {
   onRemoveContext: (key: string) => void;
   /** An empty chat's notice: no key yet (`configuration`), or the last request failed. */
   emptyNotice: { failure?: AIFailureCode } | null;
+  /** Agent tabs: an approval request or a notice, right above the composer. */
+  above?: React.ReactNode;
   onOpenSettings: () => void;
   placeholder: string;
   /** The model / Style / Prompt pills. */
@@ -76,7 +78,7 @@ function Reply({ message: m, onContinue, isGenerating, onOpenSettings }: {
 
 export function AIChat({
   messages, isGenerating, genSeconds, prompt, onPromptChange, queued, onUnqueue, onSubmit, onStop, onContinue,
-  contextElements, onRemoveContext, emptyNotice, onOpenSettings, placeholder, pills,
+  contextElements, onRemoveContext, emptyNotice, above, onOpenSettings, placeholder, pills,
 }: Props): React.ReactElement {
   // Follow the bottom only while the reader is parked there: reasoning streams several updates a second, and a
   // reader who scrolled up to a thought block must not be yanked back mid-sentence.
@@ -109,6 +111,7 @@ export function AIChat({
 
       <div className={cx('flex flex-col gap-1 px-3 pb-3 pt-1', empty ? 'flex-1 min-h-0' : 'shrink-0')}>
         {!isGenerating && messages.length === 0 && emptyNotice && <AIFailureNotice failure={emptyNotice.failure} onSettings={onOpenSettings} />}
+        {above}
         {isGenerating && (
           <Row size="sm" className="h-6 px-1" hover={false} left={[{ type: 'spinner' }]} rightText="Esc to stop"
             title={<span className="text-text-secondary">Working…{genSeconds >= 2 ? ` ${genSeconds}s` : ''}</span>} />
