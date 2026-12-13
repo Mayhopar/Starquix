@@ -1,6 +1,8 @@
 /** Scheduled posts (docs/plans/2026-12-13-scheduled-posts-design.md). Dates are YYYY-MM-DD and mean midnight UTC. */
 import { DATE_GATE, GATE_FILTER, parseBlogBindings, squash } from '@/utils/blogBinding';
 import { escapeRegex } from '@/utils/regex';
+import { applyPreparedPostPatch, prepareFrontmatterPatch } from '@/postmodel/frontmatterPatch';
+import { contentEntryOf } from '@/core/collections/postFileName';
 
 /** `count` dates from `start`, `perDay` posts on each picked weekday (0 = Sunday), in order. */
 export function spreadDates(start: string, weekdays: readonly number[], perDay: number, count: number): string[] {
@@ -65,4 +67,26 @@ export function earlyLinks(posts: ReadonlyArray<{ slug: string; date: string; bo
   const link = new RegExp(`/${escapeRegex(collection)}/([\\w-]+)`, 'g');
   return posts.flatMap((p) => [...new Set([...p.body.matchAll(link)].map((m) => m[1]))]
     .filter((to) => (dateOf.get(to) ?? '') > p.date).map((to) => ({ from: p.slug, to })));
+}
+
+type FileChange = { file: string; beforeSource: string; afterSource: string };
+
+/** The one Schedule batch: each post's new `date` (`dates`: slug → YYYY-MM-DD) and every src/pages file gated for
+ *  `collection`. `ungated` names the files that would still list its posts before their date: write nothing then. */
+export function scheduleChanges(collection: string, sources: Record<string, string>, posts: Record<string, string>,
+  dates: Record<string, string>): { changes: FileChange[]; ungated: string[] } {
+  const changes: FileChange[] = [];
+  const after: Record<string, string> = {};
+  for (const [file, before] of Object.entries(sources)) {
+    const listed = file.startsWith('src/pages/') ? gateListPage(before, collection) ?? before : before;
+    after[file] = file.startsWith('src/pages/') ? gateRoute(listed, collection) ?? listed : listed;
+    if (after[file] !== before) changes.push({ file, beforeSource: before, afterSource: after[file] });
+  }
+  const bySlug = new Map(Object.keys(posts).map((file) => [contentEntryOf(file)?.slug, file]));
+  for (const [slug, date] of Object.entries(dates)) {
+    const file = bySlug.get(slug);
+    if (!file) throw new Error(`The post ${slug} no longer exists.`);
+    changes.push({ file, beforeSource: posts[file], afterSource: applyPreparedPostPatch(posts[file], prepareFrontmatterPatch(posts[file], { date })) });
+  }
+  return { changes, ungated: ungatedReads(collection, after) };
 }

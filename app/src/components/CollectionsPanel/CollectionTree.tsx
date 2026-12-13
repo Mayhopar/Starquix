@@ -10,6 +10,7 @@ import { useVariables } from '@/context/VariablesContext';
 import { Row, IconButton, Button } from '@/components/ui';
 import { PageIcon, FolderIcon, PlusIcon, TrashIcon, CheckIcon } from '@/assets/icons';
 import { dateString, isScheduled, shortDate, todayUtc } from '@/core/schedule/schedule';
+import { ScheduleDialog } from './ScheduleDialog';
 
 
 interface CollectionTreeProps {
@@ -175,6 +176,10 @@ export const CollectionTree = memo(function CollectionTree({ collection, diskPos
           ]}
           className="h-8 px-2 rounded gap-1"
         />
+      )}
+      {scheduling && (
+        <ScheduleDialog collection={collection.name} posts={picked} allPosts={diskPosts}
+          onClose={() => setScheduling(false)} onDone={() => { setScheduling(false); setSelected(new Set()); }} />
       )}
 
       {isExpanded && diskPosts.map(post => (
