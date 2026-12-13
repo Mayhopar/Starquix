@@ -975,7 +975,10 @@ export function ViewportFrame({ breakpoint, scale = 1, isDragging = false, isDra
       }
       // Departing-document announces can race the WindowProxy replacement.
       // Files-truth follows the correlated current-document load handshake.
-      if (type === 'PREVIEW_NAVIGATE' && localDesiredRouteRef.current !== null) return;
+      // A follow report (a data-sq-follow link clicked in design mode) is not an
+      // announce: the frame has not navigated, and the editor switches page itself.
+      const isFollow = !!(event.data as { payload?: { follow?: boolean } }).payload?.follow;
+      if (type === 'PREVIEW_NAVIGATE' && localDesiredRouteRef.current !== null && !isFollow) return;
 
       const extracted = messageHandlers[type];
       if (extracted && messageCtxRef.current) {
@@ -1440,6 +1443,8 @@ export function ViewportFrame({ breakpoint, scale = 1, isDragging = false, isDra
       'SYNC_TEXT_TO_IFRAME': 'UPDATE_TEXT',
       'SYNC_REMOVE_ELEMENT_FROM_DOM': 'REMOVE_ELEMENT_FROM_DOM',
       'SYNC_CLONE_ELEMENT_IN_DOM': 'CLONE_ELEMENT_IN_DOM',
+      'SYNC_SHOW_INSERT_PLACEHOLDER': 'SHOW_INSERT_PLACEHOLDER',
+      'SYNC_CLEAR_INSERT_PLACEHOLDER': 'CLEAR_INSERT_PLACEHOLDER',
       'SYNC_LINK_ATTR_TO_IFRAME': 'UPDATE_LINK_ATTRIBUTE',
       'SYNC_ASSET_TO_IFRAME': 'TRANSFER_ASSET',
       'REORDER_ELEMENTS_IN_IFRAME': 'REORDER_ELEMENTS',
@@ -2387,7 +2392,7 @@ export function ViewportFrame({ breakpoint, scale = 1, isDragging = false, isDra
           }}
         />}
         {/* Boot overlay: cover screenshot (when one exists) + spinner (task-120 6.3) */}
-        {!isIframeReady && <BootCoverOverlay projectId={projectId} />}
+        {!isIframeReady && <BootCoverOverlay projectId={projectId} pagePath={currentPagePath} frameHeight={designScreenHeight} />}
         {sourceError && (
           <div className="absolute top-2 left-2 right-2 z-overlay bg-bg shadow-flyout rounded-inner" data-testid="source-error-status">
             <OperationNotice title="Page has an error" detail={sourceErrorDetail(sourceError)} />

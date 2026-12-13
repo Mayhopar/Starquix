@@ -10,6 +10,9 @@ import { ThemeToggle } from '@/components/common/ThemeToggle';
 import { ProjectCard } from '@/components/ProjectCard';
 import { CreateProjectCard } from '@/components/CreateProjectCard';
 import { ImportProjectModal } from '@/components/ImportProjectModal';
+import { trackDemo } from '@/services/desktopApp';
+import { isWebDemo } from '@/services/webDesktop';
+import { isSampleLink, openTour, projectForVisit } from '@/services/webTour';
 import { DiscordIcon, GearIcon, PlusLargeIcon as PlusIcon } from '@/assets/icons';
 import { db, getAssetBlob, renameProject } from '@/db';
 import { createScaffoldProject } from '@/services/projectImport/createFilesTruthProject';
@@ -36,6 +39,28 @@ export default function ProjectsPage() {
     deleting: new Set<string>(), retainedDeletes: new Map<string, Project>() });
   const [isImportOpen, setIsImportOpen] = useState(false);
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
+  // Web demo: ?sample=1 opens the sample, a first visit the tour (services/webTour.ts), instead of an empty page.
+  const [tourBusy, setTourBusy] = useState(isWebDemo);
+  useEffect(() => {
+    if (!isWebDemo()) return;
+    let live = true;
+    const sample = isSampleLink(window.location.search);
+    projectForVisit(window.location.search).then(
+      id => { if (!live) return; if (id) navigate(`/editor/${id}`, { replace: sample }); else setTourBusy(false); },
+      error => {
+        console.error('[tour]', error);
+        if (!live) return;
+        if (sample) toast.error('The sample could not be loaded. Try again in a moment.');
+        setTourBusy(false);
+      },
+    );
+    return () => { live = false; };
+  }, [navigate]);
+  const startTour = async () => {
+    setTourBusy(true);
+    try { navigate(`/editor/${await openTour()}`); }
+    catch (error) { console.error('[tour]', error); toast.error('The tour could not be opened. Try again in a moment.'); setTourBusy(false); }
+  };
   // Update notifier, notify only (desktop/src/update-check.mjs): main checks the releases repo; this page shows the answer.
   const update = useDesktopUpdate();
   const latest = update?.latest; const page = update?.page;
@@ -154,6 +179,7 @@ export default function ProjectsPage() {
       countOnce('First Project');
       if (!current()) return;
       setCreateFailure(null);
+      trackDemo('Project created', { how: 'new' });
       toast.success(`Project "${name}" created`);
       await loadProjects();
     } catch (error) {
@@ -294,6 +320,19 @@ export default function ProjectsPage() {
         action={{ label: 'Retry', onClick: () => { void loadProjects(); }, busy: isLoading }} />}
       {createFailure && <OperationNotice key={issueKey(createFailure.issue)} title="The project could not be created."
         detail={createFailure.storage ? storageGuidance : 'Keep this page open and try New Project again when you are ready.'} />}
+      {isWebDemo() && (
+        <div className="mb-8 flex flex-wrap items-center justify-between gap-4 rounded-xl border border-stroke p-5">
+          <div className="max-w-2xl">
+            <h2 className="text-lg font-medium text-text">Starquix in your browser</h2>
+            <p className="mt-1 text-sm text-text-muted">
+              A visual editor for Astro sites: you change the real site on a canvas, and Starquix writes the change to its
+              files. The tour shows what it can do in six short steps.
+            </p>
+          </div>
+          <Button onClick={startTour} disabled={tourBusy} variant="primary" size="lg"
+            label={tourBusy ? 'Opening the tour…' : 'Open the tour'} />
+        </div>
+      )}
       {isLoading && !readFailure && <p role="status" className="my-4 text-sm text-text-muted">Loading projects…</p>}
 
       {/* Projects grid */}
@@ -310,7 +349,7 @@ export default function ProjectsPage() {
               deleteIssue={deleteFailures[project._id]?.issue}
             />
           ))
-        ) : !isLoading && !readFailure ? (
+        ) : !isLoading && !readFailure && !tourBusy ? (
           <CreateProjectCard onClick={handleCreateProject} />
         ) : null}
       </div>
@@ -321,6 +360,7 @@ export default function ProjectsPage() {
         onClose={() => setIsImportOpen(false)}
         onImported={(projectId) => {
           setIsImportOpen(false);
+          trackDemo('Project created', { how: 'import' });
           toast.success('Project imported');
           navigate(`/editor/${projectId}`);
         }}
