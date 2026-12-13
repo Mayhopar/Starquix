@@ -64,7 +64,6 @@ describe('AI chat tab strip', () => {
        
         onOpenModal={vi.fn()}
         onExport={vi.fn()}
-       
       />,
     );
     fireEvent.click(screen.getByTitle('AI'));

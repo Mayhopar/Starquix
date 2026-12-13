@@ -1,9 +1,7 @@
 /**
- * The bar is [AI · Terminal · Add · Design · Settings] | ▶ under the active tab's panel
- * (owner 2026-10-12; 🏠 and Publish live in the title bar, TitleBar.tsx). Controls that make no sense are hidden: without a page
- * canvas (post/variables editor, Content/Database tab) there is no Design tab
- * and no ▶ — ▶ in the post editor previewed a canvas the user could not see;
- * preview shows only ⏸.
+ * The bar is [AI · Terminal · Add · Design · Settings] under the active tab's panel
+ * (owner 2026-10-12; 🏠, ▶/⏸ and Publish live in the title bar, Editor.tsx). Without a page
+ * canvas (post/variables editor, Content/Database tab) there is no Design tab; preview hides the bar.
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, screen, act, fireEvent } from '@testing-library/react';
@@ -69,6 +67,9 @@ function renderFooter(hideTools = false) {
   );
 }
 const controlRow = () => screen.getByTestId('footer-control-tab');
+const stripItems = () => [...controlRow().querySelectorAll('[title]')]
+  .map(el => el.getAttribute('title')!)
+  .map(t => (t.startsWith('Add component') ? 'Add' : t));
 
 describe('footer control row', () => {
   beforeEach(() => { toolState = { activeTool: 'select', isPreview: false }; webDemo = false; });
@@ -76,10 +77,7 @@ describe('footer control row', () => {
   it('web demo: Terminal keeps its place, locked; a click opens the desktop-app card, never the panel', () => {
     webDemo = true;
     render(<Footer projectId="browser_test" onOpenModal={vi.fn()} onExport={vi.fn()} hideTools={false} />);
-    const items = [...controlRow().querySelectorAll('[title], [data-testid="footer-divider"]')]
-      .map(el => el.getAttribute('title') ?? '|')
-      .map(t => (t.startsWith('Add component') ? 'Add' : t));
-    expect(items).toEqual(['AI', 'Terminal (desktop app)', 'Add', 'Design', 'Settings']);
+    expect(stripItems()).toEqual(['AI', 'Terminal (desktop app)', 'Add', 'Design', 'Settings']);
     const terminal = screen.getByTitle('Terminal (desktop app)');
     expect(terminal).toHaveAttribute('aria-disabled', 'true');
     fireEvent.click(terminal);
@@ -89,7 +87,7 @@ describe('footer control row', () => {
     expect(screen.queryByTestId('desktop-only-terminal')).toBeNull();
   });
 
-  it('Settings has no Publish: it is in the title bar (PublishButton)', () => {
+  it('Settings has no Publish: it is in the title bar (Editor)', () => {
     vi.useFakeTimers();
     try {
       render(<Footer projectId="browser_test" onOpenModal={vi.fn()} onExport={vi.fn()} hideTools={false} />);
@@ -102,10 +100,7 @@ describe('footer control row', () => {
 
   it('reads [AI · Terminal · Add · Design · Settings], below the Design tools (owner 2026-11-11; ▶ is in the title bar)', () => {
     renderFooter();
-    const items = [...controlRow().querySelectorAll('[title], [data-testid="footer-divider"]')]
-      .map(el => el.getAttribute('title') ?? '|')
-      .map(t => (t.startsWith('Add component') ? 'Add' : t));
-    expect(items).toEqual(['AI', 'Terminal', 'Add', 'Design', 'Settings']);
+    expect(stripItems()).toEqual(['AI', 'Terminal', 'Add', 'Design', 'Settings']);
     expect(screen.getByTitle(/^Undo \((⌘|Ctrl\+)Z\)$/)).toBeInTheDocument();
   });
 
@@ -129,7 +124,6 @@ describe('footer control row', () => {
     expect(screen.getByTitle('AI')).toBeInTheDocument();
     expect(screen.getByTitle('Settings')).toBeInTheDocument();
     expect(screen.queryByTitle('Back to projects')).toBeNull(); // 🏠 is in the title bar
-    expect(screen.queryAllByTestId('footer-divider')).toHaveLength(0); // no divider without ▶
   });
 
   it('going to the MD editor closes the Design panel as ONE motion from the click, then removes it', () => {
@@ -161,7 +155,6 @@ describe('footer control row', () => {
     expect(screen.queryByRole('button', { name: 'Exit preview (Esc)' })).toBeNull();
     expect(screen.queryByRole('button', { name: 'AI' })).toBeNull();
     expect(screen.queryByTitle('Back to projects')).toBeNull();
-    expect(screen.queryByTestId('footer-divider')).toBeNull();
     expect(screen.queryByTestId('footer-tools')).toBeNull();
   });
 
@@ -181,9 +174,8 @@ describe('footer control row', () => {
       expect(screen.getByTitle('Design')).toBeInTheDocument();
       expect(row).toHaveClass('opacity-0', 'blur-sm');
       act(() => vi.advanceTimersByTime(100));
-      // swapped: no Design, no ▶; the track eases to [AI · Terminal · Settings], clipped while it moves, content fading in
+      // swapped: no Design; the track eases to [AI · Terminal · Settings], clipped while it moves, content fading in
       expect(screen.queryByTitle('Design')).toBeNull();
-      expect(screen.queryByTestId('preview-toggle')).toBeNull();
       expect(track.style.width).toBe('88px'); // [AI · Terminal · Settings] 88
       expect(track).toHaveClass('overflow-hidden');
       expect(row).toHaveClass('opacity-100', 'blur-none');

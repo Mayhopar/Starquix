@@ -882,6 +882,9 @@ function EditorContent({ projectId, onProjectMissing }: EditorContentProps) {
 
   if (error) throw new Error(error);
 
+  const previewTitle = isPreview ? 'Exit preview (Esc)' : 'Preview';
+  const PreviewIcon = isPreview ? PauseIcon : PlayIcon;
+
   return (
     <DndContext
       sensors={sensors}
@@ -903,11 +906,11 @@ function EditorContent({ projectId, onProjectMissing }: EditorContentProps) {
           icon={<HomeFilledIcon className="w-4 h-4" />} onClick={() => void handleBackToProjects()} />
         <div className="ml-auto flex items-center gap-2">
           {/* ⏸ stays reachable even if the canvas goes away while previewing */}
-          {(designSurface || isPreview) && <Button variant="ghost" size="sm" iconOnly aria-label={isPreview ? 'Exit preview (Esc)' : 'Preview'}
-            title={isPreview ? 'Exit preview (Esc)' : 'Preview'} icon={isPreview ? <PauseIcon className="w-4 h-4" /> : <PlayIcon className="w-4 h-4" />}
-            onClick={() => window.dispatchEvent(new Event('sq:toggle-preview'))} />}
-          {deployGithub ? <Button variant="outline" size="sm" label="Publish" onClick={() => setPublishWindow('publish')} />
-            : isWebDemo() && (
+          {(designSurface || isPreview) && <Button variant="ghost" size="sm" iconOnly aria-label={previewTitle} title={previewTitle}
+            icon={<PreviewIcon className="w-4 h-4" />} onClick={() => window.dispatchEvent(new Event('sq:toggle-preview'))} />}
+          {deployGithub ? (
+            <Button variant="outline" size="sm" label="Publish" onClick={() => setPublishWindow('publish')} />
+          ) : isWebDemo() && (
             <DesktopOnly feature="publish" placement="bottom-end">
               <Button variant="outline" size="sm" label="Publish" title="Publish (desktop app)" />
             </DesktopOnly>
@@ -916,10 +919,10 @@ function EditorContent({ projectId, onProjectMissing }: EditorContentProps) {
       </TitleBar>
       {/* Editor Layout */}
       <div ref={layoutRef} className="relative flex-1 min-h-0 mx-1 mb-1 flex overflow-hidden rounded-xl sq-inset">
-        {/* task-116: preview hides every chrome surface — the canvas iframe
-            goes full-window and the footer collapses to a single ⏸. The panels
+        {/* task-116: preview hides every chrome surface but the title bar — the
+            canvas iframe fills this inset box and the footer hides. The panels
             SLIDE out rather than pop: kept mounted, translated off-screen, and
-            lifted to z-50 ONLY in preview so they ride over the fixed full-window
+            lifted to z-50 ONLY in preview so they ride over the fixed
             iframe (z-40) as they go. motion-reduce respects the OS setting.
             Both panels float over the canvas (absolute, the same positioning), so
             the canvas is always the whole window and ⌘\ (sidebarsHidden) only hides

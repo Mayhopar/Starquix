@@ -65,10 +65,10 @@ type Props = {
   isExporting?: boolean;
   /** Versions + GitHub panel; omitted off desktop (no project folder to version). */
   onVersions?: () => void;
-  /** The Agent window (prototype, owner 2026-11-30: in the Settings bar; Publish is in the title bar); omitted off desktop. */
+  /** The Agent window (prototype, owner 2026-11-30: in the Settings bar); omitted off desktop. */
   onAgent?: () => void;
   /** No page canvas on screen (variables/post editor, Content/Database tab):
-   *  the Design tab, its tools and ▶ make no sense and are hidden. */
+   *  the Design tab and its tools make no sense and are hidden. */
   hideTools?: boolean;
   /** Component library from Editor — avoids a duplicate scan-components fetch */
   componentLibrary?: ScannedComponent[];
@@ -84,20 +84,18 @@ function Divider(): React.ReactElement {
   return <div className="w-px h-6 bg-stroke self-center" />;
 }
 
-/** The footer's "this one is on" look — tools, the ▶ toggle and the open tab alike. A white pill on the light Bg
+/** The footer's "this one is on" look — tools and the open tab alike. A white pill on the light Bg
  *  (1.04:1, yellow icon 1.9:1) read as no selection at all; the primary fill + its label pair is legible in both modes. */
 const FOOTER_ON = 'bg-btn-primary-fill-default text-btn-primary-text-default hover:bg-btn-primary-fill-default hover:text-btn-primary-text-default';
 
-/** Footer toolbar action — thin adapter over the kit Button (36px rounded-lg
- *  geometry; `compact` = the 28px control strip under the panel). */
-function FooterButton({ onClick, title, icon, active, disabled, testId, compact }: {
+/** Footer toolbar action — thin adapter over the kit Button (36px rounded-lg geometry). */
+function FooterButton({ onClick, title, icon, active, disabled, testId }: {
   onClick: (e: React.MouseEvent) => void;
   title: string;
   icon: React.ReactNode;
   active?: boolean;
   disabled?: boolean;
   testId?: string;
-  compact?: boolean;
 }): React.ReactElement {
   return (
     <Button
@@ -109,10 +107,7 @@ function FooterButton({ onClick, title, icon, active, disabled, testId, compact 
       aria-label={title}
       data-testid={testId}
       icon={icon}
-      className={cx(
-        compact ? 'w-7 h-7 rounded-md' : 'w-9 h-9 rounded-lg',
-        active && FOOTER_ON,
-      )}
+      className={cx('w-9 h-9 rounded-lg', active && FOOTER_ON)}
     />
   );
 }
@@ -185,8 +180,6 @@ const SHAPE_TOOLS: Array<{ kind: ShapeKind; title: string; icon: React.ReactElem
 
 const PenIcon = <SharedPencilIcon className="w-6 h-6" />;
 
-// Preview mode (task-116) — filled reads better than stroked at this size.
-
 // The strip's Add tab — hoisted like the icons above: the Footer re-renders about 10×/s while the agent streams.
 const AddIcon = <PlusLargeIcon className="w-4 h-4" />;
 
@@ -222,7 +215,7 @@ const CHAT_HEIGHT = 360;
 const TERMINAL_DEFAULT_WIDTH = 720;
 const TERMINAL_DEFAULT_HEIGHT = 320;
 
-// Tab buttons in the compact control strip: 28px squares, like ▶.
+// Tab buttons in the compact control strip: 28px squares.
 const TAB_SIZE = 28;
 // The strip's chrome around its items: 1px border + p-1, both sides.
 const CONTROL_TAB_CHROME = 2 + 8;
@@ -594,14 +587,10 @@ export function Footer({ projectId, onOpenModal, addOpen = false, onCloseAdd, on
       })}
     </div>
   );
-  // The bar's track is explicitly px-sized like the panel (every control is
-  // TAB_SIZE: tabs gap-0.5), so it can
-  // ease px→px and the collapsing panel lands exactly on it.
+  // The bar's track is explicitly px-sized like the panel (TAB_SIZE tabs, gap-0.5),
+  // so it can ease px→px and the collapsing panel lands exactly on it.
   const tabCount = controls === 'preview' ? 0 : stripTabs.length + (showAdd ? 1 : 0); // canvas: AI · Terminal · Add · Design · Settings
-  const barParts = [
-    ...(tabCount ? [tabCount * TAB_SIZE + (tabCount - 1) * 2] : []),
-  ];
-  const trackWidth = barParts.reduce((a, b) => a + b, 0) + Math.max(0, barParts.length - 1) * 4;
+  const trackWidth = tabCount ? tabCount * TAB_SIZE + (tabCount - 1) * 2 : 0;
   const controlTabWidth = CONTROL_TAB_CHROME + trackWidth;
 
   const hasContext = contextElements.length > 0;
@@ -631,7 +620,6 @@ export function Footer({ projectId, onOpenModal, addOpen = false, onCloseAdd, on
       setActiveTool('ai');
     }
   }, [isPreview, setActiveTool]);
-
 
   let placeholder: string;
   if (!hasApiKey) {
@@ -768,7 +756,7 @@ export function Footer({ projectId, onOpenModal, addOpen = false, onCloseAdd, on
           fades back in. overflow-hidden only mid-switch — it would clip the
           shapes flyout. */}
       {/* ONE T-shaped surface (owner sketch, 2026-10-12): the tab's panel on
-          top, the compact [tabs] ▶ bar hanging from its bottom edge, joined by
+          top, the compact [tabs] bar hanging from its bottom edge, joined by
           concave fillets — drawn as ONE SVG outline (footerOutline.ts) whose
           `d` morphs on the switch curve; the panel and bar boxes are
           transparent content holders. The shadow is a drop-shadow on the
