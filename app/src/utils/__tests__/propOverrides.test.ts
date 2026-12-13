@@ -319,3 +319,17 @@ describe('BlogSlot layout per instance (task-244 L10)', () => {
   });
 });
 
+// The shape userPrompts.ts "Components the Editor Can Edit" teaches agents.
+describe('an agent-written item component placed once per item', () => {
+  it('a text edit on the 2nd tag rewrites only that tag; the component stays as written', async () => {
+    const ITEM = 'src/components/Question.astro', PAGE_FILE = 'src/pages/index.astro';
+    const item = '---\n---\n<div class="py-4">\n  <h2 class="text-xl">{Astro.props.h2Text ?? "Question"}</h2>\n  <p class="text-sm">{Astro.props.pText ?? "Answer"}</p>\n</div>\n';
+    const page = "---\nimport Question from '../components/Question.astro';\n---\n<section>\n"
+      + ['First', 'Second', 'Third'].map((n) => `  <Question h2Text="${n} question" pText="${n} answer" />\n`).join('') + '</section>\n';
+    const out = await planOverride(reader({ [ITEM]: item, [PAGE_FILE]: page }),
+      [{ component: ITEM, usage: { file: PAGE_FILE, ...lineOf(page, '<Question', 1) } }],
+      { file: ITEM, ...lineOf(item, '<h2') }, 'h2', 'text', 'Edited question');
+    expect(out.map((c) => c.file)).toEqual([PAGE_FILE]);
+    expect(out[0].afterSource).toBe(page.replace('h2Text="Second question"', 'h2Text="Edited question"'));
+  });
+});

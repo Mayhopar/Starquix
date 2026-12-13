@@ -22,7 +22,7 @@ import { generateCommandTools, type ToolCallLogEntry } from '../tools/commandToo
 import { buildToolCtx, createBatchGuard } from '../tools/buildToolCtx';
 import { isMockEnabled, runMockAgent } from '../dev/mockRunner';
 import { buildAutoContext, formatAutoContext, buildPageStructureContext, buildVariablesContext, buildBlogContext } from '../tools/autoContext';
-import { loadCustomPrompts, DEFAULT_SYSTEM_PROMPT } from '../prompts/userPrompts';
+import { loadCustomPrompts, DEFAULT_SYSTEM_PROMPT, EDITABLE_COMPONENTS_RULE } from '../prompts/userPrompts';
 import { getActiveStyleSection, loadBundledThemes } from '../styles/styleLibrary';
 import { CONFIRM_RULE } from '../tools/commandRegistry';
 import type { AIMessage, AIContextElement, AIActivity, AIThought, AIFailureCode } from '../types';
@@ -228,7 +228,7 @@ export function useAIAgent(
       // CONFIRM_RULE rides outside the user-editable base prompt: a custom prompt must never unlock a public deploy.
       // The part that is the same on every request comes first and is measured (stableChars below), so the
       // provider's prompt cache keeps it across a run's tool steps. Nothing per-request may go into it or ahead of it.
-      const stablePrompt = [basePrompt, CONFIRM_RULE, getActiveStyleSection(projectId)].filter(Boolean).join('\n\n');
+      const stablePrompt = [basePrompt, EDITABLE_COMPONENTS_RULE, CONFIRM_RULE, getActiveStyleSection(projectId)].filter(Boolean).join('\n\n');
       const systemPrompt = [stablePrompt, formatAutoContext(autoContext), variablesContext, blogContext, pageStructure]
         .filter(Boolean)
         .join('\n\n');

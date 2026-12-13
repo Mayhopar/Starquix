@@ -6,7 +6,7 @@ import { z } from 'zod';
 import type { ToolExecutionContext } from '@/ai/tools/commandTools';
 import { CONFIRM_RULE } from '@/ai/tools/commandRegistry';
 import { selectCurrentBreakpoint, selectCurrentPageId } from '@/store/selectors';
-import { loadCustomPrompts, DEFAULT_SYSTEM_PROMPT } from '@/ai/prompts/userPrompts';
+import { loadCustomPrompts, DEFAULT_SYSTEM_PROMPT, EDITABLE_COMPONENTS_RULE } from '@/ai/prompts/userPrompts';
 import { getActiveStyleName, getActiveStyleSection, loadBundledThemes } from '@/ai/styles/styleLibrary';
 
 /** The coding-agent skill, shipped with every get_project so any agent gets it
@@ -34,7 +34,7 @@ export function extraTools(ctx: ToolExecutionContext, meta: ExtraToolMeta) {
         // (custom override or default) + AGENT_GUIDE + the active style section. Read per
         // call so a style switch in the editor reaches the agent at once.
         await loadBundledThemes(); // themes.json is lazy — a bundled active style must resolve
-        const designGuide = [loadCustomPrompts().systemPrompt ?? DEFAULT_SYSTEM_PROMPT, AGENT_GUIDE, getActiveStyleSection(meta.projectId)].filter(Boolean).join('\n\n');
+        const designGuide = [loadCustomPrompts().systemPrompt ?? DEFAULT_SYSTEM_PROMPT, EDITABLE_COMPONENTS_RULE, AGENT_GUIDE, getActiveStyleSection(meta.projectId)].filter(Boolean).join('\n\n');
         return {
         projectId: meta.projectId,
         projectName: meta.projectName ?? '',
