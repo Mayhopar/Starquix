@@ -37,6 +37,8 @@ export interface BlogBinding {
   filter: { field: string; not?: boolean } | null;
   sort: BlogSort | null;
   limit: number | null;
+  /** The list skips future-dated posts in production builds (scheduled posts). */
+  gated: boolean;
   pagination: BlogPagination;
   /** The href prefix of the card link template (`/works/` for `/works/${post.slug}`). */
   href: string | null;
@@ -52,7 +54,7 @@ export interface BlogBinding {
 }
 
 export const UNBOUND: BlogBinding = {
-  hasSlot: true, collection: null, filter: null, sort: null, limit: null,
+  hasSlot: true, collection: null, filter: null, sort: null, limit: null, gated: false,
   pagination: { kind: 'none' }, href: null, custom: false, slot: 0, postsVar: 'posts', slotCount: 1,
 };
 
@@ -71,6 +73,11 @@ export const SORT_CODE: Record<BlogSort, string> = {
   'title-asc': '.sort((a, b) => a.data.title.localeCompare(b.data.title))',
   'title-desc': '.sort((a, b) => b.data.title.localeCompare(a.data.title))',
 };
+/** Scheduled posts: a production build skips posts dated after the build. The canvas runs `astro dev`, so future posts
+ *  stay editable there. `new Date()` reads a z.coerce.date() Date and a z.string() date alike; an Invalid Date (no date)
+ *  compares false, so the post is kept. The parser matches this text verbatim. */
+export const DATE_GATE = '!import.meta.env.PROD || !(new Date(p.data.date) > new Date())';
+export const GATE_FILTER = `.filter((p) => ${DATE_GATE})`;
 const LIMIT_RE = /\.slice\(0, (\d+)\)/;
 const HREF_RE = /href=\{`([^`$]*)\$\{post\.(?:slug|id)\}`\}/; // legacy entries link by slug, content-layer ones by id
 const PAGINATE_RE = /paginate\(posts, \{ pageSize: (\d+) \}\)/;
@@ -143,6 +150,7 @@ export function parseBlogBindings(source: string): BlogBinding[] {
     const sort = (Object.keys(SORT_CODE) as BlogSort[]).find((k) => expr.includes(SORT_CODE[k])) ?? null;
     const limitMatch = expr.match(LIMIT_RE);
     const limit = limitMatch ? Number(limitMatch[1]) : null;
+    const gated = squash(expr).includes(squash(GATE_FILTER));
     const paginate = postsVar === 'posts' ? frontmatter.match(PAGINATE_RE) : null;
     const loadMore = block.match(LOAD_MORE_RE);
     const pagination: BlogPagination = paginate
@@ -153,11 +161,11 @@ export function parseBlogBindings(source: string): BlogBinding[] {
     // Canonical = the expression is EXACTLY what emit would produce for these
     // settings, whitespace aside (a hand-squashed chain is still ours) — and a
     // getStaticPaths block is ours only with the canonical paginate call.
-    const custom = squash(expr) !== squash(emitPostsExpression({ collection, filter, sort, limit }))
+    const custom = squash(expr) !== squash(emitPostsExpression({ collection, filter, sort, limit, gated }))
       || (/export async function getStaticPaths/.test(frontmatter) && !(postsVar === 'posts' && paginate))
       || (numberedVar && slot !== 0)
       || isForeignPosts(block);
-    return { ...base, collection, filter, sort, limit, pagination, href, custom, postsVar };
+    return { ...base, collection, filter, sort, limit, gated, pagination, href, custom, postsVar };
   });
 }
 
@@ -183,13 +191,14 @@ export const parseFilterToken = (t: string | null | undefined): BlogBinding['fil
   !t ? null : t.startsWith('!') ? { field: t.slice(1), not: true } : { field: t };
 
 /** The right-hand side of `const posts = …` (no trailing `;`). */
-export function emitPostsExpression(b: Pick<BlogBinding, 'collection' | 'filter' | 'sort' | 'limit'>): string {
+export function emitPostsExpression(b: Pick<BlogBinding, 'collection' | 'filter' | 'sort' | 'limit'> & { gated?: boolean }): string {
   const fetch = b.filter
     ? `(await getCollection('${b.collection}', (p) => ${b.filter.not ? '!' : ''}p.data.${b.filter.field}))`
     : `(await getCollection('${b.collection}'))`;
+  const gate = b.gated ? `\n  ${GATE_FILTER}` : '';
   const sort = b.sort ? `\n  ${SORT_CODE[b.sort]}` : '';
   const limit = b.limit != null ? `\n  .slice(0, ${b.limit})` : '';
-  return `${fetch}${sort}${limit}`;
+  return `${fetch}${gate}${sort}${limit}`;
 }
 
 /**
