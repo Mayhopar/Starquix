@@ -1,7 +1,7 @@
 import 'fake-indexeddb/auto';
 import React from 'react';
 import { describe, it, expect, beforeEach, vi } from 'vitest';
-import { act, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, render, screen, waitFor } from '@testing-library/react';
 import { db } from '@/db';
 
 vi.mock('@/services/ThemeProcessor', () => ({
@@ -19,6 +19,7 @@ function Probe() {
       <div data-testid="active">{api.activeTheme}</div>
       <div data-testid="themes">{api.themes.map((t) => t.name).join(',')}</div>
       <div data-testid="uploads">{api.enabledUploads.join(',')}</div>
+      <div data-testid="hidden">{api.hiddenBuiltIns.join(',')}</div>
     </>
   );
 }
@@ -73,6 +74,23 @@ describe('ThemesLibraryProvider — the project theme (⌘K)', () => {
     mount('p1');
     await waitFor(() => expect(screen.getByTestId('active').textContent).toBe('starquix'));
     await waitFor(async () => expect((await row('p1'))?.themeId).toBe('starquix'));
+  });
+
+  it('built-ins deleted in Assets stay hidden for this project only, and are never read as uploads', async () => {
+    mount('p1');
+    await waitFor(() => expect(screen.getByTestId('active').textContent).toBe('classic'));
+    await act(() => api.setBuiltInsHidden(['library/Hero2.astro', 'library/Hero3.astro'], true));
+    expect(screen.getByTestId('hidden').textContent).toBe('library/Hero2.astro,library/Hero3.astro');
+    await act(() => api.setBuiltInsHidden(['library/Hero3.astro'], false));
+    expect(screen.getByTestId('hidden').textContent).toBe('library/Hero2.astro');
+    cleanup();
+    mount('p1'); // reopened: read back from the database
+    await waitFor(() => expect(screen.getByTestId('hidden').textContent).toBe('library/Hero2.astro'));
+    expect(screen.getByTestId('uploads').textContent).toBe('');
+    cleanup();
+    mount('p2');
+    await waitFor(() => expect(screen.getByTestId('active').textContent).toBe('classic'));
+    expect(screen.getByTestId('hidden').textContent).toBe('');
   });
 
   it('deleting an upload that is on removes it from the project; the built-in choice stays', async () => {

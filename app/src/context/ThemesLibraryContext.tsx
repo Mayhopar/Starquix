@@ -8,7 +8,9 @@ import React, { useCallback, useContext, useEffect, useMemo, useState } from 're
 import { db } from '@/db';
 import type { DBTheme, DBThemeComponent } from '@/db/types';
 import { processThemeZip } from '@/services/ThemeProcessor';
-import { readEnabledUploads, readProjectLibraryTheme, saveProjectLibraryTheme, saveUploadEnabled } from '@/services/projectLibraryTheme';
+import {
+  readEnabledUploads, readHiddenBuiltIns, readProjectLibraryTheme, saveBuiltInsHidden, saveProjectLibraryTheme, saveUploadEnabled,
+} from '@/services/projectLibraryTheme';
 import { DEFAULT_LIBRARY_THEME, NO_LIBRARY_THEME, resolveProjectTheme, uploadThemeId, uploadedThemeOf } from '@/utils/libraryThemes';
 import { stableContext } from '@/utils/stableContext';
 
@@ -78,6 +80,9 @@ export interface ThemesLibraryContextValue {
   /** Uploads switched on in ⌘K for the open project. */
   enabledUploads: string[];
   setUploadEnabled: (themeId: string, enabled: boolean) => Promise<void>;
+  /** Built-in library component paths deleted in Assets: hidden in this project (Assets and ⌘K). */
+  hiddenBuiltIns: string[];
+  setBuiltInsHidden: (paths: string[], hidden: boolean) => Promise<void>;
   /** Stores the ZIP as a theme and returns its id (processThemeZip's checks throw). */
   uploadNewTheme: (name: string, file: File) => Promise<string>;
   /** Deletes an upload and every project's switch for it. Returns its ⌘Z: every removed or moved row back. */
@@ -94,6 +99,7 @@ export const ThemesLibraryProvider: React.FC<{ projectId?: string; children: Rea
   const [themes, setThemes] = useState<ThemeListItem[]>([]);
   const [activeTheme, setActiveThemeState] = useState<string>(DEFAULT_LIBRARY_THEME);
   const [enabledUploads, setEnabledUploads] = useState<string[]>([]);
+  const [hiddenBuiltIns, setHiddenBuiltIns] = useState<string[]>(NO_PATHS);
 
   const readThemes = useCallback(async () => {
     setThemes((await db.themes.toArray()).map(dbThemeToListItem));
@@ -106,8 +112,9 @@ export const ThemesLibraryProvider: React.FC<{ projectId?: string; children: Rea
   useEffect(() => {
     if (!projectId) return;
     (async () => {
-      const [saved, uploaded, enabled] = await Promise.all(
-        [readProjectLibraryTheme(projectId), db.themes.toCollection().primaryKeys(), readEnabledUploads(projectId)]);
+      const [saved, uploaded, enabled, hidden] = await Promise.all([readProjectLibraryTheme(projectId),
+        db.themes.toCollection().primaryKeys(), readEnabledUploads(projectId), readHiddenBuiltIns(projectId)]);
+      setHiddenBuiltIns(hidden);
       let theme = resolveProjectTheme(saved, new Set(uploaded.map(String)));
       // A picked upload from before uploads had their own switch: that upload on, no built-in (what ⌘K showed then).
       const legacy = uploadedThemeOf(theme);
@@ -190,12 +197,19 @@ export const ThemesLibraryProvider: React.FC<{ projectId?: string; children: Rea
     setEnabledUploads((prev) => [...prev.filter((id) => id !== themeId), ...(enabled ? [themeId] : [])]);
   }, [projectId]);
 
+  const setBuiltInsHidden = useCallback(async (paths: string[], hidden: boolean) => {
+    if (projectId) await saveBuiltInsHidden(projectId, paths, hidden);
+    setHiddenBuiltIns((prev) => [...prev.filter((p) => !paths.includes(p)), ...(hidden ? paths : [])]);
+  }, [projectId]);
+
   const getThemeComponents = useCallback(async (themeId: string) =>
     (await db.themeComponents.where('themeId').equals(themeId).toArray()).map(dbComponentToPublic), []);
 
   const value = useMemo<ThemesLibraryContextValue>(
-    () => ({ themes, activeTheme, enabledUploads, setUploadEnabled, uploadNewTheme, deleteTheme, setActiveTheme, getThemeComponents }),
-    [themes, activeTheme, enabledUploads, setUploadEnabled, uploadNewTheme, deleteTheme, setActiveTheme, getThemeComponents],
+    () => ({ themes, activeTheme, enabledUploads, setUploadEnabled, hiddenBuiltIns, setBuiltInsHidden,
+      uploadNewTheme, deleteTheme, setActiveTheme, getThemeComponents }),
+    [themes, activeTheme, enabledUploads, setUploadEnabled, hiddenBuiltIns, setBuiltInsHidden,
+      uploadNewTheme, deleteTheme, setActiveTheme, getThemeComponents],
   );
 
   return <ThemesLibraryContext.Provider value={value}>{children}</ThemesLibraryContext.Provider>;
@@ -210,6 +224,15 @@ export const useThemesLibrary = (): ThemesLibraryContextValue => {
   if (!context) throw new Error('useThemesLibrary must be used within a ThemesLibraryProvider');
   return context;
 };
+
+const NO_PATHS: string[] = [];
+const noHide = async () => {};
+
+/** Built-ins hidden in this project; outside the provider (tests, non-editor pages) none. */
+export const useHiddenBuiltIns = (): string[] => useContext(ThemesLibraryContext)?.hiddenBuiltIns ?? NO_PATHS;
+/** Hides or shows built-ins in this project; outside the provider a no-op. */
+export const useSetBuiltInsHidden = (): ThemesLibraryContextValue['setBuiltInsHidden'] =>
+  useContext(ThemesLibraryContext)?.setBuiltInsHidden ?? noHide;
 
 /** The project's ⌘K theme; outside the provider (tests, non-editor pages) the default. */
 export const useActiveLibraryTheme = (): string =>

@@ -47,7 +47,7 @@ export function useThemeUpload() {
 }
 
 export const ThemePicker: React.FC<{ onUpload: () => void; uploading: boolean }> = ({ onUpload, uploading }) => {
-  const { themes, activeTheme, setActiveTheme, enabledUploads, setUploadEnabled, deleteTheme } = useThemesLibrary();
+  const { themes, activeTheme, setActiveTheme, enabledUploads, setUploadEnabled, deleteTheme, hiddenBuiltIns, setBuiltInsHidden } = useThemesLibrary();
   const [isOpen, setIsOpen] = useState(false);
   const undo = useOptionalUndoContext();
   const triggerRef = useRef<HTMLButtonElement>(null);
@@ -113,6 +113,11 @@ export const ThemePicker: React.FC<{ onUpload: () => void; uploading: boolean }>
           (next) => { setUploadEnabled(t._id, next).catch(failed('switch')); },
           { title: 'Delete library', act: () => remove(t._id) }))}
         <div className="border-t border-stroke mt-1 pt-1">
+          {hiddenBuiltIns.length > 0 && (
+            // Components deleted in Assets come back here (also ⌘Z right after the delete).
+            <MenuItem label={`Show ${hiddenBuiltIns.length} deleted component${hiddenBuiltIns.length === 1 ? '' : 's'}`}
+              onSelect={() => { setBuiltInsHidden(hiddenBuiltIns, false).catch(failed('restore')); }} />
+          )}
           <MenuItem onSelect={() => { close(); onUpload(); }} label="Upload library…" icon={<UploadIcon className="w-4 h-4" />} />
         </div>
       </Menu>

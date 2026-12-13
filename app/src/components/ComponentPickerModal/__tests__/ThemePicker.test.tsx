@@ -12,6 +12,8 @@ const lib = {
   setActiveTheme: vi.fn(async () => {}),
   enabledUploads: [] as string[],
   setUploadEnabled: vi.fn(async () => {}),
+  hiddenBuiltIns: [] as string[],
+  setBuiltInsHidden: vi.fn(async () => {}),
   deleteTheme: vi.fn(async () => undoDelete),
   uploadNewTheme: vi.fn(async () => 'new-id'),
 };
@@ -36,7 +38,7 @@ const pickZip = (file: File) => act(async () => {
 });
 
 describe('ThemePicker (⌘K tab row)', () => {
-  beforeEach(() => { vi.clearAllMocks(); lib.activeTheme = 'starquix'; lib.enabledUploads = []; });
+  beforeEach(() => { vi.clearAllMocks(); lib.activeTheme = 'starquix'; lib.enabledUploads = []; lib.hiddenBuiltIns = []; });
 
   it('lists every library with its on/off checkbox; the button names the ones that are on', () => {
     lib.enabledUploads = ['t1'];
@@ -64,6 +66,17 @@ describe('ThemePicker (⌘K tab row)', () => {
     fireEvent.click(screen.getByRole('checkbox', { name: 'Show Agency kit' }));
     expect(lib.setUploadEnabled).toHaveBeenLastCalledWith('t1', true);
     expect(lib.deleteTheme).not.toHaveBeenCalled();
+  });
+
+  it('components deleted in Assets come back from the menu; with none deleted there is no such item', () => {
+    render(<Harness />);
+    open();
+    expect(screen.queryByRole('menuitem', { name: /deleted component/ })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: /^Libraries: / })); // close
+    lib.hiddenBuiltIns = ['library/Hero2.astro', 'library/Hero3.astro'];
+    open();
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Show 2 deleted components' }));
+    expect(lib.setBuiltInsHidden).toHaveBeenCalledWith(['library/Hero2.astro', 'library/Hero3.astro'], false);
   });
 
   it('the trash on a built-in that is on removes it from this project; one that is off has no trash', () => {
