@@ -3,7 +3,7 @@
 // UI dispatch, AI tools, and TypeScript types all derive from this registry.
 
 import { z } from 'zod';
-import { VARIABLE_TYPES } from '@/core/variables/types';
+import { VARIABLE_TYPES, type TextStyleProps } from '@/core/variables/types';
 import { PAGE_SEO_FIELDS, type PageSeoField } from '@/store/seo/headSeo';
 import { BREAKPOINTS, BREAKPOINT_ORDER, type Breakpoint } from '@/store/types';
 
@@ -636,11 +636,13 @@ const variableValueSchema = z.discriminatedUnion('type', [
   }),
   z.object({
     type: z.literal('text'),
-    fontFamily: z.string().optional().describe('CSS font-family, e.g. "\'Inter\', sans-serif" or "var(--font-heading)"'),
-    fontSize: z.string().optional().describe('CSS font-size, e.g. "48px", "3rem" or "clamp(2.25rem, 5vw, 3.5rem)" (one style for every screen size)'),
-    fontWeight: z.string().optional().describe('e.g. "700"'),
-    lineHeight: z.string().optional().describe('e.g. "1.1" or "56px"'),
-    letterSpacing: z.string().optional().describe('e.g. "-0.02em"'),
+    ...{
+      fontFamily: z.string().optional().describe('CSS font-family, e.g. "\'Inter\', sans-serif" or "var(--font-heading)"'),
+      fontSize: z.string().optional().describe('CSS font-size, e.g. "48px", "3rem" or "clamp(2.25rem, 5vw, 3.5rem)" (one style for every screen size)'),
+      fontWeight: z.string().optional().describe('e.g. "700"'),
+      lineHeight: z.string().optional().describe('e.g. "1.1" or "56px"'),
+      letterSpacing: z.string().optional().describe('e.g. "-0.02em"'),
+    } satisfies Record<keyof TextStyleProps, z.ZodTypeAny>,
   }).describe('A text style. On update, fields left out keep their value and "" clears one.'),
 ]);
 
