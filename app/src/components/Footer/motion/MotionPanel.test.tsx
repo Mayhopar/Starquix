@@ -1,0 +1,118 @@
+import { describe, it, expect, beforeEach, vi } from 'vitest';
+import { render, screen, fireEvent, waitFor } from '@testing-library/react';
+
+const h = vi.hoisted(() => ({
+  key: 'src/pages/index.astro:5:3' as string | null,
+  classes: 'p-4',
+  store: null as string | null,
+  scanned: [] as Array<{ key: string; tagName: string; classes: string }>,
+  projectId: 'p1',
+  setClasses: vi.fn(),
+  select: vi.fn(),
+  setPreview: vi.fn(),
+  localFetch: vi.fn(),
+}));
+
+vi.mock('@/context/SelectionContext', () => ({
+  useSelectedElement: () => ({ key: h.key, classes: h.classes }),
+  useSelectionContext: () => ({ select: h.select }),
+  useScannedElements: () => ({ scannedElements: h.scanned, scannedByKey: new Map(h.scanned.map(e => [e.key, e])) }),
+}));
+vi.mock('@/context/ClassStoreContext', () => ({
+  useClassStore: () => ({ setClasses: h.setClasses, getStoredClasses: () => h.store }),
+  useElementClasses: () => h.store,
+}));
+vi.mock('@/context/ToolContext', () => ({ useTool: () => ({ setPreview: h.setPreview }) }));
+vi.mock('@/store/hooks', () => ({ useProjectId: () => h.projectId }));
+vi.mock('@/utils/localMode', () => ({ findLocalProjectEntry: () => ({ path: '/Users/me/Starquix/site' }), PROJECT_NOT_READY: 'not ready' }));
+vi.mock('@/utils/sqLocalBase', () => ({ localFetch: h.localFetch }));
+
+import { MotionPanel } from './MotionPanel';
+
+const ok = () => Promise.resolve(new Response(JSON.stringify({ status: 'added', files: [] }), { status: 200 }));
+let project = 0;
+let posted: Array<{ type: string; payload: Record<string, unknown> }>;
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  Object.assign(h, { key: 'src/pages/index.astro:5:3', classes: 'p-4', store: null, scanned: [], projectId: `p${++project}` });
+  h.localFetch.mockImplementation(ok);
+  posted = [];
+  vi.spyOn(window, 'postMessage').mockImplementation((m: unknown) => { posted.push(m as (typeof posted)[number]); });
+});
+
+describe('MotionPanel', () => {
+  it('Page load: sets the project up once, writes the default entrance, and plays it', async () => {
+    render(<MotionPanel />);
+    fireEvent.click(screen.getByText('Page load'));
+    await waitFor(() => expect(h.setClasses).toHaveBeenCalledTimes(1));
+    expect(h.localFetch).toHaveBeenCalledWith('/__sq/local/motion-setup', expect.objectContaining({ method: 'POST', body: JSON.stringify({ path: '/Users/me/Starquix/site' }) }));
+    expect(h.setClasses).toHaveBeenCalledWith(h.key, 'p-4 animate-in fill-mode-both fade-in slide-in-from-bottom-6 duration-700 ease-out motion-reduce:animate-none');
+    expect(posted.at(-1)).toEqual({ type: 'SYNC_MOTION_PREVIEW', payload: expect.objectContaining({ key: h.key, action: 'play', duration: 700 }) });
+  });
+
+  it('a change writes onto the store\'s fresh classes and calls setup only once per project', async () => {
+    h.store = 'p-4 text-lg animate-in fill-mode-both fade-in duration-700 ease-out motion-reduce:animate-none';
+    render(<MotionPanel />);
+    fireEvent.change(screen.getByLabelText('Fade from'), { target: { value: '50' } });
+    await waitFor(() => expect(h.setClasses).toHaveBeenCalledTimes(1));
+    expect(h.setClasses).toHaveBeenLastCalledWith(h.key, 'p-4 text-lg animate-in fill-mode-both fade-in-50 duration-700 ease-out motion-reduce:animate-none');
+    fireEvent.change(screen.getByLabelText('Delay'), { target: { value: '200' } });
+    await waitFor(() => expect(h.setClasses).toHaveBeenCalledTimes(2));
+    expect(h.localFetch).toHaveBeenCalledTimes(1);
+  });
+
+  it('a refused setup shows the reason and the lines to copy, and writes nothing', async () => {
+    h.localFetch.mockImplementation(() => Promise.resolve(new Response(JSON.stringify({ error: 'Starquix could not edit tailwind.config.mjs.', manual: 'plugins: [sqMotion]' }), { status: 422 })));
+    render(<MotionPanel />);
+    fireEvent.click(screen.getByText('Scroll into view'));
+    expect(await screen.findByText('Starquix could not edit tailwind.config.mjs.')).toBeInTheDocument();
+    expect(screen.getByText('Copy lines')).toBeInTheDocument();
+    expect(h.setClasses).not.toHaveBeenCalled();
+  });
+
+  it('None removes the entrance without calling setup, and stops the preview', async () => {
+    h.store = 'p-4 animate-in fill-mode-both fade-in duration-700 ease-out motion-reduce:animate-none';
+    render(<MotionPanel />);
+    fireEvent.click(screen.getByText('None'));
+    await waitFor(() => expect(h.setClasses).toHaveBeenCalledWith(h.key, 'p-4'));
+    expect(h.localFetch).not.toHaveBeenCalled();
+    expect(posted.at(-1)?.payload).toEqual({ key: h.key, action: 'stop' });
+  });
+
+  it('scroll hides duration and delay; the slider pauses at its point', () => {
+    h.store = 'animate-in fill-mode-both fade-in ease-out [animation-timeline:view()] [animation-range:entry] motion-reduce:animate-none';
+    render(<MotionPanel />);
+    expect(screen.queryByLabelText('Duration')).toBeNull();
+    fireEvent.change(screen.getByLabelText('Scrub from start to end'), { target: { value: '40' } });
+    expect(posted.at(-1)?.payload).toMatchObject({ key: h.key, action: 'seek', progress: 0.4 });
+  });
+
+  it('a hand-coded animation is "Custom, from code" with a preview button and no controls', () => {
+    h.store = 'lg:motion-safe:animate-edm-scene p-4';
+    render(<MotionPanel />);
+    expect(screen.getByText(/Custom, from code: lg:motion-safe:animate-edm-scene/)).toBeInTheDocument();
+    expect(screen.queryByText('Page load')).toBeNull();
+    fireEvent.click(screen.getByText('Open preview'));
+    expect(h.setPreview).toHaveBeenCalledWith(true);
+  });
+
+  it('with nothing selected, lists the page\'s animated elements and selects one on click', () => {
+    h.key = null;
+    h.scanned = [
+      { key: 'a', tagName: 'H1', classes: 'text-4xl animate-in fade-in' },
+      { key: 'b', tagName: 'P', classes: 'text-base' },
+    ];
+    render(<MotionPanel />);
+    fireEvent.click(screen.getByText('<h1> animate-in'));
+    expect(h.select).toHaveBeenCalledWith('a', expect.objectContaining({ classes: 'text-4xl animate-in fade-in' }));
+    expect(screen.queryByText(/<p>/)).toBeNull();
+  });
+
+  it('warns when the element has its own transform or transitions', () => {
+    h.store = '-translate-x-1/2 transition-opacity animate-in fade-in duration-700 ease-out';
+    render(<MotionPanel />);
+    expect(screen.getByText(/own transform/)).toBeInTheDocument();
+    expect(screen.getByText(/also time this element/)).toBeInTheDocument();
+  });
+});

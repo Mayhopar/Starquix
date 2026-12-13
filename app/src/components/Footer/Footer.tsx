@@ -35,6 +35,7 @@ import {
   HistoryIcon,
   ServerIcon,
   ShapesIcon,
+  MotionIcon,
   SparklesIcon,
   SunIcon,
   TerminalIcon,
@@ -43,6 +44,7 @@ import {
 } from '@/assets/icons';
 import type { ShapeKind } from '@/components/Canvas/shapeMarkup';
 import { TerminalView } from '@/components/Terminal/TerminalView';
+import { MotionPanel } from './motion/MotionPanel';
 import { isDesktop } from '@/services/desktopDriver';
 import { isWebDemo } from '@/services/webDesktop';
 import { DesktopOnly } from '@/components/DesktopOnly';
@@ -51,7 +53,7 @@ import { shortcutLabel } from '@/utils/platform';
 
 import { hasChatKey } from '@/ai/types';
 
-type FooterTab = 'manual' | 'ai' | 'terminal' | 'settings';
+type FooterTab = 'manual' | 'motion' | 'ai' | 'terminal' | 'settings';
 /** The tabs whose panel is a big resizable surface (not the hugging tools bar). */
 type BigTab = 'ai' | 'terminal';
 
@@ -202,11 +204,16 @@ const PauseIcon = <SharedPauseIcon className="w-4 h-4" />;
 // The strip's Add tab — hoisted like the icons above: the Footer re-renders about 10×/s while the agent streams.
 const AddIcon = <PlusLargeIcon className="w-4 h-4" />;
 
+/** Tabs about the canvas: hidden, with their panels, when there is no canvas. */
+const CANVAS_TABS: readonly FooterTab[] = ['manual', 'motion'];
+
 const SEGMENT_TABS: { tab: FooterTab; title: string; icon: React.ReactNode }[] = [
   { tab: 'ai', title: 'AI', icon: <SparklesIcon className="w-4 h-4" /> },
   // The project's shell (desktop/src/terminal.mjs): claude / codex / opencode start there already connected (MCP).
   { tab: 'terminal', title: 'Terminal', icon: <TerminalIcon className="w-4 h-4" /> },
   { tab: 'manual', title: 'Design', icon: <ShapesIcon className="w-4 h-4" /> },
+  // The selected element's entrance animation (docs/plans/2026-12-13-motion-tab-design.md).
+  { tab: 'motion', title: 'Motion', icon: <MotionIcon className="w-4 h-4" /> },
   { tab: 'settings', title: 'Settings', icon: <GearIcon className="w-4 h-4" /> },
 ];
 
@@ -564,9 +571,9 @@ export function Footer({ projectId, onOpenModal, addOpen = false, onCloseAdd, on
   // The strip's tabs; on a canvas Add sits after Terminal. tabCount below counts exactly these.
   // The web demo has no shell (cloud web-demo/DESIGN.md security #4): Terminal stays in its place, locked — it opens the
   // desktop-app card (DesktopOnly), never the panel.
-  const stripTabs = SEGMENT_TABS.filter(({ tab }) => tab !== 'manual' || controls === 'canvas');
+  const stripTabs = SEGMENT_TABS.filter(({ tab }) => !CANVAS_TABS.includes(tab) || controls === 'canvas');
   const showAdd = controls === 'canvas';
-  const addAfter: FooterTab = 'terminal'; // AI · Terminal · Add · Design · Settings
+  const addAfter: FooterTab = 'terminal'; // AI · Terminal · Add · Design · Motion · Settings
   const segmentedControl = (
     <div className="flex gap-0.5">
       {stripTabs.map(({ tab, title, icon }) => {
@@ -609,7 +616,7 @@ export function Footer({ projectId, onOpenModal, addOpen = false, onCloseAdd, on
   // The bar's track is explicitly px-sized like the panel (every control is
   // TAB_SIZE: tabs gap-0.5; 🏠 | tabs | ▶ gap-1 around 1px dividers), so it can
   // ease px→px and the collapsing panel lands exactly on it.
-  const tabCount = controls === 'preview' ? 0 : stripTabs.length + (showAdd ? 1 : 0); // canvas: AI · Terminal · Add · Design · Settings
+  const tabCount = controls === 'preview' ? 0 : stripTabs.length + (showAdd ? 1 : 0); // canvas: AI · Terminal · Add · Design · Motion · Settings
   const showPlay = controls !== 'noCanvas';
   const showHome = !!onHome && controls !== 'preview';
   const barParts = [
@@ -668,7 +675,7 @@ export function Footer({ projectId, onOpenModal, addOpen = false, onCloseAdd, on
   // Design has nothing to show without a canvas. It follows the bar's
   // DISPLAYED controls: its content blur+fades out with the bar's, and on the
   // swap the panel and the bar resize in the same beat — one motion.
-  const panelVisibleIn = (mode: typeof controls) => mode !== 'preview' && !collapsed && !(displayedTab === 'manual' && mode === 'noCanvas');
+  const panelVisibleIn = (mode: typeof controls) => mode !== 'preview' && !collapsed && !(CANVAS_TABS.includes(displayedTab) && mode === 'noCanvas');
   const chatVisible = displayedTab === 'ai' && controls !== 'preview';
   const bigPanel = (displayedTab === 'ai' || displayedTab === 'terminal') && controls !== 'preview';
   const chatTabs = chatVisible; // the chat's strip of sessions
@@ -1009,6 +1016,8 @@ export function Footer({ projectId, onOpenModal, addOpen = false, onCloseAdd, on
               />
             </>
           )}
+
+          {displayedTab === 'motion' && <MotionPanel />}
 
           {displayedTab === 'settings' && (
             <>

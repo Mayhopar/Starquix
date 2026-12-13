@@ -65,7 +65,7 @@ const fade = () => screen.getByTestId('footer-tools').parentElement!.parentEleme
 /** Frames, one act() each, so every state update lands before the next frame (the motion is rAF-driven). */
 const frames = (ms: number) => { for (let t = 0; t < ms; t += 16) act(() => vi.advanceTimersByTime(16)); };
 const settle = () => frames(PANEL_MOTION.closeMs + PANEL_MOTION.openMs + 120);
-const BAR = 232; // 🏠 | [AI · Terminal · Add · Design · Settings] | ▶ in its border box
+const BAR = 262; // 🏠 | [AI · Terminal · Add · Design · Motion · Settings] | ▶ in its border box
 const PILL = `path("${footerOutlinePath({ bar: { w: BAR, h: 38 }, panel: null })}")`;
 
 beforeEach(() => {
