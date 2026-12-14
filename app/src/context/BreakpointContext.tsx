@@ -58,7 +58,7 @@ interface BreakpointProviderProps {
 }
 
 // Map store breakpoint ('base') to context breakpoint ('xs')
-function mapStoreToContext(storeBreakpoint: StoreBreakpoint): BreakpointName {
+export function mapStoreToContext(storeBreakpoint: StoreBreakpoint): BreakpointName {
   return storeBreakpoint === 'base' ? 'xs' : storeBreakpoint;
 }
 

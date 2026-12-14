@@ -19,7 +19,7 @@ const IDENT = /[\w$]+/y;
 const NUMBER = /-?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?/iy;
 
 /** The index past any spaces and comments at `i`. */
-export function skip(src: string, i: number): number {
+function skip(src: string, i: number): number {
   SPACE.lastIndex = i;
   SPACE.exec(src);
   return SPACE.lastIndex;

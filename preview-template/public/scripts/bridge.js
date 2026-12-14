@@ -3525,13 +3525,8 @@ IFrameBridge.prototype.toggleDesignModeListeners = function(add) {
       var target = a.effect.target;
       var key = this.getElementKey(target);
       if (!key) continue;
-      var pseudo = a.effect.pseudoElement || null;
-      var style = getComputedStyle(target, pseudo);
-      var names = style.animationName.split(',').map(function(s) { return s.trim(); });
-      var timelines = String(style.animationTimeline || 'auto').split(',').map(function(s) { return s.trim(); });
       var timing = a.effect.getComputedTiming();
-      var item = { key: key, name: a.animationName, pseudo: pseudo, loop: timing.iterations === Infinity,
-        timeline: timelines[Math.max(0, names.indexOf(a.animationName)) % timelines.length] || 'auto' };
+      var item = { key: key, name: a.animationName, pseudo: a.effect.pseudoElement || null, loop: timing.iterations === Infinity };
       if (a.timeline && a.timeline !== document.timeline) {
         var start = this.motionRange(a.rangeStart, 0), end = this.motionRange(a.rangeEnd, 100);
         if (start === null || end === null) continue;
@@ -3560,7 +3555,8 @@ IFrameBridge.prototype.toggleDesignModeListeners = function(add) {
   IFrameBridge.prototype.motionResolve = function(key, base, add, reply) {
     var element = this.findElementByKey(key);
     if (!element || !element.parentNode || !add.length || typeof CSS === 'undefined') { reply(null); return; }
-    var holder = document.createElement('div');
+    // A span holder: the mutation observer rescans the page when a div is added (SIGNIFICANT_MUTATION_TAGS).
+    var holder = document.createElement('span');
     holder.style.display = 'none';
     holder.setAttribute('aria-hidden', 'true');
     var probe = document.createElement(element.tagName);

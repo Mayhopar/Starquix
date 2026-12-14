@@ -159,7 +159,7 @@ describe('v3 key points', () => {
 
   it('writes the pairs back at their offsets', () => {
     const m: Motion = { name: 'edm-c1-spin1', axis: 'time', loop: true, points: pointsOf(spin1, 0, 10000)! };
-    const out = desiredStops({ ...m, found: { source: {} as never, start: 0, end: 10000, pseudo: null, timeline: 'auto' } });
+    const out = desiredStops({ ...m, found: { source: {} as never, start: 0, end: 10000, pseudo: null } });
     expect(out.map(s => Math.round(s.offset * 1e5) / 1e5)).toEqual([0, 0.26407, 0.26417, 0.30573, 0.30583, 1]);
     expect(out.every(s => !('animation-timing-function' in s.css))).toBe(true);
   });
@@ -181,7 +181,7 @@ describe('v3 key points', () => {
 
   it('adds a found point with only the edited property', () => {
     const m: Motion = { name: 'n', axis: 'time', loop: false, points: pointsOf(spin1, 0, 10000)!,
-      found: { source: {} as never, start: 0, end: 10000, pseudo: null, timeline: 'auto' } };
+      found: { source: {} as never, start: 0, end: 10000, pseudo: null } };
     const next = setCss(m, 5000, { color: 'rgb(255, 0, 0)' });
     expect(next.points.find(p => p.at === 5000)!.css).toEqual({ color: 'rgb(255, 0, 0)' });
     expect(next.points.filter(p => p.at !== 5000)).toEqual(m.points);

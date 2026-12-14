@@ -798,10 +798,8 @@ export interface MotionPreviewMessage {
 }
 
 /** Motion tab: a question to the canvas frame (bridge geometry.ts handleMotionQuery). */
-export interface MotionQueryMessage {
-  type: 'MOTION_QUERY';
-  payload: { requestId: string } & ({ kind: 'animations' } | { kind: 'resolve'; key: string; base: string[]; add: string[] });
-}
+export type MotionQuery = { kind: 'animations' } | { kind: 'resolve'; key: string; base: string[]; add: string[] };
+export interface MotionQueryMessage { type: 'MOTION_QUERY'; payload: { requestId: string } & MotionQuery }
 export interface MotionQueryResultMessage { type: 'MOTION_QUERY_RESULT'; payload: { requestId: string; result: unknown } }
 
 export interface TransferAssetMessage {

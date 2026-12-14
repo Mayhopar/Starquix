@@ -197,7 +197,7 @@ describe('Motion timeline', () => {
         'tailwind.config.mjs': `import mocks from './tailwind/mocks.mjs';\nconst parts = [mocks];\n`,
         'tailwind/mocks.mjs': `export default { keyframes: {\n  "spin1": {\n    "0%": { "opacity": "0" },\n    "26.407%": { "opacity": "0" },\n    "26.417%": { "opacity": "1" },\n    "100%": { "opacity": "1" },\n  },\n} };\n`,
       };
-      h.animations = [{ key: SPAN, name: 'spin1', pseudo: null, axis: 'time', start: 0, end: 10000, loop: true, timeline: 'auto' }];
+      h.animations = [{ key: SPAN, name: 'spin1', pseudo: null, axis: 'time', start: 0, end: 10000, loop: true }];
     });
 
     it('shows its key points on the page\'s span; dragging its bar only selects', async () => {

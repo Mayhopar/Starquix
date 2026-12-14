@@ -7,10 +7,10 @@
 import { useEffect, useMemo, useState } from 'react';
 import { parseClasses } from '@/components/DesignBar/utils';
 import { getPropertyGroup } from '@/core/classes/properties';
-import { overlayClasses, recordDiff } from './cssClasses';
+import { overlayClasses, recordDiff, split } from './cssClasses';
 import { askFrames } from './motionQuery';
 import { pointIndexAt, setCss, type Css } from './motionKeyframes';
-import { useMotionUi, useRecordTarget } from './useMotion';
+import { useRecordingAt, useRecordTarget } from './useMotion';
 
 export interface MotionRecorder {
   /** The classes the Design bar shows. */
@@ -27,11 +27,11 @@ export interface MotionRecorder {
  * frame's breakpoint, which resolves new classes (lg: rules only run in the lg frame).
  */
 export function useMotionRecorder(key: string | null, base: string, breakpoint: string, frame = breakpoint): MotionRecorder | null {
-  const ui = useMotionUi();
+  const at = useRecordingAt();
   const target = useRecordTarget();
   const [problem, setProblem] = useState<string | null>(null);
   const motion = target?.item.read.motion ?? null;
-  const index = motion && ui.open && ui.recording && key === target!.item.element.key ? pointIndexAt(motion, ui.at) : -1;
+  const index = motion && at !== null && key === target!.item.element.key ? pointIndexAt(motion, at) : -1;
   const point = index >= 0 ? motion!.points[index] : null;
   useEffect(() => setProblem(null), [key, point?.at]);
 
@@ -51,7 +51,7 @@ export function useMotionRecorder(key: string | null, base: string, breakpoint: 
         let set: Css = {};
         if (add.length) {
           const groups = new Set(add.map(getPropertyGroup));
-          const own = parseClasses(base).filter(t => !groups.has(getPropertyGroup(t.replace(/^(?:[\w/-]+:)*/, ''))));
+          const own = parseClasses(base).filter(t => !groups.has(getPropertyGroup(split(t).base)));
           const resolved = await askFrames<Css>({ kind: 'resolve', key, base: own, add }, frame);
           if (!resolved || !Object.keys(resolved).length) {
             setProblem(`${add.join(' ')} sets no CSS here, so nothing was saved.`);

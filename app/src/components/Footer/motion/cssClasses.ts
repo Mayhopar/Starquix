@@ -50,7 +50,8 @@ export function cssToClasses(css: Css): Map<string, string> {
   return out;
 }
 
-const split = (t: string) => { const lead = VARIANT_LEAD.exec(t)![1]; return { lead, base: t.slice(lead.length) }; };
+/** A class split at its variant lead (lg:, hover:, [@supports...]:). */
+export const split = (t: string) => { const lead = VARIANT_LEAD.exec(t)![1]; return { lead, base: t.slice(lead.length) }; };
 
 /**
  * The classes the Design bar shows while recording: the element's own, with the key point's on the canvas breakpoint

@@ -44,6 +44,8 @@ export function setMotionUi(patch: Partial<MotionUi>) {
   emit();
 }
 export const useMotionUi = () => useSyncExternalStore(subscribe, () => ui);
+/** The playhead while a ◆ records, else null: the Design bar re-renders on a scrub only while it records. */
+export const useRecordingAt = () => useSyncExternalStore(subscribe, () => (ui.open && ui.recording ? ui.at : null));
 
 /** The element whose key point records, and the writer that saves it. The timeline sets it while a ◆ records;
  *  useMotionRecorder reads it, so the Design bar needs no Motion context of its own. */
@@ -74,11 +76,16 @@ let parts: { files: string[]; texts: Map<string, string | null>; merged: Map<str
 let askingAnimations: Promise<void> | null = null;
 let readingParts: Promise<void> | null = null;
 
+/** The last report as JSON: a rescan that reports the same animations keeps the read, so rows do not re-read. */
+let animationsJson = '';
+
 function loadAnimations(breakpoint: string) {
   askingAnimations ??= askFrames<FoundAnimation[]>({ kind: 'animations' }, breakpoint).then((list) => {
+    const json = JSON.stringify(list ?? []);
+    if (animations && json === animationsJson) return;
     const next = new Map<string, FoundAnimation[]>();
     for (const a of list ?? []) next.set(a.key, [...next.get(a.key) ?? [], a]);
-    animations = next; filesVersion++; emit();
+    animations = next; animationsJson = json; filesVersion++; emit();
   }).finally(() => { askingAnimations = null; });
   return askingAnimations;
 }
@@ -88,16 +95,16 @@ const merge = (files: string[], texts: Map<string, string | null>) => mergeSourc
 function loadParts() {
   readingParts ??= (async () => {
     const read = (f: string) => readLocalFile(f).catch(() => null);
-    for (const config of CONFIG_FILES) {
-      const text = await read(config);
-      if (text === null) continue;
-      const files = partFiles(config, text);
-      const texts = new Map<string, string | null>([[config, text], ...await Promise.all(files.slice(1).map(async f => [f, await read(f)] as const))]);
-      parts = { files, texts, merged: merge(files, texts) };
-      return;
-    }
-    parts = { files: [], texts: new Map(), merged: new Map() };
-  })().then(() => { filesVersion++; emit(); }).finally(() => { readingParts = null; });
+    // The first config that exists wins (CONFIG_FILES order).
+    const configs = await Promise.all(CONFIG_FILES.map(read));
+    const i = configs.findIndex(t => t !== null);
+    const files = i < 0 ? [] : partFiles(CONFIG_FILES[i], configs[i]!);
+    const texts = new Map<string, string | null>(i < 0 ? [] : [[CONFIG_FILES[i], configs[i]], ...await Promise.all(files.slice(1).map(async f => [f, await read(f)] as const))]);
+    // Unchanged files keep the read, so a rescan does not re-read every row.
+    if (parts && files.join() === parts.files.join() && files.every(f => texts.get(f) === parts!.texts.get(f))) return;
+    parts = { files, texts, merged: merge(files, texts) };
+    filesVersion++; emit();
+  })().finally(() => { readingParts = null; });
   return readingParts;
 }
 
@@ -132,10 +139,9 @@ export function useMotionItems(only?: string | null): MotionItem[] {
   useEffect(() => {
     const wanted = new Set(scannedElements.filter(e => (getStoredClasses(e.key) ?? e.classes).includes('animate-[sq-')).map(e => fileOfKey(e.key)));
     wanted.forEach(f => void loadFile(f));
-    // Each scan asks again: a scan follows each page reload, an agent's edits included.
-    void loadAnimations(breakpoint);
-    void loadParts();
-  }, [scannedElements, breakpoint]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [scannedElements]); // eslint-disable-line react-hooks/exhaustive-deps
+  // Each scan asks again: a scan follows each page reload, an agent's edits included. A selection change does not.
+  useEffect(() => { void loadAnimations(breakpoint); void loadParts(); }, [all, breakpoint]);
   return useMemo(() => {
     const users = animations ? usersOf(animations) : new Map<string, number>();
     return scannedElements.map((element) => {

@@ -12,7 +12,7 @@ import { PlayIcon, StopIcon } from '@/assets/icons';
 import { useSelectedElement, useSelectionContext } from '@/context/SelectionContext';
 import { selectOptionsFor } from '@/utils/selectOptions';
 import { motionDragStore } from '@/components/Canvas/motionDragStore';
-import { ends, formatAt, movePoint, pointIndexAt, poseAt, previewTime, round, type Motion, type MotionAxis } from './motionKeyframes';
+import { ends, formatAt, movePoint, pointIndexAt, poseAt, previewTime, round, span, type Motion, type MotionAxis } from './motionKeyframes';
 import {
   autoKey, playMotion, postPreview, seekMotion, setMotionUi, setRecordTarget, useMotionItems, useMotionUi, useMotionWriter, type MotionItem,
 } from './useMotion';
@@ -45,7 +45,7 @@ export function MotionTimeline() {
   const rows = items.filter(i => i.read.motion?.axis === ui.axis || (ui.axis === 'time' && i.read.custom.length)
     || (i === selected && !i.read.motion && !i.read.custom.length));
   const motionOf = (i: MotionItem) => (drag?.key === i.element.key ? drag.motion : i.read.motion);
-  const total = timelineLength(ui.axis, rows.map(i => { const m = motionOf(i); return m ? m.found ? m.found.end : ends(m)[1] : 0; }));
+  const total = timelineLength(ui.axis, rows.map(i => { const m = motionOf(i); return m ? span(m)[1] : 0; }));
   // A found time motion can start before 0 (a negative delay): its part before 0 sits at 0.
   const pct = (at: number) => `${(Math.max(0, at) / total) * 100}%`;
   /** The element a ◆ click started recording for: selecting another element ends it. */
@@ -74,7 +74,8 @@ export function MotionTimeline() {
   }, [ui.recording]);
 
   // Hold every row at the playhead; the selected element can be dragged there.
-  const holdKey = JSON.stringify(rows.map(i => [i.element.key, motionOf(i)]));
+  // The found keyframe's parsed source is left out: the points carry every change, and the source is large.
+  const holdKey = JSON.stringify(rows.map(i => [i.element.key, motionOf(i)]), (k, v) => (k === 'source' ? undefined : v));
   useEffect(() => {
     if (playhead !== null) return;
     const now = new Set<string>();
@@ -139,7 +140,7 @@ export function MotionTimeline() {
     if (e.type === 'pointerdown') { stop(); e.currentTarget.setPointerCapture(e.pointerId); }
     else if (!e.currentTarget.hasPointerCapture(e.pointerId)) return;
     const at = snapTo(ui.axis, atOf(e.clientX));
-    setMotionUi(e.type === 'pointerdown' ? { at, recording: false } : { at });
+    setMotionUi({ at, recording: false });
   };
 
   // A row: drag a ◆ to move that key point, the bar to move them all; a click selects (a ◆ also moves the playhead).
@@ -172,7 +173,7 @@ export function MotionTimeline() {
   };
 
   const at = playhead ?? ui.at;
-  const recordingIndex = ui.recording && selected?.read.motion ? pointIndexAt(selected.read.motion, ui.at) : -1;
+  const recordingIndex = recordItem ? pointIndexAt(recordItem.read.motion!, ui.at) : -1;
   const ticks = ui.axis === 'time'
     ? Array.from({ length: total / 100 + 1 }, (_, i) => ({ v: i * 100, major: i % 5 === 0 }))
     : Array.from({ length: 21 }, (_, i) => ({ v: i * 5, major: i % 5 === 0 }));

@@ -1122,7 +1122,7 @@ export const DesignBar: React.FC<DesignBarProps> = ({ onClassesChange }) => {
   // Regression: __tests__/DesignBar.classMergeBase.test.tsx
   const baseClasses =
     storeClasses ?? scannedByKey.get(key ?? '')?.classes ?? selectedClasses ?? '';
-  const recorder = useMotionRecorder(key, baseClasses, activeBreakpoint === PRIMARY_BREAKPOINT ? 'xs' : activeBreakpoint, viewportBreakpoint);
+  const recorder = useMotionRecorder(key, baseClasses, activeBreakpoint, viewportBreakpoint);
   // While a Motion key point records, every Design bar write lands in the key point (useMotionRecorder): the blocks see
   // the point's classes, and each edit starts from them.
   const setClasses = recorder ? recorder.setClasses : classStore.setClasses;

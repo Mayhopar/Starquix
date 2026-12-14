@@ -1,15 +1,16 @@
+import type { MotionQuery } from '@/bridge/types';
+
 /**
  * Questions from the Motion tab to the canvas frames (bridge MOTION_QUERY, design:
  * docs/plans/2026-12-14-motion-v3-design.md). Every frame answers; the frame showing `breakpoint` wins, because lg:
  * classes only run there. Another frame's answer is taken after 400 ms, and no answer in 3 s gives null.
  */
-type Query = { kind: 'animations' } | { kind: 'resolve'; key: string; base: string[]; add: string[] };
 interface Pending { breakpoint: string; settle: (v: unknown) => void; fallback?: unknown; timer: ReturnType<typeof setTimeout> }
 const pending = new Map<string, Pending>();
 let seq = 0;
 
 /** `breakpoint`: the canvas frame's breakpoint as the Design bar names it ('xs' for the base frame). */
-export function askFrames<T>(query: Query, breakpoint: string): Promise<T | null> {
+export function askFrames<T>(query: MotionQuery, breakpoint: string): Promise<T | null> {
   const requestId = `motion-${++seq}`;
   return new Promise((resolve) => {
     const settle = (v: unknown) => {

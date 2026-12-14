@@ -20,7 +20,6 @@ function renderStop(k: SourceKeyframe, offset: number, css: Css): string {
  *  keep them when a site has them. */
 export function rewriteKeyframe(src: string, k: SourceKeyframe, stops: Stop[]): string {
   const used = new Set<number>();
-  let kept = 0;
   const parts: { offset: number; text: string }[] = [];
   for (const s of k.stops) {
     const hits: number[] = [];
@@ -31,10 +30,9 @@ export function rewriteKeyframe(src: string, k: SourceKeyframe, stops: Stop[]): 
     }
     if (hits.length < s.offsets.length) continue;
     hits.forEach(j => used.add(j));
-    kept++;
     parts.push({ offset: Math.min(...s.offsets), text: src.slice(s.start, s.end) });
   }
-  if (kept === k.stops.length && used.size === stops.length) return src;
+  if (parts.length === k.stops.length && used.size === stops.length) return src;
   stops.forEach((d, j) => { if (!used.has(j)) parts.push({ offset: d.offset, text: renderStop(k, d.offset, d.css) }); });
   parts.sort((a, b) => a.offset - b.offset);
   const first = k.stops[0];

@@ -9,7 +9,7 @@ const motion: Motion = {
     { at: 0, css: { translate: 'calc(1px + 2px) 0px', opacity: '0' }, ease: 'hold' },
     { at: 5000, css: { opacity: '1' }, ease: 'linear' },
   ],
-  found: { source: {} as never, start: 0, end: 10000, pseudo: null, timeline: 'auto' },
+  found: { source: {} as never, start: 0, end: 10000, pseudo: null },
 };
 
 vi.mock('@/context/ToolContext', () => ({ useTool: () => ({ setPreview: vi.fn() }) }));

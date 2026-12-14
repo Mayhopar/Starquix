@@ -11,7 +11,7 @@ const PARTS = ['pages.mjs', 'mocks.mjs', 'mocks-fade.mjs'];
 const motionOf = (file: string, src: string, name: string, start = 0, end = 10000): Motion => {
   const source = readPartKeyframes(file, src).get(name)!;
   const points = pointsOf(source.stops.flatMap(s => s.offsets.map(offset => ({ offset, css: s.css }))), start, end)!;
-  return { name, axis: 'time', loop: true, points, found: { source, start, end, pseudo: null, timeline: 'auto' } };
+  return { name, axis: 'time', loop: true, points, found: { source, start, end, pseudo: null } };
 };
 
 describe('writeFound', () => {

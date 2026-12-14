@@ -26,7 +26,7 @@ export interface SourceKeyframe {
 export const CONFIG_FILES = ['tailwind.config.mjs', 'tailwind.config.js', 'tailwind.config.cjs', 'tailwind.config.ts'];
 const KEYFRAMES_RE = /\bkeyframes\s*[:=]\s*\{/g;
 
-export const kebab = (k: string) => (k.startsWith('--') ? k : k.replace(/[A-Z]/g, c => `-${c.toLowerCase()}`));
+const kebab = (k: string) => (k.startsWith('--') ? k : k.replace(/[A-Z]/g, c => `-${c.toLowerCase()}`));
 export const camel = (k: string) => (k.startsWith('--') ? k : k.replace(/-([a-z])/g, (_, c: string) => c.toUpperCase()));
 const offsetOf = (s: string) => (s === 'from' ? 0 : s === 'to' ? 1 : /^-?[\d.]+%$/.test(s) ? parseFloat(s) / 100 : NaN);
 

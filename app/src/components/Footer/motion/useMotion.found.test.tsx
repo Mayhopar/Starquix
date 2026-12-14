@@ -33,7 +33,7 @@ vi.mock('@/components/Footer/motion/motionQuery', () => ({ askFrames: () => new 
 import { useMotionItems, useMotionWriter } from './useMotion';
 import { setCss } from './motionKeyframes';
 
-const SPIN = { name: 'edm-c1-spin1', pseudo: null, axis: 'time', start: 0, end: 10000, loop: true, timeline: 'auto' };
+const SPIN = { name: 'edm-c1-spin1', pseudo: null, axis: 'time', start: 0, end: 10000, loop: true };
 
 describe('found motions', () => {
   it('reads loading until the page reports, then the part keyframes with their users', async () => {

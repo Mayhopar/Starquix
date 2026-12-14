@@ -9,7 +9,7 @@ const spin1 = [
   { offset: 1, css: { opacity: '1', visibility: 'visible', 'max-height': '28px' } },
 ];
 const motion: Motion = { name: 'edm-c1-spin1', axis: 'time', loop: true, points: pointsOf(spin1, 0, 10000)!,
-  found: { source: {} as never, start: 0, end: 10000, pseudo: null, timeline: 'auto' } };
+  found: { source: {} as never, start: 0, end: 10000, pseudo: null } };
 
 const h = vi.hoisted(() => ({
   ui: { open: true, recording: true, at: 0, axis: 'time' },
@@ -18,7 +18,7 @@ const h = vi.hoisted(() => ({
 }));
 const item = { element: { key: 'k1', tagName: 'SPAN' }, classes: 'p-4', read: { motion, custom: [] } };
 const target = { item, write: (...a: unknown[]) => h.write(...a) };
-vi.mock('./useMotion', () => ({ useMotionUi: () => h.ui, useRecordTarget: () => target }));
+vi.mock('./useMotion', () => ({ useRecordingAt: () => (h.ui.open && h.ui.recording ? h.ui.at : null), useRecordTarget: () => target }));
 vi.mock('./motionQuery', () => ({ askFrames: h.ask }));
 
 import { useMotionRecorder } from './useMotionRecorder';
