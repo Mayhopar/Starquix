@@ -25,7 +25,8 @@ interface ImportProjectModalProps {
 
 type State = 'idle' | 'reading' | 'importing' | 'capturing' | 'choosing' | 'error';
 type Source = 'astro' | 'wordpress';
-const SOURCES = [{ value: 'astro', label: 'Astro website' }, { value: 'wordpress', label: 'WordPress' }];
+// 'wordpress' and the 'WordPress Import …' counts keep their old names so the numbers stay comparable; the tab takes any site.
+const SOURCES = [{ value: 'astro', label: 'Astro website' }, { value: 'wordpress', label: 'Website address' }];
 const NO_NAMES: Record<Source, string> = { astro: '', wordpress: '' };
 
 export const ImportProjectModal: React.FC<ImportProjectModalProps> = ({ isOpen, onClose, onImported }) => {
@@ -170,7 +171,7 @@ export const ImportProjectModal: React.FC<ImportProjectModalProps> = ({ isOpen, 
         ) : (
           <Form>
             {wp ? (
-              <Labeled label="Website URL" caption="Any public WordPress site. Up to 500 pages.">
+              <Labeled label="Website URL" caption="Any public website. Up to 500 pages.">
                 <Field size="lg" type="text" value={url} onChange={handleUrl} aria-label="Website URL" disabled={busy} placeholder="https://example.com" />
               </Labeled>
             ) : (<>

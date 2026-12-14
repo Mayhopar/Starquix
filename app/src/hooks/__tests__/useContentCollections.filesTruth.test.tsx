@@ -3,7 +3,8 @@
  * Dexie uploads into the WebContainer, keyed by the GLOBAL
  * `starquix:last-project-id` — so another project's posts landed in the wrong
  * container (2026-09-10). Files are truth and the WC runtime is gone: the hook
- * only reads collections — on mount and on every `sq:content-changed`.
+ * only reads collections — on mount, on every `sq:content-changed` and after
+ * outside disk changes under src/content (`sq:files-changed`).
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { renderHook, waitFor, act } from '@testing-library/react';
@@ -41,6 +42,24 @@ describe('useContentCollections (files-truth, no mount tier)', () => {
     unmount();
     window.dispatchEvent(new Event('sq:content-changed'));
     expect(h.fetchCollections).toHaveBeenCalledTimes(2);
+  });
+
+  // Issue 180: an agent's new post was listed in the sidebar, but the canvas's own copy of
+  // the list never re-read, so clicking the post opened nothing.
+  it('re-reads once per burst of outside disk changes under src/content; ignores other files', async () => {
+    const { result } = renderHook(() => useContentCollections());
+    await waitFor(() => expect(result.current.isLoading).toBe(false));
+    const disk = (files: string[], gone: string[] = []) =>
+      window.dispatchEvent(new CustomEvent('sq:files-changed', { detail: { projectId: 'p', files, gone } }));
+    act(() => { disk(['src/pages/index.astro']); });
+    await new Promise(r => setTimeout(r, 400));
+    expect(h.fetchCollections).toHaveBeenCalledTimes(1);
+    act(() => { disk(['src/content/blog/a.mdx']); disk(['src/content/blog/b.mdx']); });
+    await waitFor(() => expect(h.fetchCollections).toHaveBeenCalledTimes(2));
+    act(() => { disk([], ['src/content/blog/a.mdx']); });
+    await waitFor(() => expect(h.fetchCollections).toHaveBeenCalledTimes(3));
+    act(() => { disk(['src/content.config.ts']); });
+    await waitFor(() => expect(h.fetchCollections).toHaveBeenCalledTimes(4));
   });
 
   it('a read failure surfaces as error with empty collections', async () => {

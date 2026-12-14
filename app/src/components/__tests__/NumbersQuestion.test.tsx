@@ -20,7 +20,7 @@ describe('NumbersQuestion', () => {
     fireEvent.click(screen.getByText('What you can share'));
     fireEvent.click(screen.getByText('What you never share'));
     for (const line of ['You opened the app', 'You made a project', 'You used AI', 'You published a site, or a publish failed',
-      'You imported a WordPress site, and if it worked', "The desktop app's version, and Mac, Windows, Linux or other",
+      'You imported a website by its address, and if it worked', "The desktop app's version, and Mac, Windows, Linux or other",
       'The week you said yes, how many weeks ago that was, and a random ID (not your name)', 'Who you are: we never ask your name or email', 'Your AI chats and keys']) expect(screen.getByText(line)).toBeTruthy();
     expect(screen.getByText(/If you say no, nothing is sent\. If you say yes, we keep what you share for 12 months.*Cloudflare in the EU\..*we delete it/)).toBeTruthy();
     expect(fetch).not.toHaveBeenCalled();

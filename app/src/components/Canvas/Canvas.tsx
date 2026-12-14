@@ -803,7 +803,8 @@ export function Canvas({ activeDragId, isReorderPending, localInstance, runtimeF
 
   return (
     <div className="relative isolate flex-1 flex flex-col bg-bg-contrast overflow-hidden min-w-0">
-      {overlay && <div className="absolute inset-0 z-50 flex">{overlay}</div>}
+      {/* The floating side panels cover the canvas edges: the overlay fills the gap between them. */}
+      {overlay && <div className="absolute inset-y-0 z-50 flex" style={{ left: 'var(--sq-panel-left, 0px)', right: 'var(--sq-panel-right, 0px)' }}>{overlay}</div>}
       <div
         className="flex-1 flex flex-col min-h-0 min-w-0"
         // visibility (not display) keeps layout so bridge scan rects stay
