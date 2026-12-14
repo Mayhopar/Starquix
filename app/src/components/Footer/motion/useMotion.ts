@@ -14,7 +14,7 @@ import { getGestureScope } from '@/components/ui/valueGesture';
 import type { MotionPreviewMessage } from '@/bridge/types';
 import {
   findKeyframes, keyframesCss, newName, previewOf, previewTime, readElementMotion, setPose, upsertKeyframes,
-  writeMotionClasses, NEUTRAL, type ElementMotion, type Motion, type MotionAxis, type Pose,
+  writeMotionClasses, type ElementMotion, type Motion, type MotionAxis, type Pose,
 } from './motionKeyframes';
 
 // ── Shared state: the timeline's axis and playhead, and each file's keyframes ──
@@ -92,7 +92,7 @@ export function seekMotion(key: string, motion: Motion | null, at: number) {
 
 /** A motion with one key point at the element's own look, for a first drag. */
 const emptyMotion = (tag: string, axis: MotionAxis): Motion =>
-  ({ name: newName(tag), axis, loop: false, points: [{ at: 0, pose: NEUTRAL, ease: 'out' }] });
+  ({ name: newName(tag), axis, loop: false, points: [{ at: 0, css: {}, ease: 'out' }] });
 
 /**
  * Writes an element's motion (null removes it); resolves to an error message or null. The class goes first: the class
