@@ -1,7 +1,7 @@
 /**
- * Motion tab's class model: an entrance animation as tailwindcss-animate classes on the element's own line
- * (design: docs/plans/2026-12-13-motion-tab-design.md). The classes set the START state only; the element's own
- * look is the end state.
+ * v1 entrance classes (tailwindcss-animate: `animate-in fade-in slide-in-from-* …`), as agents and shadcn sites write
+ * them. The Motion tab reads them as two key points (motionKeyframes.ts fromV1) and removes them on the first edit;
+ * it writes its own format since v2 (design: docs/plans/2026-12-14-motion-keyframes-design.md).
  *
  * `motion-reduce:animate-none` guards reduced motion. `motion-safe:animate-in` cannot: Tailwind emits that rule after
  * `fade-in`, and `.animate-in` resets `--tw-enter-opacity: initial` (tailwindcss-animate/index.js:17), so fade, slide
@@ -9,19 +9,21 @@
  */
 
 import { parseClasses } from '@/components/DesignBar/utils';
-import type { MotionPreviewMessage } from '@/bridge/types';
+import { V3_SPACING_SCALE_PX } from '@/core/classes/vocabulary';
 
 export type MotionTrigger = 'none' | 'load' | 'scroll';
-export type SlideDir = 'top' | 'bottom' | 'left' | 'right';
+/** A start offset: px, or % of the element's own size (Tailwind's `full` and fractions). */
+export interface Len { v: number; unit: 'px' | '%' }
 export type MotionEase = 'linear' | 'in' | 'out' | 'in-out' | 'in-back' | 'out-back' | 'in-out-back';
 
 export interface MotionState {
   trigger: MotionTrigger;
-  /** Start opacity in % (0–100); null = no fade. */
+  /** Start opacity in % (0–100); null = 100, no fade. */
   fade: number | null;
-  /** Start offset: a direction and a Tailwind spacing key ('6' = 1.5rem, '' = the plugin's 100%). */
-  slide: { dir: SlideDir; distance: string } | null;
-  /** Start scale in % (95 = 0.95); null = no zoom. */
+  /** Start offset from the element's place: +x starts right of it, +y below it; null = 0. */
+  x: Len | null;
+  y: Len | null;
+  /** Start scale in % (95 = 0.95); null = 100. */
   zoom: number | null;
   /** Start blur in px; null = none. */
   blur: number | null;
@@ -32,7 +34,7 @@ export interface MotionState {
 
 /** What a first trigger pick starts from. */
 export const MOTION_DEFAULTS: MotionState = {
-  trigger: 'load', fade: 0, slide: { dir: 'bottom', distance: '6' }, zoom: null, blur: null, duration: 700, delay: 0, ease: 'out',
+  trigger: 'load', fade: 0, x: null, y: { v: 24, unit: 'px' }, zoom: null, blur: null, duration: 700, delay: 0, ease: 'out',
 };
 
 const PLUGIN_DURATION_MS = 150; // tailwindcss-animate's animationDuration.DEFAULT
@@ -44,6 +46,25 @@ const ZOOM_RE = /^zoom-in(?:-(\d+))?$/;
 const SLIDE_RE = /^slide-in-from-(top|bottom|left|right)(?:-(.+))?$/;
 const BLUR_RE = /^\[--tw-enter-blur:([\d.]+)px\]$/;
 const isStart = (t: string) => [FADE_RE, ZOOM_RE, SLIDE_RE, BLUR_RE].some(re => re.test(t));
+
+/** A slide value as a length: a spacing key, px, full or bare (100%), a fraction, or an arbitrary px/rem/% value. */
+function lenOf(value: string | undefined): Len | null {
+  if (value === undefined || value === 'full') return { v: 100, unit: '%' };
+  if (value === 'px') return { v: 1, unit: 'px' };
+  if (/^\d+(\.\d+)?$/.test(value)) return { v: Number(value) * 4, unit: 'px' };
+  const fraction = /^(\d+)\/(\d+)$/.exec(value);
+  if (fraction) return { v: Math.round((Number(fraction[1]) / Number(fraction[2])) * 10000) / 100, unit: '%' };
+  const arbitrary = /^\[([\d.]+)(px|rem|%)\]$/.exec(value);
+  if (!arbitrary) return null;
+  return arbitrary[2] === 'rem' ? { v: Number(arbitrary[1]) * 16, unit: 'px' } : { v: Number(arbitrary[1]), unit: arbitrary[2] as Len['unit'] };
+}
+
+/** A length as a slide value: Tailwind's spacing key when it has one, else an arbitrary value. */
+function slideValue({ v, unit }: Len): string {
+  if (unit === '%') return v === 100 ? 'full' : v === 50 ? '1/2' : `[${v}%]`;
+  if (v === 1) return 'px';
+  return V3_SPACING_SCALE_PX.has(v) ? String(v / 4) : `[${v}px]`;
+}
 const DURATION_RE = /^duration-(\d+)$/;
 const DELAY_RE = /^delay-(\d+)$/;
 /** Each easing as its Tailwind class and its CSS. The back curves are arbitrary values (easings.net), which set
@@ -67,6 +88,8 @@ const hasTransition = (tokens: string[]) => tokens.some(t => /^transition(-|$)/.
 
 function isCustom(token: string): boolean {
   if (FIXED.has(token)) return false;
+  // A slide value the tab cannot read back as a length is not one it can edit.
+  if (SLIDE_RE.test(token)) return !lenOf(SLIDE_RE.exec(token)![2]);
   if (!token.includes(':') || token.startsWith('[')) return ANIMATION_RE.test(token);
   // A variant on an animation class (md:animate-in, motion-safe:animate-x): not one the tab can edit.
   const base = lastSegment(token);
@@ -79,12 +102,21 @@ export function readMotion(classes: string | null | undefined): { state: MotionS
   // A bare fade-in / zoom-in is the plugin's 0.
   const num = (re: RegExp) => { const m = match(re); return m ? Number(m[1] ?? 0) : null; };
   const trigger: MotionTrigger = !tokens.includes('animate-in') ? 'none' : tokens.includes(SCROLL[0]) ? 'scroll' : 'load';
-  const slide = match(SLIDE_RE);
+  let x: Len | null = null;
+  let y: Len | null = null;
+  for (const token of tokens) {
+    const m = SLIDE_RE.exec(token);
+    const len = m && lenOf(m[2]);
+    if (!m || !len) continue;
+    const signed = m[1] === 'top' || m[1] === 'left' ? { ...len, v: -len.v } : len;
+    if (m[1] === 'left' || m[1] === 'right') x = signed; else y = signed;
+  }
   return {
     state: {
       trigger,
       fade: num(FADE_RE),
-      slide: slide ? { dir: slide[1] as SlideDir, distance: slide[2] ?? '' } : null,
+      x,
+      y,
       zoom: num(ZOOM_RE),
       blur: num(BLUR_RE),
       duration: num(DURATION_RE) ?? (trigger === 'scroll' ? MOTION_DEFAULTS.duration : PLUGIN_DURATION_MS),
@@ -94,6 +126,9 @@ export function readMotion(classes: string | null | undefined): { state: MotionS
     custom: tokens.filter(isCustom),
   };
 }
+
+const slide = (len: Len | null, negative: string, positive: string) =>
+  !!len?.v && `slide-in-from-${len.v < 0 ? negative : positive}-${slideValue({ ...len, v: Math.abs(len.v) })}`;
 
 /** The element's classes with its motion replaced by `state` (None removes it). Other classes keep their order. */
 export function writeMotion(classes: string | null | undefined, state: MotionState): string {
@@ -109,7 +144,8 @@ export function writeMotion(classes: string | null | undefined, state: MotionSta
   const motion = [
     'animate-in', 'fill-mode-both',
     state.fade !== null && (state.fade === 0 ? 'fade-in' : `fade-in-${state.fade}`),
-    state.slide && `slide-in-from-${state.slide.dir}${state.slide.distance ? `-${state.slide.distance}` : ''}`,
+    slide(state.x, 'left', 'right'),
+    slide(state.y, 'top', 'bottom'),
     state.zoom !== null && (state.zoom === 0 ? 'zoom-in' : `zoom-in-${state.zoom}`),
     state.blur && `[--tw-enter-blur:${state.blur}px]`,
     state.trigger === 'load' && `duration-${state.duration}`,
@@ -119,43 +155,4 @@ export function writeMotion(classes: string | null | undefined, state: MotionSta
     REDUCE,
   ].filter((t): t is string => !!t);
   return [...rest, ...motion].join(' ');
-}
-
-/** A Tailwind spacing key as CSS: '6' → 1.5rem, '1/2' → 50%, 'px' → 1px, '' and 'full' → 100%. */
-function spacingCss(key: string): string {
-  if (!key || key === 'full') return '100%';
-  if (key === 'px') return '1px';
-  const fraction = /^(\d+)\/(\d+)$/.exec(key);
-  if (fraction) return `${(Number(fraction[1]) / Number(fraction[2])) * 100}%`;
-  return /^\d+(\.\d+)?$/.test(key) ? `${Number(key) * 0.25}rem` : key.replace(/^\[|\]$/g, '');
-}
-
-export type MotionPreview = Required<Pick<MotionPreviewMessage['payload'], 'from' | 'duration' | 'delay' | 'easing'>>;
-
-/** The start state as one Web Animations keyframe, so the canvas can play it before the project's CSS has the classes.
- *  A scroll animation previews on a clock. */
-export function previewKeyframe(state: MotionState): MotionPreview {
-  const from: MotionPreview['from'] = {};
-  if (state.fade !== null) from.opacity = String(state.fade / 100);
-  const transform: string[] = [];
-  if (state.slide) {
-    const d = spacingCss(state.slide.distance);
-    const neg = state.slide.dir === 'top' || state.slide.dir === 'left' ? '-' : '';
-    transform.push(state.slide.dir === 'top' || state.slide.dir === 'bottom' ? `translate3d(0, ${neg}${d}, 0)` : `translate3d(${neg}${d}, 0, 0)`);
-  }
-  if (state.zoom !== null) transform.push(`scale(${state.zoom / 100})`);
-  if (transform.length) from.transform = transform.join(' ');
-  if (state.blur) from.filter = `blur(${state.blur}px)`;
-  const scroll = state.trigger === 'scroll';
-  return { from, duration: scroll ? MOTION_DEFAULTS.duration : state.duration, delay: scroll ? 0 : state.delay, easing: EASES[state.ease].css };
-}
-
-/** Warnings for the panel: the enter keyframe replaces the element's own transform at the start, and duration, delay
- *  and ease also time the element's transitions. */
-export function motionNotes(classes: string | null | undefined): { ownTransform: boolean; transition: boolean } {
-  const tokens = parseClasses(classes);
-  return {
-    ownTransform: tokens.some(t => /^-?(translate|scale|rotate|skew)-|^transform$/.test(lastSegment(t))),
-    transition: hasTransition(tokens),
-  };
 }

@@ -1,140 +1,167 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
-import { render, screen, fireEvent, waitFor } from '@testing-library/react';
+import { render, screen, fireEvent, waitFor, act } from '@testing-library/react';
 
 const h = vi.hoisted(() => ({
   selected: null as string | null,
   scanned: [] as Array<{ key: string; tagName: string; classes: string }>,
   store: {} as Record<string, string>,
+  file: '',
   setClasses: vi.fn(),
   select: vi.fn(),
-  localFetch: vi.fn(),
 }));
 
 vi.mock('@/context/SelectionContext', () => ({
-  useSelectedElement: () => ({ key: h.selected, classes: '' }),
+  useSelectedElement: () => ({ key: h.selected }),
   useSelectionContext: () => ({ select: h.select }),
-  useScannedElements: () => ({ scannedElements: h.scanned, scannedByKey: new Map(h.scanned.map(e => [e.key, e])) }),
+  useScannedElements: () => ({ scannedElements: h.scanned }),
 }));
 vi.mock('@/context/ClassStoreContext', () => ({
   useClassStore: () => ({ state: h.store, setClasses: h.setClasses, getStoredClasses: (k: string) => h.store[k] ?? null }),
 }));
-vi.mock('@/store/hooks', () => ({ useProjectId: () => 'p1' }));
-vi.mock('@/utils/localMode', () => ({ findLocalProjectEntry: () => ({ path: '/site' }), PROJECT_NOT_READY: 'not ready' }));
-vi.mock('@/utils/sqLocalBase', () => ({ localFetch: h.localFetch }));
+vi.mock('@/context/UndoContext', () => ({ useUndoContext: () => ({ takeSnapshot: vi.fn(), claimSnapshot: () => undefined }) }));
+vi.mock('@/utils/localElementSource', () => ({
+  readLocalFile: async () => h.file,
+  rewriteLocalFile: async (_f: string, compute: (before: string | null) => string) => { h.file = compute(h.file); return { created: false, changed: true }; },
+}));
 
-import { MotionTimeline, snap, spanOf, timelineLength } from './MotionTimeline';
-import { readMotion } from './motionClasses';
+import { MotionTimeline, snapTo, timelineLength } from './MotionTimeline';
+import { setMotionUi } from './useMotion';
+import { findKeyframes } from './motionKeyframes';
+import { motionDragStore } from '@/components/Canvas/motionDragStore';
 
-const LOAD = 'animate-in fill-mode-both fade-in duration-500 delay-200 ease-out motion-reduce:animate-none';
-const SCROLL = 'animate-in fill-mode-both fade-in ease-out [animation-timeline:view()] [animation-range:entry] motion-reduce:animate-none';
+const F = 'src/pages/index.astro';
+const H1 = `${F}:6:5`, P = `${F}:7:5`, IMG = `${F}:8:5`, DIV = `${F}:9:5`;
+// The elements' classes are in the file text: a write prunes keyframes nothing in the file uses.
+const FILE = `---\n---\n<h1 class="animate-[sq-h1-aa11_1000ms_linear_0ms_both]"/>\n<img class="animate-[sq-img-bb22_auto_linear_both]"/>\n<style is:global>
+  /* Starquix motion: edit in the Motion tab */
+  @keyframes sq-h1-aa11 {
+    0% { translate: 0px 40px; opacity: 0 }
+    100% { translate: 0px 0px; opacity: 1 }
+  }
+  @keyframes sq-img-bb22 {
+    0% { opacity: 0 }
+    100% { opacity: 1 }
+  }
+</style>\n`;
 let posted: Array<{ type: string; payload: Record<string, unknown> }>;
+const seeks = (key: string) => posted.filter(m => m.payload.key === key && m.payload.action === 'seek').map(m => m.payload);
 
 beforeEach(() => {
   vi.clearAllMocks();
+  setMotionUi({ axis: 'time', at: 0, open: false });
   h.selected = null;
   h.store = {};
+  h.file = FILE;
   h.scanned = [
-    { key: 'a', tagName: 'H1', classes: `text-4xl ${LOAD}` },
-    { key: 'b', tagName: 'P', classes: 'text-base' },
-    { key: 'c', tagName: 'IMG', classes: SCROLL },
-    { key: 'd', tagName: 'DIV', classes: 'lg:motion-safe:animate-edm-scene' },
+    { key: H1, tagName: 'H1', classes: 'text-4xl animate-[sq-h1-aa11_1000ms_linear_0ms_both] motion-reduce:animate-none' },
+    { key: P, tagName: 'P', classes: 'text-base' },
+    { key: IMG, tagName: 'IMG', classes: 'animate-[sq-img-bb22_auto_linear_both] [animation-timeline:view()] [animation-range:cover_0%_cover_50%]' },
+    { key: DIV, tagName: 'DIV', classes: 'lg:motion-safe:animate-edm-scene' },
   ];
-  h.setClasses.mockResolvedValue(true);
-  h.localFetch.mockImplementation(() => Promise.resolve(new Response('{"status":"ready","files":[]}', { status: 200 })));
+  h.setClasses.mockImplementation((k: string, c: string) => { h.store[k] = c; return Promise.resolve(true); });
   posted = [];
   vi.spyOn(window, 'postMessage').mockImplementation((m: unknown) => { posted.push(m as (typeof posted)[number]); });
-  // jsdom has no layout: the ruler is 1000px wide from x=0; a bar's box is its % of it.
-  vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
-    const left = parseFloat(this.style.left) * 10 || 0; const width = parseFloat(this.style.width) * 10 || 1000;
-    return { left, width, right: left + width, top: 0, bottom: 28, height: 28, x: left, y: 0, toJSON() {} } as DOMRect;
-  });
+  // jsdom has no layout: the ruler is 1000px wide from x=0.
+  vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue({ left: 0, width: 1000, right: 1000, top: 0, bottom: 28, height: 28, x: 0, y: 0, toJSON() {} } as DOMRect);
   Object.assign(Element.prototype, { setPointerCapture() {}, hasPointerCapture: () => true });
 });
 afterEach(() => vi.restoreAllMocks());
 
+const ready = () => screen.findByTestId(`motion-point-${H1}-1`);
+/** A canvas drag on the selected element, as SelectionOverlay reports it. */
+const dragBy = (dx: number, dy: number) => act(() => { motionDragStore.get()!.move(dx, dy); motionDragStore.get()!.end(dx, dy); });
+
 describe('timeline math', () => {
-  it('snaps to the nearest scale value', () => {
-    expect(snap(260, [0, 75, 100, 150, 200, 300])).toBe(300);
-    expect(snap(-40, [0, 75])).toBe(0);
-  });
-  it('spans a load entrance by delay and duration; a scroll one by the default duration', () => {
-    expect(spanOf(readMotion(LOAD).state)).toEqual({ delay: 200, duration: 500 });
-    expect(spanOf(readMotion(SCROLL).state)).toEqual({ delay: 0, duration: 700 });
-  });
-  it('is at least 1 s long, in 0.5 s steps', () => {
-    expect(timelineLength([])).toBe(1000);
-    expect(timelineLength([700, 1200])).toBe(1500);
+  it('fits every animation plus 0.5 s, at least 3 s; scroll is 0 to 100%', () => {
+    expect(timelineLength('time', [1000])).toBe(3000);
+    expect(timelineLength('time', [3200])).toBe(4000);
+    expect(timelineLength('scroll', [40])).toBe(100);
+    expect(snapTo('time', 1234)).toBe(1250);
+    expect(snapTo('scroll', 33.4)).toBe(33);
   });
 });
 
-describe('MotionTimeline', () => {
-  it('has a row per animated element: a timed bar, a scroll bar, a custom bar', () => {
+describe('Motion timeline', () => {
+  it('Time shows time animations and custom code; Scroll shows scroll animations', async () => {
     render(<MotionTimeline />);
+    await ready();
     expect(screen.getByText('<h1>')).toBeInTheDocument();
-    expect(screen.queryByText('<p>')).toBeNull();
-    const bar = screen.getByTestId('motion-bar-a');
-    expect(bar.style.left).toBe('20%');
-    expect(bar.style.width).toBe('50%');
-    expect(bar).toHaveTextContent('Fade · 500ms');
-    expect(screen.getByTestId('motion-bar-c')).toHaveTextContent('while scrolling into view');
-    expect(screen.getByTestId('motion-bar-d')).toHaveTextContent('Custom: lg:motion-safe:animate-edm-scene');
+    expect(screen.getByText(/Custom: lg:motion-safe:animate-edm-scene/)).toBeInTheDocument();
+    expect(screen.queryByText('<img>')).toBeNull();
+    fireEvent.click(screen.getByText('Scroll'));
+    expect(screen.getByText('<img>')).toBeInTheDocument();
+    expect(screen.queryByText('<h1>')).toBeNull();
   });
 
-  it('a row label selects its element', () => {
+  it('holds every row at the playhead; only a selected element is draggable', async () => {
+    const { unmount } = render(<MotionTimeline />);
+    await ready();
+    expect(motionDragStore.get()).toBeNull();
+    unmount();
+    h.selected = H1;
     render(<MotionTimeline />);
-    fireEvent.click(screen.getByText('<h1>'));
-    expect(h.select).toHaveBeenCalledWith('a', expect.objectContaining({ classes: `text-4xl ${LOAD}` }));
+    await ready();
+    expect(seeks(H1).at(-1)).toMatchObject({ time: 0, duration: 1000 });
+    expect(motionDragStore.get()).not.toBeNull();
+    act(() => setMotionUi({ at: 500 }));
+    expect(seeks(H1).at(-1)).toMatchObject({ time: 500 });
+    expect(seeks(DIV)).toEqual([]);
   });
 
-  it('Play all plays every non-custom entrance; Stop stops them all', () => {
-    vi.spyOn(window, 'requestAnimationFrame').mockImplementation(() => 1);
+  it('a click on a ◆ selects the element and moves the playhead to it', async () => {
     render(<MotionTimeline />);
-    fireEvent.click(screen.getByLabelText('Play all'));
-    const plays = posted.filter(m => m.payload.action === 'play').map(m => m.payload.key);
-    expect(plays).toEqual(['a', 'c']);
-    fireEvent.click(screen.getByLabelText('Stop'));
-    expect(posted.at(-1)?.payload).toEqual({ action: 'stop' });
+    const end = await ready();
+    fireEvent.pointerDown(end, { clientX: 333 });
+    fireEvent.pointerUp(end, { clientX: 333 });
+    expect(h.select).toHaveBeenCalledWith(H1, expect.anything());
+    expect(screen.getByText('1.00s / 3.00s')).toBeInTheDocument();
   });
 
-  it('scrubbing the ruler seeks every entrance to its own progress', () => {
+  it('dragging the last ◆ later stretches the animation', async () => {
     render(<MotionTimeline />);
-    fireEvent.pointerDown(screen.getByTestId('motion-ruler'), { clientX: 450, pointerId: 1 });
-    const seeks = Object.fromEntries(posted.filter(m => m.payload.action === 'seek').map(m => [m.payload.key, m.payload.progress]));
-    expect(seeks.a).toBeCloseTo(0.5); // (450 - 200) / 500
-    expect(seeks.c).toBeCloseTo(450 / 700);
-    expect(seeks.d).toBeUndefined();
+    const end = await ready();
+    fireEvent.pointerDown(end, { clientX: 333 });
+    fireEvent.pointerMove(end, { clientX: 500 });
+    fireEvent.pointerUp(end, { clientX: 500 });
+    await waitFor(() => expect(h.store[H1]).toContain('animate-[sq-h1-aa11_1500ms_linear_0ms_both]'));
   });
 
-  it('dragging a bar moves its delay along Tailwind\'s scale', async () => {
+  it('dragging on the ruler scrubs the playhead in 50 ms steps', async () => {
     render(<MotionTimeline />);
-    const bar = screen.getByTestId('motion-bar-a');
-    fireEvent.pointerDown(bar, { clientX: 300, pointerId: 1 });
-    fireEvent.pointerMove(bar, { clientX: 390, pointerId: 1 }); // +90 ms → 290 → 300
-    fireEvent.pointerUp(bar, { clientX: 390, pointerId: 1 });
-    await waitFor(() => expect(h.setClasses).toHaveBeenCalledWith('a', 'text-4xl animate-in fill-mode-both fade-in duration-500 delay-300 ease-out motion-reduce:animate-none'));
+    await ready();
+    const ruler = screen.getByTestId('motion-ruler');
+    fireEvent.pointerDown(ruler, { clientX: 412 });
+    expect(screen.getByText('1.25s / 3.00s')).toBeInTheDocument();
   });
 
-  it('dragging a bar\'s right edge changes its duration', async () => {
+  it('auto-key: a drag on the canvas offsets the pose at the playhead and writes a key point there', async () => {
+    h.selected = H1;
+    setMotionUi({ at: 500 });
     render(<MotionTimeline />);
-    const bar = screen.getByTestId('motion-bar-a');
-    fireEvent.pointerDown(bar, { clientX: 698, pointerId: 1 }); // bar ends at 700
-    fireEvent.pointerMove(bar, { clientX: 898, pointerId: 1 }); // +200 ms → 700
-    fireEvent.pointerUp(bar, { clientX: 898, pointerId: 1 });
-    await waitFor(() => expect(h.setClasses).toHaveBeenCalledWith('a', 'text-4xl animate-in fill-mode-both fade-in duration-700 delay-200 ease-out motion-reduce:animate-none'));
+    await ready();
+    dragBy(120, -30); // the pose at 0.5 s is y 20, opacity 50%
+    expect(seeks(H1).at(-1)!.keyframes).toContainEqual(expect.objectContaining({ offset: 0.5, translate: '120px -10px', opacity: '0.5' }));
+    await waitFor(() => expect(h.file).toContain('50% { translate: 120px -10px; opacity: 0.5 }'));
+    expect(findKeyframes(h.file).get('sq-h1-aa11')!.stops).toHaveLength(3);
   });
 
-  it('a click on a bar selects its element and writes nothing', () => {
+  it('auto-key on an element with no animation creates one from its own look', async () => {
+    h.selected = P;
+    setMotionUi({ at: 1000 });
     render(<MotionTimeline />);
-    const bar = screen.getByTestId('motion-bar-a');
-    fireEvent.pointerDown(bar, { clientX: 300, pointerId: 1 });
-    fireEvent.pointerUp(bar, { clientX: 300, pointerId: 1 });
-    expect(h.select).toHaveBeenCalledWith('a', expect.anything());
-    expect(h.setClasses).not.toHaveBeenCalled();
+    expect(await screen.findByText(/Drag it on the canvas to add a key point at 1.00s/)).toBeInTheDocument();
+    dragBy(0, -60);
+    await waitFor(() => expect(h.store[P]).toMatch(/^text-base animate-\[sq-p-[0-9a-f]{4}_1000ms_linear_0ms_both\] motion-reduce:animate-none$/));
+    const name = /sq-p-[0-9a-f]{4}/.exec(h.store[P])![0];
+    expect(h.file).toContain(`@keyframes ${name} {\n    0% { translate: 0px 0px; animation-timing-function: cubic-bezier(0, 0, 0.2, 1) }\n    100% { translate: 0px -60px }\n  }`);
+    // The other elements' keyframes stay: their classes use them.
+    expect([...findKeyframes(h.file).keys()]).toEqual(['sq-h1-aa11', 'sq-img-bb22', name]);
   });
 
-  it('with no entrances, says how to add one', () => {
-    h.scanned = [{ key: 'b', tagName: 'P', classes: 'text-base' }];
-    render(<MotionTimeline />);
-    expect(screen.getByText(/No entrances on this page/)).toBeInTheDocument();
+  it('closing the tab stops every preview', async () => {
+    const { unmount } = render(<MotionTimeline />);
+    await ready();
+    unmount();
+    expect(posted.at(-1)).toEqual({ type: 'SYNC_MOTION_PREVIEW', payload: { action: 'stop' } });
   });
 });

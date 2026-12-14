@@ -51,12 +51,17 @@ Starquix is a free, open-source agentic harness for Astro websites, with a visua
   \`<Question h2Text="Is it free?" pText="Yes." />\`. Starquix writes the owner's canvas edits into these props.
 - Props hold plain text only, no markup. A picture that differs per item goes in a \`<slot />\`.
 
-## Entrance animations
-- Write them as classes on the element, the ones the Motion tab reads: \`animate-in fill-mode-both fade-in
-  slide-in-from-bottom-6 zoom-in-95 [--tw-enter-blur:8px] duration-700 delay-150 ease-out motion-reduce:animate-none\`.
-  On scroll into view: no duration or delay, add \`[animation-timeline:view()] [animation-range:entry]\`.
-- They need \`sqMotion\` (tailwindcss-animate) in the Tailwind config. Without it, ask the owner to pick an entrance in
-  the Motion tab once: Starquix adds it.
+## Animations
+- Key points, the format the Motion tab reads. On the element, one class: \`animate-[sq-<tag>-<4 hex>_<last minus first>ms_linear_<first>ms_both] motion-reduce:animate-none\`
+  (add \`_infinite\` before \`_both\` to loop). At the end of the same .astro file:
+  \`<style is:global>\` with the comment \`/* Starquix motion: edit in the Motion tab */\` and
+  \`@keyframes sq-<tag>-<4 hex> { 0% { translate: 0px 24px; opacity: 0; animation-timing-function: cubic-bezier(0, 0, 0.2, 1) } 100% { translate: 0px 0px; opacity: 1 } }\`.
+- Stops run 0% to 100% from the first key point to the last. Use only \`translate\` (px), \`scale\`, \`rotate\` (deg),
+  \`opacity\`, \`filter: blur(px)\`, and \`animation-timing-function\` for the easing to the next stop. Put every
+  animated property in every stop.
+- While scrolling: \`animate-[sq-…_auto_linear_both] [animation-timeline:view()] [animation-range:cover_<first>%_cover_<last>%]\`;
+  0% is when the element enters at the bottom of the screen, 100% when it leaves at the top.
+- The owner then sees the key points when they select the element.
 
 ## Rules
 - Do only what was asked; leave everything else as it is. Offer more in your answer instead of doing it.

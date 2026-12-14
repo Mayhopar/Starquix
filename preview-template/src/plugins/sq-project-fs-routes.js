@@ -25,7 +25,7 @@ import {
   ComponentFileError, createComponentFile, renameComponentFile, deleteComponentFile,
   moveComponentToSystemDir, SQ_INSERTABLE_COMPONENTS, assertLayoutName,
   readFolderManifest, writeFolderManifest, localFoldersFile, scanComponents, scanLayouts,
-  extractFrontmatter, extractProps, extractSlots, ensureMotionPlugin, MotionSetupError,
+  extractFrontmatter, extractProps, extractSlots,
 } from './sq-project-fs.js';
 
 /** Read a JSON request body (same semantics as SqServerContext.readJsonBody).
@@ -464,21 +464,6 @@ export function registerProjectFsRoutes(server, opts) {
       json(res, 200, { file, linked, updatedFiles });
     } catch (error) {
       json(res, 400, { error: msg(error) });
-    }
-  });
-
-  // ── Motion tab: tailwindcss-animate into the site, once (422 = a refusal the panel shows, with `manual` lines) ──
-  use('motion-setup', async (req, res, next) => {
-    if (req.method !== 'POST') return next();
-    try {
-      const body = await readBody(req);
-      const dir = resolveRoot(req, body);
-      if (!dir || !existsSync(dir)) return json(res, 400, { error: 'unknown project folder' });
-      const result = await ensureMotionPlugin(dir, { dryRun: body?.dryRun === true });
-      changed(result.files);
-      json(res, 200, result);
-    } catch (error) {
-      json(res, error instanceof MotionSetupError ? 422 : 500, { error: msg(error), manual: error?.manual ?? null });
     }
   });
 

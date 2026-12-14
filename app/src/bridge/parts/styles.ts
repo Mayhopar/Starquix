@@ -6,9 +6,10 @@
  */
 export const BRIDGE_STYLES = `
 
-  // Design mode: pointer cursors, and Motion tab entrances (tailwindcss-animate's animate-in) held at their end state,
-  // so every element stays visible and selectable; the tab previews them with MOTION_PREVIEW (geometry.ts).
-  var SQ_DESIGN_MODE_CSS = 'body * { cursor: pointer !important; } body { cursor: default !important; } .animate-in { animation: none !important; }';
+  // Design mode: pointer cursors, and CSS animations the Motion tab edits (its animate-[sq-*] and tailwindcss-animate's
+  // animate-in) off, so elements sit at their own look and stay selectable; the tab previews them with MOTION_PREVIEW
+  // (geometry.ts), which runs Web Animations that this rule does not touch.
+  var SQ_DESIGN_MODE_CSS = 'body * { cursor: pointer !important; } body { cursor: default !important; } .animate-in, [class*="animate-[sq-"] { animation: none !important; }';
 
   IFrameBridge.prototype.injectDesignModeStyles = function() {
     if (this.styleElement) return;

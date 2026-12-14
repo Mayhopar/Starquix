@@ -783,12 +783,14 @@ export interface MotionPreviewMessage {
     /** Absent on stop = stop every element's preview. */
     key?: string;
     action: 'play' | 'seek' | 'stop';
-    from?: { opacity?: string; transform?: string; filter?: string };
+    /** Web Animations keyframes: offset, easing, translate, scale, rotate, opacity, filter. */
+    keyframes?: Record<string, string | number>[];
     duration?: number;
     delay?: number;
-    easing?: string;
-    /** seek: 0–1 */
-    progress?: number;
+    /** Infinity loops. */
+    iterations?: number;
+    /** seek: ms from the start, delay included. */
+    time?: number;
   };
 }
 

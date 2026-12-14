@@ -1696,9 +1696,10 @@ IFrameBridge.prototype.updateAttribute = function(element, attr, value) {
 
   
 
-  // Design mode: pointer cursors, and Motion tab entrances (tailwindcss-animate's animate-in) held at their end state,
-  // so every element stays visible and selectable; the tab previews them with MOTION_PREVIEW (geometry.ts).
-  var SQ_DESIGN_MODE_CSS = 'body * { cursor: pointer !important; } body { cursor: default !important; } .animate-in { animation: none !important; }';
+  // Design mode: pointer cursors, and CSS animations the Motion tab edits (its animate-[sq-*] and tailwindcss-animate's
+  // animate-in) off, so elements sit at their own look and stay selectable; the tab previews them with MOTION_PREVIEW
+  // (geometry.ts), which runs Web Animations that this rule does not touch.
+  var SQ_DESIGN_MODE_CSS = 'body * { cursor: pointer !important; } body { cursor: default !important; } .animate-in, [class*="animate-[sq-"] { animation: none !important; }';
 
   IFrameBridge.prototype.injectDesignModeStyles = function() {
     if (this.styleElement) return;
@@ -3454,10 +3455,9 @@ IFrameBridge.prototype.toggleDesignModeListeners = function(add) {
     });
   };
 
-  // Motion tab (MOTION_PREVIEW): play the selected element's entrance, or pause it at the slider's point, with the Web
-  // Animations API built from the panel's state, so it works before the project's CSS has the new classes. The one
-  // keyframe is the start state; the end is the element's own look. One preview at a time.
-  /** Motion tab preview: one Web Animation per element (the timeline plays and scrubs many at once). */
+  // Motion tab (MOTION_PREVIEW): play or seek key point animations with the Web Animations API, built from the panel's
+  // model so it works before the project's CSS has the new keyframes. One Web Animation per element: the timeline plays
+  // and scrubs many at once. A seek reports the new rects, so the selection box follows the held pose.
   IFrameBridge.prototype.handleMotionPreview = function(payload) {
     var self = this;
     var previews = this._motionPreviews || (this._motionPreviews = {});
@@ -3476,14 +3476,14 @@ IFrameBridge.prototype.toggleDesignModeListeners = function(add) {
     if (payload.action === 'stop') return;
     var element = this.findElementByKey(key);
     if (!element || typeof element.animate !== 'function') return;
-    var seek = payload.action === 'seek';
-    var duration = Math.max(1, payload.duration || 0);
-    var anim = element.animate([Object.assign({ offset: 0 }, payload.from || {})],
-      { duration: duration, delay: seek ? 0 : (payload.delay || 0), easing: payload.easing || 'linear', fill: 'both' });
+    var anim = element.animate(payload.keyframes || [], {
+      duration: Math.max(1, payload.duration || 0), delay: payload.delay || 0,
+      iterations: payload.iterations || 1, fill: 'both',
+    });
     previews[key] = anim;
-    if (seek) {
+    if (payload.action === 'seek') {
       anim.pause();
-      anim.currentTime = Math.max(0, Math.min(1, payload.progress || 0)) * duration;
+      anim.currentTime = Math.max(0, payload.time || 0);
       this.scheduleRectsUpdate();
       return;
     }

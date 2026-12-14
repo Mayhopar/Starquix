@@ -55,10 +55,14 @@ Status: agreed with the owner 2026-12-14 (brainstorm, all sections approved). Su
 
 ## Writing
 
-- One motion edit = keyframes first, through `rewriteLocalFile` (one durable file write), then the class through the
-  class store (`setClasses`), only when the class changed. Most drags change only the keyframes.
-- ⌘Z: a change of both takes two steps. Undoing the class first leaves unused keyframes, which change nothing.
-- Removing an animation writes the class first, then deletes the keyframes.
+- One motion edit = the class first, through the class store (`setClasses`), only when the class changed; then the
+  keyframes through `rewriteLocalFile` (one durable file write). The class store refuses a write whose file changed
+  since the last scan, and the keyframes write changes it, so the class cannot go second. Most drags change only the
+  keyframes.
+- The new keyframes are cached before the class lands, so the panel and the timeline never read the element as custom.
+- ⌘Z: a change of both takes two steps. Undoing the keyframes first leaves a class with no keyframes, which shows as
+  custom until the next ⌘Z.
+- Removing an animation uses the same order: the class, then the keyframes.
 
 ## UI
 
@@ -70,7 +74,9 @@ Status: agreed with the owner 2026-12-14 (brainstorm, all sections approved). Su
   time, kept between its neighbours. Drag the bar (time only): shift every point. Drag the ruler: scrub. Play: run all.
   The selected element always has a row, so its first drag has a place to land.
 - Canvas with the tab open: every row is held at the playhead (Web Animations API, paused). The selected element is
-  draggable; on release the bridge sends `MOTION_KEYFRAME_MOVED {key, dx, dy}` and the panel writes the key point.
+  draggable: the selection box hands the press to the timeline (`motionDragStore`) in place of its move or reorder
+  drag. Each frame re-seeks the element at the offset pose; release writes the key point. A press without a move
+  still clicks into the page, so a child can be selected.
 - Canvas with the tab closed: `sq` animations are off in design mode, so elements sit at their own look.
 
 ## Testing

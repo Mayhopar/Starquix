@@ -31,7 +31,8 @@ describe('siteGuide', () => {
     expect(g).toMatch(/big\s+headline[\s\S]*component/);
     expect(g).toMatch(/Do only what was asked/);
     expect(g).toContain('{Astro.props.h2Text ?? "Question"}');
-    expect(g).toContain('animate-in fill-mode-both fade-in');
+    expect(g).toContain('/* Starquix motion: edit in the Motion tab */');
+    expect(g).toContain('animate-[sq-<tag>-<4 hex>_<last minus first>ms_linear_<first>ms_both]');
   });
 
   it('a site without components or collections says so instead of listing nothing', async () => {

@@ -20,7 +20,6 @@
 import { existsSync, readdirSync, mkdirSync, writeFileSync, readFileSync, rmSync, renameSync, statSync, lstatSync, realpathSync } from 'node:fs';
 import { readFile, unlink, mkdir, rename, readdir } from 'node:fs/promises';
 import * as path from 'node:path';
-import { createRequire } from 'node:module';
 import { escapeAstroBraces } from './sq-prop-fallback.js';
 import { withSourceFileLock, withSourceFileLocks } from './sq-file-write-lock.js';
 import { writeFileAtomic } from './sq-atomic-write.js';
@@ -1209,68 +1208,4 @@ export async function scanComponents(dir) {
 /** task-137: a project's own src/layouts — the `/__sq/scan-layouts?source=local` payload. */
 export function scanLayouts(dir) {
   return discoverLayouts(path.join(dir, 'src', 'layouts'));
-}
-
-// ── Motion tab (docs/plans/2026-12-13-motion-tab-design.md) ──
-
-const MOTION_PLUGIN = 'tailwindcss-animate';
-const MOTION_RANGE = '^1.0.7';
-const TAILWIND_CONFIGS = ['tailwind.config.mjs', 'tailwind.config.js', 'tailwind.config.cjs', 'tailwind.config.ts'];
-// The plugin's enter keyframe has no filter; tw-animate-css (its Tailwind 4 twin) has this exact line, so
-// [--tw-enter-blur:8px] works on both.
-const MOTION_WRAPPER = "const sqMotion = { ...sqAnimate, config: { theme: { extend: { ...sqAnimate.config.theme.extend, keyframes: "
-  + "{ ...sqAnimate.config.theme.extend.keyframes, enter: { from: { ...sqAnimate.config.theme.extend.keyframes.enter.from, "
-  + "filter: 'blur(var(--tw-enter-blur, 0))' } } } } } } };";
-
-/** A refusal the user can act on: `manual` holds the lines to add by hand, when there are any. */
-export class MotionSetupError extends Error {
-  constructor(message, manual = null) { super(message); this.manual = manual; }
-}
-
-/**
- * Motion tab, once per site: declare tailwindcss-animate in package.json and add it to the Tailwind config's plugins,
- * wrapped so its enter keyframe takes a start blur. The package comes from the shared runtime (desktop/runtime), so
- * nothing is installed. Refuses BEFORE writing when the package does not resolve (a config importing a missing
- * package breaks the site's CSS) or when the config has a shape a text edit could get wrong. `dryRun` runs every
- * check and writes nothing: the Motion tab checks first, writes the element's classes, then edits the config, because
- * the config edit restarts the site's server and a class write in flight during that restart is lost.
- */
-export async function ensureMotionPlugin(dir, { dryRun = false } = {}) {
-  const configName = TAILWIND_CONFIGS.find(name => existsSync(path.join(dir, name)));
-  if (!configName) throw new MotionSetupError('This site has no tailwind.config file, so Starquix cannot add animations to it.');
-  const configAbs = path.join(dir, configName);
-  const source = readFileSync(configAbs, 'utf8');
-  if (source.includes(MOTION_PLUGIN)) return { status: 'ready', files: [] };
-  const pkgAbs = path.join(dir, 'package.json');
-  try { createRequire(pkgAbs).resolve(MOTION_PLUGIN); }
-  catch { throw new MotionSetupError('The animation plugin is missing from this copy of Starquix. Update Starquix, then try again.'); }
-
-  const esm = /\bexport\s+default\b/.test(source);
-  const header = `// Starquix Motion: ${MOTION_PLUGIN}, plus a start blur for its enter keyframe.\n`
-    + (esm ? `import sqAnimate from '${MOTION_PLUGIN}';` : `const sqAnimate = require('${MOTION_PLUGIN}');`) + `\n${MOTION_WRAPPER}\n`;
-  const refuse = () => new MotionSetupError(`Starquix could not edit ${configName}. Add these lines at its top, and sqMotion to its plugins list:`,
-    `${header}\n// …\nplugins: [sqMotion, /* your other plugins */],`);
-  const objectStart = esm ? /\bexport\s+default\s*\{/g : /\bmodule\.exports\s*=\s*\{/g;
-  const keys = source.match(/\bplugins\s*:/g)?.length ?? 0;
-  const lists = source.match(/\bplugins\s*:\s*\[/g)?.length ?? 0;
-  let body;
-  if (keys === 1 && lists === 1) body = source.replace(/\bplugins\s*:\s*\[(\s*\])?/, (_, empty) => (empty ? 'plugins: [sqMotion]' : 'plugins: [sqMotion, '));
-  else if (keys === 0 && source.match(objectStart)?.length === 1) body = source.replace(objectStart, m => `${m}\n  plugins: [sqMotion],`);
-  else throw refuse();
-  if (!esm && !/\bmodule\.exports\s*=/.test(source)) throw refuse();
-  if (dryRun) return { status: 'needed', files: [] };
-
-  const files = [];
-  // package.json first: hosts that build the site install from it.
-  await rewriteFile(pkgAbs, (cur) => {
-    if (cur === null) return undefined;
-    const pkg = JSON.parse(cur);
-    if (pkg.dependencies?.[MOTION_PLUGIN] || pkg.devDependencies?.[MOTION_PLUGIN]) return undefined;
-    pkg.dependencies = Object.fromEntries(Object.entries({ ...pkg.dependencies, [MOTION_PLUGIN]: MOTION_RANGE }).sort(([a], [b]) => a.localeCompare(b)));
-    files.push('package.json');
-    return JSON.stringify(pkg, null, /^\{\s*\n([ \t]+)"/.exec(cur)?.[1] ?? '  ') + (cur.endsWith('\n') ? '\n' : '');
-  });
-  await rewriteFile(configAbs, () => header + body);
-  files.push(configName);
-  return { status: 'added', files };
 }

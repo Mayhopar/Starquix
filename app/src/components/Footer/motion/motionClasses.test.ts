@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest';
-import { readMotion, writeMotion, previewKeyframe, motionNotes, MOTION_DEFAULTS, type MotionState } from './motionClasses';
+import { readMotion, writeMotion, MOTION_DEFAULTS, type MotionState } from './motionClasses';
 
-const LOAD: MotionState = { ...MOTION_DEFAULTS, fade: 0, slide: { dir: 'bottom', distance: '6' }, zoom: 95, blur: 8, duration: 700, delay: 150, ease: 'out' };
+const LOAD: MotionState = { ...MOTION_DEFAULTS, fade: 0, x: null, y: { v: 24, unit: 'px' }, zoom: 95, blur: 8, duration: 700, delay: 150, ease: 'out' };
 const LOAD_LINE = 'animate-in fill-mode-both fade-in slide-in-from-bottom-6 zoom-in-95 [--tw-enter-blur:8px] duration-700 delay-150 ease-out motion-reduce:animate-none';
 
 describe('writeMotion', () => {
@@ -15,8 +15,8 @@ describe('writeMotion', () => {
   });
 
   it('replaces the motion it wrote before, once', () => {
-    const next = writeMotion(`p-4 ${LOAD_LINE}`, { ...LOAD, fade: 50, slide: { dir: 'left', distance: '' }, zoom: null, blur: null, delay: 0, ease: 'in-out' });
-    expect(next).toBe('p-4 animate-in fill-mode-both fade-in-50 slide-in-from-left duration-700 ease-in-out motion-reduce:animate-none');
+    const next = writeMotion(`p-4 ${LOAD_LINE}`, { ...LOAD, fade: 50, x: { v: -100, unit: '%' }, y: null, zoom: null, blur: null, delay: 0, ease: 'in-out' });
+    expect(next).toBe('p-4 animate-in fill-mode-both fade-in-50 slide-in-from-left-full duration-700 ease-in-out motion-reduce:animate-none');
   });
 
   it('None removes every motion class and the timing with them', () => {
@@ -60,7 +60,7 @@ describe('readMotion', () => {
 
   it('defaults timing the way the plugin does when a class is missing', () => {
     const { state } = readMotion('animate-in fade-in');
-    expect(state).toMatchObject({ trigger: 'load', fade: 0, slide: null, zoom: null, blur: null, duration: 150, delay: 0 });
+    expect(state).toMatchObject({ trigger: 'load', fade: 0, x: null, y: null, zoom: null, blur: null, duration: 150, delay: 0 });
   });
 
   it.each([
@@ -75,47 +75,28 @@ describe('readMotion', () => {
     expect(readMotion(`p-4 ${token}`).custom).toEqual([token]);
   });
 
+  it('a slide value it cannot read as a length is custom', () => {
+    expect(readMotion('animate-in slide-in-from-top-[calc(100%-2rem)]').custom).toEqual(['slide-in-from-top-[calc(100%-2rem)]']);
+  });
+
+  it.each([
+    ['slide-in-from-bottom', { v: 100, unit: '%' }],
+    ['slide-in-from-top-4', { v: -16, unit: 'px' }],
+    ['slide-in-from-top-px', { v: -1, unit: 'px' }],
+    ['slide-in-from-bottom-1/2', { v: 50, unit: '%' }],
+    ['slide-in-from-bottom-[37px]', { v: 37, unit: 'px' }],
+    ['slide-in-from-top-[2.5rem]', { v: -40, unit: 'px' }],
+  ])('reads %s as a y offset (an agent may write any of these)', (token, y) => {
+    expect(readMotion(`animate-in ${token}`).state.y).toEqual(y);
+  });
+
+  it('reads and writes both axes: a drag to the top left', () => {
+    const line = writeMotion('p-4', { ...LOAD, fade: null, zoom: null, blur: null, x: { v: -37, unit: 'px' }, y: { v: -24, unit: 'px' } });
+    expect(line).toContain('slide-in-from-left-[37px] slide-in-from-top-6');
+    expect(readMotion(line).state).toMatchObject({ x: { v: -37, unit: 'px' }, y: { v: -24, unit: 'px' } });
+  });
+
   it('its own reduced-motion guard is not custom', () => {
     expect(readMotion(LOAD_LINE).custom).toEqual([]);
-  });
-});
-
-describe('previewKeyframe', () => {
-  it('turns the start state into a Web Animations keyframe', () => {
-    expect(previewKeyframe(LOAD)).toEqual({
-      from: { opacity: '0', transform: 'translate3d(0, 1.5rem, 0) scale(0.95)', filter: 'blur(8px)' },
-      duration: 700, delay: 150, easing: 'cubic-bezier(0, 0, 0.2, 1)',
-    });
-  });
-
-  it('slides by the Tailwind spacing key in each direction', () => {
-    const at = (dir: 'top' | 'bottom' | 'left' | 'right', distance: string) =>
-      previewKeyframe({ ...LOAD, fade: null, zoom: null, blur: null, slide: { dir, distance } }).from.transform;
-    expect(at('top', '4')).toBe('translate3d(0, -1rem, 0)');
-    expect(at('left', '')).toBe('translate3d(-100%, 0, 0)');
-    expect(at('right', 'px')).toBe('translate3d(1px, 0, 0)');
-    expect(at('bottom', '1/2')).toBe('translate3d(0, 50%, 0)');
-  });
-
-  it('scroll previews on a clock with no delay', () => {
-    expect(previewKeyframe({ ...LOAD, trigger: 'scroll' })).toMatchObject({ duration: 700, delay: 0 });
-  });
-
-  it('leaves out properties the start state does not set', () => {
-    expect(previewKeyframe({ ...LOAD, fade: null, slide: null, zoom: null, blur: null }).from).toEqual({});
-  });
-});
-
-describe('motionNotes', () => {
-  it('warns about an element\'s own transform and a shared transition timing', () => {
-    expect(motionNotes('-translate-x-1/2 transition-opacity')).toEqual({ ownTransform: true, transition: true });
-    expect(motionNotes('p-4')).toEqual({ ownTransform: false, transition: false });
-  });
-  it('reads and writes the back easings as arbitrary values', () => {
-    const classes = writeMotion('p-4', { ...MOTION_DEFAULTS, ease: 'in-out-back' });
-    expect(classes).toContain('ease-[cubic-bezier(0.68,-0.6,0.32,1.6)]');
-    expect(readMotion(classes).state.ease).toBe('in-out-back');
-    expect(readMotion(classes).custom).toEqual([]);
-    expect(writeMotion(classes, { ...MOTION_DEFAULTS, ease: 'out' })).not.toContain('cubic-bezier');
   });
 });

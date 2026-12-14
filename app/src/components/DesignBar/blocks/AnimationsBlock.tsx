@@ -1,82 +1,56 @@
 /**
- * Animations section of the right panel, after Figma Motion's: "+" stacks Fade, Move, Scale and Blur on the
- * selected element's entrance; they share one trigger, duration, delay and easing because they compile to ONE
- * tailwindcss-animate animation (design: docs/plans/2026-12-13-motion-tab-design.md). The timeline lives in the
- * footer's Motion tab.
+ * Animations section of the right panel, after Figma Motion's (design: docs/plans/2026-12-14-motion-keyframes-design.md).
+ * It edits the selected element's key points at the timeline's playhead: position, opacity, scale, rotation, blur,
+ * and the easing to the next point. A changed value writes a key point at the playhead (auto-key), the same as dragging
+ * the element on the canvas while the footer's Motion tab is open. An agent's keyframes show up here the same way.
  */
-import React, { useRef, useState } from 'react';
-import { Row, Button, Field, Menu, MenuItem, type SelectOption } from '@/components/ui';
-import {
-  PlusIcon, MinusIcon, PlayIcon, OpacityIcon, ScaleIcon, BlurIcon, ArrowUpIcon, ArrowDownIcon, ArrowLeftIcon, ArrowRightIcon,
-} from '@/assets/icons';
+import React from 'react';
+import { Row, Button, Field, type SelectOption } from '@/components/ui';
+import { PlusIcon, MinusIcon, PlayIcon, OpacityIcon, ScaleIcon, BlurIcon, AngleIcon, ChevronRightIcon } from '@/assets/icons';
 import { useTool } from '@/context/ToolContext';
-import { DURATION_SCALE } from '@/core/classes/vocabulary';
-import { useSelectedMotion } from '@/components/Footer/motion/useMotion';
-import { EASES, MOTION_DEFAULTS, type MotionState, type MotionTrigger, type SlideDir, type MotionEase } from '@/components/Footer/motion/motionClasses';
+import { useSelectedMotion, setMotionUi } from '@/components/Footer/motion/useMotion';
+import { EASES, type MotionEase } from '@/components/Footer/motion/motionClasses';
+import {
+  defaultMotion, formatAt, pointIndexAt, poseAt, NEUTRAL, type Motion, type MotionAxis, type Pose,
+} from '@/components/Footer/motion/motionKeyframes';
 
-type Effect = 'fade' | 'move' | 'scale' | 'blur';
-const EFFECTS: { id: Effect; name: string; icon: React.ReactNode; add: Partial<MotionState> }[] = [
-  { id: 'fade', name: 'Fade', icon: <OpacityIcon className="w-4 h-4" />, add: { fade: 0 } },
-  { id: 'move', name: 'Move', icon: <ArrowUpIcon className="w-4 h-4" />, add: { slide: MOTION_DEFAULTS.slide } },
-  { id: 'scale', name: 'Scale', icon: <ScaleIcon className="w-4 h-4" />, add: { zoom: 95 } },
-  { id: 'blur', name: 'Blur', icon: <BlurIcon className="w-4 h-4" />, add: { blur: 8 } },
+const PLAYS: SelectOption[] = [
+  { value: 'once', label: 'Once on page load' }, { value: 'loop', label: 'Loop' }, { value: 'scroll', label: 'While scrolling' },
 ];
-const REMOVE: Record<Effect, Partial<MotionState>> = { fade: { fade: null }, move: { slide: null }, scale: { zoom: null }, blur: { blur: null } };
-const has = (s: MotionState, e: Effect) => (e === 'fade' ? s.fade : e === 'move' ? s.slide : e === 'scale' ? s.zoom : s.blur) !== null;
-
-const TRIGGERS: SelectOption[] = [{ value: 'load', label: 'On page load' }, { value: 'scroll', label: 'On scroll into view' }];
-const DIRS: { value: SlideDir; label: string; icon: React.ReactNode }[] = [
-  { value: 'bottom', label: 'Below', icon: <ArrowUpIcon className="w-4 h-4" /> },
-  { value: 'top', label: 'Above', icon: <ArrowDownIcon className="w-4 h-4" /> },
-  { value: 'left', label: 'Left', icon: <ArrowRightIcon className="w-4 h-4" /> },
-  { value: 'right', label: 'Right', icon: <ArrowLeftIcon className="w-4 h-4" /> },
-];
-// Tailwind spacing keys; '' = the plugin's default, 100% of the element.
-const DISTANCES = ['2', '4', '6', '8', '12', '16', '24', ''];
-const distanceLabel = (k: string) => (k ? `${Number(k) * 4 || k}px` : '100%');
-const DELAYS = [...DURATION_SCALE.values()];
-const DURATIONS = DELAYS.filter(v => Number(v) >= 150);
 const EASE_OPTIONS: SelectOption[] = (Object.keys(EASES) as MotionEase[]).map(e => ({ value: e, label: EASES[e].label }));
-
-/** Options for a value list, keeping a value an agent or a person wrote by hand that the list lacks. */
-function options(values: string[], current: string, label: (v: string) => string): SelectOption[] {
-  return (values.includes(current) ? values : [...values, current]).map(v => ({ value: v, label: label(v) }));
-}
 const LABEL = 'text-xs text-text-secondary w-14 shrink-0';
 const NOTE = 'text-xs text-text-secondary';
+
+/** The same key points on the other axis: time spreads them over 0 to 50% of the trip, scroll gives 10 ms per %. */
+function onAxis(m: Motion, axis: MotionAxis): Motion {
+  if (m.axis === axis) return m;
+  const first = m.points[0].at, span = m.points[m.points.length - 1].at - first || 1;
+  const at = (v: number) => (axis === 'scroll' ? Math.round(((v - first) / span) * 500) / 10 : Math.round(v * 10));
+  return { ...m, axis, loop: false, points: m.points.map(p => ({ ...p, at: at(p.at) })) };
+}
 
 export function AnimationsSection() {
   const m = useSelectedMotion();
   const { setPreview } = useTool();
-  const addRef = useRef<HTMLButtonElement>(null);
-  const [menuOpen, setMenuOpen] = useState(false);
-  if (!m.key) return null;
-  const { state } = m;
-  const on = state.trigger !== 'none';
-  const custom = m.custom.length > 0;
-  const missing = EFFECTS.filter(e => !has(state, e.id));
+  if (!m.key || !m.item) return null;
+  const { item, motion, ui } = m;
+  const custom = item.read.custom;
+  const axis = motion?.axis ?? ui.axis;
+  const index = motion ? pointIndexAt(motion, ui.at) : -1;
+  const pose = motion ? poseAt(motion.points, ui.at) : NEUTRAL;
+  const add = () => {
+    if (motion || custom.length) return;
+    setMotionUi({ at: 0 });
+    void m.apply(defaultMotion(item.element.tagName, ui.axis));
+  };
+  const jump = (dir: -1 | 1) => {
+    const target = dir < 0 ? motion?.points.filter(p => p.at < ui.at).pop() : motion?.points.find(p => p.at > ui.at);
+    if (target) setMotionUi({ at: target.at });
+  };
 
-  const onAdd = () => {
-    if (custom) return;
-    if (!on) m.set({ ...MOTION_DEFAULTS });
-    else if (missing.length) setMenuOpen(true);
-  };
-  // The last effect removed takes the entrance with it: an entrance that changes nothing is not one.
-  const remove = (e: Effect) => {
-    const next = { ...state, ...REMOVE[e] };
-    m.set(EFFECTS.some(x => has(next, x.id)) ? REMOVE[e] : { trigger: 'none' });
-  };
-  const select = (label: string, value: string, opts: SelectOption[], onChange: (v: string) => void, icon?: React.ReactNode) => (
-    <Field as="select" aria-label={label} value={value} options={opts} onChange={onChange} icon={icon} containerClassName="flex-1 min-w-0" />
-  );
-  const effectRow = (e: (typeof EFFECTS)[number], control: React.ReactNode) => (
-    <div key={e.id} className="flex items-center gap-1" data-testid={`animation-${e.id}`}>
-      <span className={LABEL}>{e.name}</span>
-      {control}
-      <Button variant="ghost" size="sm" iconOnly aria-label={`Remove ${e.name.toLowerCase()}`} onClick={() => remove(e.id)}>
-        <MinusIcon className="w-4 h-4" />
-      </Button>
-    </div>
+  const field = (f: keyof Pose, label: string, unit: string, slot: { icon?: React.ReactNode; label?: string }) => (
+    <Field type="number" aria-label={label} value={pose[f]} unit={unit} {...slot} containerClassName="flex-1 min-w-0"
+      onChange={(v) => { const n = Number(v); if (v.trim() !== '' && Number.isFinite(n)) m.setPose({ [f]: n }); }} />
   );
 
   return (
@@ -85,72 +59,94 @@ export function AnimationsSection() {
         title="Animations"
         hover={false}
         className="pl-1 pr-0"
-        onClick={onAdd}
+        onClick={add}
         right={<div className="flex items-center">
-          {on && <Button variant="ghost" size="md" iconOnly title="Play" aria-label="Play entrance" onClick={(e) => { e.stopPropagation(); m.play(); }}>
+          {motion && <Button variant="ghost" size="md" iconOnly title="Play" aria-label="Play animation"
+            onClick={(e) => { e.stopPropagation(); m.play(); }}>
             <PlayIcon className="w-4 h-4" />
           </Button>}
-          {!custom && <Button ref={addRef} variant="ghost" size="md" iconOnly title="Add animation" aria-label="Add animation"
-            disabled={on && !missing.length} onClick={(e) => { e.stopPropagation(); onAdd(); }}>
-            <PlusIcon className="w-4 h-4" />
-          </Button>}
+          {motion
+            ? <Button variant="ghost" size="md" iconOnly title="Remove animation" aria-label="Remove animation"
+              onClick={(e) => { e.stopPropagation(); void m.apply(null); }}>
+              <MinusIcon className="w-4 h-4" />
+            </Button>
+            : !custom.length && <Button variant="ghost" size="md" iconOnly title="Add animation" aria-label="Add animation"
+              onClick={(e) => { e.stopPropagation(); add(); }}>
+              <PlusIcon className="w-4 h-4" />
+            </Button>}
         </div>}
       />
-      <Menu isOpen={menuOpen} onClose={() => setMenuOpen(false)} triggerRef={addRef}>
-        {missing.map(e => <MenuItem key={e.id} label={e.name} icon={e.icon} onSelect={() => { setMenuOpen(false); m.set(e.add); }} />)}
-      </Menu>
 
-      {custom && (
+      {custom.length > 0 && (
         <div className="flex flex-col gap-1 pb-2 pr-1">
-          <span className={NOTE} title={m.custom.join(' ')}>Custom animation from code: {m.custom.join(' ')}</span>
+          <span className={NOTE} title={custom.join(' ')}>Custom animation from code: {custom.join(' ')}</span>
           <Button variant="outline" size="sm" label="Open preview" icon={<PlayIcon className="w-4 h-4" />} onClick={() => setPreview(true)} />
         </div>
       )}
+      {item.read.loading && <span className={NOTE}>Reading the animation…</span>}
 
-      {on && !custom && (
+      {motion && (
         <div className="flex flex-col gap-1 pb-2 pr-1">
           <div className="flex items-center gap-1 pr-8">
             <span className={LABEL}>Plays</span>
-            {select('Plays', state.trigger, TRIGGERS, v => m.set({ trigger: v as MotionTrigger }))}
+            <Field as="select" aria-label="Plays" value={motion.axis === 'scroll' ? 'scroll' : motion.loop ? 'loop' : 'once'} options={PLAYS}
+              containerClassName="flex-1 min-w-0" onChange={(v) => {
+                const next = onAxis(motion, v === 'scroll' ? 'scroll' : 'time');
+                setMotionUi({ axis: next.axis, at: next.points[0].at });
+                void m.apply({ ...next, loop: v === 'loop' });
+              }} />
           </div>
-          {state.fade !== null && effectRow(EFFECTS[0],
-            select('Fade from', String(state.fade), options(['0', '25', '50', '75'], String(state.fade), v => `${v}%`), v => m.set({ fade: Number(v) }), EFFECTS[0].icon))}
-          {state.slide && effectRow(EFFECTS[1], <div className="flex flex-1 min-w-0 gap-1">
-            {select('Move from', state.slide.dir, DIRS, v => m.set({ slide: { dir: v as SlideDir, distance: state.slide!.distance } }),
-              DIRS.find(d => d.value === state.slide!.dir)?.icon)}
-            {select('Move distance', state.slide.distance, options(DISTANCES, state.slide.distance, distanceLabel),
-              v => m.set({ slide: { dir: state.slide!.dir, distance: v } }))}
-          </div>)}
-          {state.zoom !== null && effectRow(EFFECTS[2],
-            select('Scale from', String(state.zoom), options(['0', '50', '75', '90', '95', '105', '110', '125', '150'], String(state.zoom), v => `${v}%`),
-              v => m.set({ zoom: Number(v) }), EFFECTS[2].icon))}
-          {state.blur !== null && effectRow(EFFECTS[3],
-            select('Blur from', String(state.blur), options(['4', '8', '12', '16', '24'], String(state.blur), v => `${v}px`), v => m.set({ blur: Number(v) }), EFFECTS[3].icon))}
 
-          {state.trigger === 'load' && (
+          <div className="flex items-center gap-1" data-testid="animation-key-point">
+            <span className={LABEL}>Key point</span>
+            <Button variant="ghost" size="sm" iconOnly aria-label="Previous key point" onClick={() => jump(-1)}>
+              <ChevronRightIcon className="w-4 h-4 rotate-180" />
+            </Button>
+            <span className="text-xs tabular-nums text-text flex-1 text-center">
+              {index >= 0 ? `◆ ${index + 1} of ${motion.points.length} · ` : ''}{formatAt(axis, ui.at)}
+            </span>
+            <Button variant="ghost" size="sm" iconOnly aria-label="Next key point" onClick={() => jump(1)}>
+              <ChevronRightIcon className="w-4 h-4" />
+            </Button>
+            {index >= 0
+              ? <Button variant="ghost" size="sm" iconOnly aria-label="Remove key point" disabled={motion.points.length < 2}
+                onClick={() => void m.apply({ ...motion, points: motion.points.filter((_, i) => i !== index) })}>
+                <MinusIcon className="w-4 h-4" />
+              </Button>
+              : <Button variant="ghost" size="sm" iconOnly aria-label="Add key point" onClick={() => m.setPose({})}>
+                <PlusIcon className="w-4 h-4" />
+              </Button>}
+          </div>
+
+          <div className="flex flex-col gap-1 pr-8" data-testid="animation-pose">
+            <div className="flex gap-1">{field('x', 'X', 'px', { label: 'X' })}{field('y', 'Y', 'px', { label: 'Y' })}</div>
+            <div className="flex gap-1">
+              {field('opacity', 'Opacity', '%', { icon: <OpacityIcon className="w-4 h-4" /> })}
+              {field('scale', 'Scale', '%', { icon: <ScaleIcon className="w-4 h-4" /> })}
+            </div>
+            <div className="flex gap-1">
+              {field('rotate', 'Rotation', '°', { icon: <AngleIcon className="w-4 h-4" /> })}
+              {field('blur', 'Blur', 'px', { icon: <BlurIcon className="w-4 h-4" /> })}
+            </div>
+          </div>
+
+          {index >= 0 && index < motion.points.length - 1 && (
             <div className="flex items-center gap-1 pr-8">
-              <span className={LABEL}>Timing</span>
-              {select('Duration', String(state.duration), options(DURATIONS, String(state.duration), v => `${v}ms`), v => m.set({ duration: Number(v) }))}
-              {select('Delay', String(state.delay), options(DELAYS, String(state.delay), v => `+${v}ms`), v => m.set({ delay: Number(v) }))}
+              <span className={LABEL}>Easing</span>
+              <Field as="select" aria-label="Easing" value={motion.points[index].ease} options={EASE_OPTIONS} containerClassName="flex-1 min-w-0"
+                onChange={v => void m.apply({ ...motion, points: motion.points.map((p, i) => (i === index ? { ...p, ease: v as MotionEase } : p)) })} />
             </div>
           )}
-          <div className="flex items-center gap-1 pr-8">
-            <span className={LABEL}>Easing</span>
-            {select('Easing', state.ease, EASE_OPTIONS, v => m.set({ ease: v as MotionEase }))}
-          </div>
 
-          {state.trigger === 'scroll' && <span className={NOTE}>Scrolling sets the timing: it finishes as the element fully enters the screen.</span>}
-          {m.notes.ownTransform && <span className={NOTE}>This element has its own transform, so Move and Scale start a little off.</span>}
-          {m.notes.transition && <span className={NOTE}>Timing and easing also time this element&apos;s transitions.</span>}
+          <span className={NOTE}>
+            {index < 0 ? `No key point at ${formatAt(axis, ui.at)}. A change here adds one. ` : ''}
+            {ui.open ? 'Drag the element on the canvas to move it here.' : 'Open the Motion tab below to drag the element and scrub.'}
+          </span>
+          {motion.axis === 'scroll' && <span className={NOTE}>0% is when the element enters at the bottom of the screen, 100% when it leaves at the top.</span>}
         </div>
       )}
 
-      {m.problem && (
-        <div className="flex flex-col items-start gap-1 pb-2 pr-1">
-          <span className="text-xs text-error">{m.problem.error}</span>
-          {m.problem.manual && <Button variant="outline" size="sm" label="Copy lines" onClick={() => { void navigator.clipboard?.writeText(m.problem!.manual!); }} />}
-        </div>
-      )}
+      {m.problem && <span className="text-xs text-error pb-2">{m.problem}</span>}
     </div>
   );
 }
