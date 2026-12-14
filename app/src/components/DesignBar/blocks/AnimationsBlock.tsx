@@ -11,7 +11,7 @@ import { useTool } from '@/context/ToolContext';
 import { useSelectedMotion, setMotionUi } from '@/components/Footer/motion/useMotion';
 import { EASES, type MotionEase } from '@/components/Footer/motion/motionClasses';
 import {
-  defaultMotion, formatAt, pointIndexAt, poseAt, NEUTRAL, type Motion, type MotionAxis, type Pose,
+  defaultMotion, ends, formatAt, pointIndexAt, poseAt, type Motion, type MotionAxis, type Pose,
 } from '@/components/Footer/motion/motionKeyframes';
 
 const PLAYS: SelectOption[] = [
@@ -24,7 +24,8 @@ const NOTE = 'text-xs text-text-secondary';
 /** The same key points on the other axis: time spreads them over 0 to 50% of the trip, scroll gives 10 ms per %. */
 function onAxis(m: Motion, axis: MotionAxis): Motion {
   if (m.axis === axis) return m;
-  const first = m.points[0].at, span = m.points[m.points.length - 1].at - first || 1;
+  const [first, last] = ends(m);
+  const span = last - first || 1;
   const at = (v: number) => (axis === 'scroll' ? Math.round(((v - first) / span) * 500) / 10 : Math.round(v * 10));
   return { ...m, axis, loop: false, points: m.points.map(p => ({ ...p, at: at(p.at) })) };
 }
@@ -32,12 +33,12 @@ function onAxis(m: Motion, axis: MotionAxis): Motion {
 export function AnimationsSection() {
   const m = useSelectedMotion();
   const { setPreview } = useTool();
-  if (!m.key || !m.item) return null;
+  if (!m.item) return null;
   const { item, motion, ui } = m;
   const custom = item.read.custom;
   const axis = motion?.axis ?? ui.axis;
   const index = motion ? pointIndexAt(motion, ui.at) : -1;
-  const pose = motion ? poseAt(motion.points, ui.at) : NEUTRAL;
+  const pose = poseAt(motion?.points ?? [], ui.at);
   const add = () => {
     if (motion || custom.length) return;
     setMotionUi({ at: 0 });

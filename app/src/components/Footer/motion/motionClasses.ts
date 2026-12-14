@@ -9,7 +9,6 @@
  */
 
 import { parseClasses } from '@/components/DesignBar/utils';
-import { V3_SPACING_SCALE_PX } from '@/core/classes/vocabulary';
 
 export type MotionTrigger = 'none' | 'load' | 'scroll';
 /** A start offset: px, or % of the element's own size (Tailwind's `full` and fractions). */
@@ -32,14 +31,10 @@ export interface MotionState {
   ease: MotionEase;
 }
 
-/** What a first trigger pick starts from. */
-export const MOTION_DEFAULTS: MotionState = {
-  trigger: 'load', fade: 0, x: null, y: { v: 24, unit: 'px' }, zoom: null, blur: null, duration: 700, delay: 0, ease: 'out',
-};
-
 const PLUGIN_DURATION_MS = 150; // tailwindcss-animate's animationDuration.DEFAULT
-const REDUCE = 'motion-reduce:animate-none';
-const SCROLL = ['[animation-timeline:view()]', '[animation-range:entry]'];
+export const REDUCE = 'motion-reduce:animate-none';
+export const TIMELINE = '[animation-timeline:view()]';
+const SCROLL = [TIMELINE, '[animation-range:entry]'];
 const FIXED = new Set(['animate-in', 'fill-mode-both', REDUCE, ...SCROLL]);
 const FADE_RE = /^fade-in(?:-(\d+))?$/;
 const ZOOM_RE = /^zoom-in(?:-(\d+))?$/;
@@ -57,13 +52,6 @@ function lenOf(value: string | undefined): Len | null {
   const arbitrary = /^\[([\d.]+)(px|rem|%)\]$/.exec(value);
   if (!arbitrary) return null;
   return arbitrary[2] === 'rem' ? { v: Number(arbitrary[1]) * 16, unit: 'px' } : { v: Number(arbitrary[1]), unit: arbitrary[2] as Len['unit'] };
-}
-
-/** A length as a slide value: Tailwind's spacing key when it has one, else an arbitrary value. */
-function slideValue({ v, unit }: Len): string {
-  if (unit === '%') return v === 100 ? 'full' : v === 50 ? '1/2' : `[${v}%]`;
-  if (v === 1) return 'px';
-  return V3_SPACING_SCALE_PX.has(v) ? String(v / 4) : `[${v}px]`;
 }
 const DURATION_RE = /^duration-(\d+)$/;
 const DELAY_RE = /^delay-(\d+)$/;
@@ -84,7 +72,6 @@ const EASE_RE = /^ease-(linear|in|out|in-out|\[[^\]]+\])$/;
 const ANIMATION_RE = /^animate-|^\[animation[\w-]*:/;
 
 const lastSegment = (token: string) => token.slice(token.lastIndexOf(':') + 1);
-const hasTransition = (tokens: string[]) => tokens.some(t => /^transition(-|$)/.test(t));
 
 function isCustom(token: string): boolean {
   if (FIXED.has(token)) return false;
@@ -119,40 +106,16 @@ export function readMotion(classes: string | null | undefined): { state: MotionS
       y,
       zoom: num(ZOOM_RE),
       blur: num(BLUR_RE),
-      duration: num(DURATION_RE) ?? (trigger === 'scroll' ? MOTION_DEFAULTS.duration : PLUGIN_DURATION_MS),
+      duration: num(DURATION_RE) ?? PLUGIN_DURATION_MS,
       delay: num(DELAY_RE) ?? 0,
-      ease: tokens.map(t => EASE_OF_TOKEN.get(t)).find(Boolean) ?? MOTION_DEFAULTS.ease,
+      ease: tokens.map(t => EASE_OF_TOKEN.get(t)).find(Boolean) ?? 'out',
     },
     custom: tokens.filter(isCustom),
   };
 }
 
-const slide = (len: Len | null, negative: string, positive: string) =>
-  !!len?.v && `slide-in-from-${len.v < 0 ? negative : positive}-${slideValue({ ...len, v: Math.abs(len.v) })}`;
-
-/** The element's classes with its motion replaced by `state` (None removes it). Other classes keep their order. */
-export function writeMotion(classes: string | null | undefined, state: MotionState): string {
-  const tokens = parseClasses(classes);
-  const transition = hasTransition(tokens);
-  // Timing classes are shared with transitions: replaced while a trigger uses them, kept for a transition otherwise.
-  const ownsDuration = state.trigger === 'load' || !transition;
-  const ownsEase = state.trigger !== 'none' || !transition;
-  const rest = tokens.filter(t => !(FIXED.has(t) || isStart(t)
-    || (ownsDuration && (DURATION_RE.test(t) || DELAY_RE.test(t)))
-    || (ownsEase && EASE_RE.test(t))));
-  if (state.trigger === 'none') return rest.join(' ');
-  const motion = [
-    'animate-in', 'fill-mode-both',
-    state.fade !== null && (state.fade === 0 ? 'fade-in' : `fade-in-${state.fade}`),
-    slide(state.x, 'left', 'right'),
-    slide(state.y, 'top', 'bottom'),
-    state.zoom !== null && (state.zoom === 0 ? 'zoom-in' : `zoom-in-${state.zoom}`),
-    state.blur && `[--tw-enter-blur:${state.blur}px]`,
-    state.trigger === 'load' && `duration-${state.duration}`,
-    state.trigger === 'load' && state.delay > 0 && `delay-${state.delay}`,
-    EASES[state.ease].token,
-    ...(state.trigger === 'scroll' ? SCROLL : []),
-    REDUCE,
-  ].filter((t): t is string => !!t);
-  return [...rest, ...motion].join(' ');
+/** The classes without a v1 entrance. Duration, delay and ease stay when a transition uses them. */
+export function stripMotion(tokens: string[]): string[] {
+  const timing = tokens.some(t => /^transition(-|$)/.test(t)) ? [] : [DURATION_RE, DELAY_RE, EASE_RE];
+  return tokens.filter(t => !(FIXED.has(t) || isStart(t) || timing.some(re => re.test(t))));
 }

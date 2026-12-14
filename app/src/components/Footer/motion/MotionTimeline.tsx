@@ -12,7 +12,7 @@ import { PlayIcon, StopIcon } from '@/assets/icons';
 import { useSelectedElement, useSelectionContext } from '@/context/SelectionContext';
 import { selectOptionsFor } from '@/utils/selectOptions';
 import { motionDragStore } from '@/components/Canvas/motionDragStore';
-import { formatAt, movePoint, poseAt, previewTime, round, NEUTRAL, type Motion, type MotionAxis } from './motionKeyframes';
+import { ends, formatAt, movePoint, poseAt, previewTime, round, type Motion, type MotionAxis } from './motionKeyframes';
 import { autoKey, playMotion, postPreview, seekMotion, setMotionUi, useMotionItems, useMotionUi, useMotionWriter, type MotionItem } from './useMotion';
 
 const AXES = [{ value: 'time', label: 'Time' }, { value: 'scroll', label: 'Scroll' }];
@@ -43,7 +43,7 @@ export function MotionTimeline() {
   const rows = items.filter(i => i.read.motion?.axis === ui.axis || (ui.axis === 'time' && i.read.custom.length)
     || (i === selected && !i.read.motion && !i.read.custom.length));
   const motionOf = (i: MotionItem) => (drag?.key === i.element.key ? drag.motion : i.read.motion);
-  const total = timelineLength(ui.axis, rows.map(i => { const p = motionOf(i)?.points; return p ? p[p.length - 1].at : 0; }));
+  const total = timelineLength(ui.axis, rows.map(i => { const m = motionOf(i); return m ? ends(m)[1] : 0; }));
   const pct = (at: number) => `${(at / total) * 100}%`;
   const latest = useRef({ items, ui, write });
   latest.current = { items, ui, write };
@@ -80,7 +80,7 @@ export function MotionTimeline() {
       const { items: all, ui: now } = latest.current;
       const item = all.find(i => i.element.key === selectedKey);
       if (!item) return null;
-      const pose = item.read.motion ? poseAt(item.read.motion.points, now.at) : NEUTRAL;
+      const pose = poseAt(item.read.motion?.points ?? [], now.at);
       return { item, motion: autoKey(item, now.at, now.axis, { x: Math.round(pose.x + dx), y: Math.round(pose.y + dy) }) };
     };
     motionDragStore.set({
@@ -138,7 +138,7 @@ export function MotionTimeline() {
     const d = ((e.clientX - drag.x0) / drag.width) * total;
     const moved = drag.moved || Math.abs(e.clientX - drag.x0) > 2;
     if (drag.index !== null) { setDrag({ ...drag, moved, motion: movePoint(m, drag.index, snapTo(ui.axis, m.points[drag.index].at + d)) }); return; }
-    const first = m.points[0].at, last = m.points[m.points.length - 1].at;
+    const [first, last] = ends(m);
     const shift = Math.max(-first, Math.min(ui.axis === 'scroll' ? 100 - last : Infinity, snapTo(ui.axis, d)));
     setDrag({ ...drag, moved, motion: { ...m, points: m.points.map(p => ({ ...p, at: p.at + shift })) } });
   };

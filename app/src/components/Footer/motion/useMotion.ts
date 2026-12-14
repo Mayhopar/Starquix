@@ -30,7 +30,12 @@ const listeners = new Set<() => void>();
 const subscribe = (l: () => void) => { listeners.add(l); return () => { listeners.delete(l); }; };
 const emit = () => listeners.forEach(l => l());
 
-export function setMotionUi(patch: Partial<MotionUi>) { ui = { ...ui, ...patch }; emit(); }
+export function setMotionUi(patch: Partial<MotionUi>) {
+  // A scrub sends a patch per pointer move; the snapped playhead changes on few of them.
+  if ((Object.keys(patch) as (keyof MotionUi)[]).every(k => ui[k] === patch[k])) return;
+  ui = { ...ui, ...patch };
+  emit();
+}
 export const useMotionUi = () => useSyncExternalStore(subscribe, () => ui);
 
 function setKeyframes(file: string, keyframes: ReturnType<typeof findKeyframes>) { files.set(file, keyframes); filesVersion++; emit(); }
@@ -46,10 +51,11 @@ const fileOfKey = (key: string) => parseSourceLocationFromKey(key)?.file ?? key;
 
 export interface MotionItem { element: ScannedElement; classes: string; read: ElementMotion }
 
-/** Every scanned element's motion. Files with Motion classes are read on each scan (a scan follows each page reload,
- *  an agent's edits included); a write updates its file at once. */
-export function useMotionItems(): MotionItem[] {
-  const { scannedElements } = useScannedElements();
+/** Every scanned element's motion, or only the element keyed `only`. Files with Motion classes are read on each scan
+ *  (a scan follows each page reload, an agent's edits included); a write updates its file at once. */
+export function useMotionItems(only?: string | null): MotionItem[] {
+  const { scannedElements: all } = useScannedElements();
+  const scannedElements = useMemo(() => (only === undefined ? all : all.filter(e => e.key === only)), [all, only]);
   const { state: store, getStoredClasses } = useClassStore();
   const version = useSyncExternalStore(subscribe, () => filesVersion);
   useEffect(() => {
@@ -57,11 +63,10 @@ export function useMotionItems(): MotionItem[] {
     wanted.forEach(f => void loadFile(f));
   }, [scannedElements]); // eslint-disable-line react-hooks/exhaustive-deps
   return useMemo(() => {
-    const items = scannedElements.map((element) => {
+    return scannedElements.map((element) => {
       const classes = getStoredClasses(element.key) ?? element.classes;
       return { element, classes, read: readElementMotion(classes, files.get(fileOfKey(element.key)), element.tagName) };
     });
-    return items;
     // `store` and `version` re-run the read after a class write or a file read.
   }, [scannedElements, getStoredClasses, store, version]); // eslint-disable-line react-hooks/exhaustive-deps
 }
@@ -101,15 +106,6 @@ export function useMotionWriter() {
     const file = fileOfKey(item.element.key);
     if (!file.endsWith('.astro')) return `Animations need an .astro file. This element is in ${file}.`;
     const name = next?.name ?? item.read.motion?.name;
-    const keyframes = async () => {
-      if (!name) return;
-      takeSnapshot();
-      await rewriteLocalFile(file, (before) => {
-        const after = upsertKeyframes(before ?? '', name, next ? keyframesCss(next) : null);
-        setFile(file, after);
-        return after;
-      }, claimSnapshot());
-    };
     const classes = writeMotionClasses(item.classes, next);
     try {
       if (next) setKeyframes(file, new Map([...files.get(file) ?? [], ...findKeyframes(keyframesCss(next))]));
@@ -117,7 +113,14 @@ export function useMotionWriter() {
         void loadFile(file);
         return 'The class change was not saved.';
       }
-      await keyframes();
+      if (name) {
+        takeSnapshot();
+        await rewriteLocalFile(file, (before) => {
+          const after = upsertKeyframes(before ?? '', name, next ? keyframesCss(next) : null);
+          setFile(file, after);
+          return after;
+        }, claimSnapshot());
+      }
       return null;
     } catch (e) {
       void loadFile(file);
@@ -134,8 +137,7 @@ export function autoKey(item: MotionItem, at: number, axis: MotionAxis, patch: P
 /** The selected element's motion and the actions on it. */
 export function useSelectedMotion() {
   const { key } = useSelectedElement();
-  const items = useMotionItems();
-  const item = items.find(i => i.element.key === key) ?? null;
+  const item = useMotionItems(key)[0] ?? null;
   const write = useMotionWriter();
   const motionUi = useMotionUi();
   const [problem, setProblem] = useState<string | null>(null);

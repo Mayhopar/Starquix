@@ -5,7 +5,7 @@
  * key point to the last; the class places that span (time: delay and duration, scroll: an animation range).
  */
 import { parseClasses } from '@/components/DesignBar/utils';
-import { EASES, MOTION_DEFAULTS, readMotion, writeMotion, type MotionEase, type MotionState } from './motionClasses';
+import { EASES, REDUCE, TIMELINE, readMotion, stripMotion, type MotionEase, type MotionState } from './motionClasses';
 
 export type MotionAxis = 'time' | 'scroll';
 /** px offsets, % scale and opacity, deg rotation, px blur. */
@@ -15,16 +15,16 @@ const FIELDS = Object.keys(NEUTRAL) as (keyof Pose)[];
 /** `at`: ms from page load (time) or % of the element's trip through the screen (scroll). `ease` runs to the next point. */
 export interface KeyPoint { at: number; pose: Pose; ease: MotionEase }
 export interface Motion { name: string; axis: MotionAxis; loop: boolean; points: KeyPoint[] }
+/** The first and the last key point's `at`. */
+export const ends = (m: Motion) => [m.points[0].at, m.points[m.points.length - 1].at] as const;
 
 const SQ_RE = /^animate-\[(sq-[a-z0-9-]+)((?:_[^_\]]+)*)\]$/;
-const TIMELINE = '[animation-timeline:view()]';
 const RANGE_RE = /^\[animation-range:cover(?:_([\d.]+)%_cover_([\d.]+)%)?\]$/;
-const REDUCE = 'motion-reduce:animate-none';
 const isOwn = (t: string) => SQ_RE.test(t) || t === TIMELINE || RANGE_RE.test(t);
 
 /** v on a grid of `step`. A step under 1 divides by 1/step: 95 × 0.01 is 0.9500000000000001, 95 / 100 is 0.95. */
 export const round = (v: number, step = 1) => (step < 1 ? Math.round(v / step) / Math.round(1 / step) : Math.round(v / step) * step);
-const num = (v: number) => String(round(v, 0.01)).replace(/\.0+$/, '');
+const num = (v: number) => String(round(v, 0.01));
 
 // ── The class ──
 
@@ -45,7 +45,7 @@ export function readMotionClass(tokens: string[]): MotionClass | null {
 }
 
 export function motionTokens(m: Motion): string[] {
-  const first = m.points[0].at, last = m.points[m.points.length - 1].at;
+  const [first, last] = ends(m);
   if (m.axis === 'scroll') return [`animate-[${m.name}_auto_linear_both]`, TIMELINE, `[animation-range:cover_${num(first)}%_cover_${num(last)}%]`, REDUCE];
   return [`animate-[${m.name}_${num(last - first)}ms_linear_${num(first)}ms${m.loop ? '_infinite' : ''}_both]`, REDUCE];
 }
@@ -53,8 +53,7 @@ export function motionTokens(m: Motion): string[] {
 /** The element's classes with its motion replaced (null removes it). A v1 entrance goes too; others keep their order. */
 export function writeMotionClasses(classes: string, m: Motion | null): string {
   const tokens = parseClasses(classes).filter(t => !isOwn(t));
-  const v1 = readMotion(tokens.join(' ')).state.trigger !== 'none';
-  const rest = v1 ? parseClasses(writeMotion(tokens.join(' '), { ...MOTION_DEFAULTS, trigger: 'none' })) : tokens.filter(t => t !== REDUCE);
+  const rest = tokens.includes('animate-in') ? stripMotion(tokens) : tokens.filter(t => t !== REDUCE);
   return [...rest, ...(m ? motionTokens(m) : [])].join(' ');
 }
 
@@ -168,13 +167,6 @@ export function pointsOf(stops: Stop[], cls: MotionClass): KeyPoint[] | null {
   return points;
 }
 
-/** The pose fields some key point moves away from neutral. */
-export const usedFields = (m: Motion) => FIELDS.filter(f => m.points.some(p => p.pose[f] !== NEUTRAL[f]));
-const offsetsOf = (m: Motion) => {
-  const first = m.points[0].at, span = m.points[m.points.length - 1].at - first;
-  return m.points.map(p => (span ? (p.at - first) / span : 0));
-};
-
 function cssOf(pose: Pose, fields: (keyof Pose)[]): Record<string, string> {
   const out: Record<string, string> = {};
   if (fields.includes('x') || fields.includes('y')) out.translate = `${num(pose.x)}px ${num(pose.y)}px`;
@@ -185,14 +177,20 @@ function cssOf(pose: Pose, fields: (keyof Pose)[]): Record<string, string> {
   return out;
 }
 
+/** Each key point's offset (0 to 1) and CSS. Only the fields some point moves away from neutral are written. */
+function stopsOf(m: Motion) {
+  const fields = FIELDS.filter(f => m.points.some(p => p.pose[f] !== NEUTRAL[f]));
+  const [first, last] = ends(m);
+  return m.points.map(p => ({ offset: last > first ? (p.at - first) / (last - first) : 0, css: cssOf(p.pose, fields) }));
+}
+
 /** The `@keyframes` block, indented for the Starquix style block. A single key point holds from 0% to 100%. */
 export function keyframesCss(m: Motion): string {
-  const fields = usedFields(m);
-  const offsets = offsetsOf(m);
-  const stops = m.points.map((p, i) => {
-    const decls = Object.entries(cssOf(p.pose, fields)).map(([k, v]) => `${k}: ${v}`);
-    if (i < m.points.length - 1 && p.ease !== 'linear') decls.push(`animation-timing-function: ${EASES[p.ease].css}`);
-    const at = m.points.length === 1 ? '0%, 100%' : `${num(offsets[i] * 100)}%`;
+  const stops = stopsOf(m).map(({ offset, css }, i) => {
+    const decls = Object.entries(css).map(([k, v]) => `${k}: ${v}`);
+    const { ease } = m.points[i];
+    if (i < m.points.length - 1 && ease !== 'linear') decls.push(`animation-timing-function: ${EASES[ease].css}`);
+    const at = m.points.length === 1 ? '0%, 100%' : `${num(offset * 100)}%`;
     return `    ${at} { ${decls.join('; ')} }`;
   });
   return `  @keyframes ${m.name} {\n${stops.join('\n')}\n  }`;
@@ -202,6 +200,9 @@ export function keyframesCss(m: Motion): string {
 
 const MARK = '/* Starquix motion: edit in the Motion tab */';
 const BLOCK_RE = /\n?<style is:global>\s*\/\* Starquix motion[^*]*\*\/([\s\S]*?)<\/style>\n?/;
+const lineStartOf = (s: string, i: number) => s.lastIndexOf('\n', i - 1) + 1;
+/** The text with its trailing blank space cut to one newline. */
+const endLine = (s: string) => s.replace(/\s*$/, '\n');
 const usedOutside = (source: string, name: string, start: number, end: number) =>
   new RegExp(`${name}(?![a-z0-9-])`).test(source.slice(0, start) + source.slice(end));
 
@@ -214,16 +215,16 @@ export function upsertKeyframes(source: string, name: string, css: string | null
   const existing = findKeyframes(source).get(name);
   let out = source;
   if (existing) {
-    const lineStart = out.lastIndexOf('\n', existing.start - 1) + 1;
+    const lineStart = lineStartOf(out, existing.start);
     const from = /^\s*$/.test(out.slice(lineStart, existing.start)) ? lineStart : existing.start;
-    out = out.slice(0, from) + (css ? `${css}` : '') + out.slice(existing.end + (css || out[existing.end] !== '\n' ? 0 : 1));
+    out = out.slice(0, from) + (css ?? '') + out.slice(existing.end + (css || out[existing.end] !== '\n' ? 0 : 1));
   } else if (css) {
     const block = BLOCK_RE.exec(out);
     if (block) {
       const close = block.index + block[0].lastIndexOf('</style>');
-      out = `${out.slice(0, close).replace(/\s*$/, '\n')}${css}\n${out.slice(close)}`;
+      out = `${endLine(out.slice(0, close))}${css}\n${out.slice(close)}`;
     } else {
-      out = `${out.replace(/\s*$/, '\n')}\n<style is:global>\n  ${MARK}\n${css}\n</style>\n`;
+      out = `${endLine(out)}\n<style is:global>\n  ${MARK}\n${css}\n</style>\n`;
     }
   }
   const block = BLOCK_RE.exec(out);
@@ -234,11 +235,10 @@ export function upsertKeyframes(source: string, name: string, css: string | null
     .filter(k => !usedOutside(out, k.n, k.start, k.end))
     .reverse();
   for (const k of unused) {
-    const lineStart = out.lastIndexOf('\n', k.start - 1) + 1;
-    out = out.slice(0, lineStart) + out.slice(out[k.end] === '\n' ? k.end + 1 : k.end);
+    out = out.slice(0, lineStartOf(out, k.start)) + out.slice(out[k.end] === '\n' ? k.end + 1 : k.end);
   }
   const after = BLOCK_RE.exec(out)!;
-  return findKeyframes(after[0]).size ? out : `${out.slice(0, after.index).replace(/\s*$/, '\n')}${out.slice(after.index + after[0].length)}`;
+  return findKeyframes(after[0]).size ? out : `${endLine(out.slice(0, after.index))}${out.slice(after.index + after[0].length)}`;
 }
 
 // ── Editing ──
@@ -339,14 +339,8 @@ export interface MotionPreviewTiming { keyframes: Record<string, string | number
 export const previewTime = (axis: MotionAxis, at: number) => (axis === 'time' ? at : at * 10);
 
 export function previewOf(m: Motion): MotionPreviewTiming {
-  const fields = usedFields(m);
-  const offsets = offsetsOf(m);
-  const first = previewTime(m.axis, m.points[0].at);
-  const keyframes = m.points.map((p, i) => ({ offset: offsets[i], easing: EASES[p.ease].css, ...cssOf(p.pose, fields) }));
+  const keyframes = stopsOf(m).map(({ offset, css }, i) => ({ offset, easing: EASES[m.points[i].ease].css, ...css }));
   if (keyframes.length === 1) keyframes.push({ ...keyframes[0], offset: 1 });
-  return {
-    keyframes, delay: first,
-    duration: Math.max(1, previewTime(m.axis, m.points[m.points.length - 1].at) - first),
-    iterations: m.loop ? Infinity : 1,
-  };
+  const [first, last] = ends(m).map(v => previewTime(m.axis, v));
+  return { keyframes, delay: first, duration: Math.max(1, last - first), iterations: m.loop ? Infinity : 1 };
 }

@@ -543,7 +543,6 @@ export const SelectionOverlay = memo(function SelectionOverlay({
       const startX = e.clientX;
       const startY = e.clientY;
       let moved = false;
-      let raf = 0;
       const delta = (ev: MouseEvent) => [(ev.clientX - startX) / propsRef.current.scale, (ev.clientY - startY) / propsRef.current.scale] as const;
 
       startDragSession({
@@ -552,11 +551,12 @@ export const SelectionOverlay = memo(function SelectionOverlay({
           moved ||= Math.abs(moveEvent.clientX - startX) > 3 || Math.abs(moveEvent.clientY - startY) > 3;
           if (!moved) return;
           const [dx, dy] = delta(moveEvent);
-          cancelAnimationFrame(raf);
-          raf = requestAnimationFrame(() => target.move(dx, dy));
+          cancelAnimationFrame(rafIdRef.current);
+          rafIdRef.current = requestAnimationFrame(() => { rafIdRef.current = 0; target.move(dx, dy); });
         },
         onDragEnd(upEvent) {
-          cancelAnimationFrame(raf);
+          cancelAnimationFrame(rafIdRef.current);
+          rafIdRef.current = 0;
           if (moved) target.end(...delta(upEvent));
           else forwardClick(upEvent, propsRef.current.scale);
         },
