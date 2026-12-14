@@ -13,7 +13,9 @@ import { useSelectedElement, useSelectionContext } from '@/context/SelectionCont
 import { selectOptionsFor } from '@/utils/selectOptions';
 import { motionDragStore } from '@/components/Canvas/motionDragStore';
 import { ends, formatAt, movePoint, pointIndexAt, poseAt, previewTime, round, type Motion, type MotionAxis } from './motionKeyframes';
-import { autoKey, playMotion, postPreview, seekMotion, setMotionUi, useMotionItems, useMotionUi, useMotionWriter, type MotionItem } from './useMotion';
+import {
+  autoKey, playMotion, postPreview, seekMotion, setMotionUi, setRecordTarget, useMotionItems, useMotionUi, useMotionWriter, type MotionItem,
+} from './useMotion';
 
 const AXES = [{ value: 'time', label: 'Time' }, { value: 'scroll', label: 'Scroll' }];
 /** Snap steps: 50 ms, or 1% of the trip. */
@@ -60,6 +62,10 @@ export function MotionTimeline() {
   const selectedAxis = selected?.read.motion?.axis;
   useEffect(() => { if (selectedAxis && selectedAxis !== latest.current.ui.axis) setMotionUi({ axis: selectedAxis }); }, [selectedKey, selectedAxis]);
   useEffect(() => { if (selectedKey !== recordingKey.current) setMotionUi({ recording: false }); }, [selectedKey]);
+  // The Design bar records into the selected element's key point through this target (useMotionRecorder).
+  const recordItem = ui.recording && selected?.read.motion ? selected : null;
+  useEffect(() => { setRecordTarget(recordItem && { item: recordItem, write: (i, next) => latest.current.write(i, next) }); }, [recordItem]);
+  useEffect(() => () => setRecordTarget(null), []);
   useEffect(() => {
     if (!ui.recording) return;
     const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') setMotionUi({ recording: false }); };

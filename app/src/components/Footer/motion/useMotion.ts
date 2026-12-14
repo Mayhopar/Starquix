@@ -45,6 +45,17 @@ export function setMotionUi(patch: Partial<MotionUi>) {
 }
 export const useMotionUi = () => useSyncExternalStore(subscribe, () => ui);
 
+/** The element whose key point records, and the writer that saves it. The timeline sets it while a ◆ records;
+ *  useMotionRecorder reads it, so the Design bar needs no Motion context of its own. */
+export interface RecordTarget { item: MotionItem; write: (item: MotionItem, next: Motion) => Promise<string | null> }
+let recordTarget: RecordTarget | null = null;
+export function setRecordTarget(target: RecordTarget | null) {
+  if (target === recordTarget) return;
+  recordTarget = target;
+  emit();
+}
+export const useRecordTarget = () => useSyncExternalStore(subscribe, () => recordTarget);
+
 function setKeyframes(file: string, keyframes: ReturnType<typeof findKeyframes>) { files.set(file, keyframes); filesVersion++; emit(); }
 const setFile = (file: string, source: string | null) => setKeyframes(file, findKeyframes(source ?? ''));
 function loadFile(file: string) {
