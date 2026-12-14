@@ -64,6 +64,41 @@ export const BRIDGE_GEOMETRY = `
     });
   };
 
+  // Motion tab (MOTION_PREVIEW): play or seek key point animations with the Web Animations API, built from the panel's
+  // model so it works before the project's CSS has the new keyframes. One Web Animation per element: the timeline plays
+  // and scrubs many at once. A seek reports the new rects, so the selection box follows the held pose.
+  IFrameBridge.prototype.handleMotionPreview = function(payload) {
+    var self = this;
+    var previews = this._motionPreviews || (this._motionPreviews = {});
+    // Every end of a preview (stop, finish, a new one) re-measures, so the selection box sits on the element.
+    function end(key) {
+      var anim = previews[key];
+      if (!anim) return;
+      anim.cancel();
+      delete previews[key];
+      self.scheduleRectsUpdate();
+    }
+    if (!payload) return;
+    if (!payload.key) { if (payload.action === 'stop') Object.keys(previews).forEach(end); return; }
+    var key = payload.key;
+    end(key);
+    if (payload.action === 'stop') return;
+    var element = this.findElementByKey(key);
+    if (!element || typeof element.animate !== 'function') return;
+    var anim = element.animate(payload.keyframes || [], {
+      duration: Math.max(1, payload.duration || 0), delay: payload.delay || 0,
+      iterations: payload.iterations || 1, fill: 'both',
+    });
+    previews[key] = anim;
+    if (payload.action === 'seek') {
+      anim.pause();
+      anim.currentTime = Math.max(0, payload.time || 0);
+      this.scheduleRectsUpdate();
+      return;
+    }
+    anim.onfinish = function() { if (previews[key] === anim) end(key); };
+  };
+
   IFrameBridge.prototype.handleSetElementStyle = function(payload) {
     if (!payload || !payload.key || !payload.styles) return;
 

@@ -2,6 +2,7 @@ import { useRef, useState, useCallback, useEffect, memo, useSyncExternalStore } 
 import type { ElementRect } from './ViewportFrame';
 import { hoverRectStore } from './hoverRectStore';
 import { altKeyStore } from './altKeyStore';
+import { motionDragStore } from './motionDragStore';
 import type { GridGeometry } from '@/store/types';
 import { getTrackBoundaries, snapToNearestBoundary, computeSpanFromSize } from '@/utils/gridGeometry';
 import { Badge } from '@/components/ui/Badge';
@@ -64,6 +65,24 @@ function unblockIframes(): void {
   document.querySelectorAll('iframe').forEach((iframe) => {
     (iframe as HTMLIFrameElement).style.pointerEvents = '';
   });
+}
+
+/** A press that never became a drag reaches the iframe as a click: it selects a child or enters a context. */
+function forwardClick(e: MouseEvent, scale: number): void {
+  const iframe = document.querySelector('iframe[data-viewport]') as HTMLIFrameElement | null;
+  if (!iframe?.contentWindow) return;
+  const box = iframe.getBoundingClientRect();
+  iframe.contentWindow.postMessage({
+    type: 'SIMULATE_CLICK',
+    payload: {
+      x: (e.clientX - box.left) / scale,
+      y: (e.clientY - box.top) / scale,
+      metaKey: e.metaKey,
+      ctrlKey: e.ctrlKey,
+      shiftKey: e.shiftKey,
+      isDoubleClick: false,
+    },
+  }, '*');
 }
 
 function rectsMatch(a: ElementRect, b: ElementRect): boolean {
@@ -500,22 +519,7 @@ export const SelectionOverlay = memo(function SelectionOverlay({
               overlayRef.current.style.opacity = '';
             }
           } else {
-            // Drag never started -- forward click to iframe for selection/context entry
-            const iframe = document.querySelector('iframe[data-viewport]') as HTMLIFrameElement | null;
-            if (iframe?.contentWindow) {
-              const coords = cachedCoords(upEvent.clientX, upEvent.clientY, p.scale);
-              iframe.contentWindow.postMessage({
-                type: 'SIMULATE_CLICK',
-                payload: {
-                  x: coords.x,
-                  y: coords.y,
-                  metaKey: upEvent.metaKey,
-                  ctrlKey: upEvent.ctrlKey,
-                  shiftKey: upEvent.shiftKey,
-                  isDoubleClick: false,
-                },
-              }, '*');
-            }
+            forwardClick(upEvent, p.scale);
           }
         },
       });
@@ -527,6 +531,40 @@ export const SelectionOverlay = memo(function SelectionOverlay({
     [startDragSession],
   );
 
+  // Motion tab drag (motionDragStore): the press offsets the element's pose at the playhead, one message per frame.
+  const handleMotionDragMouseDown = useCallback(
+    (e: React.MouseEvent) => {
+      const target = motionDragStore.get();
+      if (e.button !== 0 || !target) return;
+      e.preventDefault();
+      e.stopPropagation();
+      if (!propsRef.current.selectedRect || isDraggingRef.current) return;
+
+      const startX = e.clientX;
+      const startY = e.clientY;
+      let moved = false;
+      const delta = (ev: MouseEvent) => [(ev.clientX - startX) / propsRef.current.scale, (ev.clientY - startY) / propsRef.current.scale] as const;
+
+      startDragSession({
+        cursor: 'move',
+        onDragMove(moveEvent) {
+          moved ||= Math.abs(moveEvent.clientX - startX) > 3 || Math.abs(moveEvent.clientY - startY) > 3;
+          if (!moved) return;
+          const [dx, dy] = delta(moveEvent);
+          cancelAnimationFrame(rafIdRef.current);
+          rafIdRef.current = requestAnimationFrame(() => { rafIdRef.current = 0; target.move(dx, dy); });
+        },
+        onDragEnd(upEvent) {
+          cancelAnimationFrame(rafIdRef.current);
+          rafIdRef.current = 0;
+          if (moved) target.end(...delta(upEvent));
+          else forwardClick(upEvent, propsRef.current.scale);
+        },
+      });
+    },
+    [startDragSession],
+  );
+
   // -- Render --
 
   // task-120 (4.2): hover rect comes from the external store — pointer-rate
@@ -534,6 +572,7 @@ export const SelectionOverlay = memo(function SelectionOverlay({
   const hoveredInfo = useSyncExternalStore(hoverRectStore.subscribe, hoverRectStore.get);
   const hoveredRect = hoveredInfo?.rect ?? null;
   const altDown = useSyncExternalStore(altKeyStore.subscribe, altKeyStore.get);
+  const motionDrag = useSyncExternalStore(motionDragStore.subscribe, motionDragStore.get);
 
   const showHover = !isDragging
     && hoveredRect != null
@@ -544,7 +583,9 @@ export const SelectionOverlay = memo(function SelectionOverlay({
   const strokeClass = VARIANT_BORDER[variant];
 
   let overlayMouseDown: ((e: React.MouseEvent) => void) | undefined;
-  if (isMovable) {
+  if (motionDrag) {
+    overlayMouseDown = handleMotionDragMouseDown;
+  } else if (isMovable) {
     overlayMouseDown = handleMoveMouseDown;
   } else if (isFlowDraggable) {
     overlayMouseDown = handleFlowDragMouseDown;
@@ -567,13 +608,13 @@ export const SelectionOverlay = memo(function SelectionOverlay({
       {selectedRect && (
         <div
           ref={overlayRef}
-          className={`absolute border ${strokeClass} z-[1000] ${(isMovable || isFlowDraggable) ? 'pointer-events-auto' : 'pointer-events-none'}`} // ui-lint-line: overlay stacking order (selection above hover + scroll overlay)
+          className={`absolute border ${strokeClass} z-[1000] ${(motionDrag || isMovable || isFlowDraggable) ? 'pointer-events-auto' : 'pointer-events-none'}`} // ui-lint-line: overlay stacking order (selection above hover + scroll overlay)
           style={{
             left: selectedRect.left + containerOffset.x,
             top: selectedRect.top + containerOffset.y,
             width: selectedRect.width,
             height: selectedRect.height,
-            cursor: isFlowDraggable ? 'default' : undefined,
+            cursor: motionDrag ? 'move' : isFlowDraggable ? 'default' : undefined,
           }}
           onMouseDown={overlayMouseDown}
           onDoubleClick={onDoubleClick}

@@ -34,6 +34,7 @@ import {
   HistoryIcon,
   ServerIcon,
   ShapesIcon,
+  MotionIcon,
   SparklesIcon,
   SunIcon,
   TerminalIcon,
@@ -42,6 +43,7 @@ import {
 } from '@/assets/icons';
 import type { ShapeKind } from '@/components/Canvas/shapeMarkup';
 import { TerminalView } from '@/components/Terminal/TerminalView';
+import { MotionTimeline } from './motion/MotionTimeline';
 import { isDesktop } from '@/services/desktopDriver';
 import { isWebDemo } from '@/services/webDesktop';
 import { DesktopOnly } from '@/components/DesktopOnly';
@@ -53,7 +55,7 @@ import { shortcutLabel } from '@/utils/platform';
 
 import { hasChatKey } from '@/ai/types';
 
-type FooterTab = 'manual' | 'ai' | 'settings';
+type FooterTab = 'manual' | 'motion' | 'ai' | 'settings';
 
 type Props = {
   projectId: string;
@@ -184,9 +186,14 @@ const PenIcon = <SharedPencilIcon className="w-6 h-6" />;
 // The strip's Add tab — hoisted like the icons above: the Footer re-renders about 10×/s while the agent streams.
 const AddIcon = <PlusLargeIcon className="w-4 h-4" />;
 
+/** Tabs about the canvas: hidden, with their panels, when there is no canvas. */
+const CANVAS_TABS: readonly FooterTab[] = ['manual', 'motion'];
+
 const SEGMENT_TABS: { tab: FooterTab; title: string; icon: React.ReactNode }[] = [
   { tab: 'ai', title: 'AI', icon: <SparklesIcon className="w-4 h-4" /> },
   { tab: 'manual', title: 'Design', icon: <ShapesIcon className="w-4 h-4" /> },
+  // The selected element's entrance animation (docs/plans/2026-12-13-motion-tab-design.md).
+  { tab: 'motion', title: 'Motion', icon: <MotionIcon className="w-4 h-4" /> },
   { tab: 'settings', title: 'Settings', icon: <GearIcon className="w-4 h-4" /> },
 ];
 
@@ -572,7 +579,7 @@ export function Footer({ projectId, onOpenModal, addOpen = false, onCloseAdd, on
   }, []);
 
   // The strip's tabs; on a canvas Add sits after AI. tabCount below counts exactly these.
-  const stripTabs = SEGMENT_TABS.filter(({ tab }) => tab !== 'manual' || controls === 'canvas');
+  const stripTabs = SEGMENT_TABS.filter(({ tab }) => !CANVAS_TABS.includes(tab) || controls === 'canvas');
   const showAdd = controls === 'canvas';
   const segmentedControl = (
     <div className="flex gap-0.5">
@@ -609,7 +616,7 @@ export function Footer({ projectId, onOpenModal, addOpen = false, onCloseAdd, on
   );
   // The bar's track is explicitly px-sized like the panel (TAB_SIZE tabs, gap-0.5),
   // so it can ease px→px and the collapsing panel lands exactly on it.
-  const tabCount = controls === 'preview' ? 0 : stripTabs.length + (showAdd ? 1 : 0); // canvas: AI · Add · Design · Settings
+  const tabCount = controls === 'preview' ? 0 : stripTabs.length + (showAdd ? 1 : 0); // canvas: AI · Add · Design · Motion · Settings
   const trackWidth = tabCount ? tabCount * TAB_SIZE + (tabCount - 1) * 2 : 0;
   const controlTabWidth = CONTROL_TAB_CHROME + trackWidth;
 
@@ -654,7 +661,7 @@ export function Footer({ projectId, onOpenModal, addOpen = false, onCloseAdd, on
   // Design has nothing to show without a canvas. It follows the bar's
   // DISPLAYED controls: its content blur+fades out with the bar's, and on the
   // swap the panel and the bar resize in the same beat — one motion.
-  const panelVisibleIn = (mode: typeof controls) => mode !== 'preview' && !collapsed && !(displayedTab === 'manual' && mode === 'noCanvas');
+  const panelVisibleIn = (mode: typeof controls) => mode !== 'preview' && !collapsed && !(CANVAS_TABS.includes(displayedTab) && mode === 'noCanvas');
   const chatVisible = displayedTab === 'ai' && controls !== 'preview';
   const chatTabs = chatVisible; // the chat's strip of sessions
   const panelVisible = panelVisibleIn(controls);
@@ -1020,6 +1027,8 @@ export function Footer({ projectId, onOpenModal, addOpen = false, onCloseAdd, on
               />
             </>
           )}
+
+          {displayedTab === 'motion' && <MotionTimeline />}
 
           {displayedTab === 'settings' && (
             <>
