@@ -790,6 +790,8 @@ export interface MotionPreviewMessage {
     delay?: number;
     /** Infinity loops. */
     iterations?: number;
+    /** The page's animation-direction (alternate) for a found animation. */
+    direction?: string;
     /** seek: ms from the start, delay included. */
     time?: number;
     /** '::before' or '::after': the preview animates that pseudo-element. */

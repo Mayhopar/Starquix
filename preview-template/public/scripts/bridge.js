@@ -3481,7 +3481,7 @@ IFrameBridge.prototype.toggleDesignModeListeners = function(add) {
     var element = this.findElementByKey(key);
     if (!element || typeof element.animate !== 'function') return;
     var options = { duration: Math.max(1, payload.duration || 0), delay: payload.delay || 0,
-      iterations: payload.iterations || 1, fill: 'both' };
+      iterations: payload.iterations || 1, direction: payload.direction || 'normal', fill: 'both' };
     if (payload.pseudo) options.pseudoElement = payload.pseudo;
     var anim = element.animate(payload.keyframes || [], options);
     // The page's own CSS animations on the element would run under the preview: hold the running ones, resume them at the end.
@@ -3526,7 +3526,9 @@ IFrameBridge.prototype.toggleDesignModeListeners = function(add) {
       var key = this.getElementKey(target);
       if (!key) continue;
       var timing = a.effect.getComputedTiming();
-      var item = { key: key, name: a.animationName, pseudo: a.effect.pseudoElement || null, loop: timing.iterations === Infinity };
+      var pseudo = a.effect.pseudoElement || null;
+      var item = { key: key, name: a.animationName, pseudo: pseudo, loop: timing.iterations === Infinity,
+        direction: timing.direction || 'normal', easing: this.motionEasing(target, pseudo, a.animationName) };
       if (a.timeline && a.timeline !== document.timeline) {
         var start = this.motionRange(a.rangeStart, 0), end = this.motionRange(a.rangeEnd, 100);
         // A px edge needs the timeline's geometry to become %: the row spans the whole ruler and says so (approx).
@@ -3539,6 +3541,25 @@ IFrameBridge.prototype.toggleDesignModeListeners = function(add) {
       out.push(item);
     }
     return out;
+  };
+
+  // The animation-timing-function a CSS animation gives stops without their own (the shorthand's ease-in-out), var()
+  // resolved. Lists split at top-level commas only: cubic-bezier() has commas of its own.
+  IFrameBridge.prototype.motionEasing = function(target, pseudo, name) {
+    var style = getComputedStyle(target, pseudo);
+    var split = function(s) {
+      var out = [], depth = 0, from = 0;
+      for (var i = 0; i < s.length; i++) {
+        var c = s.charAt(i);
+        if (c === '(') depth++;
+        else if (c === ')') depth--;
+        else if (c === ',' && !depth) { out.push(s.slice(from, i).trim()); from = i + 1; }
+      }
+      out.push(s.slice(from).trim());
+      return out;
+    };
+    var names = split(style.animationName || ''), easings = split(style.animationTimingFunction || '');
+    return easings[Math.max(0, names.indexOf(name)) % easings.length] || 'ease';
   };
 
   // A view timeline range edge as % of the element's trip; null for an offset in px.

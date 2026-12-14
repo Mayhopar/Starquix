@@ -52,7 +52,7 @@ describe('MOTION_QUERY', () => {
     vi.stubGlobal('CSSAnimation', FakeCSSAnimation);
     const doc = document as unknown as { getAnimations?: () => unknown[] };
     doc.getAnimations = () => [anim];
-    expect(bridge.motionAnimations()).toEqual([{ key: 'k', name: 'split-box', pseudo: null, loop: false, axis: 'scroll', start: 0, end: 100, approx: true }]);
+    expect(bridge.motionAnimations()).toEqual([{ key: 'k', name: 'split-box', pseudo: null, loop: false, direction: 'normal', easing: 'ease', axis: 'scroll', start: 0, end: 100, approx: true }]);
     delete doc.getAnimations;
     vi.unstubAllGlobals();
     document.body.innerHTML = '';

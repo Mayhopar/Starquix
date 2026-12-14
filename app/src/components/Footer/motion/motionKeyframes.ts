@@ -29,11 +29,12 @@ const POSE_PROPS = [...new Set(Object.values(PROP_OF))];
 export interface KeyPoint { at: number; css: Css; ease: MotionEase; pairGap?: number; timing?: string }
 /** A found motion: keyframes in a Tailwind part, run by the page. `start` and `end` place its 0% and 100% on the axis;
  *  the timing is the page's and stays read-only (design decision 13). */
-/** `approx`: the page sets the scroll range in px; the row spans the whole ruler. */
-export interface Found { source: SourceKeyframe; start: number; end: number; pseudo: string | null; approx?: boolean }
+/** `approx`: the page sets the scroll range in px; the row spans the whole ruler. `easing`: the timing function the
+ *  page gives stops without their own (absent = linear). `direction`: the page's animation-direction (absent = normal). */
+export interface Found { source: SourceKeyframe; start: number; end: number; pseudo: string | null; approx?: boolean; easing?: string; direction?: string }
 export interface Motion { name: string; axis: MotionAxis; loop: boolean; points: KeyPoint[]; found?: Found }
 /** One animation the page runs, as the bridge reports it (MOTION_QUERY 'animations'). */
-export interface FoundAnimation { key: string; name: string; pseudo: string | null; axis: MotionAxis; start: number; end: number; loop: boolean; approx?: boolean }
+export interface FoundAnimation { key: string; name: string; pseudo: string | null; axis: MotionAxis; start: number; end: number; loop: boolean; approx?: boolean; easing?: string; direction?: string }
 /** The first and the last key point's `at`. */
 export const ends = (m: Motion) => [m.points[0].at, m.points[m.points.length - 1].at] as const;
 /** Where 0% and 100% of the keyframes sit on the axis. */
@@ -208,6 +209,8 @@ const EASE_OF_CSS = new Map<string, MotionEase>([
   ['steps(1,end)', 'hold'], ['steps(1)', 'hold'], ['steps(1,jump-end)', 'hold'],
 ]);
 const easeOfCss = (timing: string) => EASE_OF_CSS.get(timing.replace(/\s/g, ''));
+/** The ease a found motion's stops have when they set none: the page's animation-timing-function. */
+const baseEase = (m: Pick<Motion, 'found'>): MotionEase => (m.found?.easing ? easeOfCss(m.found.easing) ?? 'code' : 'linear');
 
 /**
  * Key points of keyframe stops placed on the axis from `start` (0%) to `end` (100%); null = an own motion's easing the
@@ -216,12 +219,13 @@ const easeOfCss = (timing: string) => EASE_OF_CSS.get(timing.replace(/\s/g, ''))
  * CSS's implicit 0% and 100% stops at the element's own look; found motions keep exact offsets so their stops write back
  * unchanged.
  */
-export function pointsOf(stops: Stop[], start: number, end: number, step?: number): KeyPoint[] | null {
+/** `base`: the ease of a stop without its own timing function (a found animation's default, else linear). */
+export function pointsOf(stops: Stop[], start: number, end: number, step?: number, base: MotionEase = 'linear'): KeyPoint[] | null {
   // `timing`: the stop writes its own easing. A timed stop never merges into a pair: the writer would drop its easing.
   const parsed: { offset: number; css: Css; ease: MotionEase; timing?: string; pairGap?: number }[] = [];
   for (const s of [...stops].sort((a, b) => a.offset - b.offset)) {
     const { 'animation-timing-function': timing, ...css } = s.css;
-    const ease = timing === undefined ? 'linear' : easeOfCss(timing) ?? (step === undefined ? 'code' : undefined);
+    const ease = timing === undefined ? base : easeOfCss(timing) ?? (step === undefined ? 'code' : undefined);
     if (!ease) return null;
     const same = parsed.find(p => p.offset === s.offset);
     if (same) { same.css = { ...same.css, ...css }; if (timing !== undefined) { same.ease = ease; same.timing = timing; } }
@@ -259,13 +263,14 @@ export function pointsOf(stops: Stop[], start: number, end: number, step?: numbe
 export function desiredStops(m: Motion): Stop[] {
   const [first, last] = span(m);
   const offsetOf = (at: number) => (last > first ? (at - first) / (last - first) : 0);
+  const base = baseEase(m);
   const out: Stop[] = [];
   m.points.forEach((p, i) => {
     const next = m.points[i + 1];
     const pair = p.ease === 'hold' && next?.pairGap !== undefined;
     const css = { ...p.css };
     if (p.timing !== undefined && (easeOfCss(p.timing) ?? 'code') === p.ease) css['animation-timing-function'] = p.timing;
-    else if (next && p.ease !== 'linear' && !pair) css['animation-timing-function'] = EASES[p.ease].css;
+    else if (next && p.ease !== base && !pair) css['animation-timing-function'] = EASES[p.ease].css;
     out.push({ offset: offsetOf(p.at), css });
     if (pair) out.push({ offset: offsetOf(next.at) - next.pairGap!, css: { ...p.css } });
   });
@@ -441,10 +446,11 @@ export function readElementMotion(classes: string, keyframes: Map<string, { stop
     const source = sources.get(f.name);
     if (!source) return { motion: null, custom: [`${f.name}: keyframes not in a Tailwind part`], others };
     if (source.problem) return { motion: null, custom: [source.problem], others };
-    const points = pointsOf(source.stops.flatMap(s => s.offsets.map(offset => ({ offset, css: s.css }))), f.start, f.end);
+    const found: Found = { source, start: f.start, end: f.end, pseudo: f.pseudo, ...(f.approx && { approx: true }),
+      ...(f.easing && f.easing !== 'linear' && { easing: f.easing }), ...(f.direction && f.direction !== 'normal' && { direction: f.direction }) };
+    const points = pointsOf(source.stops.flatMap(s => s.offsets.map(offset => ({ offset, css: s.css }))), f.start, f.end, undefined, baseEase({ found }));
     if (!points) return { motion: null, custom: [`${f.name}: an easing the tab cannot read`], others };
-    return { motion: { name: f.name, axis: f.axis, loop: f.loop, points,
-      found: { source, start: f.start, end: f.end, pseudo: f.pseudo, ...(f.approx && { approx: true }) } }, custom: [], others };
+    return { motion: { name: f.name, axis: f.axis, loop: f.loop, points, found }, custom: [], others };
   }
   const { state, custom } = readMotion(classes);
   if (found === null && custom.some(t => /(^|:)animate-/.test(t))) return { motion: null, custom: [], loading: true };
@@ -458,17 +464,18 @@ export const formatAt = (axis: MotionAxis, at: number) => (axis === 'time' ? `${
 
 // ── Canvas preview (Web Animations API) ──
 
-export interface MotionPreviewTiming { keyframes: Record<string, string | number>[]; duration: number; delay: number; iterations: number; pseudo: string | null }
+export interface MotionPreviewTiming { keyframes: Record<string, string | number>[]; duration: number; delay: number; iterations: number; pseudo: string | null; direction?: string }
 
 /** Preview ms of a time on the axis: scroll previews 1% as 10 ms. */
 export const previewTime = (axis: MotionAxis, at: number) => (axis === 'time' ? at : at * 10);
 
 export function previewOf(m: Motion): MotionPreviewTiming {
   const keyframes: Record<string, string | number>[] = desiredStops(m).map(({ offset, css }) => {
-    const { 'animation-timing-function': easing = 'linear', ...rest } = css;
+    const { 'animation-timing-function': easing = m.found?.easing ?? 'linear', ...rest } = css;
     return { offset: Math.min(1, Math.max(0, offset)), easing, ...Object.fromEntries(Object.entries(rest).map(([k, v]) => [camel(k), v])) };
   });
   if (keyframes.length === 1) keyframes.push({ ...keyframes[0], offset: 1 });
   const [first, last] = span(m).map(v => previewTime(m.axis, v));
-  return { keyframes, delay: first, duration: Math.max(1, last - first), iterations: m.loop ? Infinity : 1, pseudo: m.found?.pseudo ?? null };
+  return { keyframes, delay: first, duration: Math.max(1, last - first), iterations: m.loop ? Infinity : 1, pseudo: m.found?.pseudo ?? null,
+    ...(m.found?.direction && { direction: m.found.direction }) };
 }

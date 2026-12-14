@@ -2,7 +2,8 @@ import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { mergeSources, partFiles, readPartKeyframes } from './keyframeSources';
-import { readElementMotion } from './motionKeyframes';
+import { desiredStops, previewOf, readElementMotion } from './motionKeyframes';
+import { rewriteKeyframe } from './keyframeWrite';
 
 const dir = join(__dirname, '__fixtures__/landing');
 const read = (f: string) => readFileSync(join(dir, f), 'utf8');
@@ -64,3 +65,27 @@ describe('a found scroll animation with a px range', () => {
     expect(motion?.points.map(p => p.at)).toEqual([0, 8, 20, 33.3, 42, 100]);
   });
 });
+
+describe('a found animation with the page\'s own easing and direction', () => {
+  const src = read('tailwind/pages.mjs');
+  const sources = mergeSources([['tailwind/pages.mjs', src]]);
+  const found = (name: string, easing: string, direction = 'normal') =>
+    [{ key: 'k', name, pseudo: null, axis: 'time' as const, start: 0, end: 1000, loop: true, easing, direction }];
+
+  it('previews split-box with its ease-in-out and writes nothing back for it (no-op save)', () => {
+    const { motion } = readElementMotion('animate-split-box', undefined, 'div', found('split-box', 'ease-in-out'), sources);
+    expect(motion!.points.map(p => p.ease)).toEqual(Array(7).fill('in-out'));
+    expect(previewOf(motion!).keyframes.every(k => k.easing === 'ease-in-out')).toBe(true);
+    expect(rewriteKeyframe(src, sources.get('split-box')!, desiredStops(motion!))).toBe(src);
+  });
+
+  it('reads step-end as Hold and previews dl-b alternate', () => {
+    const scene = readElementMotion('animate-split-pause-in', undefined, 'div', found('split-pause-in', 'step-end'), sources).motion!;
+    expect(scene.points.slice(0, -1).every(p => p.ease === 'hold')).toBe(true);
+    expect(rewriteKeyframe(src, sources.get('split-pause-in')!, desiredStops(scene))).toBe(src);
+    const dl = readElementMotion('animate-dl-sat-b', undefined, 'div', found('dl-b', 'cubic-bezier(0.37, 0, 0.63, 1)', 'alternate'), sources).motion!;
+    expect(previewOf(dl).direction).toBe('alternate');
+    expect(previewOf(dl).keyframes[0].easing).toBe('cubic-bezier(0.37, 0, 0.63, 1)');
+  });
+});
+
