@@ -2,7 +2,7 @@
 // Causes: @category read/written as \w+ (one word) collapsed "Folder"/"Folder 2";
 // empty folders lived only in React state; buildAssetTree was hard-coded two-level.
 import { describe, it, expect } from 'vitest';
-import { mergeScannedComponents, resolveFolderTree, materializeTree, deleteFolder, repointComponentId, partitionRoots, ensureDynamicFolder, isDynamicComponent, buildDynamicComponentIndex, DYNAMIC_FOLDER_ID, EMPTY_MANIFEST, type FolderManifest } from '../folderManifest';
+import { mergeScannedComponents, resolveFolderTree, materializeTree, deleteFolder, repointComponentId, partitionRoots, ensureDynamicFolder, isDynamicComponent, buildDynamicComponentIndex, DYNAMIC_FOLDER_ID, EMPTY_MANIFEST, builtInsHiddenByDelete, type AssetItem, type FolderManifest } from '../folderManifest';
 import type { ScannedComponent } from '@/hooks/useComponentLibrary';
 
 function comp(name: string, category = 'Uncategorized', pageTemplate: string | null = null): ScannedComponent {
@@ -469,5 +469,29 @@ describe('mergeScannedComponents — a materialized copy replaces its library or
     const other = comp('Hero3', 'Hero');
     const merged = mergeScannedComponents([lib, other], [copy]);
     expect(merged.map((c) => c.path).sort()).toEqual(['library/Hero3.astro', 'src/components/Hero2.astro']);
+  });
+});
+
+describe('builtInsHiddenByDelete (Assets Delete on library rows)', () => {
+  const comp = (path: string, extra: Partial<ScannedComponent> = {}): ScannedComponent =>
+    ({ name: path.split('/').pop()!.replace('.astro', ''), path, category: 'Hero', source: 'built-in', ...extra } as ScannedComponent);
+  const hero2 = comp('library/Hero2.astro', { theme: 'starquix', section: 'Hero2' });
+  const hero3 = comp('library/Hero3.astro', { theme: 'starquix', section: 'Hero3' });
+  const media = comp('library/Media.astro');
+  const copy = comp('src/components/Hero2.astro', { source: 'user-project', theme: 'starquix', section: 'Hero2' });
+  const own = comp('src/components/Mine.astro', { source: 'user-project' });
+  const item = (c: ScannedComponent): AssetItem => ({ id: `comp:${c.path}`, kind: 'component', name: c.name, children: [], component: c });
+  const folder: AssetItem = { id: 'folder:x', kind: 'folder', name: 'Hero', children: ['comp:library/Hero3.astro', 'comp:src/components/Mine.astro', 'comp:library/Media.astro'] };
+  const byId = new Map([item(hero2), item(hero3), item(media), item(copy), item(own), folder].map((i) => [i.id, i]));
+
+  it('a themed built-in row is hidden; a shared part (Media) never is', () => {
+    expect(builtInsHiddenByDelete([item(hero2), item(media)], byId, [hero2, hero3, media])).toEqual(['library/Hero2.astro']);
+  });
+  it('deleting a project copy also hides the built-in it came from, so it is not listed again', () => {
+    expect(builtInsHiddenByDelete([item(copy)], byId, [hero2, hero3])).toEqual(['library/Hero2.astro']);
+    expect(builtInsHiddenByDelete([item(own)], byId, [hero2, hero3])).toEqual([]);
+  });
+  it('a deleted folder hides its themed built-ins; the user\'s own files and shared parts stay', () => {
+    expect(builtInsHiddenByDelete([folder], byId, [hero2, hero3, media])).toEqual(['library/Hero3.astro']);
   });
 });

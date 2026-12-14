@@ -178,6 +178,23 @@
   iframe { color-scheme: light; }
 }
 
+/* The window's frame around the editor (Editor.tsx, owner 2026-12-13). Light: a stone-200 frame around the stone-50
+   panels and white canvas (one tone read flat); its title-bar buttons keep their edge and hover on it. Dark: the frame is
+   the panels' stone-800 and the inset goes darker (below). */
+.sq-frame {
+  --color-bg:                   light-dark(var(--color-stone-200), var(--color-stone-800));
+  --color-stroke:               light-dark(var(--color-stone-300), color-mix(in oklab, var(--color-stone-700) 70%, transparent));
+  --color-btn-ghost-fill-hover: light-dark(var(--color-stone-300), var(--color-stone-500));
+}
+
+/* The editor inset in the frame: in dark mode its panels and canvas sit 3/4 of a stone step darker than the frame (a full
+   step read too contrasty, half too flat); in light mode they keep their own tones. Its dividers are the frame's color. */
+.sq-inset {
+  --color-bg:          light-dark(var(--color-stone-50), color-mix(in oklab, var(--color-stone-800) 25%, var(--color-stone-900)));
+  --color-stroke:      light-dark(var(--color-stone-200), var(--color-stone-800));
+  --color-bg-contrast: light-dark(var(--color-white), color-mix(in oklab, var(--color-stone-900) 25%, var(--color-stone-950)));
+}
+
 /* === Z-INDEX SCALE (z-index has no @theme namespace in Tailwind v4) === */
 :root {
   --z-overlay: 40;

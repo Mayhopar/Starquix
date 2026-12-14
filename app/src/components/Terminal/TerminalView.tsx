@@ -1,10 +1,10 @@
-// MCP mode's terminal (docs/plans/2026-10-27-mcp-terminal-design.md §3): the open project's shell lives in Electron
+// The AI tab's terminals (docs/plans/2026-12-13-agent-tabs-design.md): one shell per AI-tab terminal lives in Electron
 // main (desktop/src/terminal.mjs) and outlives this view — a remount replays its scrollback. xterm loads lazily.
 import { useEffect, useRef } from 'react';
 import type { ITheme, Terminal } from '@xterm/xterm';
 import '@xterm/xterm/css/xterm.css';
 import { useTheme } from '@/hooks';
-import { desktopDriver, isDesktop } from '@/services/desktopDriver';
+import { desktopDriver, isDesktop, type AgentResume } from '@/services/desktopDriver';
 
 const SETTLE_MS = 120;
 
@@ -35,8 +35,10 @@ export function themeOf(el: HTMLElement): ITheme {
   } finally { probe.remove(); }
 }
 
-export function TerminalView({ projectId }: { projectId: string }): React.ReactElement {
+/** resume: an agent tab's Terminal side, `claude --resume <id>` and the like typed into its new shell once. */
+export function TerminalView({ projectId, termId, resume = null }: { projectId: string; termId: string; resume?: AgentResume | null }): React.ReactElement {
   const ref = useRef<HTMLDivElement>(null);
+  const resumeAgent = resume?.agent; const resumeSession = resume?.sessionId;
   const termRef = useRef<Terminal | null>(null);
   const { isDark } = useTheme();
 
@@ -52,14 +54,15 @@ export function TerminalView({ projectId }: { projectId: string }): React.ReactE
         fontFamily: getComputedStyle(el).fontFamily, theme: themeOf(el) });
       const fit = new FitAddon(); term.loadAddon(fit); term.open(el); termRef.current = term;
       // Output that lands before the attach answer is already in the replay: write only after it.
-      offs.push(desktopDriver.terminal.onOutput((id, data) => { if (id === projectId && attached) term.write(data); }));
+      offs.push(desktopDriver.terminal.onOutput((id, tid, data) => { if (id === projectId && tid === termId && attached) term.write(data); }));
       // xterm answers the queries in old output (device attributes…): those answers are not the user typing.
-      const typed = term.onData(data => { if (!replaying) void desktopDriver.terminal.input(projectId, data).catch(() => {}); });
+      const typed = term.onData(data => { if (!replaying) void desktopDriver.terminal.input(projectId, termId, data).catch(() => {}); });
       offs.push(() => typed.dispose());
-      const sendSize = (): void => { void desktopDriver.terminal.resize(projectId, term.cols, term.rows).catch(() => {}); };
+      const sendSize = (): void => { void desktopDriver.terminal.resize(projectId, termId, term.cols, term.rows).catch(() => {}); };
       const attach = async (): Promise<void> => {
         try {
-          const replay = await desktopDriver.terminal.attach(projectId);
+          const replay = await desktopDriver.terminal.attach(projectId, termId,
+            resumeAgent && resumeSession ? { agent: resumeAgent, sessionId: resumeSession } : null);
           if (disposed) return;
           replaying = true; term.write(replay, () => { replaying = false; }); attached = true; sendSize();
           term.focus();
@@ -79,7 +82,7 @@ export function TerminalView({ projectId }: { projectId: string }): React.ReactE
       offs.push(() => observer.disconnect());
     })();
     return () => { disposed = true; clearTimeout(retry); clearTimeout(settling); offs.splice(0).forEach(off => off()); termRef.current?.dispose(); termRef.current = null; };
-  }, [projectId]);
+  }, [projectId, termId, resumeAgent, resumeSession]);
 
   // The theme class flips after this render: read the tokens on the next frame.
   useEffect(() => {

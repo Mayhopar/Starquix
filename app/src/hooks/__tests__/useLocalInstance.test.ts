@@ -4,7 +4,7 @@
 // fake transport — there is no host fetch any more.
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { renderHook, waitFor, act } from '@testing-library/react';
-import { useLocalInstance, discoverDynamicInstances, type LocalInstanceDriver } from '../useLocalInstance';
+import { useLocalInstance, discoverDynamicInstances, renderedCopyIds, type LocalInstanceDriver } from '../useLocalInstance';
 import { resolveLocalPageFile, localPageId, markFilesTruth, unmarkFilesTruth, PROJECT_NOT_READY } from '@/utils/localMode';
 import { setLocalTransport, resetLocalTransportForTests } from '@/utils/sqLocalBase';
 
@@ -482,5 +482,42 @@ describe('discovery document reader ownership', () => {
     await waitFor(() => expect(pending[0].signal.aborted).toBe(true));
     unmount();
     pending[0].resolve(html('late'));
+  });
+});
+
+describe('renderedCopyIds (owner 2026-12-13: an edit on a removed copy must not block Publish)', () => {
+  const pages = [
+    { route: '/', file: 'src/pages/index.astro', editable: true },
+    { route: '/404', file: 'src/pages/404.astro', editable: true }, // answers 404 by design: still read
+    { route: '/works/[slug]', file: 'src/pages/works/[slug].astro', editable: true, dynamic: true, collection: 'works' },
+    { route: '/[slug]', file: 'src/pages/[slug].astro', editable: true, dynamic: true, collection: 'posts' },
+    { route: '/tags/[tag]', file: 'src/pages/tags/[tag].astro', editable: true, dynamic: true }, // no known page: nothing to read
+  ];
+  const instances = [{ route: '/works/[slug]', parentRoute: '/', paths: ['/works/a', '/works/b'] }];
+  const firstPost = async (route: string) => (route === '/[slug]' ? '/hello' : null);
+  const reader = (respond: (route: string) => Promise<Response>) => (url: string) => () => respond(url.slice('http://x'.length));
+
+  it('reads each static page and one page per dynamic route, and collects every scheme of copy id', async () => {
+    const html: Record<string, string> = {
+      '/': '<h1 data-sq-placement="" data-sq-lq="" data-sq-lp="">x</h1>'
+        + '<p data-sq-placement="s1111111111111111" data-sq-lq="q2222222222222222" data-sq-lp="p3333333333333333">y</p>',
+      '/works/a': '<p data-sq-placement="s4444444444444444">a</p>',
+      '/404': '<p data-sq-placement="s6666666666666666">c</p>',
+      '/hello': '<p data-sq-placement="s5555555555555555">b</p>',
+    };
+    const read = vi.fn(async (route: string) => new Response(html[route] ?? '', { status: route === '/404' ? 404 : route in html ? 200 : 500 }));
+    const post = vi.fn(firstPost);
+    expect(await renderedCopyIds('http://x', pages, instances, post, reader(read))).toEqual(new Set(['s1111111111111111',
+      'q2222222222222222', 'p3333333333333333', 's4444444444444444', 's5555555555555555', 's6666666666666666']));
+    expect(read.mock.calls.map(([route]) => route).sort()).toEqual(['/', '/404', '/hello', '/works/a']);
+    expect(post.mock.calls).toEqual([['/[slug]']]); // only a route whose posts unfold asks for its first post
+  });
+
+  it.each([
+    ['a page answers 500', async (route: string) => new Response('', { status: route === '/hello' ? 500 : 200 }), firstPost],
+    ['a read fails', async (route: string) => (route === '/' ? Promise.reject(new Error('timeout')) : new Response('')), firstPost],
+    ['the posts cannot be listed', async () => new Response(''), async () => { throw new Error('no project'); }],
+  ])('throws when %s: absence is then unproven', async (_, respond, post) => {
+    await expect(renderedCopyIds('http://x', pages, instances, post, reader(respond))).rejects.toThrow();
   });
 });

@@ -2424,7 +2424,9 @@ export function ViewportFrame({ breakpoint, scale = 1, isDragging = false, isDra
             // `fixed` escape from the canvas overflow only holds because Canvas
             // sets transform:none on #canvas-content in preview.
             ...(isPreview
-              ? { width: '100%', height: '100%', position: 'fixed', inset: 0, zIndex: 40 }
+              // the editor's inset box under the title bar (Editor: h-10 bar, 4px frame, rounded-xl): the title bar stays.
+              // An iframe ignores right/bottom when its size is auto (it falls back to 300x150), so the size is explicit.
+              ? { width: 'calc(100% - 8px)', height: 'calc(100% - 44px)', position: 'fixed', top: 40, left: 4, borderRadius: 12, zIndex: 40 }
               : { width, height: localViewportHeight ?? (contentHeight || 'auto'), position: isIframeReady ? 'relative' : 'absolute' }),
           }}
           title={`${breakpoint} preview`}

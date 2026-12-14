@@ -142,7 +142,7 @@ describe('Agent setup wizard (prototype)', () => {
   it('an old failure does not greet you: opening the window again starts clean (owner 2026-12-01: "this doesn\'t go away")', async () => {
     seed({ ...CHECKED, site: SITE, cloudflareOpened: true });
     const { client } = world({ installed: true, installation: true });
-    client.agentKick.mockRejectedValueOnce(new Error('Cloudflare is busy'));
+    client.agentKick.mockRejectedValueOnce(new GitError('rate-limited', 'Cloudflare is busy'));
     const props = { onClose: () => {}, client, projectId: 'p1', projectName: 'Acme Site' };
     const view = render(<AgentWindow isOpen {...props} />);
     fireEvent.click(await button("I've connected it"));
@@ -194,13 +194,27 @@ describe('Agent setup wizard (prototype)', () => {
   it('a step that fails says why under it and can be run again', async () => {
     seed(CHECKED);
     const { client } = world();
-    client.agentDeploy.mockRejectedValueOnce(new GitError('cloudflare', 'Cloudflare is busy.'));
+    client.agentDeploy.mockRejectedValueOnce(new GitError('rate-limited', 'Cloudflare is busy.'));
     open(client);
     fireEvent.click(await button('Install'));
     expect(await screen.findByText('Cloudflare is busy.')).toBeInTheDocument();
     expect(client.agentConnect).not.toHaveBeenCalled();
     fireEvent.click(await button('Install'));
     expect(await button('Allow access')).toBeInTheDocument();
+  });
+
+  it.each([
+    ['Telegram\'s own words', new GitError('error', 'Telegram setWebhook: Unauthorized'), "That didn't work."],
+    ['GitHub\'s bare status', new GitError('github', 'GitHub answered 403'), "That didn't work."],
+    ['a bare Cloudflare status', new GitError('cloudflare', 'Cloudflare answered 500', { status: 500 }), "Cloudflare didn't accept this."],
+  ])('a step that fails with %s says it in plain words, never the raw text (owner 2026-12-13)', async (_, e, title) => {
+    seed(CHECKED);
+    const { client } = world();
+    client.agentDeploy.mockRejectedValueOnce(e);
+    open(client);
+    fireEvent.click(await button('Install'));
+    expect(await screen.findByText(title)).toBeInTheDocument();
+    expect(screen.queryByText(/setWebhook|answered/)).toBeNull();
   });
 
   it('an installed Agent older than this app\'s is updated when the window opens: "Updating Agent…" on the Install step (owner 2026-12-01)', async () => {

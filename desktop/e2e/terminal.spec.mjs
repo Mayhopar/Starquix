@@ -1,10 +1,11 @@
-// The Terminal tab (docs/plans/2026-10-27-mcp-terminal-design.md; its own tab since 2026-11-08): the project's shell runs
-// in the project folder with the Starquix shims first on PATH, and a file written there reaches the project files (Dexie).
+// A Terminal tab of the AI tab (docs/plans/2026-10-27-mcp-terminal-design.md; AI → + → Terminal since 2026-12-13): the
+// project's shell runs in the project folder with the Starquix shims first on PATH, and a file written there reaches the
+// project files (Dexie).
 import { test, expect } from '@playwright/test';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { fail, logs, launch, setupEnv, importFixture, win, homeEnv, launcherOf, runLauncher, survivors } from './helpers.mjs';
+import { fail, logs, launch, setupEnv, importFixture, win, homeEnv, launcherOf, runLauncher, survivors, addAITab, BOOT } from './helpers.mjs';
 import { execFileSync } from 'node:child_process';
 
 test.afterEach(async ({}, info) => { await fs.writeFile(info.outputPath('console.log'), logs.splice(0).join('\n')); });
@@ -28,7 +29,7 @@ async function closeApp(app, temp) {
   return false;
 }
 
-test('T1: the Terminal tab = a shell in the project folder, shims first; an outside edit reaches the project files', async ({}, info) => {
+test('T1: a Terminal tab = a shell in the project folder, shims first; an outside edit reaches the project files', async ({}, info) => {
   const temp = await fs.mkdtemp(path.join(os.tmpdir(), 'sq-terminal-'));
   const env = shellEnv(temp);
   // Windows: a stand-in claude further down PATH prints what the shim hands the real one.
@@ -40,9 +41,9 @@ test('T1: the Terminal tab = a shell in the project folder, shims first; an outs
   try {
     let page; ({ app, page } = await launch(env));
     await importFixture(page, 'Terminal fixture');
-    await page.getByTitle('Terminal', { exact: true }).click();
+    await addAITab(page, 'Terminal');
     const terminal = page.getByTestId('terminal-view');
-    await expect(terminal.locator('.xterm-rows')).toContainText(PROMPT, { timeout: 30_000 }); // the shell's prompt
+    await expect(terminal.locator('.xterm-rows')).toContainText(PROMPT, { timeout: BOOT }); // the shell's prompt, once the project opened
     // The app's colors, readable: the tokens are light-dark(), which once reached xterm as black on black.
     const colors = await terminal.evaluate(el => {
       const css = (node, prop) => getComputedStyle(node)[prop];
@@ -92,19 +93,19 @@ test('T2: a hidden + reopened panel brings a TUI\'s screen back whole after a lo
   try {
     let page; ({ app, page } = await launch(env));
     await importFixture(page, 'Terminal fixture');
-    const terminalTab = page.getByTitle('Terminal', { exact: true });
-    await terminalTab.click();
+    await addAITab(page, 'Terminal');
+    const aiTab = page.getByTitle('AI', { exact: true }); // a second click closes the panel; the terminal tab stays open
     const terminal = page.getByTestId('terminal-view'); const rows = terminal.locator('.xterm-rows');
-    await expect(rows).toContainText(PROMPT, { timeout: 30_000 });
+    await expect(rows).toContainText(PROMPT, { timeout: BOOT }); // once the project opened
     await terminal.click();
     await page.keyboard.type(`node "${path.join(temp, 'tui.mjs')}"\n`);
     await expect(rows).toContainText('SQ-DONE', { timeout: 30_000 });
     await expect(rows).toContainText('│ SQ-FRAME 9 │');
     const before = await rows.innerText();
     await page.screenshot({ path: info.outputPath('before.png') });
-    await terminalTab.click(); // the second click closes the panel: the terminal view unmounts
+    await aiTab.click(); // the second click closes the panel: the terminal view unmounts
     await expect(terminal).toHaveCount(0);
-    await terminalTab.click();
+    await aiTab.click();
     await expect(rows).toContainText('SQ-DONE', { timeout: 30_000 });
     await page.screenshot({ path: info.outputPath('after.png') });
     expect(await rows.innerText()).toBe(before);

@@ -14,9 +14,9 @@ import { CustomColorPicker } from '@/components/DesignBar/CustomColorPicker';
 import { VariableNumberCell } from '@/components/VariablesEditor/VariableNumberCell';
 import { VariableStringCell } from '@/components/VariablesEditor/VariableStringCell';
 import { TextStyleFields } from '@/components/VariablesEditor/VariableTextCell';
-import { defaultValueForType, TYPE_ICONS, VARIABLE_TYPES } from '@/components/VariablesEditor/constants';
+import { TYPE_ICONS } from '@/components/VariablesEditor/constants';
 import { useVariables } from '@/context/VariablesContext';
-import { createDefaultCollection } from '@/core/variables/types';
+import { createDefaultCollection, defaultValueForType, VARIABLE_TYPES } from '@/core/variables/types';
 import type { DesignVariable, VariableCollection, VariableType, VariableValue } from '@/core/variables/types';
 
 // ── Swatches ─────────────────────────────────────────────────────────

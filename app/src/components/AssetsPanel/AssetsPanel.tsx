@@ -10,6 +10,7 @@ import {
   materializeTree,
   mergeScannedComponents,
   deleteFolder,
+  builtInsHiddenByDelete,
   componentItemId,
   repointComponentId,
   newFolderId,
@@ -22,6 +23,7 @@ import {
   type FolderManifest,
   type DynamicComponentIndex,
 } from '@/store/folderManifest';
+import { useSetBuiltInsHidden } from '@/context/ThemesLibraryContext';
 import { planFolderMove } from '@/store/planFolderMove';
 import { useFolderManifest } from '@/hooks/useFolderManifest';
 import toast from 'react-hot-toast';
@@ -412,7 +414,7 @@ function ComponentNode({ item, depth, isActive, isSelected, isEditing, ctx, onSe
             ctx={ctx}
             rowId={item.id}
             onClose={() => setShowMenu(false)}
-            hideDelete={isSystem || item.component?.path === CARD_FILE}
+            hideDelete={isSystem || item.component?.path === CARD_FILE || (item.component?.source === 'built-in' && !item.component.theme)}
             promotable={!isSystem && item.component?.path
               ? { path: item.component.path, isPromoted: isSystemComponentPath(item.component.path) }
               : undefined}
@@ -732,6 +734,7 @@ export function AssetsPanel({ activeComponentPath, onSelectComponent, onClearCom
   // useComponentFileOps, which is the only thing that knows which runtime it is.
   const componentFiles = useComponentFileOps();
   const { builtIn, userProject, isLoading, error, refresh, projectState } = useComponentLibrary();
+  const setBuiltInsHidden = useSetBuiltInsHidden();
   const { layouts, isLoading: layoutsLoading, error: layoutsError, refresh: refreshLayouts, readState: layoutReadState } = useLayoutLibrary();
   const displayProject = projectState?.data ?? userProject;
   const displayLayouts = layoutReadState?.data ?? layouts;
@@ -1336,22 +1339,30 @@ export function AssetsPanel({ activeComponentPath, onSelectComponent, onClearCom
       if (content !== null) deleted.push({ name: item.name, componentPath, content });
     }
 
-    if (!touchedManifest && deleted.length === 0) { sel.clear(); return; }
+    // Built-in rows are not files: they (and the built-in behind a deleted copy) are hidden in this project.
+    const hide = builtInsHiddenByDelete(items, itemById, builtIn);
+    if (hide.length) await setBuiltInsHidden(hide, true);
+
+    if (!touchedManifest && deleted.length === 0 && hide.length === 0) { sel.clear(); return; }
 
     takeSnapshot({
       reverse: () => {
         // Back in its own folder under src/components, not the root (#11).
         for (const d of deleted) componentFiles.create(d.name, d.content, d.componentPath.replace(/^src\/components\//, '').replace(/\/?[^/]*$/, ''));
+        if (hide.length) void setBuiltInsHidden(hide, false);
       },
       forward: () => {
         for (const d of deleted) componentFiles.remove(d.componentPath);
+        if (hide.length) void setBuiltInsHidden(hide, true);
       },
     });
     const snapshot = claimSnapshot();
-    const finish = () => { rekeyUiState(idMap); sel.clear(); };
+    // Fallback folders get fresh ids only when the materialized manifest is saved; rekeying without a save
+    // pointed the open folders at ids that never exist, so a folder closed after deleting a component in it.
+    const finish = () => { if (touchedManifest) rekeyUiState(idMap); sel.clear(); };
     if (touchedManifest) saveManifest(nextManifest, snapshot, finish);
     else { snapshot?.commit(); finish(); }
-  }, [sel, itemById, treeItems, treeRootIds, manifest, saveManifest, takeSnapshot, claimSnapshot, rekeyUiState, componentFiles, contentCollections]);
+  }, [sel, itemById, treeItems, treeRootIds, manifest, saveManifest, takeSnapshot, claimSnapshot, rekeyUiState, componentFiles, contentCollections, builtIn, setBuiltInsHidden]);
 
   const treeCtx = useMemo<TreeCtx>(() => ({
     canEditTree, unavailablePaths,

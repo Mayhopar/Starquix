@@ -171,6 +171,11 @@ describe('CloudflarePublish (sheet 15–28)', () => {
     await waitFor(() => expect(onBadge).toHaveBeenLastCalledWith({ label: 'Live', variant: 'success' }));
   });
 
+  it('scheduled posts: a failed catch-up upload shows its reason under the live site', async () => {
+    open(fakeClient([{ ...LIVE, catchUpError: 'The build stopped unexpectedly' }]), status({ host: 'cloudflare' }));
+    expect(await screen.findByText('Scheduled post not published: The build stopped unexpectedly')).toBeTruthy();
+  });
+
   it('5. the account is an item (no ⋯ menu — the owner\'s Figma): its name + Log out → disconnect, then the re-read drops it', async () => {
     const c = fakeClient([LIVE, S({ connected: false, account: null, worker: WORKER, published: true })]);
     open(c, status({ host: 'cloudflare' }));

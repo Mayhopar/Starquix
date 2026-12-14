@@ -73,8 +73,7 @@ test('C1/C3: nothing published → Publish to Cloudflare (one click) → built l
     const id = await importFixture(page, 'Cloudflare E2E');
     await expect(preview(page).getByRole('heading', { name: 'Release fixture' })).toBeVisible({ timeout: BOOT });
 
-    await page.getByRole('button', { name: 'Settings', exact: true }).click();
-    await page.getByTitle('Publish', { exact: true }).click();
+    await page.getByTestId('title-bar').getByRole('button', { name: 'Publish', exact: true }).click(); // not set up yet: the window
     // The Publish window opens on its two layers (the owner's drawing, 2026-11-29): Push to GitHub off, Deploy to [Cloudflare] — one click.
     await expect(page.getByRole('switch', { name: 'Push to GitHub' })).toHaveAttribute('aria-checked', 'false');
     await expect(page.getByRole('combobox', { name: 'Deploy to' })).toHaveValue('cloudflare');
@@ -141,8 +140,7 @@ test('a domain before the first publish: Get a domain → Buy → "Will be at" i
     const id = await importFixture(page, 'Cloudflare Domain First');
     await expect(preview(page).getByRole('heading', { name: 'Release fixture' })).toBeVisible({ timeout: BOOT });
 
-    await page.getByRole('button', { name: 'Settings', exact: true }).click();
-    await page.getByTitle('Publish', { exact: true }).click();
+    await page.getByTestId('title-bar').getByRole('button', { name: 'Publish', exact: true }).click(); // not set up yet: the window
     await page.getByRole('button', { name: 'Get a domain' }).click(); // nothing published yet
     await page.getByLabel('Domain name').fill('bakery-e2e');
     await page.getByLabel('Domain name').press('Enter');

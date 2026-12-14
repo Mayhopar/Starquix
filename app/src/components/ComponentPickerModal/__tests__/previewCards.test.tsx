@@ -41,8 +41,8 @@ vi.mock('@/hooks/useLayoutLibrary', () => ({
 }));
 
 vi.mock('@/context/ThemesLibraryContext', () => ({
-  useThemesLibrary: () => ({ themes: [], activeTheme: 'starquix', getThemeComponents: vi.fn() }),
-  useActiveLibraryTheme: () => 'starquix',
+  useThemesLibrary: () => ({ themes: [], activeTheme: 'starquix', enabledUploads: [], hiddenBuiltIns: [], getThemeComponents: vi.fn() }),
+  useActiveLibraryTheme: () => 'starquix', useHiddenBuiltIns: () => [],
 }));
 
 import { ComponentPickerModal } from '../ComponentPickerModal';

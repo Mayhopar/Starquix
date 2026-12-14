@@ -47,10 +47,11 @@ export function generateCSS(collection: VariableCollection): string {
   ];
 
   const textStyles = collection.variables.filter(v => v.type === 'text');
+  const customProps = collection.variables.filter(v => v.type !== 'text');
 
   function writeVarsForMode(modeId: string, variables: DesignVariable[], indent: string): void {
     for (const v of variables) {
-      if (v.type !== 'text' && v.values[modeId]) {
+      if (v.values[modeId]) {
         lines.push(`${indent}--${v.name}: ${formatValue(v.values[modeId])};`);
       }
     }
@@ -84,7 +85,7 @@ export function generateCSS(collection: VariableCollection): string {
   for (const mode of otherModes) {
     lines.push('');
     lines.push(`[data-mode="${mode.name.toLowerCase()}"] {`);
-    writeVarsForMode(mode.id, collection.variables, '  ');
+    writeVarsForMode(mode.id, customProps, '  ');
     lines.push('}');
     writeTextStylesForMode(mode.id, mode.name.toLowerCase());
   }
