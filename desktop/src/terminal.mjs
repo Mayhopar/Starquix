@@ -70,8 +70,9 @@ export function shellSpec(env, hook, platform = process.platform) {
 /**
  * spawnPty(cwd, cols, rows) → node-pty IPty (main.mjs) or a fake; emit('terminal-output', id, termId, text).
  * One shell per AI-tab terminal (agent tabs design): keyed by project id + terminal id. Lifetime: main calls
- * keepOnly(id) whenever a project (re)opens and release(id) when its session stops. A reload or an instance recovery
- * reopens the same project within the grace, so the user's agents survive it.
+ * keep(id) whenever a project (re)opens and release(id) when its session stops. A reload or an instance recovery
+ * reopens the same project within the grace, so the user's agents survive it. Every open project tab keeps its shells
+ * (project tabs, owner 2026-12-13): opening one never stops another's agent.
  */
 export function createTerminals({ spawnPty, emit, graceMs = 30_000 }) {
   const shells = new Map();
@@ -124,13 +125,13 @@ export function createTerminals({ spawnPty, emit, graceMs = 30_000 }) {
   };
 }
 
-/** The keepOnly / release / closeAll above, for shells and agents (agent-chat.mjs) alike. stopWhere(test) stops what
+/** The keep / release / closeAll above, for shells and agents (agent-chat.mjs) alike. stopWhere(test) stops what
  *  belongs to every project id that passes test. */
 export function projectLifetime(graceMs, stopWhere) {
   const graces = new Map();
   const cancel = id => { clearTimeout(graces.get(id)); graces.delete(id); };
   return {
-    keepOnly(id) { stopWhere(other => other !== id); cancel(id); },
+    keep(id) { cancel(id); },
     release(id) { cancel(id); graces.set(id, setTimeout(() => { graces.delete(id); stopWhere(other => other === id); }, graceMs)); },
     closeAll() { [...graces.keys()].forEach(cancel); stopWhere(() => true); },
   };

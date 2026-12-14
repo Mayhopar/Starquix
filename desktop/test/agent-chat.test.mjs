@@ -117,11 +117,11 @@ it('a turn that ends with no reply says so, with the stderr tail (codex with a m
   await expect(chats.prompt('p', 't1', 'hi')).resolves.toEqual({ stopReason: 'end_turn', noReply: true, detail: 'model not supported' });
 });
 
-it('keepOnly stops other projects, release stops after the grace, and a stop is silent', async () => {
+it('keep stops no other project (project tabs), release stops after the grace, and a stop is silent', async () => {
   const { chats, events } = rig({ graceMs: 30 });
   await chats.start('a', 't1', 'claude', cwd); await chats.start('b', 't1', 'claude', cwd);
-  chats.keepOnly('b');
-  await expect(chats.prompt('a', 't1', 'x')).resolves.toEqual({ error: 'exited' });
+  chats.keep('b');
+  await expect(chats.prompt('a', 't1', 'x')).resolves.toEqual({ stopReason: 'end_turn' });
   await expect(chats.prompt('b', 't1', 'x')).resolves.toEqual({ stopReason: 'end_turn' });
   chats.release('b'); await new Promise(r => setTimeout(r, 100));
   await expect(chats.prompt('b', 't1', 'x')).resolves.toEqual({ error: 'exited' });

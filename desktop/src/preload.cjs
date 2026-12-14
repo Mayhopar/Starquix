@@ -30,6 +30,23 @@ contextBridge.exposeInMainWorld('sqDesktop', {
   login: ['darwin', 'win32'].includes(process.platform)
     ? { get: () => ipcRenderer.invoke('sq:login-get'), set: on => ipcRenderer.invoke('sq:login-set', on) } : null,
   exists: id => ipcRenderer.invoke('sq:exists', id),
+  /** Project tabs (desktop/src/tabs.mjs): one page per open project, kept running while hidden. */
+  tabs: {
+    /** The project this page shows as a tab (main's --sq-tab argument); null on Home. */
+    id: process.argv.find(a => a.startsWith('--sq-tab='))?.slice('--sq-tab='.length) ?? null,
+    state: () => ipcRenderer.invoke('sq:tabs-state'),
+    onState: callback => {
+      const listener = (_event, state) => callback(state);
+      ipcRenderer.on('sq:tabs', listener);
+      return () => ipcRenderer.removeListener('sq:tabs', listener);
+    },
+    open: (id, name) => ipcRenderer.invoke('sq:tab-open', id, name),
+    activate: id => ipcRenderer.invoke('sq:tab-activate', id),
+    close: id => ipcRenderer.invoke('sq:tab-close', id),
+    home: () => ipcRenderer.invoke('sq:tab-home'),
+    /** This tab's project name and whether an agent works in it ({ name?, working? }). */
+    report: info => ipcRenderer.send('sq:tab-report', info),
+  },
   /** WordPress import (experiment): discover pages, capture one page as IR, fetch assets / fonts, compare a copy with the live page. */
   wpImport: {
     discover: url => ipcRenderer.invoke('sq:wp-discover', url),

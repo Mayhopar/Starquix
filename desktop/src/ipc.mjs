@@ -1,8 +1,9 @@
 // Main-side IPC boundary: exact editor frame, route allowlist per request kind,
 // and project sessions owned by (id, lease) — never by a renderer-supplied URL.
 import { originOf } from './editor.mjs';
-export function validateSender(event, contents, editorOrigin) {
-  if (event.sender !== contents || event.senderFrame !== contents.mainFrame
+/** `pages`: every editor page the window holds (Home and each project tab). */
+export function validateSender(event, pages, editorOrigin) {
+  if (!pages.includes(event.sender) || event.senderFrame !== event.sender.mainFrame
       || originOf(event.senderFrame.url) !== editorOrigin) throw new Error('Unauthorized editor frame');
 }
 export function requestPath(kind, route, method) {
@@ -25,7 +26,7 @@ export function createSessions({ projects, spawn, emit, graceMs = 30_000, onOpen
   }
   function start(id, lease, seed) {
     if (closing || typeof lease !== 'string' || !/^[\w-]{1,100}$/.test(lease)) throw new Error('Invalid lease');
-    onOpen(id); // the terminal: cancel its pending kill, other projects' shells go
+    onOpen(id); // the terminal and watcher: cancel their pending stop
     const old = entries.get(id);
     if (old?.lease === lease) return old.ready;
     // A reloaded editor adopts the instance its departed document released (no reboot).
@@ -78,6 +79,10 @@ export function createSessions({ projects, spawn, emit, graceMs = 30_000, onOpen
      *  instance waits graceMs for the next document to adopt it — a reload does not
      *  reboot Astro. Accepted-but-unmaterialized edits stay in the renderer's durable journal. */
     async releaseAll() { for (const e of entries.values()) release(e); },
+    /** One page went away while others stay (project tabs): as releaseAll, for one project. */
+    releaseProject(id) { const e = entries.get(id); if (e) release(e); },
+    /** A project tab closed: stop its project now, whatever lease its page held. */
+    stopProject(id) { const e = entries.get(id); return e ? stop(id, e.lease) : Promise.resolve(); },
     /** One document's lease only (a browser host: one tab went away while others stay). */
     async release(id, lease) { const e = entries.get(id); if (e && e.lease === lease) release(e); },
     async closeAll() { closing = true; await stopAll(); },
