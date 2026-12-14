@@ -3046,6 +3046,7 @@ IFrameBridge.prototype.toggleDesignModeListeners = function(add) {
     this._handlers['FIND_ELEMENT'] = function(p) { self.handleFindElement(p); };
     this._handlers['SET_ELEMENT_STYLE'] = function(p) { self.handleSetElementStyle(p); };
     this._handlers['MOTION_PREVIEW'] = function(p) { self.handleMotionPreview(p); };
+    this._handlers['MOTION_QUERY'] = function(p) { self.handleMotionQuery(p); };
 
 
     // Asset transfer (blob from editor → iframe-origin blob URL)
@@ -3461,12 +3462,15 @@ IFrameBridge.prototype.toggleDesignModeListeners = function(add) {
   IFrameBridge.prototype.handleMotionPreview = function(payload) {
     var self = this;
     var previews = this._motionPreviews || (this._motionPreviews = {});
+    var paused = this._motionPaused || (this._motionPaused = {});
     // Every end of a preview (stop, finish, a new one) re-measures, so the selection box sits on the element.
     function end(key) {
       var anim = previews[key];
       if (!anim) return;
       anim.cancel();
       delete previews[key];
+      (paused[key] || []).forEach(function(a) { a.play(); });
+      delete paused[key];
       self.scheduleRectsUpdate();
     }
     if (!payload) return;
@@ -3476,10 +3480,17 @@ IFrameBridge.prototype.toggleDesignModeListeners = function(add) {
     if (payload.action === 'stop') return;
     var element = this.findElementByKey(key);
     if (!element || typeof element.animate !== 'function') return;
-    var anim = element.animate(payload.keyframes || [], {
-      duration: Math.max(1, payload.duration || 0), delay: payload.delay || 0,
-      iterations: payload.iterations || 1, fill: 'both',
-    });
+    var options = { duration: Math.max(1, payload.duration || 0), delay: payload.delay || 0,
+      iterations: payload.iterations || 1, fill: 'both' };
+    if (payload.pseudo) options.pseudoElement = payload.pseudo;
+    var anim = element.animate(payload.keyframes || [], options);
+    // The page's own CSS animations on the element would run under the preview: hold the running ones, resume them at the end.
+    if (typeof element.getAnimations === 'function' && typeof CSSAnimation !== 'undefined') {
+      paused[key] = element.getAnimations({ subtree: true }).filter(function(a) {
+        return a instanceof CSSAnimation && a.effect && a.effect.target === element && a.playState === 'running';
+      });
+      paused[key].forEach(function(a) { a.pause(); });
+    }
     previews[key] = anim;
     if (payload.action === 'seek') {
       anim.pause();
@@ -3488,6 +3499,104 @@ IFrameBridge.prototype.toggleDesignModeListeners = function(add) {
       return;
     }
     anim.onfinish = function() { if (previews[key] === anim) end(key); };
+  };
+
+  // Motion tab (MOTION_QUERY, design: docs/plans/2026-12-14-motion-v3-design.md). 'animations': every CSS animation the
+  // page runs, with the timing the browser resolved (var() and calc() included). 'resolve': the CSS that classes set,
+  // read on a hidden copy of an element. Replies MOTION_QUERY_RESULT with the requestId.
+  IFrameBridge.prototype.handleMotionQuery = function(payload) {
+    var self = this;
+    if (!payload || typeof payload.requestId !== 'string') return;
+    var reply = function(result) {
+      self.sendToParent({ type: 'MOTION_QUERY_RESULT', payload: { requestId: payload.requestId, result: result } });
+    };
+    if (payload.kind === 'animations') reply(this.motionAnimations());
+    else if (payload.kind === 'resolve') this.motionResolve(payload.key, payload.base || [], payload.add || [], reply);
+    else reply(null);
+  };
+
+  IFrameBridge.prototype.motionAnimations = function() {
+    var out = [];
+    if (typeof document.getAnimations !== 'function' || typeof CSSAnimation === 'undefined') return out;
+    var all = document.getAnimations();
+    for (var i = 0; i < all.length; i++) {
+      var a = all[i];
+      if (!(a instanceof CSSAnimation) || !a.effect || !a.effect.target) continue;
+      var target = a.effect.target;
+      var key = this.getElementKey(target);
+      if (!key) continue;
+      var pseudo = a.effect.pseudoElement || null;
+      var style = getComputedStyle(target, pseudo);
+      var names = style.animationName.split(',').map(function(s) { return s.trim(); });
+      var timelines = String(style.animationTimeline || 'auto').split(',').map(function(s) { return s.trim(); });
+      var timing = a.effect.getComputedTiming();
+      var item = { key: key, name: a.animationName, pseudo: pseudo, loop: timing.iterations === Infinity,
+        timeline: timelines[Math.max(0, names.indexOf(a.animationName)) % timelines.length] || 'auto' };
+      if (a.timeline && a.timeline !== document.timeline) {
+        var start = this.motionRange(a.rangeStart, 0), end = this.motionRange(a.rangeEnd, 100);
+        if (start === null || end === null) continue;
+        item.axis = 'scroll'; item.start = start; item.end = end;
+      } else {
+        var delay = Number(a.effect.getTiming().delay) || 0;
+        item.axis = 'time'; item.start = delay; item.end = delay + (Number(timing.duration) || 0);
+      }
+      out.push(item);
+    }
+    return out;
+  };
+
+  // A view timeline range edge as % of the element's trip; null for an offset in px.
+  // shortcut: entry, exit and contain ranges are placed as if they were cover; map them when a page uses them.
+  IFrameBridge.prototype.motionRange = function(range, fallback) {
+    if (!range || range === 'normal') return fallback;
+    var offset = range.offset;
+    return offset && offset.unit === 'percent' ? offset.value : null;
+  };
+
+  // The CSS that add sets on the element: a copy with only base and add as classes, inside a display:none holder
+  // next to it (inherited values match; % and em stay as written). Properties come from the Tailwind rules for add,
+  // values from the copy's computed style. The in-page Tailwind writes those rules a frame or more after the class
+  // appears, so this waits up to 20 frames for one rule per class.
+  IFrameBridge.prototype.motionResolve = function(key, base, add, reply) {
+    var element = this.findElementByKey(key);
+    if (!element || !element.parentNode || !add.length || typeof CSS === 'undefined') { reply(null); return; }
+    var holder = document.createElement('div');
+    holder.style.display = 'none';
+    holder.setAttribute('aria-hidden', 'true');
+    var probe = document.createElement(element.tagName);
+    probe.className = base.concat(add).join(' ');
+    holder.appendChild(probe);
+    element.parentNode.insertBefore(holder, element.nextSibling);
+    var selectors = add.map(function(c) { return '.' + CSS.escape(c); });
+    var tries = 0;
+    var read = function() {
+      var props = {};
+      var matched = {};
+      var walk = function(rules) {
+        for (var i = 0; i < rules.length; i++) {
+          var r = rules[i];
+          if (r.selectorText !== undefined) {
+            var sels = r.selectorText.split(',');
+            for (var s = 0; s < sels.length; s++) {
+              var sel = sels[s].trim();
+              if (selectors.indexOf(sel) < 0) continue;
+              matched[sel] = true;
+              for (var j = 0; j < r.style.length; j++) if (r.style[j].indexOf('--') !== 0) props[r.style[j]] = true;
+            }
+          } else if (r.cssRules) walk(r.cssRules);
+        }
+      };
+      for (var k = 0; k < document.styleSheets.length; k++) {
+        try { walk(document.styleSheets[k].cssRules); } catch (e) { /* a sheet from another origin */ }
+      }
+      if (Object.keys(matched).length < selectors.length && ++tries < 20) { requestAnimationFrame(read); return; }
+      var computed = getComputedStyle(probe);
+      var css = {};
+      for (var p in props) css[p] = computed.getPropertyValue(p).trim();
+      holder.remove();
+      reply(css);
+    };
+    requestAnimationFrame(read);
   };
 
   IFrameBridge.prototype.handleSetElementStyle = function(payload) {
