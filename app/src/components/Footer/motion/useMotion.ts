@@ -23,9 +23,10 @@ import { writeFound } from './keyframeWrite';
 
 // ── Shared state: the timeline's axis and playhead, and each file's keyframes ──
 
-/** `at`: the playhead, in ms (time) or % of the element's trip (scroll). `open`: the Motion tab is showing. */
-export interface MotionUi { axis: MotionAxis; at: number; open: boolean }
-let ui: MotionUi = { axis: 'time', at: 0, open: false };
+/** `at`: the playhead, in ms (time) or % of the element's trip (scroll). `open`: the Motion tab is showing.
+ *  `recording`: a ◆ was clicked; Design bar edits go into the key point at `at` (useMotionRecorder). */
+export interface MotionUi { axis: MotionAxis; at: number; open: boolean; recording: boolean }
+let ui: MotionUi = { axis: 'time', at: 0, open: false, recording: false };
 const files = new Map<string, ReturnType<typeof findKeyframes>>();
 let filesVersion = 0;
 /** Reads in flight: the panel and the timeline both ask for a file on each scan. */
@@ -35,9 +36,11 @@ const subscribe = (l: () => void) => { listeners.add(l); return () => { listener
 const emit = () => listeners.forEach(l => l());
 
 export function setMotionUi(patch: Partial<MotionUi>) {
+  // Moving the playhead leaves the key point being recorded, unless the same patch starts recording there.
+  const next = 'at' in patch && patch.at !== ui.at && !('recording' in patch) ? { ...patch, recording: false } : patch;
   // A scrub sends a patch per pointer move; the snapped playhead changes on few of them.
-  if ((Object.keys(patch) as (keyof MotionUi)[]).every(k => ui[k] === patch[k])) return;
-  ui = { ...ui, ...patch };
+  if ((Object.keys(next) as (keyof MotionUi)[]).every(k => ui[k] === next[k])) return;
+  ui = { ...ui, ...next };
   emit();
 }
 export const useMotionUi = () => useSyncExternalStore(subscribe, () => ui);
