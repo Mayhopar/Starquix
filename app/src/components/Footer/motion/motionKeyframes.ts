@@ -407,6 +407,14 @@ export interface ElementMotion {
   users?: number;
 }
 
+/** The page's animations on an element the tab can edit, the edited one first: the element's own before a
+ *  pseudo-element's (decision 16). v2's own sq-* animations are read from their class. */
+export function foundOrder(found: FoundAnimation[]): FoundAnimation[] {
+  const running = found.filter(f => !f.name.startsWith('sq-'));
+  const first = running.find(a => !a.pseudo) ?? running[0];
+  return first ? [first, ...running.filter(a => a !== first)] : [];
+}
+
 /**
  * An element's motion. In order: v2's own class with its file's keyframes (undefined = not read yet); a found
  * animation from the page's report (null = not reported yet) with the Tailwind part keyframes (undefined = not read
@@ -425,10 +433,9 @@ export function readElementMotion(classes: string, keyframes: Map<string, { stop
     const points = stops && pointsOf(stops, cls.start, cls.end, cls.axis === 'time' ? 1 : 0.1);
     return points ? { motion: { name: cls.name, axis: cls.axis, loop: cls.loop, points }, custom: [] } : { motion: null, custom: own };
   }
-  const running = (found ?? []).filter(f => !f.name.startsWith('sq-'));
-  if (running.length) {
-    const f = running.find(a => !a.pseudo) ?? running[0];
-    const others = running.filter(a => a !== f).map(a => (a.pseudo ? `${a.name} on ${a.pseudo}` : a.name));
+  const [f, ...rest] = foundOrder(found ?? []);
+  if (f) {
+    const others = rest.map(a => (a.pseudo ? `${a.name} on ${a.pseudo}` : a.name));
     if (!sources) return { motion: null, custom: [], loading: true };
     const source = sources.get(f.name);
     if (!source) return { motion: null, custom: [`${f.name}: keyframes not in a Tailwind part`], others };

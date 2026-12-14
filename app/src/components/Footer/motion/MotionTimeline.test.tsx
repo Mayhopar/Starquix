@@ -19,6 +19,8 @@ vi.mock('@/context/ClassStoreContext', () => ({
   useClassStore: () => ({ state: h.store, setClasses: h.setClasses, getStoredClasses: (k: string) => h.store[k] ?? null }),
 }));
 vi.mock('@/context/UndoContext', () => ({ useUndoContext: () => ({ takeSnapshot: vi.fn(), claimSnapshot: () => undefined }) }));
+// The page runs no CSS animations of its own (motion v3 reads them from the canvas frame).
+vi.mock('@/components/Footer/motion/motionQuery', () => ({ askFrames: async () => [] }));
 vi.mock('@/utils/localElementSource', () => ({
   readLocalFile: async () => h.file,
   rewriteLocalFile: async (_f: string, compute: (before: string | null) => string) => { h.file = compute(h.file); return { created: false, changed: true }; },
