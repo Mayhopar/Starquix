@@ -8,9 +8,9 @@
  *  The client switch ("Allow client to ask Agent for changes") comes back once clients pair through the bot (plan M4.6). */
 import { useEffect, useState, type ReactNode } from 'react';
 import { dash } from '@/components/DeployModal/CloudflareDomain';
-import { Badge, Button, Field, Labeled, OperationNotice, type RowSlotSpec } from '@/components/ui';
-import { parseGitError, type CloudflareStatus, type GitClient, type GitError, type GitStatus } from '@/services/git/gitClient';
-import { Layer, Layers, LoggedIn, open, Pane, Prop, slug, Status, Window, type StepState } from '@/components/DeployModal/publishParts';
+import { Badge, Button, Field, Labeled, type RowSlotSpec } from '@/components/ui';
+import { parseGitError, type CloudflareStatus, type GitClient, type GitError, type GitErrorCode, type GitStatus } from '@/services/git/gitClient';
+import { Layer, Layers, LoggedIn, NoticeView, open, Pane, Prop, slug, Status, unexpectedNotice, Window, type Notice, type StepState } from '@/components/DeployModal/publishParts';
 import { GitHubSignIn } from '@/components/VersionPanel/GitHubSignIn';
 import headerImage from '@/assets/images/windows/agent.webp';
 
@@ -38,6 +38,9 @@ const howTo = (lines: ReactNode[]) => (
   <ol className="list-decimal pl-4 space-y-1 text-xs text-text-secondary">{lines.map((l, i) => <li key={i}>{l}</li>)}</ol>
 );
 const b = (text: string) => <span className="text-text">{text}</span>;
+/** Codes whose message main writes for people. Any other code's is raw (an HTTP status, Telegram's or the bot's own
+ *  words, an exception) and gets plain copy, as in Publish (owner 2026-12-13). */
+const PLAIN = new Set<GitErrorCode>(['invalid', 'not-configured', 'offline', 'rate-limited', 'cloudflare-signed-out', 'no-account', 'not-answering']);
 
 /** Opening the project brings in what Agent published (its edits land on GitHub, not in this folder), and so does coming
  *  back to the window. Only when this copy has nothing of its own: no unsaved changes, nothing unpushed — otherwise the
@@ -114,9 +117,11 @@ export function AgentWindow({ isOpen, onClose, client, projectId, projectName }:
   const step = (s: Step): StepState => (!on ? 'idle' : error?.step === s ? 'failed' : busy?.step === s ? 'running' : done[s] ? 'done' : waiting[s] ? 'running' : 'idle');
   const asks = (s: Step) => on && current === s;
   // A GitHub sign-in GitHub no longer accepts (revoked: 401): sign out, and the GitHub step asks again — as Publish does
-  const problem = (s: Step) => on && error?.step === s && (error.e.code === 'signed-out'
-    ? <OperationNotice title="Sign in to GitHub again." action={{ label: 'Sign in again', onClick: () => void run('github', 'Signing out of GitHub…', async () => { await client.signOut(); await readGit(); }) }} />
-    : <OperationNotice title={error.e.message} />);
+  const noticeFor = (e: GitError): Notice => e.code === 'signed-out'
+    ? { title: 'Sign in to GitHub again.', action: { label: 'Sign in again', onClick: () => void run('github', 'Signing out of GitHub…', async () => { await client.signOut(); await readGit(); }) } }
+    : e.code === 'cloudflare' ? { title: "Cloudflare didn't accept this.", detail: 'Try again in a minute.' }
+    : PLAIN.has(e.code) ? { title: e.message } : unexpectedNotice(e);
+  const problem = (s: Step) => on && error?.step === s && <NoticeView notice={noticeFor(error.e)} />;
 
   /** Runs one step's work: its circle spins, a failure shows under it, and the step can be tried again. */
   const run = async (s: Step, status: string, work: () => Promise<unknown>) => {

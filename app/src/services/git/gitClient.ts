@@ -15,6 +15,7 @@ export type GitErrorCode = 'behind' | 'signed-out' | 'denied' | 'expired' | 'can
   // The Pages site branch (docs/plans/2026-10-20-publish-branch-selection-design.md): message = the sentence to show.
   | 'pages-admin' | 'pages-protected' | 'pages-not-set-up' | 'pages-not-started'
   | 'unavailable' | 'github' | 'error'
+  | 'not-answering' // Agent: its bot was uploaded but doesn't answer yet; message = the sentence to show
   // Cloudflare (docs/plans/2026-10-16-cloudflare-one-click-design.md)
   | 'cloudflare-signed-out' | 'cloudflare' | 'rate-limited' | 'choose-account' | 'no-account' | 'build-failed' | 'not-static'
   | 'file-too-big' | 'price-changed' | 'domain-taken' | 'no-contact' | 'no-payment' | 'registrar-refused' | 'domain-conflict' | 'invalid-domain'
