@@ -13,7 +13,7 @@ import { parseClasses } from '@/components/DesignBar/utils';
 export type MotionTrigger = 'none' | 'load' | 'scroll';
 /** A start offset: px, or % of the element's own size (Tailwind's `full` and fractions). */
 export interface Len { v: number; unit: 'px' | '%' }
-export type MotionEase = 'linear' | 'in' | 'out' | 'in-out' | 'in-back' | 'out-back' | 'in-out-back' | 'hold';
+export type MotionEase = 'linear' | 'in' | 'out' | 'in-out' | 'in-back' | 'out-back' | 'in-out-back' | 'hold' | 'code';
 
 export interface MotionState {
   trigger: MotionTrigger;
@@ -67,6 +67,8 @@ export const EASES: Record<MotionEase, { label: string; css: string; token: stri
   'in-out-back': { label: 'Ease in and out back', css: 'cubic-bezier(0.68, -0.6, 0.32, 1.6)', token: 'ease-[cubic-bezier(0.68,-0.6,0.32,1.6)]' },
   // Keyframes only (v3): step-end keeps the point's value until the next point. v1 entrances have no class for it.
   hold: { label: 'Hold', css: 'step-end', token: '' },
+  // A found keyframe's easing the tab cannot name (cubic-bezier(0.65, 0, 0.35, 1)): kept as its text (KeyPoint.timing).
+  code: { label: 'From code', css: '', token: '' },
 };
 const EASE_OF_TOKEN = new Map(Object.entries(EASES).filter(([, e]) => e.token).map(([ease, e]) => [e.token, ease as MotionEase]));
 const EASE_RE = /^ease-(linear|in|out|in-out|\[[^\]]+\])$/;

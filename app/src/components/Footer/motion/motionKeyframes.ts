@@ -24,8 +24,9 @@ const POSE_PROPS = [...new Set(Object.values(PROP_OF))];
 /**
  * `at`: ms from page load (time) or % of the element's trip (scroll). `ease` runs to the next point.
  * `pairGap`: read from a stop pair (the point before holds until here); written back as a pair with this gap (0 to 1).
+ * `timing`: a found stop's `animation-timing-function` as written (`linear`, `ease-in`), written back while `ease` is unchanged.
  */
-export interface KeyPoint { at: number; css: Css; ease: MotionEase; pairGap?: number }
+export interface KeyPoint { at: number; css: Css; ease: MotionEase; pairGap?: number; timing?: string }
 /** A found motion: keyframes in a Tailwind part, run by the page. `start` and `end` place its 0% and 100% on the axis;
  *  the timing is the page's and stays read-only (design decision 13). */
 export interface Found { source: SourceKeyframe; start: number; end: number; pseudo: string | null; timeline: string }
@@ -201,32 +202,33 @@ export function poseAt(points: KeyPoint[], at: number): Pose {
 // ── Reading ──
 
 const EASE_OF_CSS = new Map<string, MotionEase>([
-  ...(Object.keys(EASES) as MotionEase[]).map(e => [EASES[e].css.replace(/\s/g, ''), e] as [string, MotionEase]),
+  ...(Object.keys(EASES) as MotionEase[]).filter(e => EASES[e].css).map(e => [EASES[e].css.replace(/\s/g, ''), e] as [string, MotionEase]),
   ['ease-in', 'in'], ['ease-out', 'out'], ['ease-in-out', 'in-out'], ['ease', 'in-out'],
   ['steps(1,end)', 'hold'], ['steps(1)', 'hold'], ['steps(1,jump-end)', 'hold'],
 ]);
+const easeOfCss = (timing: string) => EASE_OF_CSS.get(timing.replace(/\s/g, ''));
 
 /**
- * Key points of keyframe stops placed on the axis from `start` (0%) to `end` (100%); null = an easing the tab cannot
- * name. A stop's `animation-timing-function` is its segment's ease. A stop pair under 0.2% apart whose first stop
+ * Key points of keyframe stops placed on the axis from `start` (0%) to `end` (100%); null = an own motion's easing the
+ * tab cannot name (a found motion keeps it as 'code'). A stop's `animation-timing-function` is its segment's ease. A stop pair under 0.2% apart whose first stop
  * repeats the stop before it is one point, and the segment before it holds. `step` (own motions) rounds `at` and adds
  * CSS's implicit 0% and 100% stops at the element's own look; found motions keep exact offsets so their stops write back
  * unchanged.
  */
 export function pointsOf(stops: Stop[], start: number, end: number, step?: number): KeyPoint[] | null {
-  // `timed`: the stop writes its own easing. A timed stop never merges into a pair: the writer would drop its easing.
-  const parsed: { offset: number; css: Css; ease: MotionEase; timed: boolean; pairGap?: number }[] = [];
+  // `timing`: the stop writes its own easing. A timed stop never merges into a pair: the writer would drop its easing.
+  const parsed: { offset: number; css: Css; ease: MotionEase; timing?: string; pairGap?: number }[] = [];
   for (const s of [...stops].sort((a, b) => a.offset - b.offset)) {
     const { 'animation-timing-function': timing, ...css } = s.css;
-    const ease = timing === undefined ? 'linear' : EASE_OF_CSS.get(timing.replace(/\s/g, ''));
+    const ease = timing === undefined ? 'linear' : easeOfCss(timing) ?? (step === undefined ? 'code' : undefined);
     if (!ease) return null;
     const same = parsed.find(p => p.offset === s.offset);
-    if (same) { same.css = { ...same.css, ...css }; if (timing !== undefined) { same.ease = ease; same.timed = true; } }
-    else parsed.push({ offset: s.offset, css: { ...css }, ease, timed: timing !== undefined });
+    if (same) { same.css = { ...same.css, ...css }; if (timing !== undefined) { same.ease = ease; same.timing = timing; } }
+    else parsed.push({ offset: s.offset, css: { ...css }, ease, timing });
   }
   for (let i = 2; i < parsed.length; i++) {
     const [a, b, c] = [parsed[i - 2], parsed[i - 1], parsed[i]];
-    if (c.offset - b.offset >= PAIR_GAP || a.timed || b.timed || !sameCss(a.css, b.css)) continue;
+    if (c.offset - b.offset >= PAIR_GAP || a.timing !== undefined || b.timing !== undefined || !sameCss(a.css, b.css)) continue;
     a.ease = 'hold';
     c.pairGap = c.offset - b.offset;
     parsed.splice(i - 1, 1);
@@ -234,14 +236,16 @@ export function pointsOf(stops: Stop[], start: number, end: number, step?: numbe
   }
   if (step !== undefined) {
     const used = FIELDS.filter(f => parsed.some(p => poseFieldsOf(p.css)[f] !== undefined));
-    if (!parsed.some(p => p.offset === 0)) parsed.unshift({ offset: 0, css: poseCss(NEUTRAL, used), ease: 'linear', timed: false });
-    if (!parsed.some(p => p.offset === 1)) parsed.push({ offset: 1, css: poseCss(NEUTRAL, used), ease: 'linear', timed: false });
+    if (!parsed.some(p => p.offset === 0)) parsed.unshift({ offset: 0, css: poseCss(NEUTRAL, used), ease: 'linear' });
+    if (!parsed.some(p => p.offset === 1)) parsed.push({ offset: 1, css: poseCss(NEUTRAL, used), ease: 'linear' });
   }
   const points: KeyPoint[] = [];
   for (const p of parsed) {
     const raw = start + p.offset * (end - start);
     const point: KeyPoint = { at: step === undefined ? raw : round(raw, step), css: p.css, ease: p.ease };
     if (p.pairGap !== undefined) point.pairGap = p.pairGap;
+    // Own motions are rewritten whole in the tab's format; found stops keep their easing text.
+    if (step === undefined && p.timing !== undefined) point.timing = p.timing;
     if (points.length && points[points.length - 1].at === point.at) points[points.length - 1] = point; else points.push(point);
   }
   return points;
@@ -259,7 +263,8 @@ export function desiredStops(m: Motion): Stop[] {
     const next = m.points[i + 1];
     const pair = p.ease === 'hold' && next?.pairGap !== undefined;
     const css = { ...p.css };
-    if (next && p.ease !== 'linear' && !pair) css['animation-timing-function'] = EASES[p.ease].css;
+    if (p.timing !== undefined && (easeOfCss(p.timing) ?? 'code') === p.ease) css['animation-timing-function'] = p.timing;
+    else if (next && p.ease !== 'linear' && !pair) css['animation-timing-function'] = EASES[p.ease].css;
     out.push({ offset: offsetOf(p.at), css });
     if (pair) out.push({ offset: offsetOf(next.at) - next.pairGap!, css: { ...p.css } });
   });
