@@ -155,7 +155,9 @@ export function AnimationsSection() {
             {index < 0 ? `No key point at ${formatAt(axis, ui.at)}. A change here adds one. ` : ''}
             {ui.open ? 'Drag the element on the canvas to move it here.' : 'Open the Motion tab below to drag the element and scrub.'}
           </span>
-          {motion.axis === 'scroll' && <span className={NOTE}>0% is when the element enters at the bottom of the screen, 100% when it leaves at the top.</span>}
+          {motion.axis === 'scroll' && <span className={NOTE}>{motion.found?.approx
+            ? 'The site sets this scroll range in px, so the ruler shows it across the whole trip.'
+            : '0% is when the element enters at the bottom of the screen, 100% when it leaves at the top.'}</span>}
         </div>
       )}
 

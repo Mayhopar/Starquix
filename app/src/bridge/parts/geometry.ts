@@ -137,7 +137,8 @@ export const BRIDGE_GEOMETRY = `
       var item = { key: key, name: a.animationName, pseudo: a.effect.pseudoElement || null, loop: timing.iterations === Infinity };
       if (a.timeline && a.timeline !== document.timeline) {
         var start = this.motionRange(a.rangeStart, 0), end = this.motionRange(a.rangeEnd, 100);
-        if (start === null || end === null) continue;
+        // A px edge needs the timeline's geometry to become %: the row spans the whole ruler and says so (approx).
+        if (start === null || end === null) { start = 0; end = 100; item.approx = true; }
         item.axis = 'scroll'; item.start = start; item.end = end;
       } else {
         var delay = Number(a.effect.getTiming().delay) || 0;
@@ -149,7 +150,8 @@ export const BRIDGE_GEOMETRY = `
   };
 
   // A view timeline range edge as % of the element's trip; null for an offset in px.
-  // shortcut: entry, exit and contain ranges are placed as if they were cover; map them when a page uses them.
+  // shortcut: entry, exit and contain ranges are placed as if they were cover, and px edges span 0 to 100 (approx);
+  // map them with the timeline's geometry when the ruler has to line up with the page.
   IFrameBridge.prototype.motionRange = function(range, fallback) {
     if (!range || range === 'normal') return fallback;
     var offset = range.offset;

@@ -2,6 +2,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { mergeSources, partFiles, readPartKeyframes } from './keyframeSources';
+import { readElementMotion } from './motionKeyframes';
 
 const dir = join(__dirname, '__fixtures__/landing');
 const read = (f: string) => readFileSync(join(dir, f), 'utf8');
@@ -49,5 +50,17 @@ describe('readPartKeyframes', () => {
     const files = partFiles('tailwind.config.mjs', read('tailwind.config.mjs'));
     const all = mergeSources(files.map(f => [f, existsSync(join(dir, f)) ? read(f) : null]));
     expect(all.size).toBe(130);
+  });
+});
+
+describe('a found scroll animation with a px range', () => {
+  it('reads as a motion across the whole ruler, marked approx (split-t1 on the landing)', () => {
+    const sources = mergeSources([['tailwind/pages.mjs', read('tailwind/pages.mjs')]]);
+    const found = [{ key: 'k', name: 'split-t1', pseudo: null, axis: 'scroll' as const, start: 0, end: 100, loop: false, approx: true }];
+    const { motion, custom } = readElementMotion('lg:animate-split-t1', undefined, 'div', found, sources);
+    expect(custom).toEqual([]);
+    expect(motion?.axis).toBe('scroll');
+    expect(motion?.found?.approx).toBe(true);
+    expect(motion?.points.map(p => p.at)).toEqual([0, 8, 20, 33.3, 42, 100]);
   });
 });

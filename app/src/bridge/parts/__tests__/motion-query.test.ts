@@ -41,6 +41,23 @@ describe('MOTION_QUERY', () => {
     expect(bridge.motionRange({ rangeName: 'cover', offset: { value: 20, unit: 'px' } }, 0)).toBeNull();
   });
 
+  it('places a scroll animation with a px range across the whole ruler, marked approx', () => {
+    const bridge = mount();
+    document.body.innerHTML = '<div data-key="k"></div>';
+    class FakeCSSAnimation {}
+    const anim = Object.assign(new FakeCSSAnimation(), {
+      animationName: 'split-box', timeline: {}, rangeStart: { rangeName: 'exit-crossing', offset: { value: 0, unit: 'px' } }, rangeEnd: 'normal',
+      effect: { target: document.body.firstElementChild, pseudoElement: null, getComputedTiming: () => ({ iterations: 1 }) },
+    });
+    vi.stubGlobal('CSSAnimation', FakeCSSAnimation);
+    const doc = document as unknown as { getAnimations?: () => unknown[] };
+    doc.getAnimations = () => [anim];
+    expect(bridge.motionAnimations()).toEqual([{ key: 'k', name: 'split-box', pseudo: null, loop: false, axis: 'scroll', start: 0, end: 100, approx: true }]);
+    delete doc.getAnimations;
+    vi.unstubAllGlobals();
+    document.body.innerHTML = '';
+  });
+
   it('resolves classes on a copy whose own animation is off', () => {
     const bridge = mount();
     document.body.innerHTML = '<div data-key="k" class="animate-spin max-h-0"></div>';

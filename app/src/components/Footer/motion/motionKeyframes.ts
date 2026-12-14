@@ -29,10 +29,11 @@ const POSE_PROPS = [...new Set(Object.values(PROP_OF))];
 export interface KeyPoint { at: number; css: Css; ease: MotionEase; pairGap?: number; timing?: string }
 /** A found motion: keyframes in a Tailwind part, run by the page. `start` and `end` place its 0% and 100% on the axis;
  *  the timing is the page's and stays read-only (design decision 13). */
-export interface Found { source: SourceKeyframe; start: number; end: number; pseudo: string | null }
+/** `approx`: the page sets the scroll range in px; the row spans the whole ruler. */
+export interface Found { source: SourceKeyframe; start: number; end: number; pseudo: string | null; approx?: boolean }
 export interface Motion { name: string; axis: MotionAxis; loop: boolean; points: KeyPoint[]; found?: Found }
 /** One animation the page runs, as the bridge reports it (MOTION_QUERY 'animations'). */
-export interface FoundAnimation { key: string; name: string; pseudo: string | null; axis: MotionAxis; start: number; end: number; loop: boolean }
+export interface FoundAnimation { key: string; name: string; pseudo: string | null; axis: MotionAxis; start: number; end: number; loop: boolean; approx?: boolean }
 /** The first and the last key point's `at`. */
 export const ends = (m: Motion) => [m.points[0].at, m.points[m.points.length - 1].at] as const;
 /** Where 0% and 100% of the keyframes sit on the axis. */
@@ -443,7 +444,7 @@ export function readElementMotion(classes: string, keyframes: Map<string, { stop
     const points = pointsOf(source.stops.flatMap(s => s.offsets.map(offset => ({ offset, css: s.css }))), f.start, f.end);
     if (!points) return { motion: null, custom: [`${f.name}: an easing the tab cannot read`], others };
     return { motion: { name: f.name, axis: f.axis, loop: f.loop, points,
-      found: { source, start: f.start, end: f.end, pseudo: f.pseudo } }, custom: [], others };
+      found: { source, start: f.start, end: f.end, pseudo: f.pseudo, ...(f.approx && { approx: true }) } }, custom: [], others };
   }
   const { state, custom } = readMotion(classes);
   if (found === null && custom.some(t => /(^|:)animate-/.test(t))) return { motion: null, custom: [], loading: true };
