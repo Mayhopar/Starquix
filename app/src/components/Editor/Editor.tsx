@@ -100,6 +100,8 @@ import { useLocalInstance } from '@/hooks/useLocalInstance';
 import { useFilesTruthMirror } from '@/hooks/useFilesTruthMirror';
 import { useRevealKey } from '@/hooks/useRevealKey';
 import { desktopDriver } from '@/services/desktopDriver';
+import { desktopTabs } from '@/services/desktopTabs';
+import { TabWorkingReport } from './TabWorkingReport';
 import { downloadFilesTruthZip } from '@/export/filesTruthZip';
 import { ExportActionError, exportFailureMessage } from '@/export/operationFailure';
 import { setServerWriteMode } from '@/services/serverWriteMode';
@@ -217,8 +219,9 @@ function EditorContent({ projectId, onProjectMissing }: EditorContentProps) {
   const { captureScreenshot } = useCoverCapture({ iframeRef, projectId });
   const handleBackToProjects = useCallback(async () => {
     await captureScreenshot();
-    navigate('/');
+    navigate('/'); // a desktop project tab stays open and running: Projects comes forward over it (routes/index.tsx)
   }, [captureScreenshot, navigate]);
+  useEffect(() => { if (project?.name) desktopTabs()?.report({ name: project.name }); }, [project?.name]); // the tab's name
 
   // Clear post editor when a variable collection is selected
   // (but NOT on page changes — post page navigation should keep editor open)
@@ -1098,6 +1101,7 @@ export function Editor({ projectId, onProjectMissing }: EditorProps) {
                                     <SidebarTabProvider>
                                       <EditorContent projectId={projectId} onProjectMissing={onProjectMissing} />
                                       <UpdateToast />
+                                      <TabWorkingReport projectId={projectId} />
                                       {import.meta.env.DEV && <TelemetryPanel />}
                                     </SidebarTabProvider>
                                   </PostEditorProvider>

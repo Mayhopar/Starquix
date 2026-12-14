@@ -79,6 +79,7 @@
   --color-btn-ghost-text-default:       light-dark(var(--color-stone-800), var(--color-stone-100));
   --color-btn-ghost-text-disabled:      light-dark(var(--color-stone-300), var(--color-stone-600));
   --color-btn-ghost-active:             light-dark(var(--color-stone-200), var(--color-stone-700));         /* ours, no Figma twin: a pressed ghost toggle */
+  --color-tab-active:                   light-dark(var(--color-stone-50), var(--color-stone-700));          /* ours: the open project's tab, a step lighter than the title bar */
   --color-btn-danger:                   var(--color-red-500);                                               /* ours */
   --color-btn-danger-hover:             var(--color-red-600);
   --color-btn-danger-text:              var(--color-white);
