@@ -169,6 +169,9 @@ export const BRIDGE_GEOMETRY = `
     holder.setAttribute('aria-hidden', 'true');
     var probe = document.createElement(element.tagName);
     probe.className = base.concat(add).join(' ');
+    // The copy keeps the element's animate- classes; a running animation would override the property being read.
+    probe.style.setProperty('animation', 'none', 'important');
+    probe.style.setProperty('transition', 'none', 'important');
     holder.appendChild(probe);
     element.parentNode.insertBefore(holder, element.nextSibling);
     var selectors = add.map(function(c) { return '.' + CSS.escape(c); });

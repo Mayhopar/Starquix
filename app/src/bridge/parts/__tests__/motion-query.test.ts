@@ -40,4 +40,18 @@ describe('MOTION_QUERY', () => {
     expect(bridge.motionRange({ rangeName: 'cover', offset: { value: 20, unit: 'percent' } }, 0)).toBe(20);
     expect(bridge.motionRange({ rangeName: 'cover', offset: { value: 20, unit: 'px' } }, 0)).toBeNull();
   });
+
+  it('resolves classes on a copy whose own animation is off', () => {
+    const bridge = mount();
+    document.body.innerHTML = '<div data-key="k" class="animate-spin max-h-0"></div>';
+    vi.stubGlobal('CSS', { escape: (s: string) => s });
+    vi.stubGlobal('requestAnimationFrame', () => 1);
+    bridge.handleMotionQuery({ requestId: 'r2', kind: 'resolve', key: 'k', base: ['animate-spin'], add: ['max-h-[40px]'] });
+    const probe = document.querySelector('[data-key="k"] + span > div') as HTMLElement;
+    expect(probe.className).toBe('animate-spin max-h-[40px]');
+    // The animate- class copied from the element would override max-height while its animation runs.
+    expect(probe.getAttribute('style')).toMatch(/animation: none/);
+    vi.unstubAllGlobals();
+    document.body.innerHTML = '';
+  });
 });
