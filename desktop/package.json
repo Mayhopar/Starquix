@@ -35,7 +35,9 @@
     },
     "files": [
       "package.json",
-      "src/**"
+      "src/**",
+      "!node_modules/@anthropic-ai/claude-agent-sdk-*{,/**}",
+      "!node_modules/@openai/codex-*{,/**}"
     ],
     "asar": false,
     "extraResources": [
@@ -114,6 +116,8 @@
     "npmRebuild": false
   },
   "dependencies": {
+    "@agentclientprotocol/claude-agent-acp": "0.117.1",
+    "@agentclientprotocol/codex-acp": "2.14.1",
     "@babel/parser": "^7.29.0",
     "@duckduckgo/autoconsent": "18.10.0",
     "@xterm/addon-serialize": "0.14.0",

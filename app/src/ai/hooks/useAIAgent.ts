@@ -30,6 +30,7 @@ import { hasChatKey } from '../types';
 import { extractAffectedKey, extractTouchedKey } from '../utils/activityKeys';
 import { formatActivitiesForModel, upsertThought, closeThoughts } from '../utils/activityFeed';
 import { StreamPreviewFeed } from '../utils/partialArgs';
+import { withContextElements } from '../utils/contextPrompt';
 import type { StreamPreviewEmit } from '../utils/partialArgs';
 import { countWeekly } from '@/services/numbers';
 
@@ -233,20 +234,7 @@ export function useAIAgent(
         .filter(Boolean)
         .join('\n\n');
 
-      // Prepend context elements as a simple block before the user message
-      let augmentedPrompt = prompt;
-      const validElements = attachedElements.filter(el => el.key);
-      if (validElements.length > 0) {
-        const refs = validElements
-          .map(el => {
-            const lines: string[] = [`- sourceKey: "${el.key}" | tag: <${el.tagName}>`];
-            if (el.classes) lines.push(`  classes: "${el.classes}"`);
-            if (el.html) lines.push(`  html:\n${el.html}`);
-            return lines.join('\n');
-          })
-          .join('\n');
-        augmentedPrompt = `## Context Elements\nUse the sourceKey value below when calling update_element_by_key.\n${refs}\n\n${prompt}`;
-      }
+      const augmentedPrompt = withContextElements(prompt, attachedElements);
 
       // Build execution context for command tools — the SAME builder the MCP
       // session uses (src/mcp), over this hook's per-run batch guard.

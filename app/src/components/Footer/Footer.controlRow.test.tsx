@@ -1,5 +1,5 @@
 /**
- * The bar is 🏠 | [AI · Terminal · Add · Design · Settings] | ▶ under the active tab's panel
+ * The bar is 🏠 | [AI · Add · Design · Settings] | ▶ under the active tab's panel
  * (owner 2026-10-12; 🏠 moved here from the sidebar's top-left, owner 2026-11-11). Controls that make no sense are hidden: without a page
  * canvas (post/variables editor, Content/Database tab) there is no Design tab
  * and no ▶ — ▶ in the post editor previewed a canvas the user could not see;
@@ -71,12 +71,12 @@ const controlRow = () => screen.getByTestId('footer-control-tab');
 describe('footer control row', () => {
   beforeEach(() => { toolState = { activeTool: 'select', isPreview: false }; });
 
-  it('reads 🏠 | [AI · Terminal · Add · Design · Settings] | ▶, below the Design tools (owner 2026-11-11)', () => {
+  it('reads 🏠 | [AI · Add · Design · Settings] | ▶, below the Design tools (owner 2026-11-11)', () => {
     renderFooter();
     const items = [...controlRow().querySelectorAll('[title], [data-testid="footer-divider"]')]
       .map(el => el.getAttribute('title') ?? '|')
       .map(t => (t.startsWith('Add component') ? 'Add' : t));
-    expect(items).toEqual(['Back to projects', '|', 'AI', 'Terminal', 'Add', 'Design', 'Settings', '|', 'Preview']);
+    expect(items).toEqual(['Back to projects', '|', 'AI', 'Add', 'Design', 'Settings', '|', 'Preview']);
     screen.getByTitle('Back to projects').click();
     expect(onHome).toHaveBeenCalledTimes(1);
     expect(screen.getByTitle(/^Undo \((⌘|Ctrl\+)Z\)$/)).toBeInTheDocument();
@@ -114,7 +114,7 @@ describe('footer control row', () => {
       expect(screen.queryByTestId('footer-panel')).toBeNull();
       // the ONE outline rests on the bare bar's pill
       expect((screen.getByTestId('footer-outline').style as unknown as { d: string }).d)
-        .toBe(`path("${footerOutlinePath({ bar: { w: 135, h: 38 }, panel: null })}")`);
+        .toBe(`path("${footerOutlinePath({ bar: { w: 105, h: 38 }, panel: null })}")`);
     } finally {
       vi.useRealTimers();
     }
@@ -138,21 +138,21 @@ describe('footer control row', () => {
       const { rerender } = renderFooter();
       const track = screen.getByTestId('footer-control-track');
       const row = track.firstElementChild as HTMLElement;
-      // 🏠 28 + 4 + | 1 + 4 + AI 28 + 2 + Terminal 28 + 2 + Add 28 + 2 + Design 28 + 2 + Settings 28 + 4 + | 1 + 4 + ▶ 28
-      expect(track.style.width).toBe('222px');
+      // 🏠 28 + 4 + | 1 + 4 + AI 28 + 2 + Add 28 + 2 + Design 28 + 2 + Settings 28 + 4 + | 1 + 4 + ▶ 28
+      expect(track.style.width).toBe('192px');
       expect(track).not.toHaveClass('overflow-hidden');
       rerender(<Footer projectId="browser_test" onOpenModal={vi.fn()} onExport={vi.fn()} onDeploy={vi.fn()} hideTools onHome={onHome} />);
       // out: the same controls blur+fade (SWITCH_FADE_MS = 100)
       expect(screen.getByTitle('Design')).toBeInTheDocument();
       expect(row).toHaveClass('opacity-0', 'blur-sm');
       act(() => vi.advanceTimersByTime(100));
-      // swapped: no Design, no ▶; the track eases to [AI · Terminal · Settings], clipped while it moves, content fading in
+      // swapped: no Design, no ▶; the track eases to [AI · Settings], clipped while it moves, content fading in
       expect(screen.queryByTitle('Design')).toBeNull();
       expect(screen.queryByTestId('preview-toggle')).toBeNull();
-      expect(track.style.width).toBe('125px'); // 🏠 28 + 4 + | 1 + 4 + [AI · Terminal · Settings] 88
+      expect(track.style.width).toBe('95px'); // 🏠 28 + 4 + | 1 + 4 + [AI · Settings] 58
       expect(track).toHaveClass('overflow-hidden');
       expect(row).toHaveClass('opacity-100', 'blur-none');
-      // the collapsing panel lands on the bar (88 + border + p-1) and is gone
+      // the collapsing panel lands on the bar (58 + border + p-1) and is gone
       frames(PANEL_MOTION.closeMs + 100);
       expect(screen.queryByTestId('footer-panel')).toBeNull();
       expect(track).not.toHaveClass('overflow-hidden');
@@ -182,7 +182,7 @@ describe('footer control row', () => {
       expect(panel).toHaveClass('bg-transparent', 'border-transparent');
       expect(screen.getByTestId('footer-control-tab')).toHaveClass('border-transparent');
       expect((screen.getByTestId('footer-outline').style as unknown as { d: string }).d)
-        .toBe(`path("${footerOutlinePath({ bar: { w: 232, h: 38 }, panel: { w: 337, h: 46, squareTopLeft: false } })}")`);
+        .toBe(`path("${footerOutlinePath({ bar: { w: 202, h: 38 }, panel: { w: 337, h: 46, squareTopLeft: false } })}")`);
     } finally {
       globalThis.ResizeObserver = RO;
     }
@@ -243,16 +243,16 @@ describe('footer Add tab', () => {
     fireEvent.click(add());
     expect(tab('AI')).toHaveAttribute('aria-pressed', 'false');
     again({ addOpen: true });
-    for (const t of ['AI', 'Terminal', 'Design', 'Settings']) expect(tab(t)).toHaveAttribute('aria-pressed', 'false');
+    for (const t of ['AI', 'Design', 'Settings']) expect(tab(t)).toHaveAttribute('aria-pressed', 'false');
     expect(add()).toHaveAttribute('aria-pressed', 'true');
   });
 
   it('radio: picking a tab while Add is on closes the picker', () => {
     const { onCloseAdd, again } = renderAdd({ addOpen: true });
-    fireEvent.click(tab('Terminal'));
+    fireEvent.click(tab('Settings'));
     expect(onCloseAdd).toHaveBeenCalledTimes(1);
     again({ addOpen: false });
-    expect(tab('Terminal')).toHaveAttribute('aria-pressed', 'true');
+    expect(tab('Settings')).toHaveAttribute('aria-pressed', 'true');
   });
 
   it('pressing Add again closes the picker and does not reopen it', () => {
