@@ -410,3 +410,20 @@ describe('ProjectsPage update notifier', () => {
     expect(off).toHaveBeenCalledTimes(1);
   });
 });
+
+// Web demo ?sample=1 (services/webTour.ts): StrictMode runs the page's effect twice, and both runs share one promise.
+describe('ProjectsPage web demo sample link', () => {
+  afterEach(() => { vi.unstubAllEnvs(); window.history.replaceState(null, '', '/'); });
+
+  it('a sample that fails to load shows one toast, not one per effect run', async () => {
+    vi.stubEnv('VITE_SQ_WEB', '1');
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(null, { status: 503 })));
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    vi.mocked(toast.error).mockClear();
+    window.history.replaceState(null, '', '/?sample=1');
+    render(<React.StrictMode><MemoryRouter><ProjectsPage /></MemoryRouter></React.StrictMode>);
+    expect(await screen.findByRole('button', { name: 'Open the tour' })).toBeEnabled();
+    expect(toast.error).toHaveBeenCalledTimes(1);
+    expect(toast.error).toHaveBeenCalledWith('The sample could not be loaded. Try again in a moment.');
+  });
+});
