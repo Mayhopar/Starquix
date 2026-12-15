@@ -22,6 +22,7 @@ import { useDesktopUpdate } from '@/hooks/useDesktopUpdate';
 import { DISCORD_URL, openExternal } from '@/utils/supportLinks';
 import { countOnce, hasCollector } from '@/services/numbers';
 import { NumbersSettings } from '@/components/NumbersQuestion';
+import { ownTitleBar, TitleBar } from '@/components/TitleBar';
 
 type ProjectFailure = { issue: OperationIssue; storage: boolean };
 const storageGuidance = 'Browser storage could not complete this action. Free device storage without clearing this site’s data, then try again.';
@@ -287,6 +288,8 @@ export default function ProjectsPage() {
 
   return (
     <section className="mx-auto p-8 pt-0 bg-bg min-h-screen">
+      {/* macOS: the window's drag strip, clear of its red, yellow and green buttons */}
+      {ownTitleBar() && <TitleBar className="-mx-8" />}
       {/* Header */}
       <div className="flex items-center justify-between pt-3 pb-12 gap-8">
         <h1 className="text-3xl tracking-tight font-medium text-text">
