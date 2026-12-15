@@ -1085,7 +1085,7 @@ export function Editor({ projectId, onProjectMissing }: EditorProps) {
                         <BreakpointProvider>
                           <DesignThemeProvider>
                             <ToolProvider>
-                              <AIProvider>
+                              <AIProvider projectId={projectId}>
                                 <VariablesProvider>
                                   <PostEditorProvider>
                                     <SidebarTabProvider>
