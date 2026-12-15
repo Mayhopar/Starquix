@@ -30,6 +30,8 @@ lands), `Starquix-<V>-{x86_64,arm64}.AppImage`, `Starquix-<V>-{amd64,arm64}.deb`
 (`src/update-check.mjs`) matches these suffixes — rename an artifact and its row there with it.
 
 Version: `version` in `desktop/package.json`. Icon: `desktop/build/icon.png` (1024², placeholder).
+A local test build takes the blueprint icon: add `-c.mac.icon=build/icon-test.png` to its `electron-builder` command
+(source `build/icon-test.html`; unpackaged runs set it in `src/main.mjs`).
 
 Never in a release: `app/public/fonts` and `app/public/videos` (local-only assets). The editor resource filter in `desktop/package.json` keeps them out of every build, and `notarize.sh` refuses a bundle that has them.
 

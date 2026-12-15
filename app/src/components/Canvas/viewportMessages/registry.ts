@@ -12,6 +12,7 @@ import {
   handleRectsUpdated,
 } from './hoverAndRects';
 import { handleGridGeometryResponse } from './grid';
+import { handleMotionQueryResult } from './motion';
 import {
   handleEditModeExited,
   handleTextSelectionChanged,
@@ -58,6 +59,7 @@ export function buildMessageHandlers(): Record<string, MessageHandler> {
     RECT_UPDATED: handleRectUpdated as MessageHandler,
     RECTS_UPDATED: handleRectsUpdated as MessageHandler,
     GRID_GEOMETRY_RESPONSE: handleGridGeometryResponse as MessageHandler,
+    MOTION_QUERY_RESULT: handleMotionQueryResult as MessageHandler,
     EDIT_MODE_EXITED: handleEditModeExited as MessageHandler,
     TEXT_SELECTION_CHANGED: handleTextSelectionChanged as MessageHandler,
     MARKUP_CHANGED: handleMarkupChanged as MessageHandler,

@@ -8,6 +8,9 @@ const h = vi.hoisted(() => ({
   file: '',
   setClasses: vi.fn(),
   select: vi.fn(),
+  /** The page's CSS animations (motion v3) and the Tailwind files by path. */
+  animations: [] as unknown[],
+  parts: {} as Record<string, string>,
 }));
 
 vi.mock('@/context/SelectionContext', () => ({
@@ -19,9 +22,18 @@ vi.mock('@/context/ClassStoreContext', () => ({
   useClassStore: () => ({ state: h.store, setClasses: h.setClasses, getStoredClasses: (k: string) => h.store[k] ?? null }),
 }));
 vi.mock('@/context/UndoContext', () => ({ useUndoContext: () => ({ takeSnapshot: vi.fn(), claimSnapshot: () => undefined }) }));
+// The page's own CSS animations (motion v3 reads them from the canvas frame): none unless a test sets them.
+vi.mock('@/components/Footer/motion/motionQuery', () => ({ askFrames: async () => h.animations }));
 vi.mock('@/utils/localElementSource', () => ({
-  readLocalFile: async () => h.file,
-  rewriteLocalFile: async (_f: string, compute: (before: string | null) => string) => { h.file = compute(h.file); return { created: false, changed: true }; },
+  readLocalFile: async (f: string) => {
+    if (f in h.parts) return h.parts[f];
+    if (f.endsWith('.astro')) return h.file;
+    throw new Error(`Could not read ${f} (404)`);
+  },
+  rewriteLocalFile: async (f: string, compute: (before: string | null) => string) => {
+    if (f in h.parts) h.parts[f] = compute(h.parts[f]); else h.file = compute(h.file);
+    return { created: false, changed: true };
+  },
 }));
 
 import { MotionTimeline, snapTo, timelineLength } from './MotionTimeline';
@@ -52,6 +64,8 @@ beforeEach(() => {
   h.selected = null;
   h.store = {};
   h.file = FILE;
+  h.animations = [];
+  h.parts = {};
   h.scanned = [
     { key: H1, tagName: 'H1', classes: 'text-4xl animate-[sq-h1-aa11_1000ms_linear_0ms_both] motion-reduce:animate-none' },
     { key: P, tagName: 'P', classes: 'text-base' },
@@ -156,6 +170,55 @@ describe('Motion timeline', () => {
     expect(h.file).toContain(`@keyframes ${name} {\n    0% { translate: 0px 0px; animation-timing-function: cubic-bezier(0, 0, 0.2, 1) }\n    100% { translate: 0px -60px }\n  }`);
     // The other elements' keyframes stay: their classes use them.
     expect([...findKeyframes(h.file).keys()]).toEqual(['sq-h1-aa11', 'sq-img-bb22', name]);
+  });
+
+  it('a click on a ◆ records that key point; Esc and the ruler end it', async () => {
+    h.selected = H1;
+    render(<MotionTimeline />);
+    const end = await ready();
+    fireEvent.pointerDown(end, { clientX: 333 });
+    fireEvent.pointerUp(end, { clientX: 333 });
+    expect(await screen.findByText('Recording key point 2. Design bar edits go into it. Esc ends.')).toBeInTheDocument();
+    expect(end.className).toContain('ring-2');
+    act(() => { fireEvent.keyDown(window, { key: 'Escape' }); });
+    expect(screen.queryByText(/Recording key point/)).toBeNull();
+    fireEvent.pointerDown(end, { clientX: 333 });
+    fireEvent.pointerUp(end, { clientX: 333 });
+    expect(screen.getByText(/Recording key point 2/)).toBeInTheDocument();
+    fireEvent.pointerDown(screen.getByTestId('motion-ruler'), { clientX: 333 });
+    expect(screen.queryByText(/Recording key point/)).toBeNull();
+  });
+
+  describe('a found motion (keyframes in a Tailwind part, run by the page)', () => {
+    const SPAN = `${F}:10:5`;
+    beforeEach(() => {
+      h.scanned.push({ key: SPAN, tagName: 'SPAN', classes: 'animate-spin1' });
+      h.parts = {
+        'tailwind.config.mjs': `import mocks from './tailwind/mocks.mjs';\nconst parts = [mocks];\n`,
+        'tailwind/mocks.mjs': `export default { keyframes: {\n  "spin1": {\n    "0%": { "opacity": "0" },\n    "26.407%": { "opacity": "0" },\n    "26.417%": { "opacity": "1" },\n    "100%": { "opacity": "1" },\n  },\n} };\n`,
+      };
+      h.animations = [{ key: SPAN, name: 'spin1', pseudo: null, axis: 'time', start: 0, end: 10000, loop: true }];
+    });
+
+    it('shows its key points on the page\'s span; dragging its bar only selects', async () => {
+      render(<MotionTimeline />);
+      const bar = await screen.findByTestId(`motion-bar-${SPAN}`);
+      expect(screen.getByTestId(`motion-point-${SPAN}-2`)).toBeInTheDocument();
+      expect(screen.queryByTestId(`motion-point-${SPAN}-3`)).toBeNull();
+      const before = h.parts['tailwind/mocks.mjs'];
+      fireEvent.pointerDown(bar, { clientX: 100 });
+      fireEvent.pointerMove(bar, { clientX: 400 });
+      fireEvent.pointerUp(bar, { clientX: 400 });
+      expect(h.select).toHaveBeenCalledWith(SPAN, expect.anything());
+      expect(h.parts['tailwind/mocks.mjs']).toBe(before);
+      expect(h.setClasses).not.toHaveBeenCalled();
+    });
+
+    it('labels a pseudo-element row', async () => {
+      h.animations = [{ ...(h.animations[0] as object), pseudo: '::before' }];
+      render(<MotionTimeline />);
+      expect(await screen.findByText('<span>::before')).toBeInTheDocument();
+    });
   });
 
   it('closing the tab stops every preview', async () => {

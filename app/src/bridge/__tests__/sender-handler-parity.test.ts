@@ -54,6 +54,8 @@ const IGNORE = new Set<string>([
   // Motion tab (2026-12-13): the Animations section's and the timeline's preview (useMotion.ts); ViewportFrame translates it into the registered
   // MOTION_PREVIEW bridge message:
   'SYNC_MOTION_PREVIEW',
+  // Motion v3 (2026-12-14): motionQuery.ts askFrames; ViewportFrame translates it into the registered MOTION_QUERY:
+  'SYNC_MOTION_QUERY',
   // task-206 (verified 2026-08-11): MediaBlock demo knobs; ViewportFrame
   // translates into the registered SET_MEDIA_DEMO bridge message:
   'SET_MEDIA_DEMO_TO_IFRAME',

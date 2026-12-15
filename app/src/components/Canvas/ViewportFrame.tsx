@@ -1454,6 +1454,7 @@ export function ViewportFrame({ breakpoint, scale = 1, isDragging = false, isDra
       'SET_MEDIA_DEMO_TO_IFRAME': 'SET_MEDIA_DEMO',
       // Motion tab: Play / the timeline (Footer/motion/useMotion.ts) → every canvas frame.
       'SYNC_MOTION_PREVIEW': 'MOTION_PREVIEW',
+      'SYNC_MOTION_QUERY': 'MOTION_QUERY',
     };
 
     const handleSimpleForward = (event: MessageEvent): void => {

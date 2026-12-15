@@ -35,7 +35,7 @@ describe('MOTION_PREVIEW', () => {
   it('play runs the key points with their timing', () => {
     mount().handleMotionPreview({ key: 'title', action: 'play', ...TIMING, iterations: Infinity });
     expect(animate.mock.contexts[0]).toBe(title());
-    expect(animate.mock.calls[0]).toEqual([KEYFRAMES, { duration: 700, delay: 150, iterations: Infinity, fill: 'both' }]);
+    expect(animate.mock.calls[0]).toEqual([KEYFRAMES, { duration: 700, delay: 150, iterations: Infinity, direction: 'normal', fill: 'both' }]);
   });
 
   it('a finished play is removed, so the element shows its own look again', () => {

@@ -794,7 +794,10 @@ export async function writeLocalFile(dir, file, content) {
   const inPublic = abs.startsWith(path.join(root, 'public') + path.sep);
   // The site's own settings the editor owns a line of (SEO: `site:`, the sitemap integration + its package).
   const rootConfig = path.dirname(abs) === root && /^(astro\.config\.(mjs|mts|ts|js|cjs)|package\.json)$/.test(path.basename(abs));
-  if (!inSrc && !inPublic && !rootConfig) throw new Error('path outside src/ or public/');
+  // The Tailwind config and its part files: the Motion tab rewrites keyframe stops there (motion v3).
+  const tailwind = (path.dirname(abs) === root && /^tailwind\.config\.(mjs|js|cjs|ts)$/.test(path.basename(abs)))
+    || (path.dirname(abs) === path.join(root, 'tailwind') && /\.(mjs|js|cjs|ts)$/.test(abs));
+  if (!inSrc && !inPublic && !rootConfig && !tailwind) throw new Error('path outside src/ or public/');
   if (/[\\/](node_modules|\.sq)[\\/]/.test(abs + path.sep)) throw new Error('path refused');
   mkdirSync(path.dirname(abs), { recursive: true });
   await rewriteFile(abs, () => content);

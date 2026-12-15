@@ -12,8 +12,10 @@ import { PlayIcon, StopIcon } from '@/assets/icons';
 import { useSelectedElement, useSelectionContext } from '@/context/SelectionContext';
 import { selectOptionsFor } from '@/utils/selectOptions';
 import { motionDragStore } from '@/components/Canvas/motionDragStore';
-import { ends, formatAt, movePoint, poseAt, previewTime, round, type Motion, type MotionAxis } from './motionKeyframes';
-import { autoKey, playMotion, postPreview, seekMotion, setMotionUi, useMotionItems, useMotionUi, useMotionWriter, type MotionItem } from './useMotion';
+import { ends, formatAt, movePoint, pointIndexAt, poseAt, previewTime, round, span, type Motion, type MotionAxis } from './motionKeyframes';
+import {
+  autoKey, playMotion, postPreview, seekMotion, setMotionUi, setRecordTarget, useMotionItems, useMotionUi, useMotionWriter, type MotionItem,
+} from './useMotion';
 
 const AXES = [{ value: 'time', label: 'Time' }, { value: 'scroll', label: 'Scroll' }];
 /** Snap steps: 50 ms, or 1% of the trip. */
@@ -43,8 +45,11 @@ export function MotionTimeline() {
   const rows = items.filter(i => i.read.motion?.axis === ui.axis || (ui.axis === 'time' && i.read.custom.length)
     || (i === selected && !i.read.motion && !i.read.custom.length));
   const motionOf = (i: MotionItem) => (drag?.key === i.element.key ? drag.motion : i.read.motion);
-  const total = timelineLength(ui.axis, rows.map(i => { const m = motionOf(i); return m ? ends(m)[1] : 0; }));
-  const pct = (at: number) => `${(at / total) * 100}%`;
+  const total = timelineLength(ui.axis, rows.map(i => { const m = motionOf(i); return m ? span(m)[1] : 0; }));
+  // A found time motion can start before 0 (a negative delay): its part before 0 sits at 0.
+  const pct = (at: number) => `${(Math.max(0, at) / total) * 100}%`;
+  /** The element a ◆ click started recording for: selecting another element ends it. */
+  const recordingKey = useRef<string | null>(null);
   const latest = useRef({ items, ui, write });
   latest.current = { items, ui, write };
 
@@ -56,9 +61,21 @@ export function MotionTimeline() {
   // A selected element's animation opens its axis.
   const selectedAxis = selected?.read.motion?.axis;
   useEffect(() => { if (selectedAxis && selectedAxis !== latest.current.ui.axis) setMotionUi({ axis: selectedAxis }); }, [selectedKey, selectedAxis]);
+  useEffect(() => { if (selectedKey !== recordingKey.current) setMotionUi({ recording: false }); }, [selectedKey]);
+  // The Design bar records into the selected element's key point through this target (useMotionRecorder).
+  const recordItem = ui.recording && selected?.read.motion ? selected : null;
+  useEffect(() => { setRecordTarget(recordItem && { item: recordItem, write: (i, next) => latest.current.write(i, next) }); }, [recordItem]);
+  useEffect(() => () => setRecordTarget(null), []);
+  useEffect(() => {
+    if (!ui.recording) return;
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') setMotionUi({ recording: false }); };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [ui.recording]);
 
   // Hold every row at the playhead; the selected element can be dragged there.
-  const holdKey = JSON.stringify(rows.map(i => [i.element.key, motionOf(i)]));
+  // The found keyframe's parsed source is left out: the points carry every change, and the source is large.
+  const holdKey = JSON.stringify(rows.map(i => [i.element.key, motionOf(i)]), (k, v) => (k === 'source' ? undefined : v));
   useEffect(() => {
     if (playhead !== null) return;
     const now = new Set<string>();
@@ -73,7 +90,8 @@ export function MotionTimeline() {
   }, [holdKey, ui.at, selectedKey, playhead === null]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Auto-key from the canvas: dragging the selected element offsets its pose at the playhead, written on release.
-  const canDrag = !!selectedKey && !!selected && !selected.read.custom.length && playhead === null;
+  // A pseudo-element's values are read-only (decision 10): the canvas drag moves the element itself.
+  const canDrag = !!selectedKey && !!selected && !selected.read.custom.length && !selected.read.motion?.found?.pseudo && playhead === null;
   useEffect(() => {
     if (!canDrag) return;
     const moved = (dx: number, dy: number) => {
@@ -121,14 +139,16 @@ export function MotionTimeline() {
   const scrub = (e: React.PointerEvent) => {
     if (e.type === 'pointerdown') { stop(); e.currentTarget.setPointerCapture(e.pointerId); }
     else if (!e.currentTarget.hasPointerCapture(e.pointerId)) return;
-    setMotionUi({ at: snapTo(ui.axis, atOf(e.clientX)) });
+    const at = snapTo(ui.axis, atOf(e.clientX));
+    setMotionUi({ at, recording: false });
   };
 
   // A row: drag a ◆ to move that key point, the bar to move them all; a click selects (a ◆ also moves the playhead).
   const grab = (item: MotionItem, index: number | null) => (e: React.PointerEvent) => {
     e.stopPropagation();
     const m = item.read.motion;
-    if (!m) { select(item.element.key, selectOptionsFor(item.element)); return; }
+    // A found motion's timing is the page's (decision 13): its bar only selects.
+    if (!m || (index === null && m.found)) { select(item.element.key, selectOptionsFor(item.element)); return; }
     e.currentTarget.setPointerCapture(e.pointerId);
     setDrag({ key: item.element.key, index, x0: e.clientX, width: track.current!.getBoundingClientRect().width, motion: m, moved: false });
   };
@@ -147,10 +167,13 @@ export function MotionTimeline() {
     setDrag(null);
     if (drag.moved) { void write(item, drag.motion).then(setProblem); return; }
     select(item.element.key, selectOptionsFor(item.element));
-    if (drag.index !== null) setMotionUi({ at: drag.motion.points[drag.index].at });
+    if (drag.index === null) return;
+    recordingKey.current = item.element.key;
+    setMotionUi({ at: drag.motion.points[drag.index].at, recording: true });
   };
 
   const at = playhead ?? ui.at;
+  const recordingIndex = recordItem ? pointIndexAt(recordItem.read.motion!, ui.at) : -1;
   const ticks = ui.axis === 'time'
     ? Array.from({ length: total / 100 + 1 }, (_, i) => ({ v: i * 100, major: i % 5 === 0 }))
     : Array.from({ length: 21 }, (_, i) => ({ v: i * 5, major: i % 5 === 0 }));
@@ -164,7 +187,8 @@ export function MotionTimeline() {
         </Button>
         <span className="text-xs tabular-nums text-text w-24">{formatAt(ui.axis, at)} / {formatAt(ui.axis, total)}</span>
         <span className={cx('text-xs truncate', problem ? 'text-error' : 'text-text-secondary')}>
-          {problem ?? (selected ? 'Move the playhead, then drag the selected element on the canvas to set a key point.' : 'Select an element, move the playhead, then drag it on the canvas.')}
+          {problem ?? (recordingIndex >= 0 ? `Recording key point ${recordingIndex + 1}. Design bar edits go into it. Esc ends.`
+            : selected ? 'Move the playhead, then drag the selected element on the canvas to set a key point.' : 'Select an element, move the playhead, then drag it on the canvas.')}
         </span>
       </div>
 
@@ -188,7 +212,7 @@ export function MotionTimeline() {
           return (
             <React.Fragment key={key}>
               <Button variant="ghost" size="sm" className={cx('justify-start rounded-none', isSelected && 'bg-bg-selected')}
-                label={`<${item.element.tagName.toLowerCase()}>`} onClick={() => select(key, selectOptionsFor(item.element))} />
+                label={`<${item.element.tagName.toLowerCase()}>${m?.found?.pseudo ?? ''}`} onClick={() => select(key, selectOptionsFor(item.element))} />
               <div className={cx('relative h-7', isSelected && 'bg-bg-selected')} data-testid={`motion-row-${key}`}>
                 <div className="absolute inset-y-0 w-px bg-accent-strong pointer-events-none z-10" style={{ left: pct(at) }} />
                 {item.read.custom.length > 0 ? (
@@ -208,7 +232,8 @@ export function MotionTimeline() {
                       <div key={i} data-testid={`motion-point-${key}-${i}`} title={formatAt(ui.axis, p.at)}
                         onPointerDown={grab(item, i)} onPointerMove={move(item)} onPointerUp={drop(item)}
                         className={cx('absolute top-1/2 size-2.5 -translate-x-1/2 -translate-y-1/2 rotate-45 border border-accent-strong touch-none cursor-ew-resize z-20',
-                          isSelected && Math.abs(p.at - ui.at) < STEP[ui.axis] / 2 ? 'bg-accent-strong' : 'bg-bg')}
+                          isSelected && Math.abs(p.at - ui.at) < STEP[ui.axis] / 2 ? 'bg-accent-strong' : 'bg-bg',
+                          isSelected && recordingIndex === i && 'ring-2 ring-accent-strong')}
                         style={{ left: pct(p.at) }} />
                     ))}
                   </>
