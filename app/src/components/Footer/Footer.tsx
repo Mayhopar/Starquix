@@ -13,6 +13,7 @@ import { useAIAgent } from '@/ai/hooks/useAIAgent';
 import type { ScannedComponent } from '@/hooks/useComponentLibrary';
 import { AISettings } from './AISettings';
 import { AISettingsButton } from './AISettingsButton';
+import { BrowserAgentPill } from './BrowserAgentPill';
 import type { SettingsTab } from './AISettings';
 import { StylePickerModal } from './StylePickerModal';
 import { getActiveStyleName, loadBundledThemes } from '@/ai/styles/styleLibrary';
@@ -43,6 +44,8 @@ import {
 import type { ShapeKind } from '@/components/Canvas/shapeMarkup';
 import { TerminalView } from '@/components/Terminal/TerminalView';
 import { isDesktop } from '@/services/desktopDriver';
+import { isWebDemo } from '@/services/webDesktop';
+import { DesktopOnly } from '@/components/DesktopOnly';
 import { Button, FloatingPanel, IconButton, Spinner, cx, type ButtonProps } from '@/components/ui';
 import { shortcutLabel } from '@/utils/platform';
 
@@ -61,7 +64,8 @@ type Props = {
   onCloseAdd?: () => void;
   onExport: () => void;
   isExporting?: boolean;
-  onDeploy: () => void;
+  /** Publish; omitted in the web demo (no sign-ins or outbound internet there). */
+  onDeploy?: () => void;
   /** Versions + GitHub panel; omitted off desktop (no project folder to version). */
   onVersions?: () => void;
   /** The Agent window (prototype, owner 2026-11-30: in the Settings bar, after Publish); omitted off desktop. */
@@ -558,8 +562,11 @@ export function Footer({ projectId, onOpenModal, addOpen = false, onCloseAdd, on
   }, []);
 
   // The strip's tabs; on a canvas Add sits after Terminal. tabCount below counts exactly these.
+  // The web demo has no shell (cloud web-demo/DESIGN.md security #4): Terminal stays in its place, locked — it opens the
+  // desktop-app card (DesktopOnly), never the panel.
   const stripTabs = SEGMENT_TABS.filter(({ tab }) => tab !== 'manual' || controls === 'canvas');
   const showAdd = controls === 'canvas';
+  const addAfter: FooterTab = 'terminal'; // AI · Terminal · Add · Design · Settings
   const segmentedControl = (
     <div className="flex gap-0.5">
       {stripTabs.map(({ tab, title, icon }) => {
@@ -568,7 +575,13 @@ export function Footer({ projectId, onOpenModal, addOpen = false, onCloseAdd, on
         return (
           <React.Fragment key={tab}>
             <span className="relative flex shrink-0">
-              <StripButton on={on} onClick={() => handleTabChange(tab)} title={title} aria-label={title} icon={icon} />
+              {tab === 'terminal' && isWebDemo() ? (
+                <DesktopOnly feature="terminal">
+                  <StripButton title="Terminal (desktop app)" aria-label={title} icon={icon} />
+                </DesktopOnly>
+              ) : (
+                <StripButton on={on} onClick={() => handleTabChange(tab)} title={title} aria-label={title} icon={icon} />
+              )}
               {/* task-127: the run must stay visible when the AI panel is hidden */}
               {tab === 'ai' && isGenerating && !(displayedTab === 'ai' && !collapsed) && (
                 <span
@@ -577,7 +590,7 @@ export function Footer({ projectId, onOpenModal, addOpen = false, onCloseAdd, on
                 />
               )}
             </span>
-            {tab === 'terminal' && showAdd && (
+            {tab === addAfter && showAdd && (
               <StripButton
                 on={addOpen}
                 off="bg-bg-hover text-text hover:bg-bg-selected-hover"
@@ -939,6 +952,7 @@ export function Footer({ projectId, onOpenModal, addOpen = false, onCloseAdd, on
                   <AISettingsButton variant="model" onClick={() => openSettings('api')} />
                   <AISettingsButton variant="style" label={activeStyleName ?? undefined} onClick={() => setStylePickerOpen(true)} />
                   <AISettingsButton variant="prompt" onClick={() => openSettings('prompts')} />
+                  {isWebDemo() && <BrowserAgentPill onClick={() => openSettings('api')} />}
                 </>}
               />
             )}
@@ -1018,11 +1032,17 @@ export function Footer({ projectId, onOpenModal, addOpen = false, onCloseAdd, on
                   icon={<HistoryIcon className="w-6 h-6" />}
                 />
               )}
-              <FooterButton
-                onClick={onDeploy}
-                title="Publish"
-                icon={<RocketIcon className="w-6 h-6" />}
-              />
+              {onDeploy ? (
+                <FooterButton
+                  onClick={onDeploy}
+                  title="Publish"
+                  icon={<RocketIcon className="w-6 h-6" />}
+                />
+              ) : isWebDemo() && (
+                <DesktopOnly feature="publish">
+                  <FooterButton onClick={() => {}} title="Publish (desktop app)" icon={<RocketIcon className="w-6 h-6" />} />
+                </DesktopOnly>
+              )}
               {onAgent && <FooterButton onClick={onAgent} title="Agent" testId="agent-button" icon={<RobotIcon className="w-6 h-6" />} />}
               <Divider />
               <FooterButton
