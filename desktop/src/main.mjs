@@ -26,7 +26,10 @@ import { installCrashLog } from './crash-log.mjs';
 import { createUpdateCheck, feedUrl } from './update-check.mjs';
 import { createWpCapture } from './wp-import/capture.mjs';
 import { httpUrl, urlList, fontSources, captureOptions, widthList, byteBudget } from './wp-import/validate.mjs';
-import { execFile } from 'node:child_process';
+import { execFile, spawn as spawnChild } from 'node:child_process';
+import { ADAPTERS, ID, agentSpec, createAgentChats, resumeCommand } from './agent-chat.mjs';
+import { adapterScript, findProgram, loginPath } from './agent-path.mjs';
+import { readTabs, writeTabs } from './ai-tabs.mjs';
 import { createRequire } from 'node:module';
 import os from 'node:os';
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -68,12 +71,13 @@ const depsDir = process.env.SQ_RUNTIME_DEPS ?? (app.isPackaged ? path.join(resou
 // MCP-mode terminal (terminal.mjs). node-pty loads on first use: a broken native module only costs the terminal.
 const require = createRequire(import.meta.url);
 let shellHook = null; // agents.mjs hook files, written below; without them the shell still runs, unconnected
+// The relay up before an agent starts: the editor pairs, which fills the catalogue an agent lists once at startup.
+// Windows: Node never runs the .cmd launcher without a shell — run what an agent's MCP config runs.
+const startRelay = () => (mcpHost.server
+  ? execFile(mcpHost.server.command, [...mcpHost.server.args, 'tools'], { env: { ...process.env, ...mcpHost.server.env }, windowsHide: true }, () => {})
+  : execFile(mcpHost.launcher, ['tools'], () => {}));
 const terminals = createTerminals({
-  spawnPty: (cwd, cols, rows) => { const s = shellSpec(process.env, shellHook);
-    // The relay up before the user's agent: the editor pairs, which fills the catalogue an agent lists once at startup.
-    // Windows: Node never runs the .cmd launcher without a shell — run what an agent's MCP config runs.
-    if (mcpHost.server) execFile(mcpHost.server.command, [...mcpHost.server.args, 'tools'], { env: { ...process.env, ...mcpHost.server.env }, windowsHide: true }, () => {});
-    else execFile(mcpHost.launcher, ['tools'], () => {});
+  spawnPty: (cwd, cols, rows) => { const s = shellSpec(process.env, shellHook); startRelay();
     return require('node-pty').spawn(s.file, s.args, { name: 'xterm-256color', cols, rows, cwd, env: s.env }); },
   emit: (channel, ...args) => { if (win && !win.isDestroyed()) win.webContents.send(`sq:${channel}`, ...args); },
 });
@@ -83,8 +87,8 @@ const watchers = createWatchers({ read: (id, rels) => projects.read(id, rels),
 const sessions = createSessions({ projects,
   spawn: options => createInstance({ ...options, templateDir: path.join(resources, 'preview-template'), depsDir, spares: true }),
   emit: state => { if (win && !win.isDestroyed()) win.webContents.send('sq:state', state); },
-  onOpen: id => { terminals.keepOnly(id); watchers.keepOnly(id, projectDirFor(projectsRoot, id)); },
-  onClose: id => { terminals.release(id); watchers.release(id); },
+  onOpen: id => { terminals.keepOnly(id); agentChats.keepOnly(id); watchers.keepOnly(id, projectDirFor(projectsRoot, id)); },
+  onClose: id => { terminals.release(id); agentChats.release(id); watchers.release(id); },
 });
 function handle(name, fn) {
   ipcMain.handle(`sq:${name}`, (event, ...args) => {
@@ -103,7 +107,8 @@ function handle(name, fn) {
 // dials the relay identity in ~/.starquix-mcp/daemon.json. The connect prompt
 // runs the launcher — the same command an agent's MCP config registers.
 const mcpScript = app.isPackaged ? path.join(resources, 'mcp/starquix-mcp.mjs') : path.resolve(here, '../mcp/starquix-mcp.mjs');
-const mcpHost = createMcpHost({ relayHome: process.env.STARQUIX_MCP_HOME || path.join(os.homedir(), '.starquix-mcp'),
+const relayHome = process.env.STARQUIX_MCP_HOME || path.join(os.homedir(), '.starquix-mcp');
+const mcpHost = createMcpHost({ relayHome,
   execPath: process.execPath, script: mcpScript });
 let mcpCommand = `"${mcpHost.launcher}"`;
 try { mcpHost.refreshLauncher(); } catch (error) {
@@ -111,6 +116,35 @@ try { mcpHost.refreshLauncher(); } catch (error) {
   mcpCommand = `ELECTRON_RUN_AS_NODE=1 "${process.execPath}" "${mcpScript}"`; // no launcher: the inline form still works for `sq`
 }
 try { shellHook = mcpHost.writeShellHook(); } catch (error) { console.error('[terminal hook]', error); }
+// Agent tabs (agent-chat.mjs): the user's own claude / codex / opencode, found on their login PATH (read once).
+const fakeAgent = !app.isPackaged && process.env.SQ_AGENT_FAKE; // e2e: desktop/test/fixtures/fake-acp-agent.mjs
+let agentPath = null;
+const agentChats = createAgentChats({
+  // shortcut: a .cmd agent (npm installs on Windows) runs through cmd.exe; a path with & or ^ breaks it. Upgrade when a
+  // Windows user reports it.
+  spawn: (spec, cwd) => spawnChild(spec.command, spec.args, { cwd, env: spec.env, stdio: 'pipe', windowsHide: true,
+    shell: /\.(cmd|bat)$/i.test(spec.command) }),
+  specFor: async agent => {
+    startRelay();
+    if (fakeAgent) return { command: process.execPath, args: [fakeAgent], env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' } };
+    agentPath ??= loginPath();
+    const PATH = await agentPath;
+    const program = findProgram(agent, PATH, { skipDirs: [path.join(relayHome, 'shims')] });
+    return agentSpec(agent, { programs: { [agent]: program }, adapters: ADAPTERS[agent] ? { [agent]: await adapterScript(ADAPTERS[agent]) } : {},
+      execPath: process.execPath, env: process.env, path: PATH });
+  },
+  emit: (channel, ...args) => { if (win && !win.isDestroyed()) win.webContents.send(`sq:${channel}`, ...args); },
+  mcpServers: [mcpHost.server
+    ? { name: 'starquix', command: mcpHost.server.command, args: mcpHost.server.args,
+        env: Object.entries(mcpHost.server.env).map(([name, value]) => ({ name, value })) }
+    : { name: 'starquix', command: mcpHost.launcher, args: [], env: [] }],
+  clientInfo: { name: 'starquix', version: app.getVersion() },
+});
+/** The Chat → Terminal toggle's command. e2e: an echo, so no real agent starts. */
+const toggleCommand = (agent, sessionId) => {
+  const command = resumeCommand(agent, sessionId);
+  return command && fakeAgent ? `echo resume ${sessionId}` : command;
+};
 ipcMain.on('sq:mcp-command', event => {
   try { validateSender(event, win.webContents, editorOrigin); event.returnValue = mcpCommand; }
   catch { event.returnValue = null; }
@@ -218,11 +252,22 @@ handle('git', (id, lease, op, args) => {
   const run = () => runGitOp(git, projectDirFor(projectsRoot, id), op, args);
   return ACCOUNT_OPS.has(op) ? run() : projects.serial(id, run);
 });
-// The open project's shell: the lease proves the editor document owns the project; it starts in the seeded folder.
-handle('terminal-attach', async (id, lease) => { const owner = sessions.get(id, lease); await owner.seeded;
-  return terminals.attach(id, projectDirFor(projectsRoot, id)); });
-handle('terminal-input', (id, lease, data) => { sessions.get(id, lease); terminals.input(id, data); });
-handle('terminal-resize', (id, lease, cols, rows) => { sessions.get(id, lease); terminals.resize(id, cols, rows); });
+// The AI tab's terminals and agents: the lease proves the editor document owns the project; both start in its folder.
+handle('terminal-attach', async (id, lease, termId, resume) => { const owner = sessions.get(id, lease); await owner.seeded;
+  if (!ID.test(String(termId))) throw new Error('Invalid terminal id');
+  return terminals.attach(id, termId, projectDirFor(projectsRoot, id), resume ? toggleCommand(resume.agent, resume.sessionId) : null); });
+handle('terminal-input', (id, lease, termId, data) => { sessions.get(id, lease); terminals.input(id, termId, data); });
+handle('terminal-resize', (id, lease, termId, cols, rows) => { sessions.get(id, lease); terminals.resize(id, termId, cols, rows); });
+handle('terminal-close', (id, lease, termId) => { sessions.get(id, lease); terminals.close(id, termId); });
+handle('agent-start', async (id, lease, tabId, agent, sessionId) => { const owner = sessions.get(id, lease); await owner.seeded;
+  return agentChats.start(id, tabId, agent, projectDirFor(projectsRoot, id), sessionId ?? undefined); });
+handle('agent-prompt', (id, lease, tabId, text) => { sessions.get(id, lease); return agentChats.prompt(id, tabId, text); });
+handle('agent-cancel', (id, lease, tabId) => { sessions.get(id, lease); agentChats.cancel(id, tabId); });
+handle('agent-answer', (id, lease, tabId, requestId, optionId) => { sessions.get(id, lease); agentChats.answer(id, tabId, requestId, optionId); });
+handle('agent-stop', (id, lease, tabId) => { sessions.get(id, lease); agentChats.stop(id, tabId); });
+handle('ai-tabs-read', (id, lease) => { sessions.get(id, lease); return readTabs(projectDirFor(projectsRoot, id)); });
+handle('ai-tabs-write', (id, lease, value) => { sessions.get(id, lease);
+  return projects.serial(id, () => writeTabs(projectDirFor(projectsRoot, id), value)); });
 handle('abort', (id, lease, requestId) => { sessions.get(id, lease).requests.get(requestId)?.abort(); });
 const HEADERS = ['accept', 'content-type', 'cache-control', 'x-sq-mutation-session', 'x-sq-mutation-id'];
 handle('fetch', async (id, lease, requestId, kind, route, init) => {
@@ -258,7 +303,7 @@ else {
     if (allowQuit) return; event.preventDefault(); quitting = true;
     quitLog('flush');
     void quitFlush.flush().then(() => {
-      quitLog('terminals'); terminals.closeAll(); quitLog('watchers'); watchers.closeAll(); quitLog('sessions');
+      quitLog('terminals'); terminals.closeAll(); agentChats.closeAll(); quitLog('watchers'); watchers.closeAll(); quitLog('sessions');
       return sessions.closeAll();
     }).then(() => { quitLog('spare'); return closeSpare(); }).then(() => { quitLog('quit'); allowQuit = true; app.quit(); }, error => {
       console.error('[desktop shutdown]', error); allowQuit = true; app.quit();

@@ -96,20 +96,20 @@ const parsed = () => new Promise(resolve => setTimeout(resolve, 50));
 
 it('attach starts ONE shell in the project folder, at the terminal size; its output streams', () => {
   const { t, ptys, events } = rig();
-  expect(t.attach('p', '/S/p')).toBe(''); expect(t.attach('p', '/S/p')).toBe('');
+  expect(t.attach('p', 'main', '/S/p')).toBe(''); expect(t.attach('p', 'main', '/S/p')).toBe('');
   expect(ptys.map(p => [p.cwd, p.size])).toEqual([['/S/p', [80, 24]]]);
   ptys[0].data('hello ');
-  expect(events).toEqual([['terminal-output', 'p', 'hello ']]);
+  expect(events).toEqual([['terminal-output', 'p', 'main', 'hello ']]);
 });
 it('a remount replays the SCREEN: a TUI painting cursor-relative diffs (Claude Code) comes back whole after a long session', async () => {
-  const { t, ptys } = rig(); t.attach('p', '/S/p');
+  const { t, ptys } = rig(); t.attach('p', 'main', '/S/p');
   const live = xterm(); const out = d => { ptys[0].data(d); return feed(live, d); };
   await out(Array.from({ length: 40 }, (_, i) => `line ${i}\r\n`).join(''));
   await out('┌───────────┐\r\n│ usage  0% │\r\n└───────────┘\r\n❯ '); // its one full frame
   let diffs = ''; // then ~1 MB of in-place updates: up to the counter, write the changed cells, back to the prompt
   for (let i = 1; i <= 40_000; i++) diffs += `\x1b[?25l\x1b[2A\r\x1b[8C${String(i % 100).padStart(2)}\x1b[2B\r\x1b[2C\x1b[?25h`;
   await out(diffs);
-  const remount = xterm(); await feed(remount, t.attach('p', '/S/p'));
+  const remount = xterm(); await feed(remount, t.attach('p', 'main', '/S/p'));
   expect(screen(remount)).toEqual(screen(live));
   expect(screen(remount).lines).toContain('│ usage  0% │');
   const next = '\x1b[2A\r\x1b[8C42\x1b[2B\r\x1b[2C'; // the TUI's next diff lands where it belongs
@@ -117,9 +117,9 @@ it('a remount replays the SCREEN: a TUI painting cursor-relative diffs (Claude C
   expect(screen(remount)).toEqual(screen(live));
 });
 it('a replay holds output the mirror has not parsed yet and never splits an escape sequence', async () => {
-  const { t, ptys } = rig(); t.attach('p', '/S/p');
+  const { t, ptys } = rig(); t.attach('p', 'main', '/S/p');
   ptys[0].data('plain \x1b[3'); // a frame that arrived in two pieces
-  const now = t.attach('p', '/S/p'); await parsed(); const later = t.attach('p', '/S/p');
+  const now = t.attach('p', 'main', '/S/p'); await parsed(); const later = t.attach('p', 'main', '/S/p');
   ptys[0].data('1mred\x1b[0m');
   const live = xterm(); await feed(live, 'plain \x1b[31mred\x1b[0m');
   for (const replay of [now, later]) {
@@ -129,12 +129,12 @@ it('a replay holds output the mirror has not parsed yet and never splits an esca
   }
 });
 it('a TUI\'s modes come back: alt screen, mouse + SGR reports, bracketed paste, hidden cursor; a reset clears them', async () => {
-  const { t, ptys } = rig(); t.attach('p', '/S/p');
+  const { t, ptys } = rig(); t.attach('p', 'main', '/S/p');
   ptys[0].data('\x1b[?1049h\x1b[?25l\x1b[?1000;1006h\x1b[?2004htop'); await parsed();
   const remount = async () => { // the cursor and the mouse encoding are not in xterm's public modes: watch the DECSETs
     const term = xterm(); const set = {};
     for (const final of ['h', 'l']) term.parser.registerCsiHandler({ prefix: '?', final }, ps => { for (const p of ps) set[p] = final; return false; });
-    await feed(term, t.attach('p', '/S/p')); return { term, set };
+    await feed(term, t.attach('p', 'main', '/S/p')); return { term, set };
   };
   const { term, set } = await remount();
   expect(term.buffer.active.type).toBe('alternate');
@@ -144,45 +144,69 @@ it('a TUI\'s modes come back: alt screen, mouse + SGR reports, bracketed paste, 
   expect((await remount()).set[25]).not.toBe('l');
 });
 it('the mirror follows the shell size: a replay after a resize matches the screen', async () => {
-  const { t, ptys } = rig(); t.attach('p', '/S/p');
+  const { t, ptys } = rig(); t.attach('p', 'main', '/S/p');
   const live = xterm(); const out = d => { ptys[0].data(d); return feed(live, d); };
   await out(`${'x'.repeat(100)}\r\n`); // wraps at 80
-  t.resize('p', 120, 30); live.resize(120, 30);
+  t.resize('p', 'main', 120, 30); live.resize(120, 30);
   await out('y'.repeat(100)); await parsed();
-  const remount = xterm(120, 30); await feed(remount, t.attach('p', '/S/p'));
+  const remount = xterm(120, 30); await feed(remount, t.attach('p', 'main', '/S/p'));
   expect(screen(remount)).toEqual(screen(live));
 });
 it('after exit: one line says so, Enter restarts at the last size, other keys are dropped', () => {
-  const { t, ptys, events } = rig(); t.attach('p', '/S/p');
+  const { t, ptys, events } = rig(); t.attach('p', 'main', '/S/p');
   ptys[0].exit({ exitCode: 2 });
-  expect(events.at(-1)).toEqual(['terminal-output', 'p', '\r\n[process exited (2) — press Enter to restart]\r\n']);
-  t.resize('p', 100, 30);
-  t.input('p', 'ls'); expect(ptys).toHaveLength(1);
-  t.input('p', '\r'); expect(ptys).toHaveLength(2); expect(ptys[1].size).toEqual([100, 30]);
-  t.input('p', 'echo hi\r'); expect(ptys[1].writes).toEqual(['echo hi\r']);
+  expect(events.at(-1)).toEqual(['terminal-output', 'p', 'main', '\r\n[process exited (2) — press Enter to restart]\r\n']);
+  t.resize('p', 'main', 100, 30);
+  t.input('p', 'main', 'ls'); expect(ptys).toHaveLength(1);
+  t.input('p', 'main', '\r'); expect(ptys).toHaveLength(2); expect(ptys[1].size).toEqual([100, 30]);
+  t.input('p', 'main', 'echo hi\r'); expect(ptys[1].writes).toEqual(['echo hi\r']);
 });
 it('a shell that cannot start says why in the terminal; Enter retries', () => {
   let fail = true; const made = [];
   const { t } = rig({ spawnPty: cwd => { if (fail) throw new Error('posix_spawnp failed.'); const p = fakePty(cwd); made.push(p); return p; } });
-  expect(t.attach('p', '/S/p')).toContain('[terminal unavailable: posix_spawnp failed.]');
-  fail = false; t.input('p', '\r'); expect(made).toHaveLength(1);
+  expect(t.attach('p', 'main', '/S/p')).toContain('[terminal unavailable: posix_spawnp failed.]');
+  fail = false; t.input('p', 'main', '\r'); expect(made).toHaveLength(1);
 });
 it('resize takes only sane integer sizes', () => {
-  const { t, ptys } = rig(); t.attach('p', '/S/p');
-  for (const [c, r] of [[120, 40], [0, 40], [1.5, 2], ['80', 24], [5000, 40]]) t.resize('p', c, r);
+  const { t, ptys } = rig(); t.attach('p', 'main', '/S/p');
+  for (const [c, r] of [[120, 40], [0, 40], [1.5, 2], ['80', 24], [5000, 40]]) t.resize('p', 'main', c, r);
   expect(ptys[0].sizes).toEqual([[120, 40]]);
 });
 it('lifetime: release kills after the grace unless reopened; another project kills now; quit kills all; kills are silent', () => {
   vi.useFakeTimers();
   const { t, ptys, events } = rig({ graceMs: 1000 });
-  t.attach('a', '/S/a');
+  t.attach('a', 'main', '/S/a');
   t.release('a'); vi.advanceTimersByTime(999); t.keepOnly('a'); vi.advanceTimersByTime(5000);
   expect(ptys[0].killed).toBe(0); // a reload / instance recovery reopened it on a new lease
   t.release('a'); vi.advanceTimersByTime(1000); expect(ptys[0].killed).toBe(1);
   ptys[0].exit({ exitCode: 129 }); // the late exit of a killed shell
-  expect(t.attach('a', '/S/a')).toBe(''); expect(ptys).toHaveLength(2); // fresh shell, fresh scrollback
+  expect(t.attach('a', 'main', '/S/a')).toBe(''); expect(ptys).toHaveLength(2); // fresh shell, fresh scrollback
   t.keepOnly('b'); expect(ptys[1].killed).toBe(1); // switching projects
-  t.attach('c', '/S/c'); t.attach('d', '/S/d'); t.closeAll();
+  t.attach('c', 'main', '/S/c'); t.attach('d', 'main', '/S/d'); t.closeAll();
   expect(ptys.slice(2).map(p => p.killed)).toEqual([1, 1]);
-  expect(events.some(e => String(e[2]).includes('process exited'))).toBe(false);
+  expect(events.some(e => String(e[3]).includes('process exited'))).toBe(false);
+});
+
+it('each tab has its own shell; close kills one; keepOnly keeps every tab of the open project', () => {
+  const { t, ptys } = rig();
+  t.attach('p', 'a', '/S/p'); t.attach('p', 'b', '/S/p'); t.attach('q', 'a', '/S/q');
+  expect(ptys.map(p => p.cwd)).toEqual(['/S/p', '/S/p', '/S/q']);
+  t.close('p', 'a'); expect(ptys.map(p => p.killed)).toEqual([1, 0, 0]);
+  t.keepOnly('p'); expect(ptys.map(p => p.killed)).toEqual([1, 0, 1]);
+});
+
+it('a command is typed into a new shell once, never into a reattached one', () => {
+  const { t, ptys } = rig();
+  t.attach('p', 'a', '/S/p', 'claude --resume s1'); t.attach('p', 'a', '/S/p', 'claude --resume s1');
+  expect(ptys[0].writes).toEqual(['claude --resume s1\r']);
+});
+
+it("release kills all of the project's shells after the grace", () => {
+  vi.useFakeTimers();
+  try {
+    const { t, ptys } = rig();
+    t.attach('p', 'a', '/S/p'); t.attach('p', 'b', '/S/p');
+    t.release('p'); vi.advanceTimersByTime(29_999); expect(ptys.map(p => p.killed)).toEqual([0, 0]);
+    vi.advanceTimersByTime(1); expect(ptys.map(p => p.killed)).toEqual([1, 1]);
+  } finally { vi.useRealTimers(); }
 });
