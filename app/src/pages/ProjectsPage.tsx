@@ -13,15 +13,18 @@ import { ImportProjectModal } from '@/components/ImportProjectModal';
 import { trackDemo } from '@/services/desktopApp';
 import { isWebDemo } from '@/services/webDesktop';
 import { isSampleLink, openTour, projectForVisit } from '@/services/webTour';
+import { desktopTabs, useActiveTab } from '@/services/desktopTabs';
 import { DiscordIcon, GearIcon, PlusLargeIcon as PlusIcon } from '@/assets/icons';
 import { db, getAssetBlob, renameProject } from '@/db';
-import { createScaffoldProject } from '@/services/projectImport/createFilesTruthProject';
+import { createBlankProject } from '@/services/projectImport/createFilesTruthProject';
 import { captureProject, deleteProject, restoreProject, projectUndo, type DeletedProject } from '@/services/projectUndo';
 import { getModifierKey, shortcutLabel } from '@/utils/platform';
 import { useDesktopUpdate } from '@/hooks/useDesktopUpdate';
 import { DISCORD_URL, openExternal } from '@/utils/supportLinks';
-import { countOnce, hasCollector } from '@/services/numbers';
+import { hasCollector } from '@/services/numbers';
 import { NumbersSettings } from '@/components/NumbersQuestion';
+import { ownTitleBar, TitleBar } from '@/components/TitleBar';
+import { TabStrip } from '@/components/TabStrip';
 
 type ProjectFailure = { issue: OperationIssue; storage: boolean };
 const storageGuidance = 'Browser storage could not complete this action. Free device storage without clearing this site’s data, then try again.';
@@ -109,6 +112,13 @@ export default function ProjectsPage() {
     void loadProjects();
     return () => { lifetime.active = false; ++lifetime.read; };
   }, [loadProjects]);
+  // Desktop project tabs: Home stays open under them; coming back reads the names and covers they changed meanwhile.
+  const homeShown = useActiveTab() === null;
+  const wasShown = useRef(homeShown);
+  useEffect(() => {
+    if (homeShown && !wasShown.current) void loadProjects();
+    wasShown.current = homeShown;
+  }, [homeShown, loadProjects]);
 
 
   // Cover image loading
@@ -151,32 +161,15 @@ export default function ProjectsPage() {
     };
   }, [projects]);
 
-  const generateProjectName = useCallback(() => {
-    const baseName = 'New Project';
-    const existingNames = new Set(projects.map((p) => p.name));
-
-    if (!existingNames.has(baseName)) {
-      return baseName;
-    }
-
-    let counter = 1;
-    while (existingNames.has(`${baseName} ${counter}`)) {
-      counter++;
-    }
-    return `${baseName} ${counter}`;
-  }, [projects]);
-
   const handleCreateProject = async () => {
     const lifetime = owner.current;
     if (!lifetime.active || lifetime.creating) return;
     const visit = lifetime.visit;
     const current = () => lifetime.active && lifetime.visit === visit;
-    const name = generateProjectName();
     lifetime.creating = true;
     setIsCreating(true);
     try {
-      await createScaffoldProject(name);
-      countOnce('First Project');
+      const { name } = await createBlankProject(projects.map(p => p.name));
       if (!current()) return;
       setCreateFailure(null);
       trackDemo('Project created', { how: 'new' });
@@ -202,6 +195,7 @@ export default function ProjectsPage() {
     setDeleting(new Set(lifetime.deleting));
     let captured: DeletedProject | undefined;
     try {
+      await desktopTabs()?.close(projectId); // its open tab pushes what it holds and stops first
       captured = await captureProject(projectId);
       await deleteProject(projectId);
       if (!current()) return;
@@ -280,6 +274,7 @@ export default function ProjectsPage() {
     // Rejection reaches the card's draft owner. A failed follow-up read has
     // its own read notice and cannot turn an acknowledged rename into failure.
     await renameProject(projectId, newName);
+    desktopTabs()?.report({ id: projectId, name: newName }); // its open tab's pill
     if (!lifetime.active || lifetime.visit !== visit) return;
     setProjects(previous => previous.map(project => project._id === projectId ? { ...project, name: newName } : project));
     void loadProjects();
@@ -287,6 +282,9 @@ export default function ProjectsPage() {
 
   return (
     <section className="mx-auto p-8 pt-0 bg-bg min-h-screen">
+      {/* macOS: the window's drag strip, clear of its red, yellow and green buttons */}
+      {desktopTabs() ? <TitleBar className="-mx-8"><div className="w-px h-4 mr-1 bg-stroke" /><TabStrip /></TitleBar>
+        : ownTitleBar() && <TitleBar className="-mx-8" />}
       {/* Header */}
       <div className="flex items-center justify-between pt-3 pb-12 gap-8">
         <h1 className="text-3xl tracking-tight font-medium text-text">

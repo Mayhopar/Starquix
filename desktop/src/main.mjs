@@ -1,6 +1,6 @@
 // Electron main: owns project dirs and Astro children; the editor renderer gets
 // a scoped preload API, never Node, never an instance secret.
-import { app, BrowserWindow, ipcMain, net, protocol, safeStorage, session, shell } from 'electron';
+import { app, BrowserWindow, ipcMain, net, protocol, safeStorage, session, shell, WebContentsView } from 'electron';
 import fsp from 'node:fs/promises';
 import gitHttp from 'isomorphic-git/http/node';
 import path from 'node:path';
@@ -22,6 +22,7 @@ import { createQuitFlush, ignoreVetoWhileLeaving } from './quit-flush.mjs';
 import { createMcpHost } from './agents.mjs';
 import { createTerminals, shellSpec } from './terminal.mjs';
 import { createWatchers } from './watch.mjs';
+import { createTabs } from './tabs.mjs';
 import { installCrashLog } from './crash-log.mjs';
 import { createUpdateCheck, feedUrl } from './update-check.mjs';
 import { createWpCapture } from './wp-import/capture.mjs';
@@ -49,6 +50,23 @@ if (app.isPackaged) protocol.registerSchemesAsPrivileged([{ scheme: 'starquix',
 const projectsRoot = process.env.SQ_PROJECTS_ROOT ?? path.join(app.getPath('home'), 'Starquix');
 const projects = createProjects(projectsRoot);
 let win; let allowQuit = false; let quitting = false;
+let tabs = null; // tabs.mjs: the open project tabs, made with the window below
+/** Home (the window's own page) and every project tab's page. */
+const pages = () => (win && !win.isDestroyed() ? [win.webContents, ...(tabs?.pages() ?? [])] : []);
+const sendAll = (channel, ...args) => { for (const c of pages()) if (!c.isDestroyed()) c.send(channel, ...args); };
+/** The page that started each project's session (`start`): its reload, navigation or crash releases them. */
+const owners = new Map();
+/** An event about project `id` goes to that project's page only (its tab). */
+const sendTo = (id, channel, ...args) => { const c = tabs?.page(id) ?? owners.get(id); if (c && !c.isDestroyed()) c.send(channel, ...args); };
+/** terminals / watchers emit(channel, id, …). */
+const emitToProject = (channel, id, ...args) => sendTo(id, `sq:${channel}`, id, ...args);
+const releasePage = contents => { for (const [id, page] of owners) if (page === contents) { owners.delete(id); sessions.releaseProject(id); } };
+/** Every page: a new document or a crash releases the sessions it held (a reload adopts them within the grace);
+ *  a crashed page reloads. Other pages keep running. */
+function watchPage(contents) {
+  contents.on('did-start-navigation', d => { if (d.isMainFrame && !d.isSameDocument) releasePage(contents); });
+  contents.on('render-process-gone', () => { releasePage(contents); if (!quitting && !contents.isDestroyed()) contents.reload(); });
+}
 /** Navigation stays on the editor, in every frame (the canvas also on its loopback preview: editor.mjs `strays`); web
  *  links open in the system browser; editor pages (help) open in a plain window that never gets the preload. */
 function guard(contents) {
@@ -75,23 +93,23 @@ const terminals = createTerminals({
     if (mcpHost.server) execFile(mcpHost.server.command, [...mcpHost.server.args, 'tools'], { env: { ...process.env, ...mcpHost.server.env }, windowsHide: true }, () => {});
     else execFile(mcpHost.launcher, ['tools'], () => {});
     return require('node-pty').spawn(s.file, s.args, { name: 'xterm-256color', cols, rows, cwd, env: s.env }); },
-  emit: (channel, ...args) => { if (win && !win.isDestroyed()) win.webContents.send(`sq:${channel}`, ...args); },
+  emit: emitToProject,
 });
 // Agent multiplayer (2026-11-08): the open project is watched for outside edits whether or not its terminal is open.
 const watchers = createWatchers({ read: (id, rels) => projects.read(id, rels),
-  emit: (channel, ...args) => { if (win && !win.isDestroyed()) win.webContents.send(`sq:${channel}`, ...args); } });
+  emit: emitToProject });
 const sessions = createSessions({ projects,
   spawn: options => createInstance({ ...options, templateDir: path.join(resources, 'preview-template'), depsDir, spares: true }),
-  emit: state => { if (win && !win.isDestroyed()) win.webContents.send('sq:state', state); },
-  onOpen: id => { terminals.keepOnly(id); watchers.keepOnly(id, projectDirFor(projectsRoot, id)); },
+  emit: state => sendTo(state.id, 'sq:state', state),
+  onOpen: id => { terminals.keep(id); watchers.keep(id, projectDirFor(projectsRoot, id)); },
   onClose: id => { terminals.release(id); watchers.release(id); },
 });
 function handle(name, fn) {
   ipcMain.handle(`sq:${name}`, (event, ...args) => {
-    validateSender(event, win.webContents, editorOrigin);
-    if (!process.env.SQ_IPC_LOG) return fn(...args);
+    validateSender(event, pages(), editorOrigin);
+    if (!process.env.SQ_IPC_LOG) return fn.apply(event.sender, args); // `this` in fn: the calling page
     // SQ_IPC_LOG=1: one JSON line per call (scripts/profile.mjs aggregates them per step).
-    const t0 = performance.now(); const r = fn(...args);
+    const t0 = performance.now(); const r = fn.apply(event.sender, args);
     void Promise.resolve(r).catch(() => {}).finally(() => console.log('[sq-ipc]', JSON.stringify({ at: Date.now(), name,
       route: name === 'fetch' ? `${args[3]} ${String(args[4]).replace(/path=[^&]*&?/, '').replace(/[?&]$/, '')}` : '', ms: Math.round(performance.now() - t0) })));
     return r;
@@ -112,24 +130,24 @@ try { mcpHost.refreshLauncher(); } catch (error) {
 }
 try { shellHook = mcpHost.writeShellHook(); } catch (error) { console.error('[terminal hook]', error); }
 ipcMain.on('sq:mcp-command', event => {
-  try { validateSender(event, win.webContents, editorOrigin); event.returnValue = mcpCommand; }
+  try { validateSender(event, pages(), editorOrigin); event.returnValue = mcpCommand; }
   catch { event.returnValue = null; }
 });
 // Windows: the relay as an agent's MCP config must run it (an .exe + env, agents.mjs); null elsewhere (the launcher is that).
 ipcMain.on('sq:mcp-server', event => {
-  try { validateSender(event, win.webContents, editorOrigin); event.returnValue = mcpHost.server; }
+  try { validateSender(event, pages(), editorOrigin); event.returnValue = mcpHost.server; }
   catch { event.returnValue = null; }
 });
 handle('mcp-code', () => mcpHost.code());
 handle('mcp-rotate', () => mcpHost.rotate());
-mcpHost.watch(code => { if (win && !win.isDestroyed()) win.webContents.send('sq:mcp-code', code); });
+mcpHost.watch(code => sendAll('sq:mcp-code', code));
 // Update notifier, notify only (update-check.mjs): an in-memory session — no cookies, no disk cache, the system proxy.
 const updates = createUpdateCheck({ fetch: (url, init) => session.fromPartition('sq-update-check').fetch(url, init),
   current: app.getVersion(), platform: process.platform, arch: process.arch, feed: feedUrl(process.env.SQ_UPDATE_FEED, app.isPackaged),
-  emit: state => { if (win && !win.isDestroyed()) win.webContents.send('sq:update', state); } });
+  emit: state => sendAll('sq:update', state) });
 handle('update-state', () => updates.state());
 handle('exists', id => projects.exists(id));
-handle('start', (id, lease, seed) => sessions.start(id, lease, seed));
+handle('start', function (id, lease, seed) { owners.set(id, this); return sessions.start(id, lease, seed); });
 handle('stop', (id, lease) => sessions.stop(id, lease));
 handle('snapshot', async (id, lease) => { const owner = sessions.get(id, lease); await owner.ready; return projects.snapshot(id); });
 handle('status', (id, lease) => sessions.get(id, lease).instance?.state() ?? { phase: 'starting' });
@@ -252,8 +270,47 @@ else {
   const quitLog = process.env.SQ_QUIT_LOG ? stage => console.log('[sq-quit]', stage, Date.now()) : () => {};
   // Quit / close handshake (instant-edit P2): the renderer pushes the input it still holds and waits for the lane to
   // accept it BEFORE the sessions stop (a push at unload is refused by stopped sessions). <= 2 s, then quit anyway.
-  const quitFlush = createQuitFlush({ getWindow: () => win, ipcMain, editorOrigin });
+  const quitFlush = createQuitFlush({ getPages: pages, ipcMain, editorOrigin });
   let closing = false, closeFlushed = false;
+  // Project tabs (tabs.mjs, owner 2026-12-13): Home is the window's own page; each open project is a view over it, kept
+  // running while hidden (no background throttling), so its chat, terminal agent and MCP session keep working.
+  tabs = createTabs({
+    makeView: id => {
+      const view = new WebContentsView({ webPreferences: {
+        preload: path.join(here, 'preload.cjs'), contextIsolation: true, nodeIntegration: false, sandbox: true, backgroundThrottling: false,
+        additionalArguments: [`--sq-tab=${id}`], // preload.cjs: this page is project `id`'s tab
+      } });
+      const contents = view.webContents;
+      guard(contents); watchPage(contents);
+      contents.on('will-prevent-unload', ignoreVetoWhileLeaving(() => quitting || closing));
+      // Only the visible tab follows the window's size; a hidden one is fitted when it shows.
+      let visible = false;
+      const fit = () => { const [width, height] = win.getContentSize(); view.setBounds({ x: 0, y: 0, width, height }); };
+      const onResize = () => { if (visible) fit(); };
+      fit(); win.on('resize', onResize); view.setVisible(false); win.contentView.addChildView(view);
+      return {
+        webContents: contents,
+        show: next => { visible = next; if (next) fit(); view.setVisible(next); if (next) contents.focus(); },
+        load: () => void contents.loadURL(new URL(`editor/${id}`, editorUrl).href),
+        destroy: () => {
+          if (win && !win.isDestroyed()) { win.removeListener('resize', onResize); win.contentView.removeChildView(view); }
+          if (!contents.isDestroyed()) contents.close(); // no beforeunload: the tab already flushed
+        },
+      };
+    },
+    flushPage: contents => quitFlush.flushPage(contents),
+    stop: id => sessions.stopProject(id),
+    emit: state => { sendAll('sq:tabs', state); if (state.active === null && win && !win.isDestroyed()) win.webContents.focus(); },
+  });
+  ipcMain.on('sq:tab-report', (event, info) => {
+    try { validateSender(event, pages(), editorOrigin); } catch { return; }
+    if (info && typeof info === 'object') tabs.report(event.sender, info);
+  });
+  handle('tabs-state', () => tabs.state());
+  handle('tab-open', (id, name) => tabs.open(id, name));
+  handle('tab-activate', id => tabs.activate(id));
+  handle('tab-close', id => tabs.close(id));
+  handle('tab-home', () => tabs.home());
   app.on('before-quit', event => {
     if (allowQuit) return; event.preventDefault(); quitting = true;
     quitLog('flush');
@@ -273,7 +330,9 @@ else {
       protocol.handle('starquix', request => editorResponse(root, request.url, href => net.fetch(href)));
     }
     // Windows/Linux: the default menu bar (File Edit View…) stays hidden until Alt; its shortcuts keep working.
-    win = new BrowserWindow({ width: 1440, height: 900, minWidth: 900, minHeight: 600, autoHideMenuBar: true, ...probeWindowOptions(process.env), webPreferences: {
+    // macOS: no native title bar; the editor's TitleBar is it (Home and Publish beside the window buttons, centered in its 40px).
+    win = new BrowserWindow({ width: 1440, height: 900, minWidth: 900, minHeight: 600, autoHideMenuBar: true,
+      ...(process.platform === 'darwin' && { titleBarStyle: 'hidden', trafficLightPosition: { x: 14, y: 14 } }), ...probeWindowOptions(process.env), webPreferences: {
       preload: path.join(here, 'preload.cjs'), contextIsolation: true, nodeIntegration: false, sandbox: true,
     } });
     guard(win.webContents);
@@ -289,11 +348,8 @@ else {
     win.on('closed', () => app.quit()); // a leftover help window never keeps the app alive
     // A new editor document (reload / navigation) can never call stop for the
     // old one's leases: its async unmount dies with the page. Release them here.
-    win.webContents.on('did-start-navigation', details => {
-      if (details.isMainFrame && !details.isSameDocument) void sessions.releaseAll();
-    });
-    // P0: a renderer crash needs an app relaunch; Astro child crashes self-recover.
-    win.webContents.on('render-process-gone', () => { void sessions.closeAll(); });
+    // Home's page (watchPage): a crash reloads Home only; project tabs keep running. Astro child crashes self-recover.
+    watchPage(win.webContents);
     // Chrome-like: Export's blob download lands in Downloads without a modal dialog, beside a same-named file, never over it.
     win.webContents.session.on('will-download', (_event, item) => {
       const file = freePath(path.join(process.env.SQ_DOWNLOADS ?? app.getPath('downloads'), path.basename(item.getFilename())));

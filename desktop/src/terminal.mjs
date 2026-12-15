@@ -69,8 +69,9 @@ export function shellSpec(env, hook, platform = process.platform) {
 
 /**
  * spawnPty(cwd, cols, rows) → node-pty IPty (main.mjs) or a fake; emit('terminal-output', id, text).
- * Lifetime: main calls keepOnly(id) whenever a project (re)opens and release(id) when its session stops. A reload or an
- * instance recovery reopens the same project on a new lease within the grace, so the user's agent survives it.
+ * Lifetime: main calls keep(id) whenever a project (re)opens and release(id) when its session stops. A reload or an
+ * instance recovery reopens the same project on a new lease within the grace, so the user's agent survives it. Every
+ * open project tab keeps its shell (project tabs, owner 2026-12-13): opening one never stops another's agent.
  */
 export function createTerminals({ spawnPty, emit, graceMs = 30_000 }) {
   const shells = new Map();
@@ -114,10 +115,7 @@ export function createTerminals({ spawnPty, emit, graceMs = 30_000 }) {
       const s = shells.get(id); if (!s || !ok(cols) || !ok(rows)) return;
       Object.assign(s, { cols, rows }); s.pty?.resize(cols, rows); s.mirror.resize(cols, rows); // a restart spawns at it too
     },
-    keepOnly(id) {
-      for (const other of [...shells.keys()]) if (other !== id) kill(other);
-      clearTimeout(shells.get(id)?.grace);
-    },
+    keep(id) { clearTimeout(shells.get(id)?.grace); },
     release(id) {
       const s = shells.get(id); if (!s) return;
       clearTimeout(s.grace); s.grace = setTimeout(() => kill(id), graceMs);

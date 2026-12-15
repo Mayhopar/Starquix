@@ -62,7 +62,7 @@ function renderFooter() {
      
       onOpenModal={vi.fn()}
       onExport={vi.fn()}
-      onDeploy={vi.fn()}
+     
     />,
   );
 }

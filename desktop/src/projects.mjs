@@ -28,8 +28,11 @@ export async function renameFolder(from, to, platform = process.platform) {
     }
   }
 }
-export function projectDirFor(root, id) {
+export function assertProjectId(id) {
   if (typeof id !== 'string' || !/^[\w-]+$/.test(id) || reserved.test(id)) throw new Error('Invalid project id');
+}
+export function projectDirFor(root, id) {
+  assertProjectId(id);
   return path.join(path.resolve(root), id);
 }
 export function seedPathFor(dir, rel) {

@@ -19,7 +19,7 @@ function rig(over = {}) {
 it('E1/E2: watches an open project; one read per burst of changed paths; noise ignored; pushed as disk-changed', async () => {
   vi.useFakeTimers();
   const { watchers, ws, watch, read, events } = rig();
-  watchers.keepOnly('p', '/S/p');
+  watchers.keep('p', '/S/p');
   expect(watch).toHaveBeenCalledWith('/S/p', { recursive: true }, expect.any(Function));
   for (const rel of ['src/pages/t.md', 'node_modules/x/i.js', '.astro/types.d.ts', '.claude/settings.local.json', 'src/pages/t.md', '.git/index', 'dist/a.html', 'public/a.png'])
     ws[0].fire('change', rel);
@@ -30,15 +30,15 @@ it('E1/E2: watches an open project; one read per burst of changed paths; noise i
   expect(events).toEqual([['disk-changed', 'p', { files: { 'src/pages/t.md': new Uint8Array([1]), 'public/a.png': new Uint8Array([1]) }, gone: [] }]]);
 });
 
-it('E1: one project at a time; reopening keeps the watcher; a released project stops after the grace', async () => {
+it('E1: every open project keeps its watcher; reopening keeps it; a released project stops after the grace', async () => {
   vi.useFakeTimers();
   const { watchers, ws } = rig({ graceMs: 1000 });
-  watchers.keepOnly('a', '/S/a'); watchers.keepOnly('a', '/S/a');
+  watchers.keep('a', '/S/a'); watchers.keep('a', '/S/a');
   expect(ws).toHaveLength(1);
-  watchers.keepOnly('b', '/S/b');
-  expect(ws[0].closed).toBe(true); expect(ws).toHaveLength(2);
+  watchers.keep('b', '/S/b');
+  expect(ws[0].closed).toBe(false); expect(ws).toHaveLength(2);
   watchers.release('b'); await vi.advanceTimersByTimeAsync(500);
-  watchers.keepOnly('b', '/S/b'); await vi.advanceTimersByTimeAsync(1000); // reopened within the grace
+  watchers.keep('b', '/S/b'); await vi.advanceTimersByTimeAsync(1000); // reopened within the grace
   expect(ws[1].closed).toBe(false); expect(ws).toHaveLength(2);
   watchers.release('b'); await vi.advanceTimersByTimeAsync(1000);
   expect(ws[1].closed).toBe(true);
@@ -48,7 +48,7 @@ it('E1: one project at a time; reopening keeps the watcher; a released project s
 it('E5: survives its own errors; an empty read pushes nothing; a burst after close pushes nothing', async () => {
   vi.useFakeTimers();
   const { watchers, ws, events } = rig({ read: async () => ({ files: {}, gone: [] }) });
-  watchers.keepOnly('p', '/S/p'); ws[0].fire('change', 'src/a.md'); await vi.advanceTimersByTimeAsync(150);
+  watchers.keep('p', '/S/p'); ws[0].fire('change', 'src/a.md'); await vi.advanceTimersByTimeAsync(150);
   expect(events).toEqual([]);
   ws[0].error(new Error('EMFILE')); expect(ws[0].closed).toBe(true);
   ws[0].fire('change', 'src/b.md'); watchers.closeAll(); await vi.advanceTimersByTimeAsync(150);
@@ -62,7 +62,7 @@ it('E1: a new project is watched once its folder exists (the session opens befor
     if (++attempts < 3) throw Object.assign(new Error(`ENOENT: no such file or directory, watch '${dir}'`), { code: 'ENOENT' });
     const w = { dir, closed: false, close: () => { w.closed = true; }, fire: cb, on: () => w }; ws.push(w); return w;
   }) });
-  watchers.keepOnly('p', '/S/p');
+  watchers.keep('p', '/S/p');
   expect(ws).toHaveLength(0);
   await vi.advanceTimersByTimeAsync(500);
   expect(ws).toHaveLength(1);
@@ -75,7 +75,7 @@ it('E1: a project closed while its folder is still missing stops retrying', asyn
   vi.useFakeTimers();
   const watch = vi.fn(() => { throw Object.assign(new Error('ENOENT'), { code: 'ENOENT' }); });
   const { watchers } = rig({ watch });
-  watchers.keepOnly('p', '/S/p'); watchers.closeAll();
+  watchers.keep('p', '/S/p'); watchers.closeAll();
   const calls = watch.mock.calls.length;
   await vi.advanceTimersByTimeAsync(2000);
   expect(watch.mock.calls.length).toBe(calls);
