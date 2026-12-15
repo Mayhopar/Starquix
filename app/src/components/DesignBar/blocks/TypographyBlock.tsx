@@ -39,7 +39,8 @@ import type { ComputedStyles } from '../../../context/SelectionContext';
 import { useMixedValue, ownsGroups, type Owns } from '../multi/mixed';
 import { useDesignBarContext } from '../DesignBarContext';
 import { selectTextStyleNames } from '@/store/variableSelectors';
-import { TEXT_STYLE_PREFIX } from '@/core/variables/types';
+import { TEXT_STYLE_PREFIX, type TextStyleProps } from '@/core/variables/types';
+import { applyOwnedEdit } from '@/core/classes';
 import { OPACITY_SUFFIX } from '../classPatterns';
 
 // ============================================================================
@@ -165,7 +166,11 @@ const OWNS = {
 
 // A text style sets family, size, weight, line height and letter spacing; utilities beside it override it,
 // so applying one also drops those utilities (Figma: picking a style clears local overrides).
-const OWNS_STYLED: Owns = t => [OWNS.textStyle, OWNS.family, OWNS.size, OWNS.weight, OWNS.lineHeight, OWNS.letterSpacing].some(owns => owns(t));
+const OWNS_BY_FIELD: Record<keyof TextStyleProps, Owns> = {
+  fontFamily: OWNS.family, fontSize: OWNS.size, fontWeight: OWNS.weight, lineHeight: OWNS.lineHeight, letterSpacing: OWNS.letterSpacing,
+};
+const STYLED_OWNERS = [OWNS.textStyle, ...Object.values(OWNS_BY_FIELD)];
+const OWNS_STYLED: Owns = t => STYLED_OWNERS.some(owns => owns(t));
 const parseTextStyle = (classes: string): string => parseClasses(classes).find(OWNS.textStyle) ?? '';
 
 const parseTextColor = (classes: string): string => {
@@ -493,8 +498,7 @@ export const TypographyBlock: React.FC<TypographyBlockProps> = ({
 
   const handleTextStyleChange = useCallback((value: string) => {
     const owns = value ? OWNS_STYLED : OWNS.textStyle;
-    const kept = parseClasses(classes).filter(t => !owns(t));
-    onClassesChange([...kept, value].filter(Boolean).join(' '), owns);
+    onClassesChange(applyOwnedEdit(parseClasses(classes), [value], owns).join(' '), owns);
   }, [classes, onClassesChange]);
 
   // Several selected: each control compares its OWN reader across members (design C6).

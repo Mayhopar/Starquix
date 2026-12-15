@@ -1,14 +1,13 @@
 // app/src/components/VariablesEditor/VariableRow.tsx
 
 import { memo, useState, useCallback, useRef } from 'react';
-import type { DesignVariable, VariableMode, VariableValue } from '@/core/variables/types';
+import { defaultValueForType, variablePrefix, VARIABLE_TYPES, type DesignVariable, type VariableMode, type VariableValue, type VariableType } from '@/core/variables/types';
 import { VariableColorCell } from './VariableColorCell';
 import { VariableNumberCell } from './VariableNumberCell';
 import { VariableStringCell } from './VariableStringCell';
 import { VariableTextCell } from './VariableTextCell';
-import { TEXT_STYLE_PREFIX } from '@/core/variables/types';
 import { Menu, MenuItem, IconButton, InlineEdit, fieldBox } from '@/components/ui';
-import { TYPE_ICONS, VARIABLE_TYPES, defaultValueForType, CELL_CLASS, type VariableType } from './constants';
+import { TYPE_ICONS, CELL_CLASS } from './constants';
 
 interface VariableRowProps {
   variable: DesignVariable;
@@ -77,7 +76,7 @@ export const VariableRow = memo(function VariableRow({
             onClick={() => setIsEditing(true)}
             className="flex-1 min-w-0 flex items-center text-xs text-text font-mono hover:text-text-secondary cursor-text text-left"
           >
-            {!isEditing && <span className="shrink-0">{variable.type === 'text' ? TEXT_STYLE_PREFIX : '--'}</span>}
+            {!isEditing && <span className="shrink-0">{variablePrefix(variable.type)}</span>}
             <InlineEdit
               value={variable.name}
               onCommit={handleRename}
