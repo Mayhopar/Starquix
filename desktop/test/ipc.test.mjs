@@ -15,17 +15,17 @@ async function serve(handler) {
 it('requires the exact editor top frame and exact origin', () => {
   const frame = { url: 'http://127.0.0.1:3061/editor/p' };
   const sender = { mainFrame: frame };
-  expect(() => validateSender({ sender, senderFrame: frame }, sender, 'http://127.0.0.1:3061')).not.toThrow();
-  expect(() => validateSender({ sender, senderFrame: { ...frame } }, sender, 'http://127.0.0.1:3061')).toThrow();
-  expect(() => validateSender({ sender: {}, senderFrame: frame }, sender, 'http://127.0.0.1:3061')).toThrow();
+  expect(() => validateSender({ sender, senderFrame: frame }, [sender], 'http://127.0.0.1:3061')).not.toThrow();
+  expect(() => validateSender({ sender, senderFrame: { ...frame } }, [sender], 'http://127.0.0.1:3061')).toThrow();
+  expect(() => validateSender({ sender: {}, senderFrame: frame }, [sender], 'http://127.0.0.1:3061')).toThrow();
   frame.url = 'https://foreign.test';
-  expect(() => validateSender({ sender, senderFrame: frame }, sender, 'http://127.0.0.1:3061')).toThrow();
+  expect(() => validateSender({ sender, senderFrame: frame }, [sender], 'http://127.0.0.1:3061')).toThrow();
 });
 it('authorizes the packaged starquix://app editor and nothing else on a custom scheme', () => {
   const frame = { url: 'starquix://app/editor/browser_1' }; const sender = { mainFrame: frame };
-  expect(() => validateSender({ sender, senderFrame: frame }, sender, 'starquix://app')).not.toThrow();
+  expect(() => validateSender({ sender, senderFrame: frame }, [sender], 'starquix://app')).not.toThrow();
   for (const url of ['starquix://evil/', 'data:text/html,x', 'about:blank', 'file:///x']) {
-    frame.url = url; expect(() => validateSender({ sender, senderFrame: frame }, sender, 'starquix://app')).toThrow();
+    frame.url = url; expect(() => validateSender({ sender, senderFrame: frame }, [sender], 'starquix://app')).toThrow();
   }
 });
 it('does not turn the fetch capability into arbitrary localhost access', () => {
@@ -166,6 +166,22 @@ it('release(id, lease) frees that lease only: a stale lease or another project i
   expect(() => sessions.get('a', 'lease-a')).toThrow('Stale');
   expect(() => sessions.get('b', 'lease-b')).not.toThrow();
   await expect(sessions.start('a', 'next-document')).resolves.toBeDefined(); // adopted, not "still owned"
+  await sessions.closeAll();
+});
+
+it('project tabs: a tab reload releases its project only; a closed tab stops it now', async () => {
+  const stops = {};
+  const instance = ({ projectId }) => ({ ready: Promise.resolve({ url: 'http://127.0.0.1:4567', generation: 1 }),
+    stop: (stops[projectId] = vi.fn(async () => {})), state: () => ({ phase: 'running' }) });
+  const sessions = createSessions({ projects: { seed: async () => '/owned/p' }, spawn: instance, emit() {}, graceMs: 60_000 });
+  await sessions.start('a', 'lease-a'); await sessions.start('b', 'lease-b');
+  sessions.releaseProject('a');
+  expect(() => sessions.get('a', 'lease-a')).toThrow('Stale');
+  expect(() => sessions.get('b', 'lease-b')).not.toThrow();
+  await sessions.stopProject('b');
+  expect(stops.b).toHaveBeenCalled();
+  await expect(sessions.start('b', 'fresh')).resolves.toBeDefined(); // a reopened tab starts a fresh session
+  await sessions.stopProject('nothing');
   await sessions.closeAll();
 });
 

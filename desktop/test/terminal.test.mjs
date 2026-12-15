@@ -172,16 +172,16 @@ it('resize takes only sane integer sizes', () => {
   for (const [c, r] of [[120, 40], [0, 40], [1.5, 2], ['80', 24], [5000, 40]]) t.resize('p', c, r);
   expect(ptys[0].sizes).toEqual([[120, 40]]);
 });
-it('lifetime: release kills after the grace unless reopened; another project kills now; quit kills all; kills are silent', () => {
+it('lifetime: release kills after the grace unless reopened; another project keeps its shell; quit kills all; kills are silent', () => {
   vi.useFakeTimers();
   const { t, ptys, events } = rig({ graceMs: 1000 });
   t.attach('a', '/S/a');
-  t.release('a'); vi.advanceTimersByTime(999); t.keepOnly('a'); vi.advanceTimersByTime(5000);
+  t.release('a'); vi.advanceTimersByTime(999); t.keep('a'); vi.advanceTimersByTime(5000);
   expect(ptys[0].killed).toBe(0); // a reload / instance recovery reopened it on a new lease
   t.release('a'); vi.advanceTimersByTime(1000); expect(ptys[0].killed).toBe(1);
   ptys[0].exit({ exitCode: 129 }); // the late exit of a killed shell
   expect(t.attach('a', '/S/a')).toBe(''); expect(ptys).toHaveLength(2); // fresh shell, fresh scrollback
-  t.keepOnly('b'); expect(ptys[1].killed).toBe(1); // switching projects
+  t.keep('b'); expect(ptys[1].killed).toBe(0); // another project tab opens: a's agent keeps running
   t.attach('c', '/S/c'); t.attach('d', '/S/d'); t.closeAll();
   expect(ptys.slice(2).map(p => p.killed)).toEqual([1, 1]);
   expect(events.some(e => String(e[2]).includes('process exited'))).toBe(false);

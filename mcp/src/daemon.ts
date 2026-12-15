@@ -9,9 +9,17 @@ import { fileCatalogueCache, type CatalogueCache } from './catalogueCache.js';
 import { callTimeoutFor } from './server.js';
 import { loadIdentity, updateIdentity, type DaemonIdentity } from './identity.js';
 
+/** 2: one paired tab per project (desktop project tabs, 2026-12-13). A client finding an older relay replaces it (cli.ts). */
+export const RELAY_VERSION = 2;
+
 export interface DaemonStatus {
+  /** Absent on relays before RELAY_VERSION 2. */
+  version?: number;
+  /** For the asked project (`?project=`), else for the tab that paired last. */
   paired: boolean;
   project: { projectId: string; projectName: string } | null;
+  /** Every paired project. */
+  projects?: { projectId: string; projectName: string }[];
   code: string;
   wsPort: number;
   controlPort: number;
@@ -41,7 +49,7 @@ async function listenBridge(id: DaemonIdentity, log: (l: string) => void): Promi
   }
 }
 
-export interface DaemonHandle { status(): DaemonStatus; close(): Promise<void>; controlPort: number; wsPort: number }
+export interface DaemonHandle { status(project?: string): DaemonStatus; close(): Promise<void>; controlPort: number; wsPort: number }
 
 export async function startDaemon(opts: { identity?: DaemonIdentity; cache?: CatalogueCache; onLog?: (l: string) => void; persist?: boolean } = {}): Promise<DaemonHandle> {
   const log = opts.onLog ?? (() => {});
@@ -61,8 +69,8 @@ export async function startDaemon(opts: { identity?: DaemonIdentity; cache?: Cat
   });
 
   const code = () => encodePairingCode(wsPort, id.token);
-  const status = (): DaemonStatus => ({
-    paired: bridge.isPaired(), project: bridge.pairedProject(), code: code(), wsPort, controlPort,
+  const status = (project?: string): DaemonStatus => ({ version: RELAY_VERSION,
+    paired: bridge.isPaired(project), project: bridge.pairedProject(project), projects: bridge.pairedProjects(), code: code(), wsPort, controlPort,
     editorUrl: id.editorUrl, browser: id.browser, pairUrl: pairUrlFor(id, code()), lastProject: id.lastProject, pid: process.pid,
   });
 
@@ -77,18 +85,19 @@ export async function startDaemon(opts: { identity?: DaemonIdentity; cache?: Cat
   const http = createServer(async (req, res) => {
     if (req.headers.authorization !== `Bearer ${id.token}`) return json(res, 401, { error: { code: 'UNAUTHORIZED', message: 'bad token' } });
     const url = new URL(req.url ?? '/', 'http://127.0.0.1');
+    const project = url.searchParams.get('project') || undefined; // the agent's project folder (cli.ts), if any
     try {
-      if (req.method === 'GET' && url.pathname === '/status') return json(res, 200, status());
+      if (req.method === 'GET' && url.pathname === '/status') return json(res, 200, status(project));
       if (req.method === 'GET' && url.pathname === '/tools') {
-        if (!bridge.isPaired()) return json(res, 200, { tools: cache.load(), fromCache: true });
-        const tools = await bridge.listTools(); cache.save(tools);
+        if (!bridge.isPaired(project)) return json(res, 200, { tools: cache.load(), fromCache: true });
+        const tools = await bridge.listTools(project); cache.save(tools);
         return json(res, 200, { tools, fromCache: false });
       }
       if (req.method === 'POST' && url.pathname === '/call') {
         const { name, args } = JSON.parse((await readBody(req)) || '{}') as { name?: string; args?: Record<string, unknown> };
         if (!name) return json(res, 400, { error: { code: 'INVALID_ARGS', message: 'name required' } });
         log(`call ${name} ${JSON.stringify(args ?? {})}`);
-        const result = await bridge.callTool(name, args ?? {}, callTimeoutFor(name));
+        const result = await bridge.callTool(name, args ?? {}, callTimeoutFor(name), project);
         return json(res, 200, { result });
       }
       if (req.method === 'POST' && url.pathname === '/config') {
