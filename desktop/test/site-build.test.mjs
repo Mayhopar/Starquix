@@ -55,6 +55,20 @@ it('C2/41. builds the site with ITS astro.config into temp: pages + public files
   expect(await entries(tmpRoot)).toEqual([]); // temp cleaned
 }, 60_000);
 
+it('scheduled posts: fill builds what it writes into the copy; the project folder is never copied', async () => {
+  const dir = await project('export default {}', { 'index.astro': '<html><body>Folder</body></html>' });
+  const filled = [];
+  const files = await buildSite(dir, { tmpRoot: await temp('sq-build-tmp-'), fill: async site => {
+    filled.push(site);
+    await fs.mkdir(path.join(site, 'src/pages'), { recursive: true });
+    await fs.writeFile(path.join(site, 'package.json'), '{"type":"module"}');
+    await fs.writeFile(path.join(site, 'astro.config.mjs'), 'export default {}');
+    await fs.writeFile(path.join(site, 'src/pages/index.astro'), '<html><body>Published</body></html>');
+  } });
+  expect(filled).toHaveLength(1);
+  expect(files.find(f => f.path === '/index.html').bytes.toString()).toContain('Published');
+}, 60_000);
+
 it('23. a server site (output: server or an adapter) is refused before anything builds', async () => {
   for (const config of ["export default { output: 'server' };", "export default { adapter: { name: 'some-adapter', hooks: {} } };"]) {
     const dir = await project(config);

@@ -9,6 +9,7 @@ import { lfs, partition } from './into.mjs';
 import { deploysPages, ownPagesWorkflow, PAGES_WORKFLOW, pagesFilesCurrent, writePagesFiles } from './pages.mjs';
 import { ASSET_CONFIG, COMPATIBILITY_DATE, freeName, pageHash, siteSlug } from '../cloudflare.mjs';
 import { siteGuide } from '../agent-guide.mjs';
+import { HOOK_SECRET, isDue, postDates, SCHEDULE_WORKFLOW, todayUtc, writeScheduleFile } from './schedule.mjs';
 
 const fail = (code, message, extra) => Object.assign(new Error(message), { code }, extra);
 const str = (v, name, max = 200) => {
@@ -35,7 +36,8 @@ const HOST = 'starquix.host';
 const CF = { account: 'starquix.cloudflareAccount', worker: 'starquix.cloudflareWorker', tag: 'starquix.cloudflareTag',
   published: 'starquix.cloudflarePublished', domain: 'starquix.cloudflareDomain', attached: 'starquix.cloudflareAttached',
   probe: 'starquix.cloudflareProbe', // "<sha256> <path>" of a page the last publish uploaded: what "Live" checks (ledger 20/61)
-  offline: 'starquix.cloudflareOffline' }; // unpublished: the Worker is gone, its name + domain kept for "Publish again" (U2–U4)
+  offline: 'starquix.cloudflareOffline', // unpublished: the Worker is gone, its name + domain kept for "Publish again" (U2–U4)
+  uploadedOn: 'starquix.cloudflareUploadedOn', catchUpError: 'starquix.cloudflareCatchUpError' }; // scheduled posts: last upload day, why the catch-up failed
 const DOMAIN = /^(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z][a-z0-9-]{0,61}[a-z0-9]$/;
 const REGISTERING = ['pending', 'in_progress', 'blocked']; // ledger 54: Cloudflare is still working (blocked = a third party)
 const CACHE_MS = 5 * 60_000; // the default branch and the Pages URL rarely change: a 10 s poll must not re-ask
@@ -133,6 +135,15 @@ async function signedInAccount(cf) {
   throw await cf.connected() ? fail('choose-account', 'Choose a Cloudflare account') : fail('cloudflare-signed-out', 'Connect Cloudflare');
 }
 /** The project's Worker on `account`, or null — another account's Worker is not this account's (ledger 15). */
+/** What "Live" and the catch-up read after an upload: the Worker tag, the probe page, the upload day. */
+async function recordUpload(engine, files, tag) {
+  await engine.setConfig(CF.tag, tag);
+  // The page "Live" checks: the home page (served at its pretty path), else the first page (the build always has one).
+  const page = files.find(f => f.path === '/index.html') ?? files.find(f => f.path.endsWith('.html'));
+  await engine.setConfig(CF.probe, `${pageHash(page.bytes)} ${page.path.replace(/index\.html$/, '')}`);
+  await engine.setConfig(CF.uploadedOn, todayUtc());
+  await engine.setConfig(CF.catchUpError, undefined); // any upload that worked clears the scheduled-post notice
+}
 const ownWorker = async (engine, account) => (await engine.config(CF.account) === account.id ? await engine.config(CF.worker) : null);
 /** Ledger 20/61: Live = `origin` serves the page the last publish uploaded, byte for byte. Once true per origin + page it
  *  stays true for the app's life (a new publish = a new page hash = checked again); "not yet" is asked again. */
@@ -318,6 +329,31 @@ const OPS = {
     if (await engine.tip('HEAD') !== await engine.tip(`refs/remotes/origin/${await engine.branch()}`)) await engine.push();
     return { wrote };
   },
+  /** Scheduled posts: what the Schedule window says for this site's host, and with `write` the daily workflow written into
+   *  the folder (the next Publish sends it). Hook hosts first need the STARQUIX_DEPLOY_HOOK secret, which the user saves on
+   *  GitHub's page: Starquix never holds the hook. Cloudflare and a site not on GitHub get no workflow. */
+  async scheduleSetup(ctx, engine, a) {
+    const host = await engine.config(HOST);
+    const gh = parseRemote(await engine.remote());
+    if (!['pages', 'netlify', 'vercel', 'github'].includes(host) || !gh) return { host: host === 'cloudflare' ? host : null, wrote: false };
+    const base = { host, public: !(await ctx.github.repo(gh.owner, gh.repo)).private, wrote: false };
+    if (host === 'pages') {
+      const own = await ownPagesWorkflow(engine.dir);
+      if (own) return { ...base, own };
+    } else if (!(await ctx.github.hasSecret(gh.owner, gh.repo, HOOK_SECRET))) {
+      return { ...base, secretUrl: `https://github.com/${gh.owner}/${gh.repo}/settings/secrets/actions/new` };
+    }
+    return { ...base, wrote: a.write === true && await writeScheduleFile(engine.dir, host) };
+  },
+  /** GitHub turns off scheduled workflows in public repos after 60 days without activity: turn ours back on. */
+  async scheduleStatus(ctx, engine) {
+    const gh = parseRemote(await engine.remote());
+    if (!gh) return { state: 'none' };
+    const state = await ctx.github.workflowState(gh.owner, gh.repo, SCHEDULE_WORKFLOW);
+    if (state !== 'disabled_inactivity') return { state };
+    try { await ctx.github.enableWorkflow(gh.owner, gh.repo, SCHEDULE_WORKFLOW); } catch { return { state }; } // the Content tab warns
+    return { state: 'active', reenabled: true };
+  },
   /** Before a publish that can start a host build: what the site's own `astro check` says about the folder, run on a copy
    *  (docs/plans/2026-10-20-prepublish-type-check-design.md). */
   typeCheck: (ctx, engine) => ctx.typeCheck(engine.dir),
@@ -399,13 +435,26 @@ const OPS = {
     }
     // The tag marks a COMPLETE publish: a failed workers.dev step leaves it unset, so the next publish redoes it (review 2);
     // an answer without one falls back to the account list's (review 9).
-    await engine.setConfig(CF.tag, uploaded ?? there?.tag ?? tag ?? undefined);
-    // The page "Live" checks: the home page (served at its pretty path), else the first page (the build always has one).
-    const page = files.find(f => f.path === '/index.html') ?? files.find(f => f.path.endsWith('.html'));
-    await engine.setConfig(CF.probe, `${pageHash(page.bytes)} ${page.path.replace(/index\.html$/, '')}`);
+    await recordUpload(engine, files, uploaded ?? there?.tag ?? tag ?? undefined);
     await engine.setConfig(CF.published, (await engine.tip('HEAD')) ?? '');
     await engine.setConfig(CF.offline, undefined); // U4: back online
     return { wrote: false };
+  },
+  /** Scheduled posts on Cloudflare: a post of the last PUBLISHED version came due after the last upload → rebuild that
+   *  version (never the folder: unpublished edits stay unpublished) and upload it. */
+  async cloudflareCatchUp(ctx, engine) {
+    const today = todayUtc();
+    const [host, commit, uploadedOn, worker, accountId] = await Promise.all([engine.config(HOST),
+      engine.config(CF.published), engine.config(CF.uploadedOn), engine.config(CF.worker), engine.config(CF.account)]);
+    if (host !== 'cloudflare' || !commit || !worker || (uploadedOn ?? '') >= today) return { ran: false };
+    if (!isDue(postDates(await engine.textFilesAt(commit, 'src/content/')), uploadedOn ?? '', today)) return { ran: false };
+    try {
+      const account = await signedInAccount(ctx.cloudflare);
+      if (account.id !== accountId) throw fail('invalid', 'Sign in to the Cloudflare account this site was published with');
+      const files = await ctx.build(engine.dir, { fill: site => engine.exportTree(commit, site) });
+      await recordUpload(engine, files, await ctx.cloudflare.upload(account.id, worker, files));
+      return { ran: true };
+    } catch (e) { await engine.setConfig(CF.catchUpError, e.message); throw e; }
   },
   /** The address the next publish serves — the project's domain, else its Worker's workers.dev address — so the editor
    *  writes it into the site's astro.config BEFORE the publish builds (owner 2026-11-17). Picks and keeps the Worker name
@@ -440,8 +489,8 @@ const OPS = {
     if (!(await cf.connected())) return none;
     const account = await cf.account();
     if (!account) return { ...none, connected: true, accounts: await cf.accounts() }; // 11: the picker
-    const [owner, name, at, head, probe, offline] = await Promise.all([engine.config(CF.account), engine.config(CF.worker), engine.config(CF.published),
-      engine.tip('HEAD'), engine.config(CF.probe), engine.config(CF.offline)]);
+    const [owner, name, at, head, probe, offline, catchUpError] = await Promise.all([engine.config(CF.account), engine.config(CF.worker), engine.config(CF.published),
+      engine.tip('HEAD'), engine.config(CF.probe), engine.config(CF.offline), engine.config(CF.catchUpError)]);
     if (owner !== account.id) return { ...none, connected: true, account }; // 15
     if (!name) return { ...none, connected: true, account, domain: await waitingDomain(ctx, engine, account.id) }; // bought before publishing
     const sub = await cached(ctx, `cf-sub:${account.id}`, () => cf.subdomain(account.id));
@@ -454,7 +503,8 @@ const OPS = {
     }), !!url && reach(ctx, url, probe),
     // A Worker deleted outside the app is not "published": Publish recreates it. Cloudflare not answering changes nothing.
     cf.scripts(account.id).then(list => list.some(w => w.name === name), () => true)]);
-    return { connected: true, account, accounts: [], worker: { name, url, reachable }, published: !!head && head === at && exists, domain, offline: null };
+    return { connected: true, account, accounts: [], worker: { name, url, reachable }, published: !!head && head === at && exists, domain, offline: null,
+      catchUpError: catchUpError ?? undefined };
   },
   /** Get a domain (C3/C8): with the price the user saw → buy (main re-checks it); without one → attach a domain already
    *  theirs, never a purchase; `domain: null` forgets the shown one (Cloudflare untouched). */

@@ -174,3 +174,16 @@ it('branches lists the current branch before the first version exists', async ()
   await engine.status(); // initializes the repo, as the panel does
   expect(await engine.branches()).toEqual(['main']);
 });
+
+it('scheduled posts: textFilesAt reads a commit under a prefix; exportTree writes the whole commit, never the folder', async () => {
+  const dir = await tmp(); const engine = createEngine(dir);
+  await fsp.mkdir(path.join(dir, 'src/content/blog'), { recursive: true }); await fsp.mkdir(path.join(dir, 'src/pages'), { recursive: true });
+  await fsp.writeFile(path.join(dir, 'src/content/blog/a.mdx'), '---\ndate: 2026-12-20\n---\nA');
+  await fsp.writeFile(path.join(dir, 'src/pages/index.astro'), '<h1>Home</h1>');
+  const oid = await engine.save('one', author);
+  await fsp.writeFile(path.join(dir, 'src/content/blog/a.mdx'), 'edited, not published');
+  expect([...await engine.textFilesAt(oid, 'src/content/')]).toEqual([['src/content/blog/a.mdx', '---\ndate: 2026-12-20\n---\nA']]);
+  const out = await tmp(); await engine.exportTree(oid, out);
+  expect(await fsp.readFile(path.join(out, 'src/content/blog/a.mdx'), 'utf8')).toBe('---\ndate: 2026-12-20\n---\nA');
+  expect(await fsp.readFile(path.join(out, 'src/pages/index.astro'), 'utf8')).toBe('<h1>Home</h1>');
+});

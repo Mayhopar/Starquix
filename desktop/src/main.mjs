@@ -1,6 +1,6 @@
 // Electron main: owns project dirs and Astro children; the editor renderer gets
 // a scoped preload API, never Node, never an instance secret.
-import { app, BrowserWindow, ipcMain, net, protocol, safeStorage, session, shell } from 'electron';
+import { app, BrowserWindow, ipcMain, Menu, nativeImage, net, powerMonitor, protocol, safeStorage, session, shell, Tray } from 'electron';
 import fsp from 'node:fs/promises';
 import gitHttp from 'isomorphic-git/http/node';
 import path from 'node:path';
@@ -24,6 +24,8 @@ import { createTerminals, shellSpec } from './terminal.mjs';
 import { createWatchers } from './watch.mjs';
 import { installCrashLog } from './crash-log.mjs';
 import { createUpdateCheck, feedUrl } from './update-check.mjs';
+import { startCatchUp } from './schedule-loop.mjs';
+import { HIDDEN_ARG, keepRunning, launchHidden } from './login-item.mjs';
 import { createWpCapture } from './wp-import/capture.mjs';
 import { httpUrl, urlList, fontSources, captureOptions, widthList, byteBudget } from './wp-import/validate.mjs';
 import { execFile } from 'node:child_process';
@@ -128,6 +130,13 @@ const updates = createUpdateCheck({ fetch: (url, init) => session.fromPartition(
   current: app.getVersion(), platform: process.platform, arch: process.arch, feed: feedUrl(process.env.SQ_UPDATE_FEED, app.isPackaged),
   emit: state => { if (win && !win.isDestroyed()) win.webContents.send('sq:update', state); } });
 handle('update-state', () => updates.state());
+// Open at login (scheduled posts): macOS and Windows only; the item starts the app hidden, in the menu bar.
+handle('login-get', () => app.getLoginItemSettings({ args: [HIDDEN_ARG] }).openAtLogin);
+handle('login-set', on => {
+  if (typeof on !== 'boolean') throw new Error('Invalid setting');
+  app.setLoginItemSettings({ openAtLogin: on, args: [HIDDEN_ARG] });
+  return on;
+});
 handle('exists', id => projects.exists(id));
 handle('start', (id, lease, seed) => sessions.start(id, lease, seed));
 handle('stop', (id, lease) => sessions.stop(id, lease));
@@ -218,6 +227,16 @@ handle('git', (id, lease, op, args) => {
   const run = () => runGitOp(git, projectDirFor(projectsRoot, id), op, args);
   return ACCOUNT_OPS.has(op) ? run() : projects.serial(id, run);
 });
+// Scheduled posts on Cloudflare: due posts go up on launch, hourly and after sleep, each in its project's op lane (never
+// beside a Publish). Only folders with versions can have published to Cloudflare.
+const catchUp = () => startCatchUp({
+  list: async () => {
+    const ids = (await fsp.readdir(projectsRoot, { withFileTypes: true }).catch(() => []))
+      .filter(e => e.isDirectory() && /^[\w-]+$/.test(e.name)).map(e => e.name);
+    return (await Promise.all(ids.map(id => fsp.access(path.join(projectsRoot, id, '.git')).then(() => id, () => null)))).filter(Boolean);
+  },
+  run: id => projects.serial(id, () => runGitOp(git, projectDirFor(projectsRoot, id), 'cloudflareCatchUp')),
+  every: cb => setInterval(cb, 3_600_000), onResume: cb => powerMonitor.on('resume', cb) });
 // The open project's shell: the lease proves the editor document owns the project; it starts in the seeded folder.
 handle('terminal-attach', async (id, lease) => { const owner = sessions.get(id, lease); await owner.seeded;
   return terminals.attach(id, projectDirFor(projectsRoot, id)); });
@@ -247,13 +266,12 @@ handle('fetch', async (id, lease, requestId, kind, route, init) => {
 });
 if (!app.requestSingleInstanceLock()) app.quit();
 else {
-  app.on('second-instance', () => { win?.show(); win?.focus(); });
+  app.on('second-instance', () => openWindow()); // also opens the window of an app running in the menu bar
   // SQ_QUIT_LOG=1: one line per quit stage (e2e: where a quit stops — Windows ConPTY, 2026-11-10).
   const quitLog = process.env.SQ_QUIT_LOG ? stage => console.log('[sq-quit]', stage, Date.now()) : () => {};
   // Quit / close handshake (instant-edit P2): the renderer pushes the input it still holds and waits for the lane to
   // accept it BEFORE the sessions stop (a push at unload is refused by stopped sessions). <= 2 s, then quit anyway.
   const quitFlush = createQuitFlush({ getWindow: () => win, ipcMain, editorOrigin });
-  let closing = false, closeFlushed = false;
   app.on('before-quit', event => {
     if (allowQuit) return; event.preventDefault(); quitting = true;
     quitLog('flush');
@@ -264,14 +282,36 @@ else {
       console.error('[desktop shutdown]', error); allowQuit = true; app.quit();
     });
   });
-  app.on('window-all-closed', () => app.quit());
+  const staysRunning = () => keepRunning(app.getLoginItemSettings({ args: [HIDDEN_ARG] }));
+  app.on('window-all-closed', () => { if (!staysRunning()) app.quit(); });
+  // Open at login: with no window, the menu bar icon is the way back in (and out).
+  let tray = null;
+  function showTray() {
+    if (tray) return;
+    tray = new Tray(nativeImage.createFromPath(path.join(here, 'tray-icon.png')));
+    tray.setToolTip('Starquix');
+    tray.setContextMenu(Menu.buildFromTemplate([{ label: 'Open Starquix', click: () => openWindow() },
+      { type: 'separator' }, { label: 'Quit Starquix', click: () => app.quit() }])); // quits through the before-quit flush
+  }
   app.whenReady().then(() => {
+    setTimeout(() => { if (!quitting) void catchUp(); }, 5_000); // after the window's first work, as the update check
     // macOS app menu → About Starquix (Electron's default menu); Windows has none — the Projects footer carries the same line.
     app.setAboutPanelOptions({ copyright: 'Starquix © 2026 Oleg Maykhopar and Nikita Osadchiy. Licensed under MIT', credits: 'https://github.com/Mayhopar/starquix' });
     if (app.isPackaged) {
       const root = path.join(resources, 'editor');
       protocol.handle('starquix', request => editorResponse(root, request.url, href => net.fetch(href)));
     }
+    sessionRules();
+    if (launchHidden({ wasOpenedAtLogin: app.getLoginItemSettings().wasOpenedAtLogin, argv: process.argv })) {
+      showTray(); app.dock?.hide();
+    } else openWindow();
+  });
+  let updatesStarted = false;
+  function openWindow() {
+    if (!app.isReady() || quitting) return;
+    if (win && !win.isDestroyed()) { win.show(); win.focus(); return; }
+    void app.dock?.show();
+    let closing = false, closeFlushed = false;
     // Windows/Linux: the default menu bar (File Edit View…) stays hidden until Alt; its shortcuts keep working.
     win = new BrowserWindow({ width: 1440, height: 900, minWidth: 900, minHeight: 600, autoHideMenuBar: true, ...probeWindowOptions(process.env), webPreferences: {
       preload: path.join(here, 'preload.cjs'), contextIsolation: true, nodeIntegration: false, sandbox: true,
@@ -286,7 +326,12 @@ else {
     });
     // A beforeunload veto (unsaved work) must not keep the window open while the app is leaving: the flush pushed it.
     win.webContents.on('will-prevent-unload', ignoreVetoWhileLeaving(() => quitting || closing));
-    win.on('closed', () => app.quit()); // a leftover help window never keeps the app alive
+    win.on('closed', () => { // a leftover help window never keeps the app alive
+      win = null;
+      if (!staysRunning() || quitting) { app.quit(); return; }
+      void sessions.releaseAll(); // the editor is gone: its projects stop after the grace period
+      showTray(); app.dock?.hide();
+    });
     // A new editor document (reload / navigation) can never call stop for the
     // old one's leases: its async unmount dies with the page. Release them here.
     win.webContents.on('did-start-navigation', details => {
@@ -294,8 +339,17 @@ else {
     });
     // P0: a renderer crash needs an app relaunch; Astro child crashes self-recover.
     win.webContents.on('render-process-gone', () => { void sessions.closeAll(); });
+    // A spare Astro runner preloads while the user picks a project (not during editor startup).
+    win.webContents.once('did-finish-load', () => {
+      setTimeout(() => { if (!quitting) prepareSpare({ depsDir }); }, 1000);
+      if (!updatesStarted) { updatesStarted = true; updates.start(); } // once: a reopened window keeps the same timer
+    });
+    void win.loadURL(editorUrl);
+  }
+  /** Rules of the editor's session and the Cloudflare sign-in session: set once, whatever windows come and go. */
+  function sessionRules() {
     // Chrome-like: Export's blob download lands in Downloads without a modal dialog, beside a same-named file, never over it.
-    win.webContents.session.on('will-download', (_event, item) => {
+    session.defaultSession.on('will-download', (_event, item) => {
       const file = freePath(path.join(process.env.SQ_DOWNLOADS ?? app.getPath('downloads'), path.basename(item.getFilename())));
       item.setSavePath(file);
       // No browser download bubble here: bounce the Dock's Downloads stack (macOS).
@@ -304,16 +358,13 @@ else {
     // Copy/paste and durable storage only, and only for the editor itself.
     const allowed = (permission, origin) => origin === editorOrigin
       && ['clipboard-read', 'clipboard-sanitized-write', 'persistent-storage'].includes(permission);
-    win.webContents.session.setPermissionRequestHandler((contents, permission, callback, details) =>
+    session.defaultSession.setPermissionRequestHandler((contents, permission, callback, details) =>
       callback(allowed(permission, originOf(details.requestingUrl ?? contents.getURL()))));
-    win.webContents.session.setPermissionCheckHandler((_contents, permission, origin) => allowed(permission, originOf(origin)));
+    session.defaultSession.setPermissionCheckHandler((_contents, permission, origin) => allowed(permission, originOf(origin)));
     // The Cloudflare sign-in session (ledger 68): no downloads; no permissions but clipboard writes (copy buttons).
     const signInSession = session.fromPartition(CLOUDFLARE_PARTITION);
     signInSession.setPermissionRequestHandler((_contents, permission, callback) => callback(permission === 'clipboard-sanitized-write'));
     signInSession.setPermissionCheckHandler((_contents, permission) => permission === 'clipboard-sanitized-write');
     signInSession.on('will-download', event => event.preventDefault());
-    // A spare Astro runner preloads while the user picks a project (not during editor startup).
-    win.webContents.once('did-finish-load', () => { setTimeout(() => { if (!quitting) prepareSpare({ depsDir }); }, 1000); updates.start(); });
-    void win.loadURL(editorUrl);
-  });
+  }
 }

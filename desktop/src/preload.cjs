@@ -26,6 +26,9 @@ contextBridge.exposeInMainWorld('sqDesktop', {
       return () => ipcRenderer.removeListener('sq:update', listener);
     },
   },
+  /** Open at login (macOS, Windows): the app starts in the menu bar, so Cloudflare sites publish scheduled posts on time. */
+  login: ['darwin', 'win32'].includes(process.platform)
+    ? { get: () => ipcRenderer.invoke('sq:login-get'), set: on => ipcRenderer.invoke('sq:login-set', on) } : null,
   exists: id => ipcRenderer.invoke('sq:exists', id),
   /** WordPress import (experiment): discover pages, capture one page as IR, fetch assets / fonts, compare a copy with the live page. */
   wpImport: {

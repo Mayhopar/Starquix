@@ -332,7 +332,28 @@ export function createEngine(dir, { http, onAuth } = {}) {
     return { wrote: oid !== head && keep.length > 0 };
   }
   const readText = async oid => Buffer.from((await git.readBlob({ ...base, oid })).blob).toString('utf8');
+  /** path → text of commit `oid`'s blobs under `prefix` (the published version's posts). */
+  async function textFilesAt(oid, prefix) {
+    const out = new Map();
+    await git.walk({ ...base, trees: [git.TREE({ ref: oid })], map: async (f, [e]) => {
+      if (f !== '.' && !f.startsWith(prefix) && !prefix.startsWith(`${f}/`)) return null; // null = do not descend
+      if (f.startsWith(prefix) && await e.type() === 'blob') out.set(f, new TextDecoder().decode(await e.content()));
+      return true;
+    } });
+    return out;
+  }
+  /** Every blob of commit `oid` written under `dest`.
+   *  shortcut: a symlink is written as a file holding its target; upgrade if sites start committing links. */
+  async function exportTree(oid, dest) {
+    await git.walk({ ...base, trees: [git.TREE({ ref: oid })], map: async (f, [e]) => {
+      if (f === '.' || await e.type() !== 'blob') return true;
+      const file = path.join(dest, f);
+      await fsp.mkdir(path.dirname(file), { recursive: true });
+      await fsp.writeFile(file, await e.content());
+      return true;
+    } });
+  }
   return { dir, status, save, history, restore, branches, createBranch, switchBranch, discard,
     remote, setRemote, removeRemote, fetchRemote, counts, push, pull, resolve, finish, abort, mergeState, config, setConfig, branch, tip,
-    files, fetchTip, dropTip, publishInto, readText };
+    files, fetchTip, dropTip, publishInto, readText, textFilesAt, exportTree };
 }
