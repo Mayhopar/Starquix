@@ -8,8 +8,7 @@ import { useUndoContext } from '@/context/UndoContext';
 import { VariablesTopBar, type ViewMode } from './VariablesTopBar';
 import { VariablesTable } from './VariablesTable';
 import { VariablesCodeView } from './VariablesCodeView';
-import type { VariableValue, DesignVariable, VariableCollection } from '@/core/variables/types';
-import { defaultValueForType, type VariableType } from './constants';
+import { defaultValueForType, type VariableValue, type DesignVariable, type VariableCollection, type VariableType } from '@/core/variables/types';
 
 export const VariablesEditor = memo(function VariablesEditor() {
   const { activeCollectionId } = useVariables();

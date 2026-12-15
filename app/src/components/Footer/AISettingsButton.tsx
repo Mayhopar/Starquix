@@ -37,8 +37,8 @@ const titles: Record<Variant, string> = {
   mcp: 'MCP settings',
 };
 
-// Same pill recipe as the top-bar breakpoint/theme/zoom chips (BreakpointBar)
-const BASE_CLASS = 'px-3 gap-1.5';
+// Ghost text in the composer's footer (Paradev's mode and model pills): the prompt is the loudest thing in the card.
+const BASE_CLASS = 'px-2 gap-1.5 text-text-secondary hover:text-text';
 
 export const AISettingsButton: React.FC<AISettingsButtonProps> = ({ variant, onClick, className, label: propLabel }) => {
   const { config } = useAI();
@@ -64,7 +64,7 @@ export const AISettingsButton: React.FC<AISettingsButtonProps> = ({ variant, onC
 
   return (
     <Button
-      variant="secondary"
+      variant="ghost"
       size="sm"
       onClick={onClick}
       title={mcpStatus?.error ? `MCP: ${mcpStatus.error}` : mcpStatus && agent?.file ? `Agent editing ${agent.file}` : titles[variant]}

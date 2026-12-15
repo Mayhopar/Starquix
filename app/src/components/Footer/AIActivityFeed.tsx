@@ -8,7 +8,6 @@ import type { AIActivity, AIMessage, AIThought } from '@/ai/types';
 import { activityIconKind, buildChatFeed, type ActivityIconKind } from '@/ai/utils/activityFeed';
 import { markdownToHtml } from '@/utils/markdownToHtml';
 import {
-  CheckIcon,
   CloseIcon,
   ComponentIcon,
   FrameIcon,
@@ -61,11 +60,12 @@ function highlight(key: string | undefined, on: boolean) {
 
 /** Whole seconds since `startedAt`, re-rendered every second while running so a
  *  long tool (image generation) is visibly counting up instead of looking hung.
- *  Shared with Footer's "Working… Ns" — one ticker implementation, not two. */
+ *  Shared with the chat's "Working for Ns" — one ticker implementation, not two. */
 export function useElapsed(active: boolean): number {
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
     if (!active) return;
+    setNow(Date.now()); // the last tick may be minutes old: a new run counts from now
     const id = setInterval(() => setNow(Date.now()), 1000);
     return () => clearInterval(id);
   }, [active]);
@@ -73,12 +73,14 @@ export function useElapsed(active: boolean): number {
 }
 
 const ROW = 'h-6 px-1 rounded-inner';
-const statusSlot = (running: boolean, failed: boolean) => (running
-  ? { type: 'spinner' as const }
-  : failed
-    ? { type: 'icon' as const, icon: <CloseIcon className="w-4 h-4 text-error" /> }
-    : { type: 'icon' as const, icon: <CheckIcon className="w-4 h-4 text-success" /> });
-const iconOf = (toolName: string) => { const Icon = KIND_ICONS[activityIconKind(toolName)]; return <Icon className="w-4 h-4 text-text-muted" />; };
+// Paradev: a running step spins where its icon goes, a failed one ends in ✕, a finished one shows nothing more.
+// One quiet level for a step's icon, label and timing: the reply text is what reads first.
+const leadSlot = (toolName: string, running: boolean) => {
+  if (running) return { type: 'spinner' as const };
+  const Icon = KIND_ICONS[activityIconKind(toolName)];
+  return { type: 'icon' as const, icon: <Icon className="w-4 h-4 text-text-secondary" /> };
+};
+const failedSlot = (failed: boolean) => (failed ? [{ type: 'icon' as const, icon: <CloseIcon className="w-4 h-4 text-error" /> }] : []);
 const seconds = (a: AIActivity | undefined, now: number) => (a?.status === 'running' && a.startedAt ? Math.floor((now - a.startedAt) / 1000) : 0);
 
 /**
@@ -100,12 +102,12 @@ function ThoughtRow({ thought, now }: { thought: AIThought; now: number }) {
       expanded={expanded}
       onExpandChange={setPinned}
       title={
-        <span className="text-text-muted truncate">
+        <span className="text-text-secondary truncate">
           {open ? 'Thinking…' : 'Thought'}
           {secs >= 1 && <span> {open ? `${secs}s` : `for ${secs}s`}</span>}
         </span>
       }
-      left={[{ type: 'icon', icon: <SparkleIcon className="w-4 h-4 text-text-muted" /> }]}
+      left={[{ type: 'icon', icon: <SparkleIcon className="w-4 h-4 text-text-secondary" /> }]}
     >
       {/* Capped height with its own scroller: a long block must not push the
           activity rows out of the panel, and the text is never truncated. */}
@@ -125,12 +127,12 @@ function ActivityRow({ activity: a, now }: { activity: AIActivity; now: number }
       title={
         <span className="text-text-secondary truncate">
           {a.label}
-          {secs >= 2 && <span className="text-text-muted"> · {secs}s</span>}
-          {a.status === 'error' ? <span className="text-text-muted"> — This action could not finish.</span> : a.detail && <span className="text-text-muted"> — {a.detail}</span>}
+          {secs >= 2 && <span> · {secs}s</span>}
+          {a.status === 'error' ? <span> — This action could not finish.</span> : a.detail && <span> — {a.detail}</span>}
         </span>
       }
-      left={[{ type: 'icon', icon: iconOf(a.toolName) }]}
-      right={[statusSlot(a.status === 'running', a.status === 'error')]}
+      left={[leadSlot(a.toolName, a.status === 'running')]}
+      right={failedSlot(a.status === 'error')}
       rowProps={{ onMouseEnter: () => highlight(a.key, true), onMouseLeave: () => highlight(a.key, false) }}
     />
   );
@@ -153,11 +155,11 @@ function ToolGroup({ activities, now }: { activities: AIActivity[]; now: number 
       title={
         <span className="text-text-secondary truncate">
           {head.label}
-          <span className="text-text-muted"> · {failed ? `${failed} of ${activities.length} failed` : `${activities.length} actions`}{secs >= 2 ? ` · ${secs}s` : ''}</span>
+          <span> · {failed ? `${failed} of ${activities.length} failed` : `${activities.length} actions`}{secs >= 2 ? ` · ${secs}s` : ''}</span>
         </span>
       }
-      left={[{ type: 'icon', icon: iconOf(head.toolName) }]}
-      right={[statusSlot(!!running, failed > 0)]}
+      left={[leadSlot(head.toolName, !!running)]}
+      right={failedSlot(failed > 0)}
     >
       {/* pr-7: each call's status sits under the group's, not under its chevron */}
       <div className="pl-5 pr-7">{activities.map(a => <ActivityRow key={a.id} activity={a} now={now} />)}</div>

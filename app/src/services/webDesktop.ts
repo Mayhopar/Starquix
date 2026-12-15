@@ -248,7 +248,20 @@ export function createWebDesktop(base = '/api', deps: Deps = {}): SqDesktop {
       attach: () => Promise.reject(new WebDemoUnavailableError('The terminal')),
       input: () => Promise.reject(new WebDemoUnavailableError('The terminal')),
       resize: () => Promise.reject(new WebDemoUnavailableError('The terminal')),
+      close: () => Promise.reject(new WebDemoUnavailableError('The terminal')),
       onOutput: () => () => {},
+    },
+    agents: {
+      start: () => Promise.reject(new WebDemoUnavailableError('Agents')),
+      prompt: () => Promise.reject(new WebDemoUnavailableError('Agents')),
+      cancel: () => Promise.reject(new WebDemoUnavailableError('Agents')),
+      answer: () => Promise.reject(new WebDemoUnavailableError('Agents')),
+      stop: () => Promise.reject(new WebDemoUnavailableError('Agents')),
+      onEvent: () => () => {},
+    },
+    aiTabs: {
+      read: () => Promise.reject(new WebDemoUnavailableError('Saved AI tabs')),
+      write: () => Promise.reject(new WebDemoUnavailableError('Saved AI tabs')),
     },
   };
 }

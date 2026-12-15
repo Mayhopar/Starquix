@@ -21,7 +21,7 @@ const DOC_PATH = 'library/Hero.astro';
 // returning fresh arrays per render would loop forever (recompute → re-render).
 const h = vi.hoisted(() => {
   const builtIn = [{
-    name: 'Hero', path: 'library/Hero.astro', source: 'built-in', html: '',
+    name: 'Hero', path: 'library/Hero.astro', source: 'built-in', theme: 'starquix', section: 'Hero', html: '',
     category: 'Uncategorized', props: [], slots: [], dependencies: [], pageTemplate: null,
   }];
   const userComp = [{

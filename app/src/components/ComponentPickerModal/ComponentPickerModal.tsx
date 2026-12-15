@@ -4,7 +4,7 @@ import { Modal, Tabs, SearchField, Button, EmptyState, OperationNotice } from '@
 import { useComponentLibrary, type ScannedComponent } from '@/hooks/useComponentLibrary';
 import { getPreviewImage, resolvePreviewImage } from './previewImages';
 import { useThemesLibrary, type ThemeComponent } from '@/context/ThemesLibraryContext';
-import { projectComponentsForTheme, uploadedThemeOf } from '@/utils/libraryThemes';
+import { projectComponentsForTheme } from '@/utils/libraryThemes';
 import { useLayoutLibrary, layoutToScannedComponent } from '@/hooks/useLayoutLibrary';
 import { ThemePicker, useThemeUpload } from './ThemePicker';
 import { buildPickerCategories, type PickerCategory } from './pickerCategories';
@@ -308,9 +308,8 @@ export function ComponentPickerModal({
   );
 
   // Get enabled themes from context
-  // The project's theme; an active upload is listed as one theme category (lazy-loaded below).
-  const { themes, activeTheme, getThemeComponents } = useThemesLibrary();
-  const activeUpload = uploadedThemeOf(activeTheme);
+  // The project's built-in library; each upload switched on is listed as one theme category (lazy-loaded below).
+  const { themes, activeTheme, enabledUploads, getThemeComponents } = useThemesLibrary();
 
   // ONE category model, shared with the Assets panel: the same resolved folder
   // tree, flattened. Nested folders read as "Marketing pages / Heroes".
@@ -322,9 +321,9 @@ export function ComponentPickerModal({
   const categories = useMemo(
     () => buildPickerCategories({
       tree: folderTree,
-      themes: themes.filter((t) => t._id === activeUpload),
+      themes: themes.filter((t) => enabledUploads.includes(t._id)),
     }),
-    [folderTree, themes, activeUpload],
+    [folderTree, themes, enabledUploads],
   );
 
   // Filter categories based on search. Theme categories: only loaded ones are

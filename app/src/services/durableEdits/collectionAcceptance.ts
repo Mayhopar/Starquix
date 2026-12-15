@@ -7,6 +7,8 @@ import { acceptFileChanges, projectIdForFolder } from './fileAcceptance';
 import type { MutationSnapshot } from '@/store/documentMutation';
 import { projectedSourceFiles, readProjectedSourceState } from './projectedSource';
 import type { DurableFileChange } from './types';
+import { listProjectFilePaths } from '@/db/projectFiles';
+import { scheduleChanges } from '@/core/schedule/schedule';
 
 type CollectionFieldChange = { action: 'add'; name: string; defaultValue: unknown; type: FieldType }
   | { action: 'remove'; name: string } | { action: 'optional'; name: string };
@@ -58,5 +60,30 @@ export function acceptCollectionFieldChange(folder: string, collection: string, 
     }
     if (frozen.action === 'optional' && !files.length) throw new Error('The field could not be made optional.');
     return files;
+  }, undefined, undefined, snapshot);
+}
+
+/** The files a site can list posts from: src/** code and pages, posts aside. */
+const SCHEDULE_SOURCES = /^src\/(?!content\/).+\.(astro|mdx?|[cm]?js|jsx|tsx?)$/;
+
+/** Scheduled posts: every post's new date and the gated pages in one batch, so `snapshot` makes it one ⌘Z. Refused, with
+ *  nothing written, while a file would still list the collection's posts before their date. */
+export function acceptScheduleChange(folder: string, collection: string, dates: Record<string, string>, snapshot?: MutationSnapshot) {
+  const projectId = projectIdForFolder(folder);
+  if (!collection || /[\\/\0]/.test(collection) || collection === '.' || collection === '..') throw new Error('Invalid collection identity');
+  const frozen = structuredClone(dates);
+  return acceptFileChanges(folder, async () => {
+    const posts = Object.fromEntries(Object.entries(await readProjectedContentFiles(projectId))
+      .filter(([file]) => file.startsWith(`src/content/${collection}/`)));
+    const sources: Record<string, string> = {};
+    // The mirror's paths plus files accepted ahead of it (a post route created a moment ago).
+    const paths = new Set([...await listProjectFilePaths(projectId), ...projectedSourceFiles(projectId).map((c) => c.file)]);
+    for (const file of [...paths].filter((f) => SCHEDULE_SOURCES.test(f))) {
+      const source = await readProjectedSourceState(projectId, file);
+      if (source !== null) sources[file] = source;
+    }
+    const { changes, ungated } = scheduleChanges(collection, sources, posts, frozen);
+    if (ungated.length) throw new Error(`These files list posts without the schedule filter: ${ungated.join(', ')}`);
+    return changes;
   }, undefined, undefined, snapshot);
 }

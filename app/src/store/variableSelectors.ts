@@ -25,8 +25,13 @@ export function selectAllColorVariables(doc: Y.Doc): DesignVariable[] {
   );
 }
 
-/** Names of every text style (type "text"; the class ts-<name>), once each. */
+/** Names of every text style (type "text"; the class ts-<name>), once each. Reads only type and name:
+ *  it runs on every doc update while the Typography block is open. */
 export function selectTextStyleNames(doc: Y.Doc): string[] {
-  return [...new Set(selectVariableCollections(doc).flatMap(col =>
-    col.variables.filter(v => v.type === 'text').map(v => v.name)))];
+  const names = new Set<string>();
+  doc.getMap('variableCollections').forEach(col =>
+    ((col as Y.Map<unknown>).get('variables') as Y.Array<Y.Map<unknown>> | undefined)?.forEach(v => {
+      if (v.get('type') === 'text') names.add(v.get('name') as string);
+    }));
+  return [...names];
 }

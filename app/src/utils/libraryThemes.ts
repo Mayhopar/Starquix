@@ -15,6 +15,8 @@ export const BUILT_IN_THEMES = [
 
 /** New and imported projects. */
 export const DEFAULT_LIBRARY_THEME = 'starquix';
+/** Both built-ins switched off in ⌘K: only the shared parts (Media, Video, Embed, Blog*) stay. */
+export const NO_LIBRARY_THEME = 'none';
 /** A project with no saved theme predates themes: its pages already hold Classic sections. */
 export const LEGACY_LIBRARY_THEME = 'classic';
 
@@ -73,9 +75,10 @@ export function projectComponentsForTheme<T extends Tags>(
   return userProject.filter((c) => !c.section || !themed.has(c.section) || copyTheme(c) === activeTheme);
 }
 
-/** A project's saved theme → the theme to use: no record = Classic (pre-theme project), a dead id = Starquix. */
+/** A project's saved theme → the theme to use: no record = Classic (pre-theme project), a dead id = Starquix.
+ *  A live `upload:<id>` is a pick from before uploads had their own switch: ThemesLibraryContext moves it there. */
 export function resolveProjectTheme(saved: string | undefined, uploadedIds: Set<string>): string {
   if (saved === undefined) return LEGACY_LIBRARY_THEME;
   const upload = uploadedThemeOf(saved);
-  return (upload !== null ? uploadedIds.has(upload) : isBuiltIn(saved)) ? saved : DEFAULT_LIBRARY_THEME;
+  return (upload !== null ? uploadedIds.has(upload) : isBuiltIn(saved) || saved === NO_LIBRARY_THEME) ? saved : DEFAULT_LIBRARY_THEME;
 }

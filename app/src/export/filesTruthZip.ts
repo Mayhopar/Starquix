@@ -7,16 +7,33 @@ import { db } from '@/db';
 import type * as Y from 'yjs';
 import { inspectAcceptedProject } from '@/services/durableEdits/acceptance';
 import { selectProjectId } from '@/store/selectors';
-import { assertNoUnpushedInstanceOverlays } from './instanceOverlayGuard';
+import { parseKey } from '@/store/types';
+import { assertNoUnpushedInstanceOverlays, InstanceOverlayExportError } from './instanceOverlayGuard';
 
-function readExportRows(projectId: string, doc: Y.Doc) {
-  return inspectAcceptedProject(projectId, async () => {
+/** The copy ids the site's pages render (hooks/useLocalInstance renderedCopyIds), armed by the Editor while its
+ *  instance runs. */
+let renderedCopies: (() => Promise<Set<string>>) | null = null;
+export const armRenderedCopies = (read: typeof renderedCopies) => { renderedCopies = read; };
+
+async function readExportRows(projectId: string, doc: Y.Doc) {
+  const { rows, refused } = await inspectAcceptedProject(projectId, async () => {
     if (!doc || selectProjectId(doc) !== projectId) throw new Error('The project document is not available for export.');
     const rows = await db.projectFiles.where('projectId').equals(projectId).toArray();
     const text = new TextDecoder();
-    assertNoUnpushedInstanceOverlays(doc, new Map(rows.filter(r => r.isText && r.path.endsWith('.astro')).map(r => [r.path, text.decode(r.content)])));
-    return rows;
+    try {
+      assertNoUnpushedInstanceOverlays(doc, new Map(rows.filter(r => r.isText && r.path.endsWith('.astro')).map(r => [r.path, text.decode(r.content)])));
+      return { rows, refused: null };
+    } catch (e) { if (e instanceof InstanceOverlayExportError) return { rows, refused: e }; throw e; }
   });
+  if (refused) { // pages are read outside the write lane: edits keep saving meanwhile
+    const shown = await renderedCopies?.().catch(() => null);
+    if (!shown) throw refused; // unarmed, or a page unread: a removed copy is unproven
+    // A copy no page renders was removed (its tag deleted, its page gone): its edit shows nowhere and can't be selected
+    // to Push/Reset (owner 2026-12-13). Skipped, never deleted: Undo brings the copy and the edit back.
+    const [first, ...rest] = refused.edits.filter(e => { const p = parseKey(e.key); return p?.type !== 'source' || !p.placement || shown.has(p.placement); });
+    if (first) throw new InstanceOverlayExportError([first, ...rest]);
+  }
+  return rows;
 }
 
 /** Publish to Cloudflare builds the folder on disk in main: the same Export guard, no zip (docs/plans/2026-10-16-cloudflare-one-click-design.md, ledger 38). */

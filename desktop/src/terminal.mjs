@@ -68,60 +68,70 @@ export function shellSpec(env, hook, platform = process.platform) {
 }
 
 /**
- * spawnPty(cwd, cols, rows) → node-pty IPty (main.mjs) or a fake; emit('terminal-output', id, text).
- * Lifetime: main calls keepOnly(id) whenever a project (re)opens and release(id) when its session stops. A reload or an
- * instance recovery reopens the same project on a new lease within the grace, so the user's agent survives it.
+ * spawnPty(cwd, cols, rows) → node-pty IPty (main.mjs) or a fake; emit('terminal-output', id, termId, text).
+ * One shell per AI-tab terminal (agent tabs design): keyed by project id + terminal id. Lifetime: main calls
+ * keepOnly(id) whenever a project (re)opens and release(id) when its session stops. A reload or an instance recovery
+ * reopens the same project within the grace, so the user's agents survive it.
  */
 export function createTerminals({ spawnPty, emit, graceMs = 30_000 }) {
   const shells = new Map();
-  const print = (id, s, text) => { s.mirror.write(text); emit('terminal-output', id, text); };
+  const key = (id, termId) => `${id}\u0000${termId}`;
+  const print = (s, text) => { s.mirror.write(text); emit('terminal-output', s.id, s.termId, text); };
 
-  function start(id, s) {
+  function start(s) {
     let pty;
-    try { pty = spawnPty(s.dir, s.cols, s.rows); } catch (error) { print(id, s, `\r\n[terminal unavailable: ${error?.message ?? error}]\r\n`); return; }
+    try { pty = spawnPty(s.dir, s.cols, s.rows); } catch (error) { print(s, `\r\n[terminal unavailable: ${error?.message ?? error}]\r\n`); return; }
     s.pty = pty;
-    pty.onData(data => { if (s.pty === pty) print(id, s, data); });
+    pty.onData(data => { if (s.pty === pty) print(s, data); });
     pty.onExit(({ exitCode }) => {
       if (s.pty !== pty) return; // a deliberate kill is silent
-      s.pty = null; print(id, s, `\r\n[process exited (${exitCode}) — press Enter to restart]\r\n`);
+      s.pty = null; print(s, `\r\n[process exited (${exitCode}) — press Enter to restart]\r\n`);
     });
+    if (s.command) { pty.write(`${s.command}\r`); s.command = null; } // typed once: a restart is a plain shell
   }
 
-  function kill(id) {
-    const s = shells.get(id); if (!s) return;
-    shells.delete(id); clearTimeout(s.grace); s.mirror.dispose();
+  function kill(k) {
+    const s = shells.get(k); if (!s) return;
+    shells.delete(k); s.mirror.dispose();
     const pty = s.pty; s.pty = null;
     try { pty?.kill(); } catch { /* already gone */ } // SIGHUP: the shell hangs up its jobs, the agent with them
   }
 
   return {
-    /** The project's shell (started on first attach) → its screen + scrollback to replay. */
-    attach(id, dir) {
-      let s = shells.get(id);
+    /** A tab's shell (started on first attach, `command` typed into it once) → its screen + scrollback to replay. */
+    attach(id, termId, dir, command = null) {
+      const k = key(id, termId);
+      let s = shells.get(k);
       if (!s) {
-        s = { dir, pty: null, cols: 80, rows: 24, mirror: createMirror(80, 24), grace: null };
-        shells.set(id, s); start(id, s);
+        s = { id, termId, dir, command, pty: null, cols: 80, rows: 24, mirror: createMirror(80, 24) };
+        shells.set(k, s); start(s);
       }
       return s.mirror.replay();
     },
-    input(id, data) {
-      const s = shells.get(id); if (!s || typeof data !== 'string') return;
+    input(id, termId, data) {
+      const s = shells.get(key(id, termId)); if (!s || typeof data !== 'string') return;
       if (s.pty) s.pty.write(data);
-      else if (data.includes('\r')) start(id, s); // restart after exit; that keystroke is not replayed
+      else if (data.includes('\r')) start(s); // restart after exit; that keystroke is not replayed
     },
-    resize(id, cols, rows) {
+    resize(id, termId, cols, rows) {
       const ok = n => Number.isInteger(n) && n > 0 && n <= 1000;
-      const s = shells.get(id); if (!s || !ok(cols) || !ok(rows)) return;
+      const s = shells.get(key(id, termId)); if (!s || !ok(cols) || !ok(rows)) return;
       Object.assign(s, { cols, rows }); s.pty?.resize(cols, rows); s.mirror.resize(cols, rows); // a restart spawns at it too
     },
-    keepOnly(id) {
-      for (const other of [...shells.keys()]) if (other !== id) kill(other);
-      clearTimeout(shells.get(id)?.grace);
-    },
-    release(id) {
-      const s = shells.get(id); if (!s) return;
-      clearTimeout(s.grace); s.grace = setTimeout(() => kill(id), graceMs);
-    },
-    closeAll() { for (const id of [...shells.keys()]) kill(id); },
+    /** One tab closed, or its agent went back to Chat. */
+    close(id, termId) { kill(key(id, termId)); },
+    ...projectLifetime(graceMs, stops => { for (const [k, s] of [...shells]) if (stops(s.id)) kill(k); }),
+  };
+}
+
+/** The keepOnly / release / closeAll above, for shells and agents (agent-chat.mjs) alike. stopWhere(test) stops what
+ *  belongs to every project id that passes test. */
+export function projectLifetime(graceMs, stopWhere) {
+  const graces = new Map();
+  const cancel = id => { clearTimeout(graces.get(id)); graces.delete(id); };
+  return {
+    keepOnly(id) { stopWhere(other => other !== id); cancel(id); },
+    release(id) { cancel(id); graces.set(id, setTimeout(() => { graces.delete(id); stopWhere(other => other === id); }, graceMs)); },
+    closeAll() { [...graces.keys()].forEach(cancel); stopWhere(() => true); },
   };
 }

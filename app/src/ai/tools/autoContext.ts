@@ -111,9 +111,7 @@ export function buildVariablesContext(doc: Y.Doc): string {
       if (defaultVal) {
         valStr = defaultVal.type === 'color'
           ? defaultVal.hex + (defaultVal.opacity < 100 ? ` opacity:${defaultVal.opacity}%` : '')
-          : defaultVal.type === 'number'
-            ? `${defaultVal.value}${defaultVal.unit}`
-            : defaultVal.type === 'text' ? formatValue(defaultVal) : defaultVal.value;
+          : formatValue(defaultVal);
       }
       lines.push(`  ${variableRef(v)} [${v.id}]  ${v.type}  ${valStr}`);
     }
