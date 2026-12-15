@@ -91,6 +91,7 @@ import { DesignBarHeader } from './DesignBarHeader';
 import { VariablesQuickPanel } from './VariablesQuickPanel';
 import { ComponentBackdropBlock } from './blocks/ComponentBackdropBlock';
 import ElementDesignPanel, { type ElementDesignBundle } from './ElementDesignPanel';
+import { useMotionRecorder } from '@/components/Footer/motion/useMotionRecorder';
 import { MultiDesignPanel } from './multi/MultiDesignPanel';
 import { ExpandableRow } from './sections';
 import { useBlogSlotContext } from '@/hooks/useBlogSlotContext';
@@ -203,7 +204,9 @@ export const DesignBar: React.FC<DesignBarProps> = ({ onClassesChange }) => {
   // exclusively for svgs the auto-convert could NOT handle — clicking it
   // surfaces the explanatory toast.
   const convertSvgToShape = useConvertSvgToShape();
-  const { setClasses, getClassesFromYjs, previewClasses, abortClassesPreview } = useClassStore();
+  // setClasses, previewClasses and getClassesFromYjs are chosen below: while a Motion key point records, they write the point.
+  const classStore = useClassStore();
+  const { abortClassesPreview } = classStore;
   const projectId = useYjsValue(selectProjectId);
   const { activeState, isEditingState } = useActiveState();
   const { activeBreakpoint, isEditingBreakpoint, viewportBreakpoint } = useActiveBreakpoint();
@@ -1117,14 +1120,24 @@ export const DesignBar: React.FC<DesignBarProps> = ({ onClassesChange }) => {
   // emptiness is authoritative. Branch-free on purpose — byte-identical
   // whenever the tier HAS an entry.
   // Regression: __tests__/DesignBar.classMergeBase.test.tsx
-  const fullClasses =
+  const baseClasses =
     storeClasses ?? scannedByKey.get(key ?? '')?.classes ?? selectedClasses ?? '';
+  const recorder = useMotionRecorder(key, baseClasses, activeBreakpoint, viewportBreakpoint);
+  // While a Motion key point records, every Design bar write lands in the key point (useMotionRecorder): the blocks see
+  // the point's classes, and each edit starts from them.
+  const setClasses = recorder ? recorder.setClasses : classStore.setClasses;
+  const previewClasses = recorder ? recorder.previewClasses : classStore.previewClasses;
+  const overlay = recorder?.overlay;
+  const getClassesFromYjs = useCallback((k: string) => (overlay !== undefined && k === key ? overlay : classStore.getClassesFromYjs(k)),
+    [overlay, key, classStore.getClassesFromYjs]);
+  const fullClasses = overlay ?? baseClasses;
 
+  // The Classes tab edits the element's own classes, also while a key point records.
   const handleClassesTabChange = useCallback((newClasses: string) => {
     if (!key) return;
-    setClasses(key, newClasses);
+    classStore.setClasses(key, newClasses);
     onClassesChange?.(newClasses);
-  }, [key, setClasses, onClassesChange]);
+  }, [key, classStore.setClasses, onClassesChange]);
 
   // Parse into unified storage structure
   const storage = useMemo(() => {
@@ -1240,7 +1253,8 @@ export const DesignBar: React.FC<DesignBarProps> = ({ onClassesChange }) => {
       // The safety net first (synchronous), then — for a stepper tick — the paint and the panel echo. NEVER the lane, never
       // onClassesChange, and never pendingStorage: it clears only when the rendered storage changes, and an aborted gesture
       // leaves the rendered storage as it was, so the aborted value would stay the merge base of the NEXT edit.
-      if (projectId) stashPut({ projectId, key, classes: finalClasses, baseline: getClassesFromYjs(key), origin: captureLocalWriteOrigin(), opId: null });
+      // A recorded draft is a key point's classes: the stash would restore them onto the element.
+      if (projectId && !recorder) stashPut({ projectId, key, classes: finalClasses, baseline: getClassesFromYjs(key), origin: captureLocalWriteOrigin(), opId: null });
       if (gestureScope === 'preview') previewClasses(key, finalClasses);
       return;
     }
@@ -1248,7 +1262,7 @@ export const DesignBar: React.FC<DesignBarProps> = ({ onClassesChange }) => {
     setPendingStorage(newStorage);
     setClasses(key, finalClasses);
     onClassesChange?.(finalClasses);
-  }, [key, setClasses, previewClasses, onClassesChange, getClassesFromYjs, projectId]);
+  }, [key, setClasses, previewClasses, onClassesChange, getClassesFromYjs, projectId, recorder]);
 
   // Handle class changes from blocks
   const handleClassesChange = useCallback((newBlockClasses: string) => {
@@ -1540,7 +1554,7 @@ export const DesignBar: React.FC<DesignBarProps> = ({ onClassesChange }) => {
       const fresh = key ? getClassesFromYjs(key) : null;
       return getEffectiveClasses(pendingStorageRef.current ?? (fresh ? parseClasses(fresh) : storageRef.current), currentBreakpoint, currentTheme, currentState).join(' ');
     },
-    key, currentClasses, fullClasses, handleClassesChange, deletePrefixClasses, computedStyles,
+    key, currentClasses, fullClasses, handleClassesChange, deletePrefixClasses, computedStyles, motionRecorder: recorder,
     isTextElement, isImageElement, isVideoElement, hasPenPath: keyElementInfo.hasPenPath, isEditingText, isGridChild, parentGridInfo: effectiveParentGrid, gridCell,
     placementClasses, handleGridPlacementChange, handleGridTemplateChange,
     isInsideBlogSlot, blogSlotKey, showPostPicker, postPageSlotKey,

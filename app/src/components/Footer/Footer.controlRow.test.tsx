@@ -77,7 +77,7 @@ describe('footer control row', () => {
   it('web demo: Terminal keeps its place, locked; a click opens the desktop-app card, never the panel', () => {
     webDemo = true;
     render(<Footer projectId="browser_test" onOpenModal={vi.fn()} onExport={vi.fn()} hideTools={false} />);
-    expect(stripItems()).toEqual(['AI', 'Terminal (desktop app)', 'Add', 'Design', 'Settings']);
+    expect(stripItems()).toEqual(['AI', 'Terminal (desktop app)', 'Add', 'Design', 'Motion', 'Settings']);
     const terminal = screen.getByTitle('Terminal (desktop app)');
     expect(terminal).toHaveAttribute('aria-disabled', 'true');
     fireEvent.click(terminal);
@@ -98,9 +98,9 @@ describe('footer control row', () => {
     } finally { vi.useRealTimers(); }
   });
 
-  it('reads [AI · Terminal · Add · Design · Settings], below the Design tools (owner 2026-11-11; ▶ is in the title bar)', () => {
+  it('reads [AI · Terminal · Add · Design · Motion · Settings], below the Design tools (owner 2026-11-11; ▶ is in the title bar)', () => {
     renderFooter();
-    expect(stripItems()).toEqual(['AI', 'Terminal', 'Add', 'Design', 'Settings']);
+    expect(stripItems()).toEqual(['AI', 'Terminal', 'Add', 'Design', 'Motion', 'Settings']);
     expect(screen.getByTitle(/^Undo \((⌘|Ctrl\+)Z\)$/)).toBeInTheDocument();
   });
 
@@ -116,9 +116,10 @@ describe('footer control row', () => {
     expect(container.querySelector('footer')).toHaveClass('fixed', 'bottom-2');
   });
 
-  it('without a canvas: no Design tab, no tools, no ▶ — AI and Settings stay', () => {
+  it('without a canvas: no Design or Motion tab, no tools, no ▶ — AI and Settings stay', () => {
     renderFooter(true);
     expect(screen.queryByRole('button', { name: 'Design' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Motion' })).toBeNull();
     expect(screen.queryByRole('button', { name: 'Preview' })).toBeNull();
     expect(screen.queryByTestId('footer-tools')).toBeNull();
     expect(screen.getByTitle('AI')).toBeInTheDocument();
@@ -166,15 +167,15 @@ describe('footer control row', () => {
       const { rerender } = renderFooter();
       const track = screen.getByTestId('footer-control-track');
       const row = track.firstElementChild as HTMLElement;
-      // AI 28 + 2 + Terminal 28 + 2 + Add 28 + 2 + Design 28 + 2 + Settings 28
-      expect(track.style.width).toBe('148px');
+      // AI 28 + 2 + Terminal 28 + 2 + Add 28 + 2 + Design 28 + 2 + Motion 28 + 2 + Settings 28
+      expect(track.style.width).toBe('178px');
       expect(track).not.toHaveClass('overflow-hidden');
       rerender(<Footer projectId="browser_test" onOpenModal={vi.fn()} onExport={vi.fn()} hideTools />);
       // out: the same controls blur+fade (SWITCH_FADE_MS = 100)
       expect(screen.getByTitle('Design')).toBeInTheDocument();
       expect(row).toHaveClass('opacity-0', 'blur-sm');
       act(() => vi.advanceTimersByTime(100));
-      // swapped: no Design; the track eases to [AI · Terminal · Settings], clipped while it moves, content fading in
+      // swapped: no Design or Motion; the track eases to [AI · Terminal · Settings], clipped while it moves, content fading in
       expect(screen.queryByTitle('Design')).toBeNull();
       expect(track.style.width).toBe('88px'); // [AI · Terminal · Settings] 88
       expect(track).toHaveClass('overflow-hidden');
@@ -209,7 +210,7 @@ describe('footer control row', () => {
       expect(panel).toHaveClass('bg-transparent', 'border-transparent');
       expect(screen.getByTestId('footer-control-tab')).toHaveClass('border-transparent');
       expect((screen.getByTestId('footer-outline').style as unknown as { d: string }).d)
-        .toBe(`path("${footerOutlinePath({ bar: { w: 158, h: 38 }, panel: { w: 337, h: 46, squareTopLeft: false } })}")`);
+        .toBe(`path("${footerOutlinePath({ bar: { w: 188, h: 38 }, panel: { w: 337, h: 46, squareTopLeft: false } })}")`);
     } finally {
       globalThis.ResizeObserver = RO;
     }
@@ -270,7 +271,7 @@ describe('footer Add tab', () => {
     fireEvent.click(add());
     expect(tab('AI')).toHaveAttribute('aria-pressed', 'false');
     again({ addOpen: true });
-    for (const t of ['AI', 'Terminal', 'Design', 'Settings']) expect(tab(t)).toHaveAttribute('aria-pressed', 'false');
+    for (const t of ['AI', 'Terminal', 'Design', 'Motion', 'Settings']) expect(tab(t)).toHaveAttribute('aria-pressed', 'false');
     expect(add()).toHaveAttribute('aria-pressed', 'true');
   });
 

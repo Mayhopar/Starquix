@@ -239,6 +239,8 @@ export const BRIDGE_MESSAGING = `
     this._handlers['PICK_ELEMENT_AT_POINT'] = function(p) { self.handlePickElementAtPoint(p); };
     this._handlers['FIND_ELEMENT'] = function(p) { self.handleFindElement(p); };
     this._handlers['SET_ELEMENT_STYLE'] = function(p) { self.handleSetElementStyle(p); };
+    this._handlers['MOTION_PREVIEW'] = function(p) { self.handleMotionPreview(p); };
+    this._handlers['MOTION_QUERY'] = function(p) { self.handleMotionQuery(p); };
 
 
     // Asset transfer (blob from editor → iframe-origin blob URL)
