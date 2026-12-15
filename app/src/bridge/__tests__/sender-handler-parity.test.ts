@@ -48,6 +48,9 @@ const IGNORE = new Set<string>([
   // Predicted paint (2026-11-08): ⌘D's copy; ViewportFrame translates it into the
   // registered CLONE_ELEMENT_IN_DOM bridge message:
   'SYNC_CLONE_ELEMENT_IN_DOM',
+  // Insert placeholder (2026-12-03): localComponentInsert's stand-in; ViewportFrame translates them into the
+  // registered SHOW_INSERT_PLACEHOLDER / CLEAR_INSERT_PLACEHOLDER bridge messages:
+  'SYNC_SHOW_INSERT_PLACEHOLDER', 'SYNC_CLEAR_INSERT_PLACEHOLDER',
   // task-206 (verified 2026-08-11): MediaBlock demo knobs; ViewportFrame
   // translates into the registered SET_MEDIA_DEMO bridge message:
   'SET_MEDIA_DEMO_TO_IFRAME',

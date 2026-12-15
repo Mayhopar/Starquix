@@ -135,6 +135,7 @@ import {
   readBlogCardComponentName,
 } from '@/store/masterEntity';
 import { localPostTargetFor } from '@/utils/localMode';
+import { setDesignTab } from '@/services/sampleGuide';
 import { useContentCollections } from '@/hooks/useContentCollections';
 
 // task-028: getSlotSourceMapping deleted. BlogSlot is a regular component
@@ -1097,6 +1098,8 @@ export const DesignBar: React.FC<DesignBarProps> = ({ onClassesChange }) => {
   const handleTabChange = useCallback((value: string) => {
     setActiveTab(value as DesignBarTab);
   }, []);
+  // The web demo's sample guide waits for Source (services/sampleGuide.ts).
+  useEffect(() => { setDesignTab(activeTab); return () => setDesignTab(null); }, [activeTab]);
 
   // The class-merge BASE. `storeClasses` (the sourceClasses tier) is only
   // populated by ClassStore.registerElement, which runs on the iframe-click
