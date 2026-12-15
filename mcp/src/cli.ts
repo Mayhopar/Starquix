@@ -12,7 +12,7 @@ import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
 import { createMcpServer } from './server.js';
-import { startDaemon } from './daemon.js';
+import { RELAY_VERSION, startDaemon } from './daemon.js';
 import { DaemonClient } from './daemonClient.js';
 import { fileCatalogueCache } from './catalogueCache.js';
 import { loadIdentity, updateIdentity } from './identity.js';
@@ -27,9 +27,18 @@ const log = (line: string) => console.error(`[starquix-mcp] ${line}`);
 const out = (v: unknown) => console.log(typeof v === 'string' ? v : JSON.stringify(v, null, 2));
 const flag = (name: string) => { const i = rest.indexOf(name); return i >= 0 ? rest[i + 1] : undefined; };
 
+async function stopDaemon(client: DaemonClient): Promise<void> {
+  await client.shutdown();
+  for (let i = 0; i < 30 && (await client.alive()); i++) await new Promise(r => setTimeout(r, 100));
+}
+
 async function ensureDaemon(): Promise<DaemonClient> {
   const client = DaemonClient.fromDisk();
-  if (await client.alive()) return client;
+  const running = await client.alive();
+  // An older relay holds one editor tab at a time, so a second open project would knock the first off: replace it.
+  // Its editors redial on their own (a plain close, never CLOSE_REPLACED).
+  if (running && (running.version ?? 1) >= RELAY_VERSION) return client;
+  if (running) { log('replacing an older relay'); await stopDaemon(client); }
   const child = spawn(process.execPath, [fileURLToPath(import.meta.url), 'daemon'], { detached: true, stdio: 'ignore', windowsHide: true });
   child.unref();
   for (let i = 0; i < 50; i++) {
@@ -50,10 +59,7 @@ async function adoptCode(code: string): Promise<void> {
   const id = loadIdentity();
   if (id.token === target.token && id.wsPort === target.port) return;
   const running = DaemonClient.fromDisk();
-  if (await running.alive()) {
-    await running.shutdown();
-    for (let i = 0; i < 30 && (await running.alive()); i++) await new Promise(r => setTimeout(r, 100));
-  }
+  if (await running.alive()) await stopDaemon(running);
   updateIdentity({ token: target.token, wsPort: target.port });
 }
 
@@ -134,6 +140,7 @@ switch (cmd) {
     break;
   }
   case 'stdio': {
+    // An agent started in a project's folder (the app's terminal starts there) drives that project's tab only (fromDisk).
     const c = await ensureDaemonFor(flag('--code'));
     const s = await c.status();
     log(`Connect code: ${s.code}`);

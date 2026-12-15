@@ -2,7 +2,7 @@
 // parseBlogBinding reads it back; anything it cannot classify is `custom`
 // and the UI never rewrites it.
 import { describe, it, expect } from 'vitest';
-import { parseBlogBinding, parseBlogBindings, detectPostRoute, emitPostsExpression, slotAtLine } from '../blogBinding';
+import { parseBlogBinding, parseBlogBindings, detectPostRoute, emitPostsExpression, slotAtLine, GATE_FILTER } from '../blogBinding';
 import { lineOf, TWO_SLOTS } from './fixtures/lists';
 
 const UNBOUND = `---
@@ -37,7 +37,7 @@ const posts = (await getCollection('works', (p) => p.data.featured))
 describe('parseBlogBinding', () => {
   it('an unbound slot: collection null, no source ranges', () => {
     expect(parseBlogBinding(UNBOUND)).toEqual({
-      hasSlot: true, collection: null, filter: null, sort: null, limit: null,
+      hasSlot: true, collection: null, filter: null, sort: null, limit: null, gated: false,
       pagination: { kind: 'none' }, href: null, custom: false, slot: 0, postsVar: 'posts', slotCount: 1,
     });
   });
@@ -45,7 +45,7 @@ describe('parseBlogBinding', () => {
   it('reads every canonical setting back', () => {
     expect(parseBlogBinding(BOUND)).toEqual({
       hasSlot: true, collection: 'works', filter: { field: 'featured' }, sort: 'date-desc',
-      limit: 12, pagination: { kind: 'none' }, href: '/works/', custom: false, slot: 0, postsVar: 'posts', slotCount: 1,
+      limit: 12, gated: false, pagination: { kind: 'none' }, href: '/works/', custom: false, slot: 0, postsVar: 'posts', slotCount: 1,
     });
   });
 
@@ -140,3 +140,22 @@ describe('the selected slot (task-244 L18)', () => {
   });
 });
 
+describe('date gate (scheduled posts)', () => {
+  const GATED = BOUND.replace("(await getCollection('works', (p) => p.data.featured))",
+    `(await getCollection('works', (p) => p.data.featured))\n  ${GATE_FILTER}`);
+
+  it('an old page without the gate stays canonical, gated false', () => {
+    expect(parseBlogBinding(BOUND)).toMatchObject({ gated: false, custom: false });
+  });
+  it('a gated page reads back gated and canonical', () => {
+    expect(parseBlogBinding(GATED)).toMatchObject({ gated: true, custom: false, collection: 'works', sort: 'date-desc', limit: 12 });
+  });
+  it('emit puts the gate after the fetch and before sort', () => {
+    const e = emitPostsExpression({ collection: 'works', filter: { field: 'featured' }, sort: 'date-desc', limit: 12, gated: true });
+    expect(e.indexOf(GATE_FILTER)).toBeGreaterThan(e.indexOf('getCollection'));
+    expect(e.indexOf(GATE_FILTER)).toBeLessThan(e.indexOf('.sort('));
+  });
+  it('emit without gated is the old shape', () => {
+    expect(emitPostsExpression({ collection: 'works', filter: null, sort: null, limit: null })).toBe("(await getCollection('works'))");
+  });
+});

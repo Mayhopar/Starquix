@@ -1,5 +1,5 @@
 /**
- * The bar is [AI · Terminal · Add · Design · Settings] under the active tab's panel
+ * The bar is [AI · Add · Design · Settings] under the active tab's panel
  * (owner 2026-10-12; 🏠, ▶/⏸ and Publish live in the title bar, Editor.tsx). Without a page
  * canvas (post/variables editor, Content/Database tab) there is no Design tab; preview hides the bar.
  */
@@ -58,8 +58,7 @@ vi.mock('@/utils/serverMode', () => ({
 vi.mock('./AISettings', () => ({ AISettings: () => null }));
 vi.mock('./AISettingsButton', () => ({ AISettingsButton: () => null }));
 vi.mock('@/components/Terminal/TerminalView', () => ({ TerminalView: () => null }));
-let webDemo = false;
-vi.mock('@/services/webDesktop', () => ({ isWebDemo: () => webDemo }));
+vi.mock('@/services/webDesktop', () => ({ isWebDemo: () => false }));
 
 function renderFooter(hideTools = false) {
   return render(
@@ -72,20 +71,7 @@ const stripItems = () => [...controlRow().querySelectorAll('[title]')]
   .map(t => (t.startsWith('Add component') ? 'Add' : t));
 
 describe('footer control row', () => {
-  beforeEach(() => { toolState = { activeTool: 'select', isPreview: false }; webDemo = false; });
-
-  it('web demo: Terminal keeps its place, locked; a click opens the desktop-app card, never the panel', () => {
-    webDemo = true;
-    render(<Footer projectId="browser_test" onOpenModal={vi.fn()} onExport={vi.fn()} hideTools={false} />);
-    expect(stripItems()).toEqual(['AI', 'Terminal (desktop app)', 'Add', 'Design', 'Settings']);
-    const terminal = screen.getByTitle('Terminal (desktop app)');
-    expect(terminal).toHaveAttribute('aria-disabled', 'true');
-    fireEvent.click(terminal);
-    expect(screen.getByTestId('desktop-only-terminal')).toHaveTextContent('Terminal is in the desktop app');
-    expect(terminal).not.toHaveAttribute('aria-pressed', 'true');
-    fireEvent.click(screen.getByText('Later'));
-    expect(screen.queryByTestId('desktop-only-terminal')).toBeNull();
-  });
+  beforeEach(() => { toolState = { activeTool: 'select', isPreview: false }; });
 
   it('Settings has no Publish: it is in the title bar (Editor)', () => {
     vi.useFakeTimers();
@@ -98,9 +84,9 @@ describe('footer control row', () => {
     } finally { vi.useRealTimers(); }
   });
 
-  it('reads [AI · Terminal · Add · Design · Settings], below the Design tools (owner 2026-11-11; ▶ is in the title bar)', () => {
+  it('reads [AI · Add · Design · Motion · Settings], below the Design tools (owner 2026-11-11; ▶ is in the title bar)', () => {
     renderFooter();
-    expect(stripItems()).toEqual(['AI', 'Terminal', 'Add', 'Design', 'Settings']);
+    expect(stripItems()).toEqual(['AI', 'Add', 'Design', 'Motion', 'Settings']);
     expect(screen.getByTitle(/^Undo \((⌘|Ctrl\+)Z\)$/)).toBeInTheDocument();
   });
 
@@ -116,9 +102,10 @@ describe('footer control row', () => {
     expect(container.querySelector('footer')).toHaveClass('fixed', 'bottom-2');
   });
 
-  it('without a canvas: no Design tab, no tools, no ▶ — AI and Settings stay', () => {
+  it('without a canvas: no Design or Motion tab, no tools, no ▶ — AI and Settings stay', () => {
     renderFooter(true);
     expect(screen.queryByRole('button', { name: 'Design' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Motion' })).toBeNull();
     expect(screen.queryByRole('button', { name: 'Preview' })).toBeNull();
     expect(screen.queryByTestId('footer-tools')).toBeNull();
     expect(screen.getByTitle('AI')).toBeInTheDocument();
@@ -142,7 +129,7 @@ describe('footer control row', () => {
       expect(screen.queryByTestId('footer-panel')).toBeNull();
       // the ONE outline rests on the bare bar's pill
       expect((screen.getByTestId('footer-outline').style as unknown as { d: string }).d)
-        .toBe(`path("${footerOutlinePath({ bar: { w: 98, h: 38 }, panel: null })}")`);
+        .toBe(`path("${footerOutlinePath({ bar: { w: 68, h: 38 }, panel: null })}")`);
     } finally {
       vi.useRealTimers();
     }
@@ -166,7 +153,7 @@ describe('footer control row', () => {
       const { rerender } = renderFooter();
       const track = screen.getByTestId('footer-control-track');
       const row = track.firstElementChild as HTMLElement;
-      // AI 28 + 2 + Terminal 28 + 2 + Add 28 + 2 + Design 28 + 2 + Settings 28
+      // AI 28 + 2 + Add 28 + 2 + Design 28 + 2 + Motion 28 + 2 + Settings 28
       expect(track.style.width).toBe('148px');
       expect(track).not.toHaveClass('overflow-hidden');
       rerender(<Footer projectId="browser_test" onOpenModal={vi.fn()} onExport={vi.fn()} hideTools />);
@@ -174,12 +161,12 @@ describe('footer control row', () => {
       expect(screen.getByTitle('Design')).toBeInTheDocument();
       expect(row).toHaveClass('opacity-0', 'blur-sm');
       act(() => vi.advanceTimersByTime(100));
-      // swapped: no Design; the track eases to [AI · Terminal · Settings], clipped while it moves, content fading in
+      // swapped: no Design or Motion; the track eases to [AI · Settings], clipped while it moves, content fading in
       expect(screen.queryByTitle('Design')).toBeNull();
-      expect(track.style.width).toBe('88px'); // [AI · Terminal · Settings] 88
+      expect(track.style.width).toBe('58px'); // [AI · Settings] 58
       expect(track).toHaveClass('overflow-hidden');
       expect(row).toHaveClass('opacity-100', 'blur-none');
-      // the collapsing panel lands on the bar (88 + border + p-1) and is gone
+      // the collapsing panel lands on the bar (58 + border + p-1) and is gone
       frames(PANEL_MOTION.closeMs + 100);
       expect(screen.queryByTestId('footer-panel')).toBeNull();
       expect(track).not.toHaveClass('overflow-hidden');
@@ -270,16 +257,16 @@ describe('footer Add tab', () => {
     fireEvent.click(add());
     expect(tab('AI')).toHaveAttribute('aria-pressed', 'false');
     again({ addOpen: true });
-    for (const t of ['AI', 'Terminal', 'Design', 'Settings']) expect(tab(t)).toHaveAttribute('aria-pressed', 'false');
+    for (const t of ['AI', 'Design', 'Motion', 'Settings']) expect(tab(t)).toHaveAttribute('aria-pressed', 'false');
     expect(add()).toHaveAttribute('aria-pressed', 'true');
   });
 
   it('radio: picking a tab while Add is on closes the picker', () => {
     const { onCloseAdd, again } = renderAdd({ addOpen: true });
-    fireEvent.click(tab('Terminal'));
+    fireEvent.click(tab('Settings'));
     expect(onCloseAdd).toHaveBeenCalledTimes(1);
     again({ addOpen: false });
-    expect(tab('Terminal')).toHaveAttribute('aria-pressed', 'true');
+    expect(tab('Settings')).toHaveAttribute('aria-pressed', 'true');
   });
 
   it('pressing Add again closes the picker and does not reopen it', () => {

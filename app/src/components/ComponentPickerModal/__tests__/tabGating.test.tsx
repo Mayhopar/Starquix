@@ -30,8 +30,8 @@ vi.mock('@/hooks/useLayoutLibrary', () => ({
 }));
 
 vi.mock('@/context/ThemesLibraryContext', () => ({
-  useThemesLibrary: () => ({ themes: [], activeTheme: 'starquix' }),
-  useActiveLibraryTheme: () => 'starquix',
+  useThemesLibrary: () => ({ themes: [], activeTheme: 'starquix', enabledUploads: [], hiddenBuiltIns: [] }),
+  useActiveLibraryTheme: () => 'starquix', useHiddenBuiltIns: () => [],
 }));
 
 const baseProps = {

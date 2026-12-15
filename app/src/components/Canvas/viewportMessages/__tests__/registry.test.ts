@@ -32,6 +32,7 @@ describe('viewport message registry', () => {
       'IMAGE_PREVIEW_REFRESH',
       'KEYBOARD_EVENT',
       'MARKUP_CHANGED',
+      'MOTION_QUERY_RESULT',
       'PAGE_CHANGED',
       'PREVIEW_NAVIGATE',
       'READY',

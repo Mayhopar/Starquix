@@ -6,7 +6,7 @@ import { readJsonResponse } from '@/utils/readJsonResponse';
 import { issueCopy } from '@/utils/operationIssue';
 import type { SectionReadState } from '@/utils/sectionReadState';
 import { decodeComponents } from './discoveryDecode';
-import { useActiveLibraryTheme } from '@/context/ThemesLibraryContext';
+import { useActiveLibraryTheme, useHiddenBuiltIns } from '@/context/ThemesLibraryContext';
 import { builtInsForTheme } from '@/utils/libraryThemes';
 import { createLibraryStore, onHotEvent, useLibraryState } from './projectLibraryStore';
 
@@ -108,7 +108,9 @@ export function useComponentLibrary(): ComponentLibrary {
   // One theme at a time, HERE and not in a view: Starquix and Classic share every section name, and every by-name
   // consumer (Canvas, DesignBar, Assets, ⌘K…) must resolve `Hero` to the project's theme (utils/libraryThemes.ts).
   const activeTheme = useActiveLibraryTheme();
-  const themedBuiltIn = useMemo(() => builtInsForTheme(builtIn, activeTheme), [builtIn, activeTheme]);
+  const hidden = useHiddenBuiltIns(); // deleted in Assets: gone from this project's lists
+  const themedBuiltIn = useMemo(
+    () => builtInsForTheme(builtIn, activeTheme).filter((c) => !hidden.includes(c.path)), [builtIn, activeTheme, hidden]);
   return { builtIn: themedBuiltIn, userProject: projectState.status === 'ready' ? projectState.data : EMPTY_RESULTS,
     isLoading: projectState.status === 'loading', error: projectState.status === 'unavailable' ? issueCopy(projectState.issue).title : null,
     projectState, refresh };

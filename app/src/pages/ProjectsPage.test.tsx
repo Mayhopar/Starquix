@@ -228,7 +228,7 @@ it('a new project counts First Project (TELEMETRY.md)', async () => {
 
 it('keeps existing projects visible after create storage failure and provides actionable retry guidance', async () => {
   const creation = await import('@/services/projectImport/createFilesTruthProject');
-  vi.spyOn(creation, 'createScaffoldProject').mockRejectedValueOnce(new DOMException('full', 'QuotaExceededError'));
+  vi.spyOn(creation, 'createBlankProject').mockRejectedValueOnce(new DOMException('full', 'QuotaExceededError'));
   renderPage();
   await screen.findByText('Old Project');
   await userEvent.click(screen.getByRole('button', { name: /new project/i }));
@@ -294,7 +294,7 @@ describe('Projects operation failures at the mounted database boundary', () => {
   it('read recovery cannot clear an independent create failure', async () => {
     const creation = await import('@/services/projectImport/createFilesTruthProject');
     vi.spyOn(db.projects, 'orderBy').mockImplementationOnce(() => { throw new Error('read unavailable'); });
-    vi.spyOn(creation, 'createScaffoldProject').mockRejectedValueOnce(new DOMException('full', 'QuotaExceededError'));
+    vi.spyOn(creation, 'createBlankProject').mockRejectedValueOnce(new DOMException('full', 'QuotaExceededError'));
     renderPage();
     await screen.findByRole('button', { name: 'Retry' });
     fireEvent.click(screen.getByRole('button', { name: /New Project/i }));

@@ -7,7 +7,7 @@ import { unfoldsPosts } from '@/utils/localMode';
 import { acceptPostFileChange } from '@/services/durableEdits/postCrudAcceptance';
 import type { MutationSnapshot } from '@/store/documentMutation';
 import { acceptPostWrite } from '@/services/durableEdits/featureAcceptance';
-import { acceptCollectionFieldChange } from '@/services/durableEdits/collectionAcceptance';
+import { acceptCollectionFieldChange, acceptScheduleChange } from '@/services/durableEdits/collectionAcceptance';
 import { mergeText } from '@/services/durableEdits/rebase';
 import { readOnlyFrontmatterKeys } from '@/postmodel/frontmatterCapabilities';
 import { contentEntryOf } from './postFileName';
@@ -386,6 +386,12 @@ export const contentOps = {
     // Capture the owner before an await; a project switch must never retarget a write.
     const dir = armedProject();
     await acceptPostWrite(dir.slice(5), collection, slug, frontmatter, body, options);
+    window.dispatchEvent(new Event('sq:content-changed'));
+  },
+
+  /** Scheduled posts: `dates` (slug → YYYY-MM-DD) and the gated pages in one batch; `snapshot` = one ⌘Z. */
+  async schedulePosts(collection: string, dates: Record<string, string>, snapshot?: MutationSnapshot): Promise<void> {
+    await acceptScheduleChange(armedProject(), collection, dates, snapshot);
     window.dispatchEvent(new Event('sq:content-changed'));
   },
 

@@ -87,6 +87,7 @@ describe('libraryThemes', () => {
     it('a saved built-in or existing upload wins', () => {
       expect(resolveProjectTheme('classic', uploaded)).toBe('classic');
       expect(resolveProjectTheme('upload:t1', uploaded)).toBe('upload:t1');
+      expect(resolveProjectTheme('none', uploaded)).toBe('none'); // both built-ins switched off in ⌘K
     });
     it('no record = an existing project from before themes = Classic', () => {
       expect(resolveProjectTheme(undefined, uploaded)).toBe('classic');

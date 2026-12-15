@@ -6,7 +6,8 @@ import { Footer } from './Footer';
 const { mockCancelGeneration, submit } = vi.hoisted(() => ({ mockCancelGeneration: vi.fn(), submit: vi.fn() }));
 
 import type { AIMessage, AIConfig } from '@/ai/types';
-let aiState: { isGenerating: boolean; error?: string | null; messages?: AIMessage[]; config?: AIConfig | null };
+let aiState: { isGenerating: boolean; error?: string | null; messages?: AIMessage[]; config?: AIConfig | null;
+  sessions?: { id: string; kind?: string; messages: AIMessage[] }[]; activeSessionId?: string };
 let toolState: { activeTool: string; isPreview: boolean };
 
 vi.mock('@/assets/icons', () => {
@@ -109,16 +110,18 @@ it('hides untyped legacy error content and failed activity diagnostics', () => {
   expect(screen.getByRole('textbox')).toBeEnabled();
 });
 
-it('the AI tab is always the chat; the Terminal tab is the project\'s terminal (no prompt, no Send, no chat tabs)', async () => {
-  renderFooter();
+it('a Starquix AI tab is the chat; a Terminal tab is the project\'s terminal (no prompt, no Send)', () => {
+  const { unmount } = renderFooter();
   expect(screen.queryByTestId('terminal-view')).toBeNull();
   expect(screen.getByRole('button', { name: 'Send' })).toBeInTheDocument();
   expect(screen.getAllByRole('button', { name: 'New chat' }).length).toBeGreaterThan(0); // the tab and the + chip
   expect(screen.getByTestId('footer-panel')).toHaveStyle({ width: '560px', height: '160px' }); // an empty chat: the composer
-  fireEvent.click(screen.getByRole('button', { name: 'Terminal' }));
-  expect(await screen.findByTestId('terminal-view')).toHaveTextContent('browser_test');
+  unmount();
+  aiState.sessions = [{ id: 't1', kind: 'terminal', messages: [] }];
+  aiState.activeSessionId = 't1';
+  renderFooter();
+  expect(screen.getByTestId('terminal-view')).toHaveTextContent('browser_test');
   expect(screen.queryByRole('button', { name: 'Send' })).toBeNull();
-  expect(screen.queryByRole('button', { name: 'New chat' })).toBeNull();
   expect(screen.getByTestId('footer-panel')).toHaveStyle({ width: '720px', height: '320px' });
 });
 
