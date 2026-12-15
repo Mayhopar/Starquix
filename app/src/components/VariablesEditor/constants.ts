@@ -2,9 +2,6 @@
 
 import type { VariableType } from '@/core/variables/types';
 
-export { defaultValueForType, VARIABLE_TYPES } from '@/core/variables/types';
-export type { VariableType };
-
 export const TYPE_ICONS: Record<VariableType, string> = {
   color: '\u25D0',  // ◐
   number: '#',
