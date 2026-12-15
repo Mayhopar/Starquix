@@ -161,6 +161,15 @@ export function createGithub({ fetch = globalThis.fetch, token }) {
     const { status } = await api(`/repos/${owner}/${repo}/actions/workflows/${PAGES_WORKFLOW}/dispatches`, { method: 'POST', body: JSON.stringify({ ref }) }, { allow: [404, 422] });
     if (status === 404 || status === 422) throw fail('pages-not-started', "GitHub didn't start the build.", { settingsUrl: `https://github.com/${owner}/${repo}/actions/workflows/${PAGES_WORKFLOW}` });
   }
+  /** Scheduled posts: the deploy hook secret exists (its value is never readable). */
+  const hasSecret = async (owner, repo, name) =>
+    (await api(`/repos/${owner}/${repo}/actions/secrets/${name}`, {}, { allow: [404] })).status === 200;
+  /** A workflow's state (`active`, `disabled_inactivity`, …), or `missing` before its file is pushed. */
+  async function workflowState(owner, repo, file) {
+    const { status, body } = await api(`/repos/${owner}/${repo}/actions/workflows/${file}`, {}, { allow: [404] });
+    return status === 404 ? 'missing' : body.state;
+  }
+  const enableWorkflow = (owner, repo, file) => api(`/repos/${owner}/${repo}/actions/workflows/${file}/enable`, { method: 'PUT' });
   return { createRepo, defaultBranch, makePublic, pagesUrl, deployStatus, deploymentUrl, enablePages, repos, repo, tree, text, deployedBy, branchExists,
-    pagesBranch, setPagesBranch, pagesRule, allowPages, disallowPages, dispatchPages };
+    pagesBranch, setPagesBranch, pagesRule, allowPages, disallowPages, dispatchPages, hasSecret, workflowState, enableWorkflow };
 }

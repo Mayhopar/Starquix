@@ -59,6 +59,9 @@ export interface GitStatus {
    *  pagesWorkflow = the repo's own workflow that deploys Pages: it stays the deployer, Publish writes none of ours. */
   host: Host | null; pagesStale: boolean; pagesWorkflow: string | null;
 }
+/** host null = not published; `own` = the repo's own Pages workflow (it needs the cron line); `secretUrl` = the deploy
+ *  hook secret is missing (GitHub's page that adds it). */
+export interface ScheduleSetup { host: Host | null; public?: boolean; wrote: boolean; own?: string; secretUrl?: string }
 /** A repository the signed-in user can publish into. */
 export interface RepoSummary { owner: string; repo: string; private: boolean; pushedAt: string }
 /** What publishing into a repo would change (counts vs the project's files; `removed` = the first 20 of `removedCount`;
@@ -97,6 +100,8 @@ export interface CloudflareStatus {
   domain: { name: string; state: DomainState; sentTo: string | null; holder?: string | null } | null;
   /** Unpublished: the address "Publish again" brings back (the Worker name + domain are kept). */
   offline: string | null;
+  /** Why the last scheduled-post upload failed (desktop catch-up); cleared by the next one that works. */
+  catchUpError?: string;
 }
 /** A search row: buy (price per year) · owned (active zone in the account) · inactive (a zone not active yet) · taken ·
  *  dashboard (buy on Cloudflare) · unavailable. */
@@ -175,6 +180,10 @@ export function createGitClient(projectId: string, deps: GitDeps = desktopDeps) 
     /** Main saves the edits under `message`, builds the folder on disk and uploads it (the journal is drained first). */
     cloudflarePublish: (name: string, message: string) => run<{ wrote: boolean }>('cloudflarePublish', { name, message }),
     cloudflareSearch: (q: string) => run<DomainRow[]>('cloudflareSearch', { q }),
+    /** Scheduled posts: what the Schedule window says for this site's host; `write` also writes the daily workflow. */
+    scheduleSetup: (write = false) => run<ScheduleSetup>('scheduleSetup', { write }),
+    /** The daily workflow's state on GitHub; one GitHub turned off for inactivity comes back `active`, `reenabled`. */
+    scheduleStatus: () => run<{ state: string; reenabled?: boolean }>('scheduleStatus'),
     /** `buy` = the price the user saw (main refuses any other); none = a domain already theirs; `takeOver` = move it off
      *  the account's other Worker ("Use it here"); null = forget the shown one. */
     cloudflareDomain: (domain: string | null, buy?: { price: string; currency: string; autoRenew: boolean } | { takeOver: true }) =>

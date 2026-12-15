@@ -51,13 +51,15 @@ export async function listSite(dist) {
   return files.sort((a, b) => a.path.localeCompare(b.path));
 }
 
-/** `use(site, tmp)` on a copy of the project in a temp dir, removed after whatever happened. */
-async function inCopy(projectDir, tmpRoot, use) {
+/** `use(site, tmp)` on a copy of the project in a temp dir, removed after whatever happened.
+ *  `fill(site)` writes the copy in place of the folder (scheduled posts: the published version's files). */
+async function inCopy(projectDir, tmpRoot, use, fill) {
   const tmp = await fs.mkdtemp(path.join(tmpRoot, 'sq-publish-'));
   const site = path.join(tmp, 'site');
   try {
+    if (fill) { await fs.mkdir(site); await fill(site); }
     // APFS/btrfs clone where the filesystem can (instant, no space), a plain copy elsewhere.
-    await fs.cp(projectDir, site, { recursive: true, mode: constants.COPYFILE_FICLONE,
+    else await fs.cp(projectDir, site, { recursive: true, mode: constants.COPYFILE_FICLONE,
       filter: src => !NOT_COPIED.has(path.relative(projectDir, src).split(path.sep)[0]) });
     // The project's packages (the shared runtime link, or its merged folder); the prerender chunks in dist import them too.
     await fs.symlink(path.join(projectDir, 'node_modules'), path.join(site, 'node_modules'), 'junction');
@@ -82,7 +84,7 @@ async function runChild(runnerFile, site, tmp, timeoutMs, env = {}) {
 }
 
 /** `compat: false` builds the files as a host would (astro-upgrade.mjs proves a rewrite needs no shim). */
-export async function buildSite(projectDir, { runnerFile = BUILDER, timeoutMs = BUILD_MS, tmpRoot = os.tmpdir(), compat = true } = {}) {
+export async function buildSite(projectDir, { runnerFile = BUILDER, timeoutMs = BUILD_MS, tmpRoot = os.tmpdir(), compat = true, fill } = {}) {
   return inCopy(projectDir, tmpRoot, async (site, tmp) => {
     const result = await runChild(runnerFile, site, tmp, timeoutMs, compat ? {} : { SQ_NO_COMPAT: '1' });
     if (result.type === 'failed') throw result.code === 'not-static' ? fail('not-static', 'This site needs a server')
@@ -91,7 +93,7 @@ export async function buildSite(projectDir, { runnerFile = BUILDER, timeoutMs = 
     const files = await listSite(path.join(site, 'dist'));
     if (!files.some(f => f.path.endsWith('.html'))) throw fail('build-failed', 'The site built no pages'); // ledger 26
     return files;
-  });
+  }, fill);
 }
 
 const CHECKER = new URL('./check-runner.mjs', import.meta.url);

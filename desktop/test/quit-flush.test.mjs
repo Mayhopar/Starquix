@@ -34,6 +34,22 @@ it('is memoized: a second caller (the window close after the quit) joins the sam
   expect(sent).toHaveLength(1);
 });
 
+it('a reopened window (Open at login keeps the app running) gets its own handshake', async () => {
+  const sent = []; const handlers = {};
+  const make = () => { const frame = { url: `${ORIGIN}/editor/p` };
+    return { frame, isDestroyed: () => false, webContents: { mainFrame: frame, isDestroyed: () => false, send: c => sent.push(c) } }; };
+  let win = make();
+  const flush = createQuitFlush({ getWindow: () => win, ipcMain: { on: (c, fn) => { handlers[c] = fn; } }, editorOrigin: ORIGIN });
+  const first = flush.flush(); handlers['sq:quit-flushed']({ sender: win.webContents, senderFrame: win.frame });
+  await expect(first).resolves.toBe('flushed');
+  win = make();
+  const second = flush.flush();
+  expect(second).not.toBe(first);
+  expect(sent).toEqual(['sq:flush-for-quit', 'sq:flush-for-quit']);
+  handlers['sq:quit-flushed']({ sender: win.webContents, senderFrame: win.frame });
+  await expect(second).resolves.toBe('flushed');
+});
+
 it('a renderer that never answers costs the cap, not a hang', async () => {
   const { flush } = harness();
   const done = flush.flush();
