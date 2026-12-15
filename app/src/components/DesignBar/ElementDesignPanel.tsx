@@ -32,6 +32,8 @@ import { FillBlock } from './blocks/FillBlock';
 import { PenStyleBlock } from './blocks/PenStyleBlock';
 import { StrokeBlock } from './blocks/StrokeBlock';
 import { EffectsBlock } from './blocks/EffectsBlock';
+import { AnimationsSection } from './blocks/AnimationsBlock';
+import type { MotionRecorder } from '@/components/Footer/motion/useMotionRecorder';
 import { MultiFillControls } from './multi/MultiFillControls';
 import type { Owns } from './multi/mixed';
 
@@ -40,6 +42,8 @@ export type MultiSection = 'position' | 'appearance' | 'layout' | 'spacing' | 't
 
 export interface ElementDesignBundle {
   key: string | null;
+  /** A Motion key point records the Design bar's edits (useMotionRecorder). */
+  motionRecorder?: MotionRecorder | null;
   fillVariant?: string;
   getCurrentClasses?: () => string;
   currentClasses: string;
@@ -156,8 +160,15 @@ export default function ElementDesignPanel({ design }: { design: ElementDesignBu
       />}
     </BlockErrorBoundary>
   );
+  const recorder = design.motionRecorder;
   return (
     <>
+      {recorder && (
+        <div className="flex flex-col gap-0.5 mx-2 mt-2 px-2 py-1.5 rounded-md bg-info-subtle text-xs" data-testid="motion-recording">
+          <span>Recording key point {recorder.index + 1} of {recorder.total}. Edits go into this key point. Esc ends.</span>
+          {recorder.problem && <span className="text-error">{recorder.problem}</span>}
+        </div>
+      )}
       {/* 0. Static svg → editable pen shape (node editing lives in the pen system) */}
       {onConvertSvgToShape && (
         <div className="px-2 mt-2">
@@ -327,6 +338,9 @@ export default function ElementDesignPanel({ design }: { design: ElementDesignBu
           />
         </BlockErrorBoundary>
       </EffectsSection>}
+
+      {/* 10. Animations (Motion tab design, 2026-12-13): the entrance; one element at a time */}
+      {!multi && <BlockErrorBoundary blockName="Animations" resetKey={key}><AnimationsSection /></BlockErrorBoundary>}
     </>
   );
 }

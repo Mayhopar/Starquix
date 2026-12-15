@@ -266,6 +266,8 @@ else {
   });
   app.on('window-all-closed', () => app.quit());
   app.whenReady().then(() => {
+    // Unpackaged runs (npm start, probes, the sandbox) show the blueprint test icon, so the Dock never mixes them up with the release.
+    if (!app.isPackaged) app.dock?.setIcon(path.resolve(here, '../build/icon-test.png'));
     // macOS app menu → About Starquix (Electron's default menu); Windows has none — the Projects footer carries the same line.
     app.setAboutPanelOptions({ copyright: 'Starquix © 2026 Oleg Maykhopar and Nikita Osadchiy. Licensed under MIT', credits: 'https://github.com/Mayhopar/starquix' });
     if (app.isPackaged) {
