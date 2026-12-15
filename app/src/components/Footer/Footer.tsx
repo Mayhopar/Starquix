@@ -1,4 +1,4 @@
-import { ArrowUpRightIcon as SharedArrowUpRightIcon, CircleIcon as SharedCircleIcon, HomeFilledIcon, LineIcon as SharedLineIcon, PauseIcon as SharedPauseIcon, PencilIcon as SharedPencilIcon, PlayIcon as SharedPlayIcon, PolygonIcon as SharedPolygonIcon, RectangleIcon as SharedRectangleIcon } from '@/assets/icons';
+import { ArrowUpRightIcon as SharedArrowUpRightIcon, CircleIcon as SharedCircleIcon, LineIcon as SharedLineIcon, PencilIcon as SharedPencilIcon, PolygonIcon as SharedPolygonIcon, RectangleIcon as SharedRectangleIcon } from '@/assets/icons';
 import { DISCORD_URL, openExternal } from '@/utils/supportLinks';
 import { footerOutlinePath, type FooterOutlineGeometry } from './footerOutline';
 import { PANEL_MOTION, RESIZE_EASE, easeOut, lerpPath, shapeProgress } from './footerMotion';
@@ -31,7 +31,6 @@ import {
   PlusLargeIcon,
   RedoIcon,
   RobotIcon,
-  RocketIcon,
   HistoryIcon,
   ServerIcon,
   ShapesIcon,
@@ -64,14 +63,10 @@ type Props = {
   onCloseAdd?: () => void;
   onExport: () => void;
   isExporting?: boolean;
-  /** Publish; omitted in the web demo (no sign-ins or outbound internet there). */
-  onDeploy?: () => void;
   /** Versions + GitHub panel; omitted off desktop (no project folder to version). */
   onVersions?: () => void;
-  /** The Agent window (prototype, owner 2026-11-30: in the Settings bar, after Publish); omitted off desktop. */
+  /** The Agent window (prototype, owner 2026-11-30: in the Settings bar; Publish is in the title bar); omitted off desktop. */
   onAgent?: () => void;
-  /** Back to the projects list — 🏠 at the bar's left (owner 2026-11-11; it was the sidebar's top-left). */
-  onHome?: () => void;
   /** No page canvas on screen (variables/post editor, Content/Database tab):
    *  the Design tab, its tools and ▶ make no sense and are hidden. */
   hideTools?: boolean;
@@ -87,11 +82,6 @@ type Props = {
 
 function Divider(): React.ReactElement {
   return <div className="w-px h-6 bg-stroke self-center" />;
-}
-
-/** The control strip's 🏠 | tabs | ▶ separator (1px, in the strip's px width math). */
-function BarDivider(): React.ReactElement {
-  return <div data-testid="footer-divider" className="w-px h-4 bg-stroke self-center shrink-0" />;
 }
 
 /** The footer's "this one is on" look — tools, the ▶ toggle and the open tab alike. A white pill on the light Bg
@@ -196,8 +186,6 @@ const SHAPE_TOOLS: Array<{ kind: ShapeKind; title: string; icon: React.ReactElem
 const PenIcon = <SharedPencilIcon className="w-6 h-6" />;
 
 // Preview mode (task-116) — filled reads better than stroked at this size.
-const PlayIcon = <SharedPlayIcon className="w-4 h-4" />;
-const PauseIcon = <SharedPauseIcon className="w-4 h-4" />;
 
 // The strip's Add tab — hoisted like the icons above: the Footer re-renders about 10×/s while the agent streams.
 const AddIcon = <PlusLargeIcon className="w-4 h-4" />;
@@ -239,7 +227,7 @@ const TAB_SIZE = 28;
 // The strip's chrome around its items: 1px border + p-1, both sides.
 const CONTROL_TAB_CHROME = 2 + 8;
 
-/** One 28px button of the control strip (the tabs, Add, 🏠). `on` = the footer's selected look (+ aria-pressed);
+/** One 28px button of the control strip (the tabs, Add). `on` = the footer's selected look (+ aria-pressed);
  *  `off` = its resting look, muted unless a caller says otherwise. No `on` = not a toggle: no aria-pressed. */
 function StripButton({ on, off = 'text-text-muted hover:text-text hover:bg-transparent', ...props }:
   Omit<ButtonProps, 'variant' | 'size' | 'iconOnly' | 'style' | 'className'> & { on?: boolean; off?: string }): React.ReactElement {
@@ -291,7 +279,7 @@ function useSwitchMotion<T>(target: T, nothingShown?: React.RefObject<boolean>):
 
 // --- Main component ---
 
-export function Footer({ projectId, onOpenModal, addOpen = false, onCloseAdd, onExport, isExporting = false, onDeploy, onVersions, onAgent, onHome, hideTools = false, componentLibrary = [], getCurrentPageFile }: Props): React.ReactElement {
+export function Footer({ projectId, onOpenModal, addOpen = false, onCloseAdd, onExport, isExporting = false, onVersions, onAgent, hideTools = false, componentLibrary = [], getCurrentPageFile }: Props): React.ReactElement {
   // Flyouts (ui/Popover) keep clear of this bar: publish the height it covers
   // at the bottom of the window as --sq-chrome-bottom (+ an 8px breath).
   const footerRef = useRef<HTMLElement>(null);
@@ -607,15 +595,11 @@ export function Footer({ projectId, onOpenModal, addOpen = false, onCloseAdd, on
     </div>
   );
   // The bar's track is explicitly px-sized like the panel (every control is
-  // TAB_SIZE: tabs gap-0.5; 🏠 | tabs | ▶ gap-1 around 1px dividers), so it can
+  // TAB_SIZE: tabs gap-0.5), so it can
   // ease px→px and the collapsing panel lands exactly on it.
   const tabCount = controls === 'preview' ? 0 : stripTabs.length + (showAdd ? 1 : 0); // canvas: AI · Terminal · Add · Design · Settings
-  const showPlay = controls !== 'noCanvas';
-  const showHome = !!onHome && controls !== 'preview';
   const barParts = [
-    ...(showHome ? [TAB_SIZE, 1] : []),
     ...(tabCount ? [tabCount * TAB_SIZE + (tabCount - 1) * 2] : []),
-    ...(showPlay ? (tabCount ? [1, TAB_SIZE] : [TAB_SIZE]) : []),
   ];
   const trackWidth = barParts.reduce((a, b) => a + b, 0) + Math.max(0, barParts.length - 1) * 4;
   const controlTabWidth = CONTROL_TAB_CHROME + trackWidth;
@@ -635,6 +619,12 @@ export function Footer({ projectId, onOpenModal, addOpen = false, onCloseAdd, on
     setPreview(!isPreview);
   }, [isPreview, setPreview, setActiveTool, isAIMode]);
 
+  // The title bar's ▶ (Editor) enters preview through this same toggle, so the AI tool re-arms on exit there too.
+  useEffect(() => {
+    window.addEventListener('sq:toggle-preview', togglePreview);
+    return () => window.removeEventListener('sq:toggle-preview', togglePreview);
+  }, [togglePreview]);
+
   useEffect(() => {
     if (!isPreview && resumeAIRef.current) {
       resumeAIRef.current = false;
@@ -642,18 +632,6 @@ export function Footer({ projectId, onOpenModal, addOpen = false, onCloseAdd, on
     }
   }, [isPreview, setActiveTool]);
 
-  // The ⏸ stays reachable even if hideTools flips while previewing, so the
-  // user can never be trapped with Esc as the only way out.
-  const previewButton = showPlay && (
-    <FooterButton
-      compact
-      onClick={togglePreview}
-      active={controls === 'preview'}
-      title={controls === 'preview' ? 'Exit preview (Esc)' : 'Preview'}
-      testId="preview-toggle"
-      icon={controls === 'preview' ? PauseIcon : PlayIcon}
-    />
-  );
 
   let placeholder: string;
   if (!hasApiKey) {
@@ -664,7 +642,7 @@ export function Footer({ projectId, onOpenModal, addOpen = false, onCloseAdd, on
     placeholder = 'Describe what to build...';
   }
 
-  // The tab's panel sits above the [tabs] ▶ row; preview shows only ⏸, and
+  // The tab's panel sits above the [tabs] row; preview shows nothing, and
   // Design has nothing to show without a canvas. It follows the bar's
   // DISPLAYED controls: its content blur+fades out with the bar's, and on the
   // swap the panel and the bar resize in the same beat — one motion.
@@ -796,7 +774,8 @@ export function Footer({ projectId, onOpenModal, addOpen = false, onCloseAdd, on
           transparent content holders. The shadow is a drop-shadow on the
           wrapper so it follows that outline. Square top-left while the AI chat
           tab strip is docked flush to that corner. */}
-      <div className="relative pointer-events-auto flex flex-col items-center" style={{ filter: 'drop-shadow(var(--shadow-flyout))' }}>
+      {/* Preview: nothing here (▶/⏸ is in the title bar, Editor); kept mounted so the bar comes back as it was */}
+      <div className={cx('relative pointer-events-auto flex flex-col items-center', controls === 'preview' && 'hidden')} style={{ filter: 'drop-shadow(var(--shadow-flyout))' }}>
       {/* 1px viewport (a 0×0 svg is not rendered at all), origin = the bar's bottom-centre */}
       <svg aria-hidden className="absolute left-1/2 top-full size-px overflow-visible pointer-events-none">
         <path
@@ -1032,17 +1011,6 @@ export function Footer({ projectId, onOpenModal, addOpen = false, onCloseAdd, on
                   icon={<HistoryIcon className="w-6 h-6" />}
                 />
               )}
-              {onDeploy ? (
-                <FooterButton
-                  onClick={onDeploy}
-                  title="Publish"
-                  icon={<RocketIcon className="w-6 h-6" />}
-                />
-              ) : isWebDemo() && (
-                <DesktopOnly feature="publish">
-                  <FooterButton onClick={() => {}} title="Publish (desktop app)" icon={<RocketIcon className="w-6 h-6" />} />
-                </DesktopOnly>
-              )}
               {onAgent && <FooterButton onClick={onAgent} title="Agent" testId="agent-button" icon={<RobotIcon className="w-6 h-6" />} />}
               <Divider />
               <FooterButton
@@ -1060,7 +1028,7 @@ export function Footer({ projectId, onOpenModal, addOpen = false, onCloseAdd, on
         </div>
       </FloatingPanel>}
 
-      {/* [AI · Design · Settings] ▶ — in preview only ⏸. A transparent
+      {/* [AI · Design · Settings]; hidden in preview. A transparent
           holder: the outline draws its surface. Under a panel it overlaps the
           panel's bottom border by 1px — the outline's joint row. */}
       <div
@@ -1085,15 +1053,7 @@ export function Footer({ projectId, onOpenModal, addOpen = false, onCloseAdd, on
             )}
             style={switchFade(controlPhase === 'out').style}
           >
-            {showHome && (
-              <>
-                <StripButton onClick={onHome} title="Back to projects" aria-label="Back to projects" icon={<HomeFilledIcon className="w-4 h-4" />} />
-                <BarDivider />
-              </>
-            )}
             {controls !== 'preview' && segmentedControl}
-            {controls !== 'preview' && showPlay && <BarDivider />}
-            {previewButton}
           </div>
         </div>
       </div>

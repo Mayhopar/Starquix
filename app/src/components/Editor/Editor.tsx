@@ -55,6 +55,9 @@ import { planEntryDeletion, publishEntryDeletions, type EntryDeletion } from '@/
 import { startMaterializer, requestMaterialization } from '@/services/durableEdits/materializer';
 import { armPageSwitchFlushBoundary, flushPendingSourceWrites } from '@/utils/pendingSourceWrites';
 import { DeployModal } from '@/components/DeployModal';
+import { TitleBar } from '@/components/TitleBar';
+import { DesktopOnly } from '@/components/DesktopOnly';
+import { HomeFilledIcon, PauseIcon, PlayIcon } from '@/assets/icons';
 import { AgentWindow, useAgentPull } from '@/components/AgentWindow/AgentWindow';
 import { VersionsWindow } from '@/components/VersionPanel';
 import { isDesktop } from '@/services/desktopDriver';
@@ -891,8 +894,28 @@ function EditorContent({ projectId, onProjectMissing }: EditorContentProps) {
       <CardTitleLockSync />
       <LayerContextMenu />
       <ListConversionOnOpen />
+      {/* The window is a frame around the editor (owner 2026-12-13, as Paradev): the title bar on the frame, the editor
+          inset in a rounded box. */}
+      <div className="h-screen flex flex-col bg-bg sq-frame">
+      <TitleBar>
+        <div className="w-px h-4 mr-1 bg-stroke" />
+        <Button variant="ghost" size="sm" iconOnly aria-label="Back to projects" title="Back to projects"
+          icon={<HomeFilledIcon className="w-4 h-4" />} onClick={() => void handleBackToProjects()} />
+        <div className="ml-auto flex items-center gap-2">
+          {/* ⏸ stays reachable even if the canvas goes away while previewing */}
+          {(designSurface || isPreview) && <Button variant="ghost" size="sm" iconOnly aria-label={isPreview ? 'Exit preview (Esc)' : 'Preview'}
+            title={isPreview ? 'Exit preview (Esc)' : 'Preview'} icon={isPreview ? <PauseIcon className="w-4 h-4" /> : <PlayIcon className="w-4 h-4" />}
+            onClick={() => window.dispatchEvent(new Event('sq:toggle-preview'))} />}
+          {deployGithub ? <Button variant="outline" size="sm" label="Publish" onClick={() => setPublishWindow('publish')} />
+            : isWebDemo() && (
+            <DesktopOnly feature="publish" placement="bottom-end">
+              <Button variant="outline" size="sm" label="Publish" title="Publish (desktop app)" />
+            </DesktopOnly>
+          )}
+        </div>
+      </TitleBar>
       {/* Editor Layout */}
-      <div ref={layoutRef} className="relative h-screen flex overflow-hidden">
+      <div ref={layoutRef} className="relative flex-1 min-h-0 mx-1 mb-1 flex overflow-hidden rounded-xl sq-inset">
         {/* task-116: preview hides every chrome surface — the canvas iframe
             goes full-window and the footer collapses to a single ⏸. The panels
             SLIDE out rather than pop: kept mounted, translated off-screen, and
@@ -941,6 +964,7 @@ function EditorContent({ projectId, onProjectMissing }: EditorContentProps) {
           </div>
         )}
       </div>
+      </div>
 
       {/* Overlay to prevent iframe interference during resize */}
       {isResizingDesignBar && (
@@ -960,10 +984,8 @@ function EditorContent({ projectId, onProjectMissing }: EditorContentProps) {
           onCloseAdd={onCloseModal}
           onExport={handleExport}
           isExporting={isExporting}
-          onDeploy={isWebDemo() ? undefined : () => setPublishWindow('publish')}
           onVersions={deployGithub ? () => setPublishWindow('versions') : undefined}
           onAgent={deployGithub ? () => setPublishWindow('agent') : undefined}
-          onHome={handleBackToProjects}
           hideTools={!designSurface}
         />
       </McpProvider>
