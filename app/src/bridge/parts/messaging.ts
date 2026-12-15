@@ -302,6 +302,8 @@ export const BRIDGE_MESSAGING = `
     this._handlers['REMOVE_DRAWN_ELEMENT'] = function(p) { self.handleRemoveDrawnElement(p); };
     this._handlers['REMOVE_ELEMENT_FROM_DOM'] = function(p) { self.handleRemoveElementFromDOM(p); };
     this._handlers['CLONE_ELEMENT_IN_DOM'] = function(p) { self.handleCloneElementInDom(p); };
+    this._handlers['SHOW_INSERT_PLACEHOLDER'] = function(p) { self.handleShowInsertPlaceholder(p); };
+    this._handlers['CLEAR_INSERT_PLACEHOLDER'] = function(p) { self.handleClearInsertPlaceholder(p); };
 
     // Flow drag (delegated to FlowDragManager)
     this._handlers['DRAG_ELEMENT_START'] = function(p) { self._flowDrag.handleStart(p); };

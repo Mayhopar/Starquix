@@ -144,7 +144,7 @@ export const BRIDGE_SCANNING = `
           : document.body.querySelectorAll('*');
       // Drag chrome too: a mid-drag rescan once listed the drag placeholder as a sibling → drops landed one slot off.
       // A predicted ⌘D copy is no layer until its write lands (no temporary key to select or stamp).
-      var INFRA_SELECTOR = '[data-sq-ai-preview],[data-sq-ai-highlight],[data-sq-selection-highlight],[data-drag-ghost],[data-sq-drop-line],[data-sq-predicted]';
+      var INFRA_SELECTOR = '[data-sq-ai-preview],[data-sq-ai-highlight],[data-sq-selection-highlight],[data-drag-ghost],[data-sq-drop-line],[data-sq-predicted],[data-sq-insert-placeholder]';
       var meaningfulElements = [];
 
       for (var i = 0; i < allElements.length; i++) {
