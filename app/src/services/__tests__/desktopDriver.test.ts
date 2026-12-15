@@ -149,16 +149,16 @@ it('git ops ride the OWNER lease; remirror re-runs disk → Dexie; neither works
 });
 it('terminal calls ride the CURRENT owner\'s lease and refuse without one', async () => {
   const { api, driver, pending } = setup();
-  await expect(driver.terminal.attach('p')).rejects.toThrow('Desktop owner changed');
+  await expect(driver.terminal.attach('p', 't1')).rejects.toThrow('Desktop owner changed');
   const open = driver.open('wc://p', 'p'); await vi.waitFor(() => expect(api.start).toHaveBeenCalled());
   pending.get('p')?.resolve({ url: 'http://127.0.0.1:5001', generation: 1 }); await open;
   const lease = (api.start.mock.calls[0] as unknown as [string, string])[1];
-  await expect(driver.terminal.attach('p')).resolves.toBe('replay');
-  await driver.terminal.input('p', 'ls\r'); await driver.terminal.resize('p', 100, 30);
-  expect(api.terminal.attach).toHaveBeenCalledWith('p', lease);
-  expect(api.terminal.input).toHaveBeenCalledWith('p', lease, 'ls\r');
-  expect(api.terminal.resize).toHaveBeenCalledWith('p', lease, 100, 30);
-  await expect(driver.terminal.attach('other')).rejects.toThrow();
+  await expect(driver.terminal.attach('p', 't1')).resolves.toBe('replay');
+  await driver.terminal.input('p', 't1', 'ls\r'); await driver.terminal.resize('p', 't1', 100, 30);
+  expect(api.terminal.attach).toHaveBeenCalledWith('p', lease, 't1', null);
+  expect(api.terminal.input).toHaveBeenCalledWith('p', lease, 't1', 'ls\r');
+  expect(api.terminal.resize).toHaveBeenCalledWith('p', lease, 't1', 100, 30);
+  await expect(driver.terminal.attach('other', 't1')).rejects.toThrow();
 });
 it('an outside edit of the open project lands in Dexie: bytes put, gone paths deleted with everything under them', async () => {
   const { api, driver, pending } = setup();

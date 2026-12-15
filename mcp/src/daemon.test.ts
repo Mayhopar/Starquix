@@ -3,8 +3,9 @@ import { mkdtempSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import WebSocket from 'ws';
-import { startDaemon, pairUrlFor, type DaemonHandle } from './daemon';
-import { DaemonClient } from './daemonClient';
+import { startDaemon, pairUrlFor, RELAY_VERSION, type DaemonHandle } from './daemon';
+import { DaemonClient, projectFromCwd } from './daemonClient';
+import { mkdirSync, writeFileSync } from 'node:fs';
 import { loadIdentity, identityPath } from './identity';
 import { decodePairingCode } from './protocol';
 
@@ -16,10 +17,10 @@ beforeAll(async () => {
 });
 afterAll(async () => { client.stop(); await handle.close(); });
 
-function pairTab(port: number, token: string) {
+function pairTab(port: number, token: string, projectId = 'browser_p1', projectName = 'Site') {
   const ws = new WebSocket(`ws://127.0.0.1:${port}`);
   return new Promise<WebSocket>((resolve, reject) => {
-    ws.once('open', () => ws.send(JSON.stringify({ type: 'hello', v: 1, token, projectId: 'browser_p1', projectName: 'Site' })));
+    ws.once('open', () => ws.send(JSON.stringify({ type: 'hello', v: 1, token, projectId, projectName })));
     ws.once('message', m => (JSON.parse(String(m)).type === 'hello-ok' ? resolve(ws) : reject(new Error('no hello-ok'))));
     ws.once('close', () => reject(new Error('closed')));
   });
@@ -84,5 +85,36 @@ describe('daemon + control API', () => {
     const cleared = await client.configure({ browser: '' });
     expect(cleared.browser).toBeUndefined();
     expect(JSON.parse(readFileSync(identityPath(), 'utf8')).browser).toBeUndefined();
+  });
+
+  it('routes a project client to its own tab and reports the relay version', async () => {
+    const id = loadIdentity();
+    const reply = (tab: WebSocket, who: string) => tab.on('message', m => {
+      const req = JSON.parse(String(m));
+      tab.send(JSON.stringify(req.type === 'tools/list' ? { id: req.id, tools: [] } : { id: req.id, result: who }));
+    });
+    const a = await pairTab(handle.wsPort, id.token, 'browser_a', 'A'); reply(a, 'A');
+    const b = await pairTab(handle.wsPort, id.token, 'browser_b', 'B'); reply(b, 'B');
+    await new Promise(r => setTimeout(r, 50));
+    const inA = DaemonClient.fromDisk('browser_a');
+    const s = await inA.status();
+    expect(s).toMatchObject({ version: RELAY_VERSION, paired: true, project: { projectId: 'browser_a', projectName: 'A' } });
+    expect(s.projects?.map(p => p.projectId)).toEqual(['browser_a', 'browser_b']);
+    expect(await inA.callTool('x', {})).toBe('A');
+    expect(await client.callTool('x', {})).toBe('B');
+    a.close(); await new Promise(r => setTimeout(r, 50));
+    expect((await inA.status()).paired).toBe(false);
+    await expect(inA.callTool('x', {})).rejects.toMatchObject({ code: 'NOT_CONNECTED' });
+    b.close(); await new Promise(r => setTimeout(r, 50));
+  });
+
+  it('projectFromCwd finds the project folder at or above the agent folder', () => {
+    const root = mkdtempSync(join(tmpdir(), 'sq-projects-'));
+    const project = join(root, 'browser_abc');
+    mkdirSync(join(project, '.sq'), { recursive: true }); mkdirSync(join(project, 'src', 'pages'), { recursive: true });
+    writeFileSync(join(project, '.sq', 'seed-complete.json'), '{"version":1}');
+    expect(projectFromCwd(project)).toBe('browser_abc');
+    expect(projectFromCwd(join(project, 'src', 'pages'))).toBe('browser_abc');
+    expect(projectFromCwd(root)).toBeUndefined();
   });
 });

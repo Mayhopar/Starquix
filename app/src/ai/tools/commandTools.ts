@@ -431,9 +431,7 @@ function executeReadQuery(
               modeId,
               val.type === 'color'
                 ? `${val.hex}${val.opacity < 100 ? ` (opacity: ${val.opacity}%)` : ''}`
-                : val.type === 'number'
-                  ? `${val.value}${val.unit}`
-                  : val.type === 'text' ? formatValue(val) : val.value,
+                : formatValue(val),
             ])
           ),
         })),

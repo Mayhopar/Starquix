@@ -431,6 +431,32 @@ export function partitionRoots(tree: ResolvedTree): {
 }
 
 /**
+ * Built-in library rows are not files, so Delete hides them in the project instead (ThemesLibraryContext):
+ * a themed built-in row, the built-in a deleted project copy came from (or it is listed again), and every themed
+ * built-in inside a deleted folder (the user's own files there are kept, as deleteFolder says). Shared parts
+ * (Media, Video, Embed, Blog*) are never hidden.
+ */
+export function builtInsHiddenByDelete(
+  selected: AssetItem[], byId: Map<string, AssetItem>, builtIn: ScannedComponent[],
+): string[] {
+  const out = new Set<string>();
+  const inFolder = (folder: AssetItem): void => {
+    for (const id of folder.children) {
+      const child = byId.get(id);
+      if (child?.kind === 'folder') inFolder(child);
+      else if (child?.component?.source === 'built-in' && child.component.theme) out.add(child.component.path);
+    }
+  };
+  for (const item of selected) {
+    const c = item.component;
+    if (item.kind === 'folder') inFolder(item);
+    else if (c?.source === 'built-in') { if (c.theme) out.add(c.path); }
+    else if (c) for (const b of builtIn) if (b.theme && isProjectCopyOf(c, b)) out.add(b.path);
+  }
+  return [...out];
+}
+
+/**
  * Remove a folder and lift its members into the folder's OWN position in its
  * parent list. NO FILE IS DELETED — a folder is just a manifest node.
  * Unknown id returns the manifest unchanged (identity, so callers can bail).

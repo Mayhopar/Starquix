@@ -56,6 +56,7 @@ import { startMaterializer, requestMaterialization } from '@/services/durableEdi
 import { armPageSwitchFlushBoundary, flushPendingSourceWrites } from '@/utils/pendingSourceWrites';
 import { DeployModal } from '@/components/DeployModal';
 import { TitleBar } from '@/components/TitleBar';
+import { TabStrip } from '@/components/TabStrip';
 import { DesktopOnly } from '@/components/DesktopOnly';
 import { HomeFilledIcon, PauseIcon, PlayIcon } from '@/assets/icons';
 import { AgentWindow, useAgentPull } from '@/components/AgentWindow/AgentWindow';
@@ -103,6 +104,8 @@ import { renderedCopyIds, useLocalInstance } from '@/hooks/useLocalInstance';
 import { useFilesTruthMirror } from '@/hooks/useFilesTruthMirror';
 import { useRevealKey } from '@/hooks/useRevealKey';
 import { desktopDriver } from '@/services/desktopDriver';
+import { desktopTabs } from '@/services/desktopTabs';
+import { TabWorkingReport } from './TabWorkingReport';
 import { armRenderedCopies, downloadFilesTruthZip } from '@/export/filesTruthZip';
 import { ExportActionError, exportFailureMessage } from '@/export/operationFailure';
 import { setServerWriteMode } from '@/services/serverWriteMode';
@@ -223,8 +226,9 @@ function EditorContent({ projectId, onProjectMissing }: EditorContentProps) {
   const { captureScreenshot } = useCoverCapture({ iframeRef, projectId });
   const handleBackToProjects = useCallback(async () => {
     await captureScreenshot();
-    navigate('/');
+    navigate('/'); // a desktop project tab stays open and running: Projects comes forward over it (routes/index.tsx)
   }, [captureScreenshot, navigate]);
+  useEffect(() => { if (project?.name) desktopTabs()?.report({ name: project.name }); }, [project?.name]); // the tab's name
 
   // Clear post editor when a variable collection is selected
   // (but NOT on page changes — post page navigation should keep editor open)
@@ -913,8 +917,11 @@ function EditorContent({ projectId, onProjectMissing }: EditorContentProps) {
       <div className="h-screen flex flex-col bg-bg sq-frame">
       <TitleBar>
         <div className="w-px h-4 mr-1 bg-stroke" />
-        <Button variant="ghost" size="sm" iconOnly aria-label="Back to projects" title="Back to projects"
-          icon={<HomeFilledIcon className="w-4 h-4" />} onClick={() => void handleBackToProjects()} />
+        {/* Desktop: Home and the project tabs (TabStrip); the browser and the web demo have one page, so only Home. */}
+        {desktopTabs() ? <TabStrip onHome={() => void handleBackToProjects()} /> : (
+          <Button variant="ghost" size="sm" iconOnly aria-label="Back to projects" title="Back to projects"
+            icon={<HomeFilledIcon className="w-4 h-4" />} onClick={() => void handleBackToProjects()} />
+        )}
         <div className="ml-auto flex items-center gap-2">
           {/* ⏸ stays reachable even if the canvas goes away while previewing */}
           {(designSurface || isPreview) && <Button variant="ghost" size="sm" iconOnly aria-label={previewTitle} title={previewTitle}
@@ -1128,12 +1135,13 @@ export function Editor({ projectId, onProjectMissing }: EditorProps) {
                         <BreakpointProvider>
                           <DesignThemeProvider>
                             <ToolProvider>
-                              <AIProvider>
+                              <AIProvider projectId={projectId}>
                                 <VariablesProvider>
                                   <PostEditorProvider>
                                     <SidebarTabProvider>
                                       <EditorContent projectId={projectId} onProjectMissing={onProjectMissing} />
                                       <UpdateToast />
+                                      <TabWorkingReport projectId={projectId} />
                                       {import.meta.env.DEV && <TelemetryPanel />}
                                     </SidebarTabProvider>
                                   </PostEditorProvider>

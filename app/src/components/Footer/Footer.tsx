@@ -34,6 +34,7 @@ import {
   HistoryIcon,
   ServerIcon,
   ShapesIcon,
+  MotionIcon,
   SparklesIcon,
   SunIcon,
   TerminalIcon,
@@ -42,17 +43,19 @@ import {
 } from '@/assets/icons';
 import type { ShapeKind } from '@/components/Canvas/shapeMarkup';
 import { TerminalView } from '@/components/Terminal/TerminalView';
+import { MotionTimeline } from './motion/MotionTimeline';
 import { isDesktop } from '@/services/desktopDriver';
 import { isWebDemo } from '@/services/webDesktop';
 import { DesktopOnly } from '@/components/DesktopOnly';
 import { Button, FloatingPanel, IconButton, Spinner, cx, type ButtonProps } from '@/components/ui';
+import { AGENT_NAMES, OFF, isAgent, isAgentTab, tabTitle, type AgentKind } from '@/ai/agentSessions';
+import { AgentLabel, AgentLauncher, AgentTabNotices } from './AgentTabParts';
+import { AgentMark } from './AgentMark';
 import { shortcutLabel } from '@/utils/platform';
 
 import { hasChatKey } from '@/ai/types';
 
-type FooterTab = 'manual' | 'ai' | 'terminal' | 'settings';
-/** The tabs whose panel is a big resizable surface (not the hugging tools bar). */
-type BigTab = 'ai' | 'terminal';
+type FooterTab = 'manual' | 'motion' | 'ai' | 'settings';
 
 type Props = {
   projectId: string;
@@ -183,11 +186,14 @@ const PenIcon = <SharedPencilIcon className="w-6 h-6" />;
 // The strip's Add tab — hoisted like the icons above: the Footer re-renders about 10×/s while the agent streams.
 const AddIcon = <PlusLargeIcon className="w-4 h-4" />;
 
+/** Tabs about the canvas: hidden, with their panels, when there is no canvas. */
+const CANVAS_TABS: readonly FooterTab[] = ['manual', 'motion'];
+
 const SEGMENT_TABS: { tab: FooterTab; title: string; icon: React.ReactNode }[] = [
   { tab: 'ai', title: 'AI', icon: <SparklesIcon className="w-4 h-4" /> },
-  // The project's shell (desktop/src/terminal.mjs): claude / codex / opencode start there already connected (MCP).
-  { tab: 'terminal', title: 'Terminal', icon: <TerminalIcon className="w-4 h-4" /> },
   { tab: 'manual', title: 'Design', icon: <ShapesIcon className="w-4 h-4" /> },
+  // The selected element's entrance animation (docs/plans/2026-12-13-motion-tab-design.md).
+  { tab: 'motion', title: 'Motion', icon: <MotionIcon className="w-4 h-4" /> },
   { tab: 'settings', title: 'Settings', icon: <GearIcon className="w-4 h-4" /> },
 ];
 
@@ -211,6 +217,7 @@ const switchFade = (hidden: boolean) => ({
 const AI_DEFAULT_WIDTH = 560;
 const CHAT_DEFAULT_HEIGHT = 160;
 const CHAT_HEIGHT = 360;
+const LAUNCHER_HEIGHT = 40; // a blank chat's agent row above its composer
 // Room for an agent's TUI (about 100 × 18).
 const TERMINAL_DEFAULT_WIDTH = 720;
 const TERMINAL_DEFAULT_HEIGHT = 320;
@@ -310,9 +317,29 @@ export function Footer({ projectId, onOpenModal, addOpen = false, onCloseAdd, on
     clearContextElements,
     newSession,
     switchSession,
-    closeSession,
+    closeTab,
+    startAgent,
+    sendAgentPrompt,
+    cancelAgent,
+    answerAgentPermission,
+    setAgentView,
   } = useAI();
   const { submitAgentPrompt, cancelGeneration } = useAIAgent(componentLibrary, projectId, getCurrentPageFile);
+  // The AI tab's open tab: Starquix AI, a terminal, or an agent (Claude, Codex, OpenCode) shown as Chat or Terminal.
+  const chatTab = sessions.find(s => s.id === activeSessionId);
+  const agentTab = isAgentTab(chatTab) ? chatTab : null;
+  const busy = agentTab ? agentTab.agent?.status === 'working' : isGenerating;
+  // A prompt typed while the agent starts (the project may still be opening) or works waits in the queue.
+  const holds = busy || agentTab?.agent?.status === 'starting';
+  const anyWorking = isGenerating || sessions.some(s => s.agent?.status === 'working');
+  // A blank Starquix AI chat shows the agent launcher (desktop): a pick turns it into that agent's tab.
+  const blankTab = chatTab && !chatTab.kind && !chatTab.messages.length ? chatTab : null;
+  const launcher = !!blankTab && isDesktop();
+  const agentNotice = !!(agentTab?.agent && (agentTab.agent.permission || agentTab.agent.problem || agentTab.agent.status === 'starting'));
+  const startTab = useCallback((kind: AgentKind | 'terminal') => {
+    newSession(kind);
+    if (blankTab) closeTab(blankTab);
+  }, [newSession, closeTab, blankTab]);
 
   const [prompt, setPrompt] = useState('');
   const [aiSettingsOpen, setAiSettingsOpen] = useState(false);
@@ -330,9 +357,9 @@ export function Footer({ projectId, onOpenModal, addOpen = false, onCloseAdd, on
   // "Working…"/"Thinking…" states visibly progress (kimi-k3 reasons/generates
   // for minutes with no streamed text, so a still label reads as "hung").
   const genStartRef = useRef<number | null>(null);
-  useEffect(() => { genStartRef.current = isGenerating ? Date.now() : null; }, [isGenerating]);
-  const now = useElapsed(isGenerating);
-  const genSeconds = genStartRef.current ? Math.floor((now - genStartRef.current) / 1000) : 0;
+  useEffect(() => { genStartRef.current = busy ? Date.now() : null; }, [busy]);
+  const now = useElapsed(busy);
+  const genSeconds = genStartRef.current ? Math.max(0, Math.floor((now - genStartRef.current) / 1000)) : 0;
 
   const isAIMode = activeTool === 'ai';
   const [activeTab, setActiveTab] = useState<FooterTab>(isAIMode ? 'ai' : 'manual');
@@ -342,10 +369,9 @@ export function Footer({ projectId, onOpenModal, addOpen = false, onCloseAdd, on
 
   // Shapes flyout (task-106): click toggles the flyout, picking arms the tool
 
-  // The big panels (AI chat, terminal) each keep the size the user dragged; until then their defaults apply. Never
-  // seeded from the tools bar: it hugs its icons and is far narrower.
-  const [dragged, setDragged] = useState<Record<BigTab, { w?: number; h?: number }>>({ ai: {}, terminal: {} });
-  const bigTabRef = useRef<BigTab>('ai'); // the shown big tab, for the drag handlers
+  // The big panel (the AI tab's chats and terminals) keeps the size the user dragged; until then its defaults apply.
+  // Never seeded from the tools bar: it hugs its icons and is far narrower.
+  const [dragged, setDragged] = useState<{ w?: number; h?: number }>({});
   const heightRef = useRef(CHAT_DEFAULT_HEIGHT); // the shown panel's height, where a height drag starts
   const panelRef = useRef<HTMLDivElement>(null);
 
@@ -420,8 +446,7 @@ export function Footer({ projectId, onOpenModal, addOpen = false, onCloseAdd, on
       if (g?.panel) outlineRef.current?.style.setProperty('d', `path("${footerOutlinePath({ ...g, panel: { ...g.panel, w: finalW } })}")`);
     };
     const onUp = () => {
-      const tab = bigTabRef.current;
-      setDragged(d => ({ ...d, [tab]: { ...d[tab], w: Math.round(finalW) } }));
+      setDragged(d => ({ ...d, w: Math.round(finalW) }));
       setResizing(false);
       document.removeEventListener('mousemove', onMove);
       document.removeEventListener('mouseup', onUp);
@@ -479,18 +504,22 @@ export function Footer({ projectId, onOpenModal, addOpen = false, onCloseAdd, on
 
   // Typed while the agent works: Enter queues it (one slot, a second Enter adds a line).
   const [queued, setQueued] = useState<string | null>(null);
+  const send = useCallback((text: string) => {
+    if (agentTab) { void sendAgentPrompt(agentTab, text, contextElements); clearContextElements(); }
+    else void submitAgentPrompt(text);
+  }, [agentTab, sendAgentPrompt, contextElements, clearContextElements, submitAgentPrompt]);
   const handleSubmit = useCallback(() => {
     const text = prompt.trim();
     if (!text) return;
-    if (!hasChatKey(config)) {
+    if (!agentTab && !hasChatKey(config)) {
       setAiSettingsTab('api');
       setAiSettingsOpen(true);
       return;
     }
     setPrompt('');
-    if (isGenerating) { setQueued(q => (q ? `${q}\n${text}` : text)); return; }
-    void submitAgentPrompt(text);
-  }, [prompt, isGenerating, submitAgentPrompt, config]);
+    if (holds) { setQueued(q => (q ? `${q}\n${text}` : text)); return; }
+    send(text);
+  }, [prompt, agentTab, config, holds, send]);
   const unqueue = useCallback(() => {
     if (queued === null) return;
     setPrompt(p => (p ? `${queued}\n${p}` : queued));
@@ -498,14 +527,22 @@ export function Footer({ projectId, onOpenModal, addOpen = false, onCloseAdd, on
   }, [queued]);
   // The run ended: a clean finish sends what was queued; a failure or a step-capped pause hands it back to the
   // composer — the user decides. (Stop hands it back first, so a cancelled run never sends it.)
-  const wasGeneratingRef = useRef(isGenerating);
+  // Another tab: the queue belongs to the one it was typed in, so it goes back to the composer.
+  const wasHoldingRef = useRef(holds);
+  useEffect(() => { wasHoldingRef.current = holds; if (queued !== null) unqueue(); }, [activeSessionId]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
-    const ended = wasGeneratingRef.current && !isGenerating;
-    wasGeneratingRef.current = isGenerating;
+    const ended = wasHoldingRef.current && !holds;
+    wasHoldingRef.current = holds;
     if (!ended || queued === null) return;
-    if (messages[messages.length - 1]?.status === 'complete') { setQueued(null); void submitAgentPrompt(queued); } else unqueue();
-  }, [isGenerating]); // eslint-disable-line react-hooks/exhaustive-deps
-  const handleStop = useCallback(() => { unqueue(); cancelGeneration(); }, [unqueue, cancelGeneration]);
+    const clean = agentTab ? agentTab.agent?.status === 'idle' && !agentTab.agent.problem : messages[messages.length - 1]?.status === 'complete';
+    if (clean) { setQueued(null); send(queued); } else unqueue();
+  }, [holds]); // eslint-disable-line react-hooks/exhaustive-deps
+  const handleStop = useCallback(() => { unqueue(); if (agentTab) cancelAgent(agentTab); else cancelGeneration(); },
+    [unqueue, agentTab, cancelAgent, cancelGeneration]);
+  // An agent tab shown in Chat starts (or reloads) its agent; a problem waits for Try again.
+  useEffect(() => {
+    if (agentTab && agentTab.view !== 'terminal' && agentTab.agent?.status === 'off' && !agentTab.agent.problem) void startAgent(agentTab);
+  }, [agentTab?.id, agentTab?.view, agentTab?.agent?.status, agentTab?.agent?.problem]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const handleContinue = useCallback(() => {
     if (isGenerating) return;
@@ -516,13 +553,12 @@ export function Footer({ projectId, onOpenModal, addOpen = false, onCloseAdd, on
     e.preventDefault();
     const startY = e.clientY;
     const startHeight = heightRef.current;
-    const tab = bigTabRef.current;
     setResizing(true);
 
     const onMove = (ev: MouseEvent) => {
       const delta = startY - ev.clientY;
       const newH = Math.max(120, Math.min(500, startHeight + delta));
-      setDragged(d => ({ ...d, [tab]: { ...d[tab], h: newH } }));
+      setDragged(d => ({ ...d, h: newH }));
     };
 
     const onUp = () => {
@@ -542,12 +578,9 @@ export function Footer({ projectId, onOpenModal, addOpen = false, onCloseAdd, on
     setAiSettingsOpen(true);
   }, []);
 
-  // The strip's tabs; on a canvas Add sits after Terminal. tabCount below counts exactly these.
-  // The web demo has no shell (cloud web-demo/DESIGN.md security #4): Terminal stays in its place, locked — it opens the
-  // desktop-app card (DesktopOnly), never the panel.
-  const stripTabs = SEGMENT_TABS.filter(({ tab }) => tab !== 'manual' || controls === 'canvas');
+  // The strip's tabs; on a canvas Add sits after AI. tabCount below counts exactly these.
+  const stripTabs = SEGMENT_TABS.filter(({ tab }) => !CANVAS_TABS.includes(tab) || controls === 'canvas');
   const showAdd = controls === 'canvas';
-  const addAfter: FooterTab = 'terminal'; // AI · Terminal · Add · Design · Settings
   const segmentedControl = (
     <div className="flex gap-0.5">
       {stripTabs.map(({ tab, title, icon }) => {
@@ -556,22 +589,16 @@ export function Footer({ projectId, onOpenModal, addOpen = false, onCloseAdd, on
         return (
           <React.Fragment key={tab}>
             <span className="relative flex shrink-0">
-              {tab === 'terminal' && isWebDemo() ? (
-                <DesktopOnly feature="terminal">
-                  <StripButton title="Terminal (desktop app)" aria-label={title} icon={icon} />
-                </DesktopOnly>
-              ) : (
-                <StripButton on={on} onClick={() => handleTabChange(tab)} title={title} aria-label={title} icon={icon} />
-              )}
+              <StripButton on={on} onClick={() => handleTabChange(tab)} title={title} aria-label={title} icon={icon} />
               {/* task-127: the run must stay visible when the AI panel is hidden */}
-              {tab === 'ai' && isGenerating && !(displayedTab === 'ai' && !collapsed) && (
+              {tab === 'ai' && anyWorking && !(displayedTab === 'ai' && !collapsed) && (
                 <span
                   data-testid="ai-run-badge"
                   className="pointer-events-none absolute -top-0.5 -right-0.5 size-1.5 rounded-full bg-accent animate-pulse"
                 />
               )}
             </span>
-            {tab === addAfter && showAdd && (
+            {tab === 'ai' && showAdd && (
               <StripButton
                 on={addOpen}
                 off="bg-bg-hover text-text hover:bg-bg-selected-hover"
@@ -589,7 +616,7 @@ export function Footer({ projectId, onOpenModal, addOpen = false, onCloseAdd, on
   );
   // The bar's track is explicitly px-sized like the panel (TAB_SIZE tabs, gap-0.5),
   // so it can ease px→px and the collapsing panel lands exactly on it.
-  const tabCount = controls === 'preview' ? 0 : stripTabs.length + (showAdd ? 1 : 0); // canvas: AI · Terminal · Add · Design · Settings
+  const tabCount = controls === 'preview' ? 0 : stripTabs.length + (showAdd ? 1 : 0); // canvas: AI · Add · Design · Motion · Settings
   const trackWidth = tabCount ? tabCount * TAB_SIZE + (tabCount - 1) * 2 : 0;
   const controlTabWidth = CONTROL_TAB_CHROME + trackWidth;
 
@@ -634,9 +661,8 @@ export function Footer({ projectId, onOpenModal, addOpen = false, onCloseAdd, on
   // Design has nothing to show without a canvas. It follows the bar's
   // DISPLAYED controls: its content blur+fades out with the bar's, and on the
   // swap the panel and the bar resize in the same beat — one motion.
-  const panelVisibleIn = (mode: typeof controls) => mode !== 'preview' && !collapsed && !(displayedTab === 'manual' && mode === 'noCanvas');
+  const panelVisibleIn = (mode: typeof controls) => mode !== 'preview' && !collapsed && !(CANVAS_TABS.includes(displayedTab) && mode === 'noCanvas');
   const chatVisible = displayedTab === 'ai' && controls !== 'preview';
-  const bigPanel = (displayedTab === 'ai' || displayedTab === 'terminal') && controls !== 'preview';
   const chatTabs = chatVisible; // the chat's strip of sessions
   const panelVisible = panelVisibleIn(controls);
   const panelLeaving = controlPhase === 'out' && !panelVisibleIn(controlTarget);
@@ -660,12 +686,13 @@ export function Footer({ projectId, onOpenModal, addOpen = false, onCloseAdd, on
   useLayoutEffect(() => { panelUnmountedRef.current = !panelMounted; });
 
   // The panel's size when open: the same numbers size the panel box and the one outline drawn round panel + bar.
-  const bigTab: BigTab = displayedTab === 'terminal' ? 'terminal' : 'ai';
-  bigTabRef.current = bigTab;
-  const panelHeight = dragged[bigTab].h ?? (bigTab === 'terminal' ? TERMINAL_DEFAULT_HEIGHT : messages.length ? CHAT_HEIGHT : CHAT_DEFAULT_HEIGHT);
+  const showsTerminal = chatTab?.kind === 'terminal' || chatTab?.view === 'terminal';
+  // A queued prompt is a conversation already: it gets the reading height too.
+  const panelHeight = dragged.h ?? (showsTerminal ? TERMINAL_DEFAULT_HEIGHT : messages.length || queued !== null ? CHAT_HEIGHT
+    : launcher ? CHAT_DEFAULT_HEIGHT + LAUNCHER_HEIGHT : CHAT_DEFAULT_HEIGHT);
   heightRef.current = panelHeight;
-  const fullSize = bigPanel
-    ? { w: dragged[bigTab].w ?? Math.min(bigTab === 'terminal' ? TERMINAL_DEFAULT_WIDTH : AI_DEFAULT_WIDTH, window.innerWidth - 24), h: panelHeight }
+  const fullSize = chatVisible
+    ? { w: dragged.w ?? Math.min(showsTerminal ? TERMINAL_DEFAULT_WIDTH : AI_DEFAULT_WIDTH, window.innerWidth - 24), h: panelHeight }
     : barSize;
   const barBox = { w: controlTabWidth, h: CONTROL_TAB_CHROME + TAB_SIZE };
   const geoRef = useRef({ full: fullSize, bar: barBox, squareTopLeft: chatTabs });
@@ -744,7 +771,7 @@ export function Footer({ projectId, onOpenModal, addOpen = false, onCloseAdd, on
   outlineGeomRef.current = outlineGeom;
   // The AI content (the chat, the MCP terminal) is laid out at its FINAL size and revealed by the panel's clip: it
   // never reflows while the panel opens or the tab swaps (a terminal fitting every frame was the lag + the slab).
-  const pinContent = bigPanel && (moving || switchPhase !== 'idle') && !!fullSize;
+  const pinContent = chatVisible && (moving || switchPhase !== 'idle') && !!fullSize;
   const contentHidden = switchPhase === 'out' || panelLeaving || collapsed || !contentOn || displayedTab !== activeTab; // never another tab's content
   const fadeIn = contentHidden || !moving ? null : { transitionDelay: `${PANEL_MOTION.contentDelayMs}ms`, transitionDuration: `${PANEL_MOTION.contentFadeMs}ms` };
 
@@ -792,7 +819,7 @@ export function Footer({ projectId, onOpenModal, addOpen = false, onCloseAdd, on
             : fullSize ? { height: fullSize.h, width: fullSize.w } : undefined),
         }}
       >
-        {bigPanel && (
+        {chatVisible && (
           <>
             {/* Width resize handles (edges) */}
             <div className="absolute inset-y-0 -left-1 w-2 cursor-ew-resize" onMouseDown={handleWidthResizeStart('left')} />
@@ -808,23 +835,25 @@ export function Footer({ projectId, onOpenModal, addOpen = false, onCloseAdd, on
                 is overflow-hidden, so the strip clips for that beat. */}
             {/* mb-px: bottom-full anchors to the panel's padding box, so without
                 it the strip covers the panel's 1px top border */}
-            {chatTabs && <div className="absolute bottom-full -left-px mb-px flex items-end max-w-[80%] overflow-x-auto">
+            {/* The strip is the panel's own top: same fill, no line between (it covers the outline's top edge under
+                it). Tabs read like the kit Tabs: plain text, the open one darker with a 1px underline. */}
+            {chatTabs && <div className="absolute bottom-full -left-px flex items-stretch gap-1 h-9 px-2 max-w-[80%] overflow-x-auto rounded-t-lg border-t border-x border-stroke bg-bg">
               {sessions.map((s, i) => {
                 const isActiveSession = s.id === activeSessionId;
-                const title = s.messages.find(m => m.role === 'user')?.content || 'New chat';
-                // Rounding only on OUTER strip edges: first tab's top-left
-                // (the + chip owns the top-right). Touching edges stay square
-                // and overlap -ml-px so shared borders collapse to 1px; the
-                // active tab paints above its neighbors' borders.
+                const title = tabTitle(s);
+                // Paradev: a tab's status sits where its ✕ goes; hovering the tab swaps in the ✕.
+                const status = s.agent?.permission ? 'ask' : s.agent?.status === 'working' || s.agent?.status === 'starting' ? 'busy' : null;
                 return (
+                  <React.Fragment key={s.id}>
+                  {/* A 1px divider between neighbouring tabs: plain-text tabs would otherwise run together. */}
+                  {i > 0 && <span aria-hidden="true" className="self-center h-4 w-px shrink-0 bg-stroke" />}
                   <div
-                    key={s.id}
                     className={cx(
-                      'flex items-center shrink-0 h-8 max-w-[160px] border-t border-x border-stroke',
-                      i === 0 ? 'rounded-tl-md' : '-ml-px',
-                      isActiveSession ? 'bg-bg relative' : 'bg-bg-contrast',
+                      'group/tab relative flex items-center shrink-0 max-w-[160px] transition-colors',
+                      isActiveSession ? 'text-text' : 'text-text-secondary hover:text-text',
                     )}
                   >
+                    {isActiveSession && <span className="absolute bottom-0 inset-x-1 h-px rounded-full bg-text" />}
                     <Button
                       variant="ghost"
                       size="sm"
@@ -833,36 +862,45 @@ export function Footer({ projectId, onOpenModal, addOpen = false, onCloseAdd, on
                       title={title}
                       className={cx(
                         // shrink beats Button's base shrink-0 so the truncate span can clip
-                        'px-2.5 min-w-0 shrink hover:bg-transparent',
-                        isActiveSession ? 'text-text' : 'text-text-muted hover:text-text',
+                        'pl-1 pr-1 min-w-0 shrink bg-transparent text-inherit hover:bg-transparent hover:text-inherit',
                       )}
                     >
+                      {isAgent(s.kind) ? <AgentMark kind={s.kind} />
+                        : s.kind === 'terminal' ? <TerminalIcon className="w-4 h-4 shrink-0" /> : <SparklesIcon className="w-4 h-4 shrink-0" />}
                       <span className="truncate">{title}</span>
                     </Button>
-                    <IconButton
-                      size="sm"
-                      onClick={() => closeSession(s.id)}
-                      disabled={isGenerating}
-                      aria-label="Close chat"
-                      className="mr-1.5 bg-transparent text-text-muted hover:text-text hover:bg-text/10"
-                    >
-                      <CloseIcon className="w-4 h-4" />
-                    </IconButton>
+                    <span className="relative mr-1 flex size-5 shrink-0 items-center justify-center">
+                      {status && (
+                        <span data-testid={`tab-${status}`} className="flex group-hover/tab:opacity-0 group-focus-within/tab:opacity-0">
+                          {status === 'busy' ? <Spinner /> : <span className="size-1.5 rounded-full bg-accent animate-pulse" />}
+                        </span>
+                      )}
+                      <IconButton
+                        size="sm"
+                        onClick={() => closeTab(s)}
+                        disabled={isGenerating}
+                        aria-label="Close tab"
+                        className="absolute inset-0 opacity-0 group-hover/tab:opacity-100 focus-visible:opacity-100 bg-transparent text-text-secondary hover:text-text hover:bg-text/10"
+                      >
+                        <CloseIcon className="w-4 h-4" />
+                      </IconButton>
+                    </span>
                   </div>
+                  </React.Fragment>
                 );
               })}
               <Button
                 variant="ghost"
                 iconOnly
                 size="sm"
-                onClick={newSession}
+                onClick={() => newSession()}
                 disabled={isGenerating}
                 title="New chat"
                 aria-label="New chat"
                 icon={<PlusLargeIcon className="w-4 h-4" />}
                 // opacity-100 beats Button's disabled opacity-50: a translucent + over
                 // the tab strip reads as a gray box while generating
-                className="-ml-px w-9 h-8 self-end rounded-none rounded-tr-md border-t border-x border-stroke bg-bg text-text-muted hover:bg-bg-contrast hover:text-text shrink-0 opacity-100"
+                className="self-center w-7 h-7 rounded-outer bg-transparent text-text-secondary hover:bg-bg-hover hover:text-text shrink-0 opacity-100"
               />
             </div>}
           </>
@@ -880,7 +918,7 @@ export function Footer({ projectId, onOpenModal, addOpen = false, onCloseAdd, on
             ...(pinContent ? { left: '50%', bottom: 0, width: fullSize!.w - 2, height: fullSize!.h - 2, transform: 'translateX(-50%)' } : null),
           }}
         >
-        {bigPanel ? (
+        {chatVisible ? (
           <div className="flex flex-col flex-1 min-w-0 min-h-0">
             {/* Resize handle */}
             <div
@@ -890,18 +928,22 @@ export function Footer({ projectId, onOpenModal, addOpen = false, onCloseAdd, on
               <div className="w-8 h-0.5 bg-text/15 rounded-lg group-hover:bg-text/30 transition" />
             </div>
 
-            {displayedTab === 'terminal' ? (<>
-              <TerminalView projectId={projectId} />
+            {showsTerminal && activeSessionId ? (<>
+              <TerminalView key={activeSessionId} projectId={projectId} termId={activeSessionId}
+                resume={agentTab?.sessionId ? { agent: agentTab.kind, sessionId: agentTab.sessionId } : null} />
               <div className="h-px bg-stroke shrink-0" />
-              {/* The light of the session the terminal's agents (and outside ones) drive the editor through. */}
-              <div className="flex items-center gap-1 h-11 p-1 shrink-0">
-                <span className="text-sm-medium text-text mx-2">Terminal</span>
+              {/* The light of the session the terminal's agents (and outside ones) drive the editor through. The tab
+                  above names the terminal, so the bar carries only actions. */}
+              <div className="flex items-center gap-1 h-9 px-2 shrink-0">
+                {agentTab && <Button variant="ghost" size="sm" className="text-text-secondary hover:text-text"
+                  onClick={() => void setAgentView(agentTab, 'chat')}>Chat</Button>}
+                <span className="flex-1" />
                 <AISettingsButton variant="mcp" onClick={() => openSettings('api')} />
               </div>
             </>) : (
               <AIChat
                 messages={messages}
-                isGenerating={isGenerating}
+                isGenerating={busy}
                 genSeconds={genSeconds}
                 prompt={prompt}
                 onPromptChange={setPrompt}
@@ -909,18 +951,27 @@ export function Footer({ projectId, onOpenModal, addOpen = false, onCloseAdd, on
                 onUnqueue={unqueue}
                 onSubmit={handleSubmit}
                 onStop={handleStop}
-                onContinue={handleContinue}
+                onContinue={agentTab ? () => {} : handleContinue}
                 contextElements={contextElements}
                 onRemoveContext={removeContextElement}
-                emptyNotice={!hasApiKey ? { failure: 'configuration' } : error ? {} : null}
+                // No "connect a provider" banner: the placeholder and the "No model" pill say it, the launcher's
+                // Starquix AI button opens the settings. A failed Starquix AI request still explains itself here.
+                emptyNotice={!agentTab && error ? {} : null}
                 onOpenSettings={() => openSettings('api')}
-                placeholder={placeholder}
-                pills={<>
+                above={launcher ? <AgentLauncher onPick={startTab} onConnect={hasApiKey ? undefined : () => openSettings('api')} /> : undefined}
+                placeholder={agentTab ? `Ask ${AGENT_NAMES[agentTab.kind]}…` : placeholder}
+                tail={agentTab && agentNotice && <AgentTabNotices kind={agentTab.kind} agent={agentTab.agent ?? OFF}
+                  onAnswer={optionId => answerAgentPermission(agentTab, optionId)} onRetry={() => void startAgent(agentTab)} />}
+                pills={agentTab ? (
+                  <Button variant="ghost" size="sm" icon={<TerminalIcon className="w-4 h-4" />} title="Open this session in a terminal"
+                    className="text-text-secondary hover:text-text" disabled={holds || !agentTab.sessionId} onClick={() => void setAgentView(agentTab, 'terminal')}>Terminal</Button>
+                ) : <>
                   <AISettingsButton variant="model" onClick={() => openSettings('api')} />
                   <AISettingsButton variant="style" label={activeStyleName ?? undefined} onClick={() => setStylePickerOpen(true)} />
                   <AISettingsButton variant="prompt" onClick={() => openSettings('prompts')} />
                   {isWebDemo() && <BrowserAgentPill onClick={() => openSettings('api')} />}
                 </>}
+                trailing={agentTab && <AgentLabel kind={agentTab.kind} />}
               />
             )}
           </div>
@@ -976,6 +1027,8 @@ export function Footer({ projectId, onOpenModal, addOpen = false, onCloseAdd, on
               />
             </>
           )}
+
+          {displayedTab === 'motion' && <MotionTimeline />}
 
           {displayedTab === 'settings' && (
             <>

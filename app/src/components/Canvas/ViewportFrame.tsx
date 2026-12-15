@@ -1452,6 +1452,9 @@ export function ViewportFrame({ breakpoint, scale = 1, isDragging = false, isDra
       // task-206: component-viewer Media demo — MediaBlock's knobs mutate
       // the rendered media unit (no invocation to write in the master view).
       'SET_MEDIA_DEMO_TO_IFRAME': 'SET_MEDIA_DEMO',
+      // Motion tab: Play / the timeline (Footer/motion/useMotion.ts) → every canvas frame.
+      'SYNC_MOTION_PREVIEW': 'MOTION_PREVIEW',
+      'SYNC_MOTION_QUERY': 'MOTION_QUERY',
     };
 
     const handleSimpleForward = (event: MessageEvent): void => {
@@ -2424,8 +2427,9 @@ export function ViewportFrame({ breakpoint, scale = 1, isDragging = false, isDra
             // `fixed` escape from the canvas overflow only holds because Canvas
             // sets transform:none on #canvas-content in preview.
             ...(isPreview
-              // the editor's inset box under the title bar (Editor: h-10 bar, 4px frame, rounded-xl): the title bar stays
-              ? { width: 'auto', height: 'auto', position: 'fixed', top: 40, left: 4, right: 4, bottom: 4, borderRadius: 12, zIndex: 40 }
+              // the editor's inset box under the title bar (Editor: h-10 bar, 4px frame, rounded-xl): the title bar stays.
+              // An iframe ignores right/bottom when its size is auto (it falls back to 300x150), so the size is explicit.
+              ? { width: 'calc(100% - 8px)', height: 'calc(100% - 44px)', position: 'fixed', top: 40, left: 4, borderRadius: 12, zIndex: 40 }
               : { width, height: localViewportHeight ?? (contentHeight || 'auto'), position: isIframeReady ? 'relative' : 'absolute' }),
           }}
           title={`${breakpoint} preview`}

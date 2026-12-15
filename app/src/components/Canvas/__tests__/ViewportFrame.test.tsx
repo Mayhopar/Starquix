@@ -1990,7 +1990,7 @@ describe('ViewportFrame', () => {
       await act(async () => simulateMessage('CONTENT_HEIGHT', { height: 2400, viewportWidth: 1024 }));
       expect(iframe.style.height).toBe('1024px');
       rerender(<ViewportFrame {...props} isPreview />);
-      expect(iframe.style.height).toBe('auto'); // fills the editor's inset box under the title bar (top/left/right/bottom)
+      expect(iframe.style.height).toBe('calc(100% - 44px)'); // fills the editor's inset box under the title bar
       expect(iframe.style.top).toBe('40px');
       await act(async () => simulateMessage('CONTENT_HEIGHT', { height: 9000, mode: 'preview' }));
       rerender(<ViewportFrame {...props} />);

@@ -5,8 +5,7 @@ import { EMPTY_TEXT_STYLE, TEXT_STYLE_CSS, TEXT_STYLE_PREFIX, variableRef, type 
 interface ParsedBlock {
   /** The mode's selector: `:root` or `[data-mode="x"]` (a text style rule carries its mode inside). */
   selector: string;
-  variables: { name: string; value: string }[];
-  textStyle?: { name: string; value: VariableValue };
+  variables: { name: string; value: VariableValue }[];
 }
 
 // cssGenerator's `:where([data-mode="x"] .ts-name):not(sq-text)`, or a plain `.ts-name` typed in the Code view.
@@ -31,17 +30,17 @@ function parseBlocks(css: string): ParsedBlock[] {
         const field = TEXT_STYLE_FIELD[prop];
         if (field) value[field] = val.trim();
       }
-      blocks.push({ selector: text[1] ?? ':root', variables: [], textStyle: { name: text[2], value } });
+      blocks.push({ selector: text[1] ?? ':root', variables: [{ name: text[2], value }] });
       continue;
     }
 
-    const variables: { name: string; value: string }[] = [];
+    const variables: ParsedBlock['variables'] = [];
 
     // Match --name: value; lines
     const varRegex = /--([a-zA-Z0-9_-]+)\s*:\s*([^;]+);/g;
     let varMatch;
     while ((varMatch = varRegex.exec(body)) !== null) {
-      variables.push({ name: varMatch[1].trim(), value: varMatch[2].trim() });
+      variables.push({ name: varMatch[1].trim(), value: parseValue(varMatch[2].trim()) });
     }
 
     if (variables.length > 0) {
@@ -150,18 +149,15 @@ export function parseCSS(css: string, existing: VariableCollection): VariableCol
     const modeId = modeMap.get(modeInfo.name.toLowerCase());
     if (!modeId) continue;
 
-    const entries: { name: string; type?: 'text'; raw: string; value: VariableValue }[] =
-      block.variables.map(({ name, value }) => ({ name, raw: value, value: parseValue(value) }));
-    if (block.textStyle) entries.push({ ...block.textStyle, type: 'text', raw: '' });
-    for (const { name, type, raw, value } of entries) {
-      const key = variableRef({ name, type });
+    for (const { name, value } of block.variables) {
+      const key = variableRef({ name, type: value.type });
       let variable = variableMap.get(key);
       if (!variable) {
         const existingVar = existingVarByName.get(key);
         variable = {
           id: existingVar?.id || crypto.randomUUID(),
           name,
-          type: type ?? existingVar?.type ?? inferType(raw),
+          type: existingVar?.type ?? value.type,
           values: {},
         };
         variableMap.set(key, variable);

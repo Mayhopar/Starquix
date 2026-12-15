@@ -26,6 +26,14 @@ interface State { id: string; lease: string; phase: string; generation?: number;
 interface Result { url: string; generation: number }
 interface IpcResponse { status: number; statusText: string; headers: [string, string][]; body: ArrayBuffer }
 interface DiskChange { files: Record<string, Uint8Array>; gone: string[] }
+export type AgentResume = { agent: string; sessionId: string };
+export type AgentFailure = { error: 'not-installed' | 'signed-out' | 'exited' | 'failed'; detail?: string };
+export type AgentStartResult = { sessionId: string } | AgentFailure;
+/** noReply: the turn ended without a word (codex/opencode on a model not on the plan); detail: the agent's stderr tail. */
+export type AgentPromptResult = { stopReason: string; noReply?: boolean; detail?: string } | AgentFailure;
+export type AgentChannel = 'agent-update' | 'agent-permission' | 'agent-exit';
+export interface SavedTab { id: string; kind: string; sessionId?: string; view?: 'terminal' }
+export interface SavedTabs { tabs: SavedTab[]; activeId: string | null }
 export interface SqDesktop {
   exists(id: string): Promise<boolean>;
   start(id: string, lease: string, seed?: Record<string, string | Uint8Array>): Promise<Result>;
@@ -38,10 +46,23 @@ export interface SqDesktop {
   onState(callback: (state: State) => void): () => void;
   git(id: string, lease: string, op: string, args?: Record<string, unknown>): Promise<unknown>;
   terminal: {
-    attach(id: string, lease: string): Promise<string>;
-    input(id: string, lease: string, data: string): Promise<void>;
-    resize(id: string, lease: string, cols: number, rows: number): Promise<void>;
-    onOutput(callback: (id: string, data: string) => void): () => void;
+    attach(id: string, lease: string, termId: string, resume: AgentResume | null): Promise<string>;
+    input(id: string, lease: string, termId: string, data: string): Promise<void>;
+    resize(id: string, lease: string, termId: string, cols: number, rows: number): Promise<void>;
+    close(id: string, lease: string, termId: string): Promise<void>;
+    onOutput(callback: (id: string, termId: string, data: string) => void): () => void;
+  };
+  agents: {
+    start(id: string, lease: string, tabId: string, agent: string, sessionId: string | null): Promise<AgentStartResult>;
+    prompt: (id: string, lease: string, tabId: string, text: string) => Promise<AgentPromptResult>; // property form: noNativeDialogs reads `prompt(` as window.prompt
+    cancel(id: string, lease: string, tabId: string): Promise<void>;
+    answer(id: string, lease: string, tabId: string, requestId: string, optionId: string | null): Promise<void>;
+    stop(id: string, lease: string, tabId: string): Promise<void>;
+    onEvent(callback: (channel: AgentChannel, id: string, tabId: string, payload: unknown) => void): () => void;
+  };
+  aiTabs: {
+    read(id: string, lease: string): Promise<SavedTabs>;
+    write(id: string, lease: string, value: SavedTabs): Promise<void>;
   };
   onDiskChanged(callback: (id: string, change: DiskChange) => void): () => void;
   /** Quit / window-close handshake (desktop/src/quit-flush.mjs): main asks the editor to push what it holds and accept it. */
@@ -231,16 +252,29 @@ export function createDesktopDriver(getApi: () => SqDesktop) {
       const b = owner; if (!b || b.id !== id) throw cancelled();
       await mirror(b);
     },
-    /** The open project's MCP-mode terminal (desktop/src/terminal.mjs); every call rides the CURRENT owner's lease. */
+    /** The AI tab's terminals and agents (desktop/src/terminal.mjs, agent-chat.mjs): every call rides the CURRENT owner's lease. */
     terminal: {
-      attach: (id: string): Promise<string> => withOwner(id, b => getApi().terminal.attach(b.id, b.lease)),
-      input: (id: string, data: string): Promise<void> => withOwner(id, b => getApi().terminal.input(b.id, b.lease, data)),
-      resize: (id: string, cols: number, rows: number): Promise<void> => withOwner(id, b => getApi().terminal.resize(b.id, b.lease, cols, rows)),
-      onOutput: (callback: (id: string, data: string) => void): (() => void) => getApi().terminal.onOutput(callback),
+      attach: (id: string, termId: string, resume: AgentResume | null = null): Promise<string> => withOwner(id, b => getApi().terminal.attach(b.id, b.lease, termId, resume)),
+      input: (id: string, termId: string, data: string): Promise<void> => withOwner(id, b => getApi().terminal.input(b.id, b.lease, termId, data)),
+      resize: (id: string, termId: string, cols: number, rows: number): Promise<void> => withOwner(id, b => getApi().terminal.resize(b.id, b.lease, termId, cols, rows)),
+      close: (id: string, termId: string): Promise<void> => withOwner(id, b => getApi().terminal.close(b.id, b.lease, termId)),
+      onOutput: (callback: (id: string, termId: string, data: string) => void): (() => void) => getApi().terminal.onOutput(callback),
+    },
+    agents: {
+      start: (id: string, tabId: string, agent: string, sessionId: string | null): Promise<AgentStartResult> => withOwner(id, b => getApi().agents.start(b.id, b.lease, tabId, agent, sessionId)),
+      prompt: (id: string, tabId: string, text: string): Promise<AgentPromptResult> => withOwner(id, b => getApi().agents.prompt(b.id, b.lease, tabId, text)),
+      cancel: (id: string, tabId: string): Promise<void> => withOwner(id, b => getApi().agents.cancel(b.id, b.lease, tabId)),
+      answer: (id: string, tabId: string, requestId: string, optionId: string | null): Promise<void> => withOwner(id, b => getApi().agents.answer(b.id, b.lease, tabId, requestId, optionId)),
+      stop: (id: string, tabId: string): Promise<void> => withOwner(id, b => getApi().agents.stop(b.id, b.lease, tabId)),
+      onEvent: (callback: (channel: AgentChannel, id: string, tabId: string, payload: unknown) => void): (() => void) => getApi().agents.onEvent(callback),
+    },
+    aiTabs: {
+      read: (id: string): Promise<SavedTabs> => withOwner(id, b => getApi().aiTabs.read(b.id, b.lease)),
+      write: (id: string, value: SavedTabs): Promise<void> => withOwner(id, b => getApi().aiTabs.write(b.id, b.lease, value)),
     },
     async close(): Promise<void> { const b = latest; if (b) { b.claimed = false; await retire(b); } off?.(); off = null; },
   } satisfies LocalInstanceDriver & { close(): Promise<void>; fetchDocument(route: string, init?: RequestInit): Promise<Response>;
-    git(id: string, op: string, args?: Record<string, unknown>): Promise<unknown>; remirror(id: string): Promise<void>; terminal: object };
+    git(id: string, op: string, args?: Record<string, unknown>): Promise<unknown>; remirror(id: string): Promise<void>; terminal: object; agents: object; aiTabs: object };
   return driver;
 }
 

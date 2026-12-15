@@ -91,7 +91,10 @@ describe('hand-rolled field boxes: the whole box is the hit target', () => {
     expect(fireEvent.mouseDown(box(message))).toBe(false);
     expect(document.activeElement).toBe(message);
     message.blur();
-    fireEvent.mouseDown(message.nextElementSibling!); // the pills row
+    fireEvent.mouseDown(message.parentElement!); // the padding round the text
+    expect(document.activeElement).toBe(message);
+    message.blur();
+    fireEvent.mouseDown(box(message).lastElementChild!); // the pills row
     expect(document.activeElement).toBe(message);
     expect(fireEvent.mouseDown(screen.getByText('Model'))).toBe(true);
   });

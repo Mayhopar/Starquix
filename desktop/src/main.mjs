@@ -1,6 +1,6 @@
 // Electron main: owns project dirs and Astro children; the editor renderer gets
 // a scoped preload API, never Node, never an instance secret.
-import { app, BrowserWindow, ipcMain, net, protocol, safeStorage, session, shell } from 'electron';
+import { app, BrowserWindow, ipcMain, Menu, nativeImage, net, powerMonitor, protocol, safeStorage, session, shell, Tray, WebContentsView } from 'electron';
 import fsp from 'node:fs/promises';
 import gitHttp from 'isomorphic-git/http/node';
 import path from 'node:path';
@@ -22,11 +22,17 @@ import { createQuitFlush, ignoreVetoWhileLeaving } from './quit-flush.mjs';
 import { createMcpHost } from './agents.mjs';
 import { createTerminals, shellSpec } from './terminal.mjs';
 import { createWatchers } from './watch.mjs';
+import { createTabs } from './tabs.mjs';
 import { installCrashLog } from './crash-log.mjs';
 import { createUpdateCheck, feedUrl } from './update-check.mjs';
+import { startCatchUp } from './schedule-loop.mjs';
+import { HIDDEN_ARG, keepRunning, launchHidden } from './login-item.mjs';
 import { createWpCapture } from './wp-import/capture.mjs';
 import { httpUrl, urlList, fontSources, captureOptions, widthList, byteBudget } from './wp-import/validate.mjs';
-import { execFile } from 'node:child_process';
+import { execFile, spawn as spawnChild } from 'node:child_process';
+import { ADAPTERS, ID, agentSpec, createAgentChats, resumeCommand } from './agent-chat.mjs';
+import { adapterScript, findProgram, loginPath } from './agent-path.mjs';
+import { readTabs, writeTabs } from './ai-tabs.mjs';
 import { createRequire } from 'node:module';
 import os from 'node:os';
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -49,6 +55,23 @@ if (app.isPackaged) protocol.registerSchemesAsPrivileged([{ scheme: 'starquix',
 const projectsRoot = process.env.SQ_PROJECTS_ROOT ?? path.join(app.getPath('home'), 'Starquix');
 const projects = createProjects(projectsRoot);
 let win; let allowQuit = false; let quitting = false;
+let tabs = null; // tabs.mjs: the open project tabs, made with the window below
+/** Home (the window's own page) and every project tab's page. */
+const pages = () => (win && !win.isDestroyed() ? [win.webContents, ...(tabs?.pages() ?? [])] : []);
+const sendAll = (channel, ...args) => { for (const c of pages()) if (!c.isDestroyed()) c.send(channel, ...args); };
+/** The page that started each project's session (`start`): its reload, navigation or crash releases them. */
+const owners = new Map();
+/** An event about project `id` goes to that project's page only (its tab). */
+const sendTo = (id, channel, ...args) => { const c = tabs?.page(id) ?? owners.get(id); if (c && !c.isDestroyed()) c.send(channel, ...args); };
+/** terminals / watchers emit(channel, id, …). */
+const emitToProject = (channel, id, ...args) => sendTo(id, `sq:${channel}`, id, ...args);
+const releasePage = contents => { for (const [id, page] of owners) if (page === contents) { owners.delete(id); sessions.releaseProject(id); } };
+/** Every page: a new document or a crash releases the sessions it held (a reload adopts them within the grace);
+ *  a crashed page reloads. Other pages keep running. */
+function watchPage(contents) {
+  contents.on('did-start-navigation', d => { if (d.isMainFrame && !d.isSameDocument) releasePage(contents); });
+  contents.on('render-process-gone', () => { releasePage(contents); if (!quitting && !contents.isDestroyed()) contents.reload(); });
+}
 /** Navigation stays on the editor, in every frame (the canvas also on its loopback preview: editor.mjs `strays`); web
  *  links open in the system browser; editor pages (help) open in a plain window that never gets the preload. */
 function guard(contents) {
@@ -68,30 +91,31 @@ const depsDir = process.env.SQ_RUNTIME_DEPS ?? (app.isPackaged ? path.join(resou
 // MCP-mode terminal (terminal.mjs). node-pty loads on first use: a broken native module only costs the terminal.
 const require = createRequire(import.meta.url);
 let shellHook = null; // agents.mjs hook files, written below; without them the shell still runs, unconnected
+// The relay up before an agent starts: the editor pairs, which fills the catalogue an agent lists once at startup.
+// Windows: Node never runs the .cmd launcher without a shell — run what an agent's MCP config runs.
+const startRelay = () => (mcpHost.server
+  ? execFile(mcpHost.server.command, [...mcpHost.server.args, 'tools'], { env: { ...process.env, ...mcpHost.server.env }, windowsHide: true }, () => {})
+  : execFile(mcpHost.launcher, ['tools'], () => {}));
 const terminals = createTerminals({
-  spawnPty: (cwd, cols, rows) => { const s = shellSpec(process.env, shellHook);
-    // The relay up before the user's agent: the editor pairs, which fills the catalogue an agent lists once at startup.
-    // Windows: Node never runs the .cmd launcher without a shell — run what an agent's MCP config runs.
-    if (mcpHost.server) execFile(mcpHost.server.command, [...mcpHost.server.args, 'tools'], { env: { ...process.env, ...mcpHost.server.env }, windowsHide: true }, () => {});
-    else execFile(mcpHost.launcher, ['tools'], () => {});
+  spawnPty: (cwd, cols, rows) => { const s = shellSpec(process.env, shellHook); startRelay();
     return require('node-pty').spawn(s.file, s.args, { name: 'xterm-256color', cols, rows, cwd, env: s.env }); },
-  emit: (channel, ...args) => { if (win && !win.isDestroyed()) win.webContents.send(`sq:${channel}`, ...args); },
+  emit: emitToProject,
 });
 // Agent multiplayer (2026-11-08): the open project is watched for outside edits whether or not its terminal is open.
 const watchers = createWatchers({ read: (id, rels) => projects.read(id, rels),
-  emit: (channel, ...args) => { if (win && !win.isDestroyed()) win.webContents.send(`sq:${channel}`, ...args); } });
+  emit: emitToProject });
 const sessions = createSessions({ projects,
   spawn: options => createInstance({ ...options, templateDir: path.join(resources, 'preview-template'), depsDir, spares: true }),
-  emit: state => { if (win && !win.isDestroyed()) win.webContents.send('sq:state', state); },
-  onOpen: id => { terminals.keepOnly(id); watchers.keepOnly(id, projectDirFor(projectsRoot, id)); },
-  onClose: id => { terminals.release(id); watchers.release(id); },
+  emit: state => sendTo(state.id, 'sq:state', state),
+  onOpen: id => { terminals.keep(id); agentChats.keep(id); watchers.keep(id, projectDirFor(projectsRoot, id)); },
+  onClose: id => { terminals.release(id); agentChats.release(id); watchers.release(id); },
 });
 function handle(name, fn) {
   ipcMain.handle(`sq:${name}`, (event, ...args) => {
-    validateSender(event, win.webContents, editorOrigin);
-    if (!process.env.SQ_IPC_LOG) return fn(...args);
+    validateSender(event, pages(), editorOrigin);
+    if (!process.env.SQ_IPC_LOG) return fn.apply(event.sender, args); // `this` in fn: the calling page
     // SQ_IPC_LOG=1: one JSON line per call (scripts/profile.mjs aggregates them per step).
-    const t0 = performance.now(); const r = fn(...args);
+    const t0 = performance.now(); const r = fn.apply(event.sender, args);
     void Promise.resolve(r).catch(() => {}).finally(() => console.log('[sq-ipc]', JSON.stringify({ at: Date.now(), name,
       route: name === 'fetch' ? `${args[3]} ${String(args[4]).replace(/path=[^&]*&?/, '').replace(/[?&]$/, '')}` : '', ms: Math.round(performance.now() - t0) })));
     return r;
@@ -103,7 +127,8 @@ function handle(name, fn) {
 // dials the relay identity in ~/.starquix-mcp/daemon.json. The connect prompt
 // runs the launcher — the same command an agent's MCP config registers.
 const mcpScript = app.isPackaged ? path.join(resources, 'mcp/starquix-mcp.mjs') : path.resolve(here, '../mcp/starquix-mcp.mjs');
-const mcpHost = createMcpHost({ relayHome: process.env.STARQUIX_MCP_HOME || path.join(os.homedir(), '.starquix-mcp'),
+const relayHome = process.env.STARQUIX_MCP_HOME || path.join(os.homedir(), '.starquix-mcp');
+const mcpHost = createMcpHost({ relayHome,
   execPath: process.execPath, script: mcpScript });
 let mcpCommand = `"${mcpHost.launcher}"`;
 try { mcpHost.refreshLauncher(); } catch (error) {
@@ -111,25 +136,61 @@ try { mcpHost.refreshLauncher(); } catch (error) {
   mcpCommand = `ELECTRON_RUN_AS_NODE=1 "${process.execPath}" "${mcpScript}"`; // no launcher: the inline form still works for `sq`
 }
 try { shellHook = mcpHost.writeShellHook(); } catch (error) { console.error('[terminal hook]', error); }
+// Agent tabs (agent-chat.mjs): the user's own claude / codex / opencode, found on their login PATH (read once).
+const fakeAgent = !app.isPackaged && process.env.SQ_AGENT_FAKE; // e2e: desktop/test/fixtures/fake-acp-agent.mjs
+let agentPath = null;
+const agentChats = createAgentChats({
+  // shortcut: a .cmd agent (npm installs on Windows) runs through cmd.exe; a path with & or ^ breaks it. Upgrade when a
+  // Windows user reports it.
+  spawn: (spec, cwd) => spawnChild(spec.command, spec.args, { cwd, env: spec.env, stdio: 'pipe', windowsHide: true,
+    shell: /\.(cmd|bat)$/i.test(spec.command) }),
+  specFor: async agent => {
+    startRelay();
+    if (fakeAgent) return { command: process.execPath, args: [fakeAgent], env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' } };
+    agentPath ??= loginPath();
+    const PATH = await agentPath;
+    const program = findProgram(agent, PATH, { skipDirs: [path.join(relayHome, 'shims')] });
+    return agentSpec(agent, { programs: { [agent]: program }, adapters: ADAPTERS[agent] ? { [agent]: await adapterScript(ADAPTERS[agent]) } : {},
+      execPath: process.execPath, env: process.env, path: PATH });
+  },
+  emit: emitToProject, // an agent's events go to its project's tab
+  mcpServers: [mcpHost.server
+    ? { name: 'starquix', command: mcpHost.server.command, args: mcpHost.server.args,
+        env: Object.entries(mcpHost.server.env).map(([name, value]) => ({ name, value })) }
+    : { name: 'starquix', command: mcpHost.launcher, args: [], env: [] }],
+  clientInfo: { name: 'starquix', version: app.getVersion() },
+});
+/** The Chat → Terminal toggle's command. e2e: an echo, so no real agent starts. */
+const toggleCommand = (agent, sessionId) => {
+  const command = resumeCommand(agent, sessionId);
+  return command && fakeAgent ? `echo resume ${sessionId}` : command;
+};
 ipcMain.on('sq:mcp-command', event => {
-  try { validateSender(event, win.webContents, editorOrigin); event.returnValue = mcpCommand; }
+  try { validateSender(event, pages(), editorOrigin); event.returnValue = mcpCommand; }
   catch { event.returnValue = null; }
 });
 // Windows: the relay as an agent's MCP config must run it (an .exe + env, agents.mjs); null elsewhere (the launcher is that).
 ipcMain.on('sq:mcp-server', event => {
-  try { validateSender(event, win.webContents, editorOrigin); event.returnValue = mcpHost.server; }
+  try { validateSender(event, pages(), editorOrigin); event.returnValue = mcpHost.server; }
   catch { event.returnValue = null; }
 });
 handle('mcp-code', () => mcpHost.code());
 handle('mcp-rotate', () => mcpHost.rotate());
-mcpHost.watch(code => { if (win && !win.isDestroyed()) win.webContents.send('sq:mcp-code', code); });
+mcpHost.watch(code => sendAll('sq:mcp-code', code));
 // Update notifier, notify only (update-check.mjs): an in-memory session — no cookies, no disk cache, the system proxy.
 const updates = createUpdateCheck({ fetch: (url, init) => session.fromPartition('sq-update-check').fetch(url, init),
   current: app.getVersion(), platform: process.platform, arch: process.arch, feed: feedUrl(process.env.SQ_UPDATE_FEED, app.isPackaged),
-  emit: state => { if (win && !win.isDestroyed()) win.webContents.send('sq:update', state); } });
+  emit: state => sendAll('sq:update', state) });
 handle('update-state', () => updates.state());
+// Open at login (scheduled posts): macOS and Windows only; the item starts the app hidden, in the menu bar.
+handle('login-get', () => app.getLoginItemSettings({ args: [HIDDEN_ARG] }).openAtLogin);
+handle('login-set', on => {
+  if (typeof on !== 'boolean') throw new Error('Invalid setting');
+  app.setLoginItemSettings({ openAtLogin: on, args: [HIDDEN_ARG] });
+  return on;
+});
 handle('exists', id => projects.exists(id));
-handle('start', (id, lease, seed) => sessions.start(id, lease, seed));
+handle('start', function (id, lease, seed) { owners.set(id, this); return sessions.start(id, lease, seed); });
 handle('stop', (id, lease) => sessions.stop(id, lease));
 handle('snapshot', async (id, lease) => { const owner = sessions.get(id, lease); await owner.ready; return projects.snapshot(id); });
 handle('status', (id, lease) => sessions.get(id, lease).instance?.state() ?? { phase: 'starting' });
@@ -218,11 +279,32 @@ handle('git', (id, lease, op, args) => {
   const run = () => runGitOp(git, projectDirFor(projectsRoot, id), op, args);
   return ACCOUNT_OPS.has(op) ? run() : projects.serial(id, run);
 });
-// The open project's shell: the lease proves the editor document owns the project; it starts in the seeded folder.
-handle('terminal-attach', async (id, lease) => { const owner = sessions.get(id, lease); await owner.seeded;
-  return terminals.attach(id, projectDirFor(projectsRoot, id)); });
-handle('terminal-input', (id, lease, data) => { sessions.get(id, lease); terminals.input(id, data); });
-handle('terminal-resize', (id, lease, cols, rows) => { sessions.get(id, lease); terminals.resize(id, cols, rows); });
+// Scheduled posts on Cloudflare: due posts go up on launch, hourly and after sleep, each in its project's op lane (never
+// beside a Publish). Only folders with versions can have published to Cloudflare.
+const catchUp = () => startCatchUp({
+  list: async () => {
+    const ids = (await fsp.readdir(projectsRoot, { withFileTypes: true }).catch(() => []))
+      .filter(e => e.isDirectory() && /^[\w-]+$/.test(e.name)).map(e => e.name);
+    return (await Promise.all(ids.map(id => fsp.access(path.join(projectsRoot, id, '.git')).then(() => id, () => null)))).filter(Boolean);
+  },
+  run: id => projects.serial(id, () => runGitOp(git, projectDirFor(projectsRoot, id), 'cloudflareCatchUp')),
+  every: cb => setInterval(cb, 3_600_000), onResume: cb => powerMonitor.on('resume', cb) });
+// The AI tab's terminals and agents: the lease proves the editor document owns the project; both start in its folder.
+handle('terminal-attach', async (id, lease, termId, resume) => { const owner = sessions.get(id, lease); await owner.seeded;
+  if (!ID.test(String(termId))) throw new Error('Invalid terminal id');
+  return terminals.attach(id, termId, projectDirFor(projectsRoot, id), resume ? toggleCommand(resume.agent, resume.sessionId) : null); });
+handle('terminal-input', (id, lease, termId, data) => { sessions.get(id, lease); terminals.input(id, termId, data); });
+handle('terminal-resize', (id, lease, termId, cols, rows) => { sessions.get(id, lease); terminals.resize(id, termId, cols, rows); });
+handle('terminal-close', (id, lease, termId) => { sessions.get(id, lease); terminals.close(id, termId); });
+handle('agent-start', async (id, lease, tabId, agent, sessionId) => { const owner = sessions.get(id, lease); await owner.seeded;
+  return agentChats.start(id, tabId, agent, projectDirFor(projectsRoot, id), sessionId ?? undefined); });
+handle('agent-prompt', (id, lease, tabId, text) => { sessions.get(id, lease); return agentChats.prompt(id, tabId, text); });
+handle('agent-cancel', (id, lease, tabId) => { sessions.get(id, lease); agentChats.cancel(id, tabId); });
+handle('agent-answer', (id, lease, tabId, requestId, optionId) => { sessions.get(id, lease); agentChats.answer(id, tabId, requestId, optionId); });
+handle('agent-stop', (id, lease, tabId) => { sessions.get(id, lease); agentChats.stop(id, tabId); });
+handle('ai-tabs-read', (id, lease) => { sessions.get(id, lease); return readTabs(projectDirFor(projectsRoot, id)); });
+handle('ai-tabs-write', (id, lease, value) => { sessions.get(id, lease);
+  return projects.serial(id, () => writeTabs(projectDirFor(projectsRoot, id), value)); });
 handle('abort', (id, lease, requestId) => { sessions.get(id, lease).requests.get(requestId)?.abort(); });
 const HEADERS = ['accept', 'content-type', 'cache-control', 'x-sq-mutation-session', 'x-sq-mutation-id'];
 handle('fetch', async (id, lease, requestId, kind, route, init) => {
@@ -247,31 +329,94 @@ handle('fetch', async (id, lease, requestId, kind, route, init) => {
 });
 if (!app.requestSingleInstanceLock()) app.quit();
 else {
-  app.on('second-instance', () => { win?.show(); win?.focus(); });
+  app.on('second-instance', () => openWindow()); // also opens the window of an app running in the menu bar
   // SQ_QUIT_LOG=1: one line per quit stage (e2e: where a quit stops — Windows ConPTY, 2026-11-10).
   const quitLog = process.env.SQ_QUIT_LOG ? stage => console.log('[sq-quit]', stage, Date.now()) : () => {};
   // Quit / close handshake (instant-edit P2): the renderer pushes the input it still holds and waits for the lane to
   // accept it BEFORE the sessions stop (a push at unload is refused by stopped sessions). <= 2 s, then quit anyway.
-  const quitFlush = createQuitFlush({ getWindow: () => win, ipcMain, editorOrigin });
-  let closing = false, closeFlushed = false;
+  const quitFlush = createQuitFlush({ getPages: pages, ipcMain, editorOrigin });
+  let closing = false, closeFlushed = false; // per window: openWindow resets them
+  // Project tabs (tabs.mjs, owner 2026-12-13): Home is the window's own page; each open project is a view over it, kept
+  // running while hidden (no background throttling), so its chat, terminal agent and MCP session keep working.
+  tabs = createTabs({
+    makeView: id => {
+      const view = new WebContentsView({ webPreferences: {
+        preload: path.join(here, 'preload.cjs'), contextIsolation: true, nodeIntegration: false, sandbox: true, backgroundThrottling: false,
+        additionalArguments: [`--sq-tab=${id}`], // preload.cjs: this page is project `id`'s tab
+      } });
+      const contents = view.webContents;
+      guard(contents); watchPage(contents);
+      contents.on('will-prevent-unload', ignoreVetoWhileLeaving(() => quitting || closing));
+      // Only the visible tab follows the window's size; a hidden one is fitted when it shows.
+      let visible = false;
+      const fit = () => { const [width, height] = win.getContentSize(); view.setBounds({ x: 0, y: 0, width, height }); };
+      const onResize = () => { if (visible) fit(); };
+      fit(); win.on('resize', onResize); view.setVisible(false); win.contentView.addChildView(view);
+      return {
+        webContents: contents,
+        show: next => { visible = next; if (next) fit(); view.setVisible(next); if (next) contents.focus(); },
+        load: () => void contents.loadURL(new URL(`editor/${id}`, editorUrl).href),
+        destroy: () => {
+          if (win && !win.isDestroyed()) { win.removeListener('resize', onResize); win.contentView.removeChildView(view); }
+          if (!contents.isDestroyed()) contents.close(); // no beforeunload: the tab already flushed
+        },
+      };
+    },
+    flushPage: contents => quitFlush.flushPage(contents),
+    stop: id => sessions.stopProject(id),
+    emit: state => { sendAll('sq:tabs', state); if (state.active === null && win && !win.isDestroyed()) win.webContents.focus(); },
+  });
+  ipcMain.on('sq:tab-report', (event, info) => {
+    try { validateSender(event, pages(), editorOrigin); } catch { return; }
+    if (info && typeof info === 'object') tabs.report(event.sender, info);
+  });
+  handle('tabs-state', () => tabs.state());
+  handle('tab-open', (id, name) => tabs.open(id, name));
+  handle('tab-activate', id => tabs.activate(id));
+  handle('tab-close', id => tabs.close(id));
+  handle('tab-home', () => tabs.home());
   app.on('before-quit', event => {
     if (allowQuit) return; event.preventDefault(); quitting = true;
     quitLog('flush');
     void quitFlush.flush().then(() => {
-      quitLog('terminals'); terminals.closeAll(); quitLog('watchers'); watchers.closeAll(); quitLog('sessions');
+      quitLog('terminals'); terminals.closeAll(); agentChats.closeAll(); quitLog('watchers'); watchers.closeAll(); quitLog('sessions');
       return sessions.closeAll();
     }).then(() => { quitLog('spare'); return closeSpare(); }).then(() => { quitLog('quit'); allowQuit = true; app.quit(); }, error => {
       console.error('[desktop shutdown]', error); allowQuit = true; app.quit();
     });
   });
-  app.on('window-all-closed', () => app.quit());
+  const staysRunning = () => keepRunning(app.getLoginItemSettings({ args: [HIDDEN_ARG] }));
+  app.on('window-all-closed', () => { if (!staysRunning()) app.quit(); });
+  // Open at login: with no window, the menu bar icon is the way back in (and out).
+  let tray = null;
+  function toMenuBar() {
+    app.dock?.hide();
+    if (tray) return;
+    tray = new Tray(nativeImage.createFromPath(path.join(here, 'tray-icon.png')));
+    tray.setToolTip('Starquix');
+    tray.setContextMenu(Menu.buildFromTemplate([{ label: 'Open Starquix', click: () => openWindow() },
+      { type: 'separator' }, { label: 'Quit Starquix', click: () => app.quit() }])); // quits through the before-quit flush
+  }
   app.whenReady().then(() => {
+    setTimeout(() => { if (!quitting) void catchUp(); }, 5_000); // after the window's first work, as the update check
+    // Unpackaged runs (npm start, probes, the sandbox) show the blueprint test icon, so the Dock never mixes them up with the release.
+    if (!app.isPackaged) app.dock?.setIcon(path.resolve(here, '../build/icon-test.png'));
     // macOS app menu → About Starquix (Electron's default menu); Windows has none — the Projects footer carries the same line.
     app.setAboutPanelOptions({ copyright: 'Starquix © 2026 Oleg Maykhopar and Nikita Osadchiy. Licensed under MIT', credits: 'https://github.com/Mayhopar/starquix' });
     if (app.isPackaged) {
       const root = path.join(resources, 'editor');
       protocol.handle('starquix', request => editorResponse(root, request.url, href => net.fetch(href)));
     }
+    sessionRules();
+    if (launchHidden({ wasOpenedAtLogin: app.getLoginItemSettings().wasOpenedAtLogin, argv: process.argv })) toMenuBar();
+    else openWindow();
+  });
+  let updatesStarted = false;
+  function openWindow() {
+    if (!app.isReady() || quitting) return;
+    if (win && !win.isDestroyed()) { win.show(); win.focus(); return; }
+    void app.dock?.show();
+    closing = false; closeFlushed = false;
     // Windows/Linux: the default menu bar (File Edit View…) stays hidden until Alt; its shortcuts keep working.
     // macOS: no native title bar; the editor's TitleBar is it (Home and Publish beside the window buttons, centered in its 40px).
     win = new BrowserWindow({ width: 1440, height: 900, minWidth: 900, minHeight: 600, autoHideMenuBar: true,
@@ -288,16 +433,28 @@ else {
     });
     // A beforeunload veto (unsaved work) must not keep the window open while the app is leaving: the flush pushed it.
     win.webContents.on('will-prevent-unload', ignoreVetoWhileLeaving(() => quitting || closing));
-    win.on('closed', () => app.quit()); // a leftover help window never keeps the app alive
+    win.on('closed', () => { // a leftover help window never keeps the app alive
+      win = null;
+      if (!staysRunning() || quitting) { app.quit(); return; }
+      for (const { id } of tabs.state().tabs) void tabs.close(id); // the window's tabs go with it (already flushed)
+      void sessions.releaseAll(); // the editor is gone: its projects stop after the grace period
+      toMenuBar();
+    });
     // A new editor document (reload / navigation) can never call stop for the
     // old one's leases: its async unmount dies with the page. Release them here.
-    win.webContents.on('did-start-navigation', details => {
-      if (details.isMainFrame && !details.isSameDocument) void sessions.releaseAll();
+    // Home's page (watchPage): a crash reloads Home only; project tabs keep running. Astro child crashes self-recover.
+    watchPage(win.webContents);
+    // A spare Astro runner preloads while the user picks a project (not during editor startup).
+    win.webContents.once('did-finish-load', () => {
+      setTimeout(() => { if (!quitting) prepareSpare({ depsDir }); }, 1000);
+      if (!updatesStarted) { updatesStarted = true; updates.start(); } // once: a reopened window keeps the same timer
     });
-    // P0: a renderer crash needs an app relaunch; Astro child crashes self-recover.
-    win.webContents.on('render-process-gone', () => { void sessions.closeAll(); });
+    void win.loadURL(editorUrl);
+  }
+  /** Rules of the editor's session and the Cloudflare sign-in session: set once, whatever windows come and go. */
+  function sessionRules() {
     // Chrome-like: Export's blob download lands in Downloads without a modal dialog, beside a same-named file, never over it.
-    win.webContents.session.on('will-download', (_event, item) => {
+    session.defaultSession.on('will-download', (_event, item) => {
       const file = freePath(path.join(process.env.SQ_DOWNLOADS ?? app.getPath('downloads'), path.basename(item.getFilename())));
       item.setSavePath(file);
       // No browser download bubble here: bounce the Dock's Downloads stack (macOS).
@@ -306,16 +463,13 @@ else {
     // Copy/paste and durable storage only, and only for the editor itself.
     const allowed = (permission, origin) => origin === editorOrigin
       && ['clipboard-read', 'clipboard-sanitized-write', 'persistent-storage'].includes(permission);
-    win.webContents.session.setPermissionRequestHandler((contents, permission, callback, details) =>
+    session.defaultSession.setPermissionRequestHandler((contents, permission, callback, details) =>
       callback(allowed(permission, originOf(details.requestingUrl ?? contents.getURL()))));
-    win.webContents.session.setPermissionCheckHandler((_contents, permission, origin) => allowed(permission, originOf(origin)));
+    session.defaultSession.setPermissionCheckHandler((_contents, permission, origin) => allowed(permission, originOf(origin)));
     // The Cloudflare sign-in session (ledger 68): no downloads; no permissions but clipboard writes (copy buttons).
     const signInSession = session.fromPartition(CLOUDFLARE_PARTITION);
     signInSession.setPermissionRequestHandler((_contents, permission, callback) => callback(permission === 'clipboard-sanitized-write'));
     signInSession.setPermissionCheckHandler((_contents, permission) => permission === 'clipboard-sanitized-write');
     signInSession.on('will-download', event => event.preventDefault());
-    // A spare Astro runner preloads while the user picks a project (not during editor startup).
-    win.webContents.once('did-finish-load', () => { setTimeout(() => { if (!quitting) prepareSpare({ depsDir }); }, 1000); updates.start(); });
-    void win.loadURL(editorUrl);
-  });
+  }
 }
