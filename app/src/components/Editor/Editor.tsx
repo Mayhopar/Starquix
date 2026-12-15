@@ -55,6 +55,10 @@ import { planEntryDeletion, publishEntryDeletions, type EntryDeletion } from '@/
 import { startMaterializer, requestMaterialization } from '@/services/durableEdits/materializer';
 import { armPageSwitchFlushBoundary, flushPendingSourceWrites } from '@/utils/pendingSourceWrites';
 import { DeployModal } from '@/components/DeployModal';
+import { TitleBar } from '@/components/TitleBar';
+import { TabStrip } from '@/components/TabStrip';
+import { DesktopOnly } from '@/components/DesktopOnly';
+import { HomeFilledIcon, PauseIcon, PlayIcon } from '@/assets/icons';
 import { AgentWindow, useAgentPull } from '@/components/AgentWindow/AgentWindow';
 import { VersionsWindow } from '@/components/VersionPanel';
 import { isDesktop } from '@/services/desktopDriver';
@@ -81,7 +85,7 @@ import { useLocalProjectPath } from '@/hooks/useLocalProjectPath';
 import { useLocalScanVersion } from '@/hooks/useLocalPageLayout';
 import { getFilesTruthSyncStatus, subscribeFilesTruthSyncStatus } from '@/services/filesTruthSync';
 import { McpProvider } from '@/mcp/McpContext';
-import { findLocalProjectEntry, localPageId, resolveLocalPagePath, resolveLocalPageFile } from '@/utils/localMode';
+import { findLocalProjectEntry, localPageId, postPath, resolveLocalPagePath, resolveLocalPageFile } from '@/utils/localMode';
 import { watchLocalPageFiles } from '@/store/localPages';
 import { setLocalExpectedRoute, setLocalPageFile } from '@/utils/localPageSync';
 import { useLocalCrossFileToast } from './useLocalCrossFileToast';
@@ -95,12 +99,14 @@ import { isLayoutComponent, applyLocalPageLayout } from '@/components/Editor/loc
 import { moveLocalElement, planGutterLocalMove, isSourceKeyedElementKey } from '@/components/Editor/localStructuralOps';
 import { clearLocalPendingSelection } from '@/utils/localPendingSelection';
 import { getLocalComponentViewFile } from '@/services/localComponentView';
-import { setLocalContentSource } from '@/core/collections/content-ops';
-import { useLocalInstance } from '@/hooks/useLocalInstance';
+import { fetchRoutePosts, setLocalContentSource } from '@/core/collections/content-ops';
+import { renderedCopyIds, useLocalInstance } from '@/hooks/useLocalInstance';
 import { useFilesTruthMirror } from '@/hooks/useFilesTruthMirror';
 import { useRevealKey } from '@/hooks/useRevealKey';
 import { desktopDriver } from '@/services/desktopDriver';
-import { downloadFilesTruthZip } from '@/export/filesTruthZip';
+import { desktopTabs } from '@/services/desktopTabs';
+import { TabWorkingReport } from './TabWorkingReport';
+import { armRenderedCopies, downloadFilesTruthZip } from '@/export/filesTruthZip';
 import { ExportActionError, exportFailureMessage } from '@/export/operationFailure';
 import { setServerWriteMode } from '@/services/serverWriteMode';
 import { setLocalComponentViewFile } from '@/services/localComponentView';
@@ -144,6 +150,9 @@ export async function exportFilesTruthProject(projectId: string, projectName: st
   try { await downloadFilesTruthZip(projectId, projectName, doc); }
   catch (cause) { throw new ExportActionError('archive', cause); }
 }
+
+/** A blog route's first post address: the page Publish reads for that route's component copies. */
+const firstPostPath = async (route: string) => { const post = (await fetchRoutePosts(route))?.posts[0]; return post ? postPath(route, post.id) : null; };
 
 function EditorContent({ projectId, onProjectMissing }: EditorContentProps) {
   const doc = useEditorDoc();
@@ -217,8 +226,9 @@ function EditorContent({ projectId, onProjectMissing }: EditorContentProps) {
   const { captureScreenshot } = useCoverCapture({ iframeRef, projectId });
   const handleBackToProjects = useCallback(async () => {
     await captureScreenshot();
-    navigate('/');
+    navigate('/'); // a desktop project tab stays open and running: Projects comes forward over it (routes/index.tsx)
   }, [captureScreenshot, navigate]);
+  useEffect(() => { if (project?.name) desktopTabs()?.report({ name: project.name }); }, [project?.name]); // the tab's name
 
   // Clear post editor when a variable collection is selected
   // (but NOT on page changes — post page navigation should keep editor open)
@@ -307,6 +317,14 @@ function EditorContent({ projectId, onProjectMissing }: EditorContentProps) {
     }
   }, [localInstance.status, localInstance.discoveryDone,
       localInstance.dynamicInstances, localInstance.pages, doc]);
+  // Export/Publish reads the pages to tell a removed component copy from a live one (owner 2026-12-13); only once the
+  // dynamic routes are known, else a copy on an undiscovered page would look removed.
+  useEffect(() => {
+    const { status, url, discoveryDone, pages, dynamicInstances } = localInstance;
+    if (status !== 'running' || !url || !discoveryDone) return;
+    armRenderedCopies(() => renderedCopyIds(url, pages, dynamicInstances, firstPostPath, desktopDriver.captureDocumentReader));
+    return () => armRenderedCopies(null);
+  }, [localInstance.status, localInstance.url, localInstance.discoveryDone, localInstance.pages, localInstance.dynamicInstances]); // eslint-disable-line react-hooks/exhaustive-deps
   // task-270: a page file an agent or git creates or removes outside Add /
   // Delete Page becomes / stops being a page without a reopen.
   useEffect(() => watchLocalPageFiles(doc, projectId, localInstance.pages), [doc, projectId, localInstance.pages]);
@@ -879,6 +897,9 @@ function EditorContent({ projectId, onProjectMissing }: EditorContentProps) {
 
   if (error) throw new Error(error);
 
+  const previewTitle = isPreview ? 'Exit preview (Esc)' : 'Preview';
+  const PreviewIcon = isPreview ? PauseIcon : PlayIcon;
+
   return (
     <DndContext
       sensors={sensors}
@@ -891,12 +912,35 @@ function EditorContent({ projectId, onProjectMissing }: EditorContentProps) {
       <CardTitleLockSync />
       <LayerContextMenu />
       <ListConversionOnOpen />
+      {/* The window is a frame around the editor (owner 2026-12-13, as Paradev): the title bar on the frame, the editor
+          inset in a rounded box. */}
+      <div className="h-screen flex flex-col bg-bg sq-frame">
+      <TitleBar>
+        <div className="w-px h-4 mr-1 bg-stroke" />
+        {/* Desktop: Home and the project tabs (TabStrip); the browser and the web demo have one page, so only Home. */}
+        {desktopTabs() ? <TabStrip onHome={() => void handleBackToProjects()} /> : (
+          <Button variant="ghost" size="sm" iconOnly aria-label="Back to projects" title="Back to projects"
+            icon={<HomeFilledIcon className="w-4 h-4" />} onClick={() => void handleBackToProjects()} />
+        )}
+        <div className="ml-auto flex items-center gap-2">
+          {/* ⏸ stays reachable even if the canvas goes away while previewing */}
+          {(designSurface || isPreview) && <Button variant="ghost" size="sm" iconOnly aria-label={previewTitle} title={previewTitle}
+            icon={<PreviewIcon className="w-4 h-4" />} onClick={() => window.dispatchEvent(new Event('sq:toggle-preview'))} />}
+          {deployGithub ? (
+            <Button variant="outline" size="sm" label="Publish" onClick={() => setPublishWindow('publish')} />
+          ) : isWebDemo() && (
+            <DesktopOnly feature="publish" placement="bottom-end">
+              <Button variant="outline" size="sm" label="Publish" title="Publish (desktop app)" />
+            </DesktopOnly>
+          )}
+        </div>
+      </TitleBar>
       {/* Editor Layout */}
-      <div ref={layoutRef} className="relative h-screen flex overflow-hidden">
-        {/* task-116: preview hides every chrome surface — the canvas iframe
-            goes full-window and the footer collapses to a single ⏸. The panels
+      <div ref={layoutRef} className="relative flex-1 min-h-0 mx-1 mb-1 flex overflow-hidden rounded-xl sq-inset">
+        {/* task-116: preview hides every chrome surface but the title bar — the
+            canvas iframe fills this inset box and the footer hides. The panels
             SLIDE out rather than pop: kept mounted, translated off-screen, and
-            lifted to z-50 ONLY in preview so they ride over the fixed full-window
+            lifted to z-50 ONLY in preview so they ride over the fixed
             iframe (z-40) as they go. motion-reduce respects the OS setting.
             Both panels float over the canvas (absolute, the same positioning), so
             the canvas is always the whole window and ⌘\ (sidebarsHidden) only hides
@@ -941,6 +985,7 @@ function EditorContent({ projectId, onProjectMissing }: EditorContentProps) {
           </div>
         )}
       </div>
+      </div>
 
       {/* Overlay to prevent iframe interference during resize */}
       {isResizingDesignBar && (
@@ -960,10 +1005,8 @@ function EditorContent({ projectId, onProjectMissing }: EditorContentProps) {
           onCloseAdd={onCloseModal}
           onExport={handleExport}
           isExporting={isExporting}
-          onDeploy={isWebDemo() ? undefined : () => setPublishWindow('publish')}
           onVersions={deployGithub ? () => setPublishWindow('versions') : undefined}
           onAgent={deployGithub ? () => setPublishWindow('agent') : undefined}
-          onHome={handleBackToProjects}
           hideTools={!designSurface}
         />
       </McpProvider>
@@ -1092,12 +1135,13 @@ export function Editor({ projectId, onProjectMissing }: EditorProps) {
                         <BreakpointProvider>
                           <DesignThemeProvider>
                             <ToolProvider>
-                              <AIProvider>
+                              <AIProvider projectId={projectId}>
                                 <VariablesProvider>
                                   <PostEditorProvider>
                                     <SidebarTabProvider>
                                       <EditorContent projectId={projectId} onProjectMissing={onProjectMissing} />
                                       <UpdateToast />
+                                      <TabWorkingReport projectId={projectId} />
                                       {import.meta.env.DEV && <TelemetryPanel />}
                                     </SidebarTabProvider>
                                   </PostEditorProvider>

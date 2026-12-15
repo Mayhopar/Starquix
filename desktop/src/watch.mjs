@@ -1,6 +1,6 @@
 // Agent multiplayer (owner 2026-11-08, docs/plans/2026-11-08-agent-multiplayer-design.md, ledger E): the open
 // project's folder is watched for as long as it is open — an agent in the terminal, in another app or over MCP
-// writes files, and the editor merges what it sees live. One watcher, owned by main (it was the terminal's).
+// writes files, and the editor merges what it sees live. One watcher per open project tab, owned by main.
 import fs from 'node:fs';
 import path from 'node:path';
 import { skipped } from './projects.mjs';
@@ -9,7 +9,7 @@ const QUIET = '.astro'; // Astro rewrites it on every reload: syncing it would l
 
 /**
  * read(id, rels) → { files, gone } (projects.read); emit('disk-changed', id, { files, gone }).
- * Lifetime mirrors the session: keepOnly(id, dir) when a project (re)opens, release(id) when its session stops —
+ * Lifetime mirrors the session: keep(id, dir) when a project (re)opens, release(id) when its session stops —
  * a reload or an instance recovery reopens it within the grace and keeps the same watcher.
  */
 export function createWatchers({ read, emit, watch = fs.watch, debounceMs = 150, graceMs = 30_000 }) {
@@ -49,8 +49,7 @@ export function createWatchers({ read, emit, watch = fs.watch, debounceMs = 150,
   }
 
   return {
-    keepOnly(id, dir) {
-      for (const other of [...watched.keys()]) if (other !== id) stop(other);
+    keep(id, dir) {
       const s = watched.get(id);
       if (s) clearTimeout(s.grace); else start(id, dir);
     },

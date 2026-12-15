@@ -10,6 +10,7 @@
  *
  * Phase 6: THE creation paths (the doc-truth converter is gone).
  */
+import { countOnce } from '@/services/numbers';
 import { saveProjectLibraryTheme } from '@/services/projectLibraryTheme';
 import { DEFAULT_LIBRARY_THEME } from '@/utils/libraryThemes';
 import { v4 as uuidv4 } from 'uuid';
@@ -111,6 +112,23 @@ export const SCAFFOLD_FILES: Record<string, string> = {
   'src/content/.gitkeep': '',
   '.gitignore': 'node_modules\ndist\n.astro\n',
 };
+
+/** A blank project's name: "New Project", else the first free "New Project N". */
+export function nextProjectName(existing: Iterable<string>): string {
+  const taken = new Set(existing);
+  if (!taken.has('New Project')) return 'New Project';
+  let n = 1;
+  while (taken.has(`New Project ${n}`)) n++;
+  return `New Project ${n}`;
+}
+
+/** Home's "New project" card and the tab strip's +: a blank project with the next free name, counted once. */
+export async function createBlankProject(existing: Iterable<string>): Promise<{ id: string; name: string }> {
+  const name = nextProjectName(existing);
+  const id = await createScaffoldProject(name);
+  countOnce('First Project');
+  return { id, name };
+}
 
 export async function createScaffoldProject(name: string): Promise<string> {
   const projectId = `browser_${uuidv4()}`;

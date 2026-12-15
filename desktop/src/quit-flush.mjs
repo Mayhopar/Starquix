@@ -7,27 +7,37 @@ import { validateSender } from './ipc.mjs';
 
 export const QUIT_FLUSH_MS = 2000;
 
-export function createQuitFlush({ getWindow, ipcMain, editorOrigin, timeoutMs = QUIT_FLUSH_MS }) {
-  let pending = null;   // memoized: one handshake per app lifetime; later callers join it
-  let ack = null;
+/** getPages() → the window's live editor pages: Home first, then every project tab (project tabs 2026-12-13). */
+export function createQuitFlush({ getPages, ipcMain, editorOrigin, timeoutMs = QUIT_FLUSH_MS }) {
+  let pending = null; let pendingFor = null; // memoized per window (its Home page): later callers join it; a reopened window gets its own
+  const acks = new Map(); // page → ends its wait
   ipcMain.on('sq:quit-flushed', event => {
-    const win = getWindow();
-    try { if (!win || win.isDestroyed()) return; validateSender(event, win.webContents, editorOrigin); } catch { return; }   // a foreign frame cannot end the wait
-    ack?.();
+    try { validateSender(event, getPages(), editorOrigin); } catch { return; }   // a foreign frame cannot end the wait
+    acks.get(event.sender)?.();
   });
-  function flush() {
-    if (pending) return pending;
-    pending = new Promise(resolve => {
-      const win = getWindow();
-      if (!win || win.isDestroyed() || win.webContents.isDestroyed()) { resolve('no-window'); return; }
+  /** One page (a project tab closing): ask it to push what it holds; at most timeoutMs. */
+  function flushPage(contents) {
+    if (!contents || contents.isDestroyed()) return Promise.resolve('no-window');
+    return new Promise(resolve => {
       const timer = setTimeout(() => done('timeout'), timeoutMs);
-      const done = reason => { clearTimeout(timer); ack = null; resolve(reason); };
-      ack = () => done('flushed');
-      try { win.webContents.send('sq:flush-for-quit'); } catch { done('send-failed'); }
+      const done = reason => { clearTimeout(timer); acks.delete(contents); resolve(reason); };
+      acks.set(contents, () => done('flushed'));
+      try { contents.send('sq:flush-for-quit'); } catch { done('send-failed'); }
     });
+  }
+  /** Every page at once; 'flushed' when all answered, else the first other outcome. */
+  function flush() {
+    const pages = getPages().filter(c => !c.isDestroyed());
+    if (pending && pendingFor === pages[0]) return pending;
+    pendingFor = pages[0];
+    pending = (async () => {
+      if (!pages.length) return 'no-window';
+      const results = await Promise.all(pages.map(flushPage));
+      return results.find(r => r !== 'flushed') ?? 'flushed';
+    })();
     return pending;
   }
-  return { flush };
+  return { flush, flushPage };
 }
 
 /** The unload veto a `beforeunload` guard raises (unsaved work) must not keep a window open while the app is leaving:

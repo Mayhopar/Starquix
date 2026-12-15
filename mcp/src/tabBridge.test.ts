@@ -12,10 +12,10 @@ async function start(opts: Partial<ConstructorParameters<typeof TabBridge>[0]> =
   return { bridge, port };
 }
 
-function connectTab(port: number, token: string) {
+function connectTab(port: number, token: string, projectId = 'p1', projectName = 'P') {
   const ws = new WebSocket(`ws://127.0.0.1:${port}`);
   return new Promise<WebSocket>((resolve, reject) => {
-    ws.once('open', () => { ws.send(JSON.stringify({ type: 'hello', v: 1, token, projectId: 'p1', projectName: 'P' })); });
+    ws.once('open', () => { ws.send(JSON.stringify({ type: 'hello', v: 1, token, projectId, projectName })); });
     ws.once('message', m => { const msg = JSON.parse(String(m)); msg.type === 'hello-ok' ? resolve(ws) : reject(new Error('no hello-ok')); });
     ws.once('close', () => reject(new Error('closed')));
   });
@@ -100,5 +100,37 @@ describe('TabBridge', () => {
     await new Promise(r => setTimeout(r, 20));
     await connectTab(port, 'a'.repeat(24));
     expect(bridge.isPaired()).toBe(true);
+  });
+
+  it('keeps one tab per project: calls go to the named project, unnamed ones to the tab that paired last', async () => {
+    const { bridge, port } = await start();
+    const answer = (tab: WebSocket, who: string) => tab.on('message', m => {
+      const req = JSON.parse(String(m)); tab.send(JSON.stringify({ id: req.id, result: who }));
+    });
+    const a = await connectTab(port, 'a'.repeat(24), 'pa', 'Site A'); answer(a, 'A');
+    const b = await connectTab(port, 'a'.repeat(24), 'pb', 'Site B'); answer(b, 'B');
+    expect(a.readyState).toBe(WebSocket.OPEN);
+    expect(bridge.pairedProjects().map(p => p.projectId)).toEqual(['pa', 'pb']);
+    expect(await bridge.callTool('x', {}, 200, 'pa')).toBe('A');
+    expect(await bridge.callTool('x', {}, 200, 'pb')).toBe('B');
+    expect(await bridge.callTool('x', {}, 200)).toBe('B');
+    // A's tab closes: its folder's agent is told to open it, never routed to B; unnamed calls still reach B.
+    a.close(); await new Promise(r => setTimeout(r, 50));
+    await expect(bridge.callTool('x', {}, 200, 'pa')).rejects.toMatchObject({ code: 'NOT_CONNECTED', message: expect.stringContaining('"Site A" isn\'t open in Starquix') });
+    expect(await bridge.callTool('x', {}, 200)).toBe('B');
+    expect(bridge.isPaired('pa')).toBe(false);
+    expect(bridge.isPaired()).toBe(true);
+  });
+
+  it('a tab dropping fails only its own in-flight calls', async () => {
+    const { bridge, port } = await start({ callTimeoutMs: 2000 });
+    const a = await connectTab(port, 'a'.repeat(24), 'pa');
+    const b = await connectTab(port, 'a'.repeat(24), 'pb');
+    b.on('message', m => { const req = JSON.parse(String(m)); setTimeout(() => b.send(JSON.stringify({ id: req.id, result: 'B' })), 100); });
+    const onA = bridge.callTool('x', {}, 2000, 'pa');
+    const onB = bridge.callTool('x', {}, 2000, 'pb');
+    a.close();
+    await expect(onA).rejects.toMatchObject({ code: 'DISCONNECTED' });
+    expect(await onB).toBe('B');
   });
 });

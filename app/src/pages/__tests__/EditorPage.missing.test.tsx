@@ -25,3 +25,15 @@ it('an unknown project id lands on Projects, not on a recovery banner', async ()
   expect(await screen.findByText('Projects')).toBeInTheDocument();
   expect(router.state.location.pathname).toBe('/');
 });
+
+it('desktop project tab: an unknown project closes its tab (Projects comes forward) and renders nothing', async () => {
+  const close = vi.fn(async () => {});
+  (globalThis as { sqDesktop?: unknown }).sqDesktop = { tabs: { id: 'local_1abc2', close } };
+  try {
+    const router = createMemoryRouter([{ path: '/editor/*', element: <EditorPage /> }, { path: '/', element: <div>Projects</div> }], { initialEntries: ['/editor/local_1abc2'] });
+    await act(async () => { render(<RouterProvider router={router} />); });
+    expect(close).toHaveBeenCalledWith('local_1abc2');
+    expect(router.state.location.pathname).toBe('/editor/local_1abc2');
+    expect(screen.queryByText('Editor mounted')).toBeNull();
+  } finally { delete (globalThis as { sqDesktop?: unknown }).sqDesktop; }
+});

@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, afterEach } from 'vitest';
-import { render, screen, fireEvent, cleanup } from '@testing-library/react';
-import { ReplyFeed } from './AIActivityFeed';
+import { render, screen, fireEvent, cleanup, renderHook } from '@testing-library/react';
+import { ReplyFeed, useElapsed } from './AIActivityFeed';
 import type { AIActivity, AIMessage } from '@/ai/types';
 
 // SVG imports resolve to data-URL strings under vitest; stub them as components
@@ -77,5 +77,17 @@ describe('ReplyFeed', () => {
     hover('Updating classes on Hero');
     expect(spy).not.toHaveBeenCalled();
     window.removeEventListener('sq:ai-highlight', spy);
+  });
+});
+
+describe('useElapsed', () => {
+  it('a new run counts from its start, not from the last tick of the one before', () => {
+    vi.useFakeTimers();
+    try {
+      const { result, rerender } = renderHook(({ active }) => useElapsed(active), { initialProps: { active: false } });
+      vi.advanceTimersByTime(6000); // idle: no ticks, the stored time goes stale
+      rerender({ active: true });
+      expect(Date.now() - result.current).toBeLessThan(1000); // was 6000: "Working for -6s"
+    } finally { vi.useRealTimers(); }
   });
 });

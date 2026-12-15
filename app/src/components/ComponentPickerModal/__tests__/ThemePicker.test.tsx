@@ -10,6 +10,10 @@ const lib = {
   themes: [{ _id: 't1', name: 'Agency kit', slug: 'agency-kit', componentCount: 3, createdAt: '' }],
   activeTheme: 'starquix',
   setActiveTheme: vi.fn(async () => {}),
+  enabledUploads: [] as string[],
+  setUploadEnabled: vi.fn(async () => {}),
+  hiddenBuiltIns: [] as string[],
+  setBuiltInsHidden: vi.fn(async () => {}),
   deleteTheme: vi.fn(async () => undoDelete),
   uploadNewTheme: vi.fn(async () => 'new-id'),
 };
@@ -27,26 +31,60 @@ function Harness() {
     </>
   );
 }
-const open = () => fireEvent.click(screen.getByRole('button', { name: 'Theme: Starquix' }));
+const open = () => fireEvent.click(screen.getByRole('button', { name: /^Libraries: / }));
+const row = (name: string) => screen.getByRole('menuitemcheckbox', { name: new RegExp(name) });
 const pickZip = (file: File) => act(async () => {
   fireEvent.change(screen.getByTestId('theme-upload-input'), { target: { files: [file] } });
 });
 
 describe('ThemePicker (⌘K tab row)', () => {
-  beforeEach(() => { vi.clearAllMocks(); lib.activeTheme = 'starquix'; });
+  beforeEach(() => { vi.clearAllMocks(); lib.activeTheme = 'starquix'; lib.enabledUploads = []; lib.hiddenBuiltIns = []; });
 
-  it('shows the active theme and lists built-ins, uploads and Upload theme… as menu items', () => {
+  it('lists every library with its on/off checkbox; the button names the ones that are on', () => {
+    lib.enabledUploads = ['t1'];
     render(<Harness />);
+    expect(screen.getByRole('button', { name: 'Libraries: Starquix, Agency kit' })).toBeInTheDocument();
     open();
-    expect(screen.getAllByRole('menuitem').map((m) => m.textContent?.replace(/\s+/g, ' ').trim())).toEqual(
-      ['Starquix', 'Classic', 'Agency kit', 'Upload theme…']);
+    expect(screen.getAllByRole('menuitemcheckbox').map((m) => [m.textContent?.trim(), m.getAttribute('aria-checked')]))
+      .toEqual([['Starquix', 'true'], ['Classic', 'false'], ['Agency kit', 'true']]);
+    expect(screen.getByRole('menuitem', { name: /Upload library…/ })).toBeInTheDocument();
   });
 
-  it('picking a theme saves it for the project', () => {
+  it('Starquix and Classic: checking one switches to it, unchecking the one that is on leaves none; the menu stays open', () => {
     render(<Harness />);
     open();
-    fireEvent.click(screen.getByText('Classic'));
-    expect(lib.setActiveTheme).toHaveBeenCalledWith('classic');
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Show Classic' }));
+    expect(lib.setActiveTheme).toHaveBeenLastCalledWith('classic');
+    fireEvent.click(row('Starquix'));
+    expect(lib.setActiveTheme).toHaveBeenLastCalledWith('none');
+    expect(screen.getAllByRole('menuitemcheckbox')).toHaveLength(3);
+  });
+
+  it('an upload switches on and off for this project only', () => {
+    render(<Harness />);
+    open();
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Show Agency kit' }));
+    expect(lib.setUploadEnabled).toHaveBeenLastCalledWith('t1', true);
+    expect(lib.deleteTheme).not.toHaveBeenCalled();
+  });
+
+  it('components deleted in Assets come back from the menu; with none deleted there is no such item', () => {
+    render(<Harness />);
+    open();
+    expect(screen.queryByRole('menuitem', { name: /deleted component/ })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: /^Libraries: / })); // close
+    lib.hiddenBuiltIns = ['library/Hero2.astro', 'library/Hero3.astro'];
+    open();
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Show 2 deleted components' }));
+    expect(lib.setBuiltInsHidden).toHaveBeenCalledWith(['library/Hero2.astro', 'library/Hero3.astro'], false);
+  });
+
+  it('the trash on a built-in that is on removes it from this project; one that is off has no trash', () => {
+    render(<Harness />);
+    open();
+    expect(screen.queryByRole('button', { name: 'Remove from this project: Classic' })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Remove from this project: Starquix' }));
+    expect(lib.setActiveTheme).toHaveBeenCalledWith('none');
   });
 
   // Owner 2026-11-10: delete anything AND undo — the upload goes at once and ⌘Z brings it back (rows outside the doc).
@@ -54,7 +92,7 @@ describe('ThemePicker (⌘K tab row)', () => {
     undo.take.mockReturnValue(undo.commit);
     render(<Harness />);
     open();
-    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Delete Agency kit' })); });
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Delete library: Agency kit' })); });
     expect(lib.deleteTheme).toHaveBeenCalledWith('t1');
     expect(screen.queryByText('Delete Agency kit?')).toBeNull();
     expect(undo.commit).toHaveBeenCalledTimes(1);
@@ -64,7 +102,7 @@ describe('ThemePicker (⌘K tab row)', () => {
     effect.forward(); expect(lib.deleteTheme).toHaveBeenCalledTimes(2);
   });
 
-  it('a ZIP upload becomes the project theme; a non-ZIP gets an inline notice, nothing stored', async () => {
+  it('a ZIP upload is switched on in this project; a non-ZIP gets an inline notice, nothing stored', async () => {
     render(<Harness />);
     await pickZip(new File(['x'], 'kit.txt', { type: 'text/plain' }));
     expect(screen.getByRole('alert')).toHaveTextContent('kit.txt was not added. Choose a ZIP file.');
@@ -73,7 +111,7 @@ describe('ThemePicker (⌘K tab row)', () => {
     const zip = new File(['PK'], 'Agency kit 2.zip', { type: 'application/zip' });
     await pickZip(zip);
     expect(lib.uploadNewTheme).toHaveBeenCalledWith('Agency kit 2', zip);
-    expect(lib.setActiveTheme).toHaveBeenCalledWith('upload:new-id');
+    expect(lib.setUploadEnabled).toHaveBeenCalledWith('new-id', true);
     expect(screen.queryByRole('alert')).toBeNull();
   });
 
@@ -87,6 +125,6 @@ describe('ThemePicker (⌘K tab row)', () => {
     await pickZip(new File(['PK'], 'kit.zip'));
     expect(screen.getByRole('alert')).toHaveTextContent('kit.zip was not added. Check the ZIP and try again.');
     expect(screen.getByRole('alert')).not.toHaveTextContent('IDBDatabase');
-    expect(lib.setActiveTheme).not.toHaveBeenCalled();
+    expect(lib.setUploadEnabled).not.toHaveBeenCalled();
   });
 });

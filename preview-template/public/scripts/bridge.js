@@ -1696,6 +1696,11 @@ IFrameBridge.prototype.updateAttribute = function(element, attr, value) {
 
   
 
+  // Design mode: pointer cursors, and CSS animations the Motion tab edits (its animate-[sq-*] and tailwindcss-animate's
+  // animate-in) off, so elements sit at their own look and stay selectable; the tab previews them with MOTION_PREVIEW
+  // (geometry.ts), which runs Web Animations that this rule does not touch.
+  var SQ_DESIGN_MODE_CSS = 'body * { cursor: pointer !important; } body { cursor: default !important; } .animate-in, [class*="animate-[sq-"] { animation: none !important; }';
+
   IFrameBridge.prototype.injectDesignModeStyles = function() {
     if (this.styleElement) return;
     var self = this;
@@ -1704,7 +1709,7 @@ IFrameBridge.prototype.updateAttribute = function(element, attr, value) {
       if (self.styleElement) return;
       self.styleElement = document.createElement('style');
       self.styleElement.id = 'sq-design-mode-styles';
-      self.styleElement.textContent = 'body * { cursor: pointer !important; } body { cursor: default !important; }';
+      self.styleElement.textContent = SQ_DESIGN_MODE_CSS;
       (document.head || document.documentElement).appendChild(self.styleElement);
       self.updateDesignModeStyles();
       self.injectMediaPlaceholderStyles();
@@ -1737,7 +1742,7 @@ IFrameBridge.prototype.updateAttribute = function(element, attr, value) {
   IFrameBridge.prototype.updateDesignModeStyles = function() {
     if (!this.styleElement) return;
     if (this.mode === 'design') {
-      this.styleElement.textContent = 'body * { cursor: pointer !important; } body { cursor: default !important; }';
+      this.styleElement.textContent = SQ_DESIGN_MODE_CSS;
     } else {
       this.styleElement.textContent = '';
     }
@@ -3040,6 +3045,7 @@ IFrameBridge.prototype.toggleDesignModeListeners = function(add) {
     this._handlers['PICK_ELEMENT_AT_POINT'] = function(p) { self.handlePickElementAtPoint(p); };
     this._handlers['FIND_ELEMENT'] = function(p) { self.handleFindElement(p); };
     this._handlers['SET_ELEMENT_STYLE'] = function(p) { self.handleSetElementStyle(p); };
+    this._handlers['MOTION_PREVIEW'] = function(p) { self.handleMotionPreview(p); };
 
 
     // Asset transfer (blob from editor → iframe-origin blob URL)
@@ -3447,6 +3453,41 @@ IFrameBridge.prototype.toggleDesignModeListeners = function(add) {
       });
       self.reportContentHeight();
     });
+  };
+
+  // Motion tab (MOTION_PREVIEW): play or seek key point animations with the Web Animations API, built from the panel's
+  // model so it works before the project's CSS has the new keyframes. One Web Animation per element: the timeline plays
+  // and scrubs many at once. A seek reports the new rects, so the selection box follows the held pose.
+  IFrameBridge.prototype.handleMotionPreview = function(payload) {
+    var self = this;
+    var previews = this._motionPreviews || (this._motionPreviews = {});
+    // Every end of a preview (stop, finish, a new one) re-measures, so the selection box sits on the element.
+    function end(key) {
+      var anim = previews[key];
+      if (!anim) return;
+      anim.cancel();
+      delete previews[key];
+      self.scheduleRectsUpdate();
+    }
+    if (!payload) return;
+    if (!payload.key) { if (payload.action === 'stop') Object.keys(previews).forEach(end); return; }
+    var key = payload.key;
+    end(key);
+    if (payload.action === 'stop') return;
+    var element = this.findElementByKey(key);
+    if (!element || typeof element.animate !== 'function') return;
+    var anim = element.animate(payload.keyframes || [], {
+      duration: Math.max(1, payload.duration || 0), delay: payload.delay || 0,
+      iterations: payload.iterations || 1, fill: 'both',
+    });
+    previews[key] = anim;
+    if (payload.action === 'seek') {
+      anim.pause();
+      anim.currentTime = Math.max(0, payload.time || 0);
+      this.scheduleRectsUpdate();
+      return;
+    }
+    anim.onfinish = function() { if (previews[key] === anim) end(key); };
   };
 
   IFrameBridge.prototype.handleSetElementStyle = function(payload) {

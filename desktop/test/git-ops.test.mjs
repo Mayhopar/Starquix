@@ -21,10 +21,10 @@ const rejectsWith = async (p, code) => { const e = await p.then(() => null, x =>
 const signedOut = { token: async () => null, user: async () => null, start: async () => { throw new Error('x'); }, cancel() {}, signOut: async () => {} };
 
 it('allowlist: exactly the planned ops; unknown op and non-object args are refused', async () => {
-  expect(GIT_OPS.sort()).toEqual(['abort', 'agentBuilt', 'agentConnect', 'agentDeploy', 'agentGitHub', 'agentGitHubStart', 'agentKick', 'agentSite', 'agentStatus', 'agentUpdate', 'branches', 'cloudflareAccount', 'cloudflareAddress', 'cloudflareConnect', 'cloudflareDisconnect',
+  expect(GIT_OPS.sort()).toEqual(['abort', 'agentBuilt', 'agentConnect', 'agentDeploy', 'agentGitHub', 'agentGitHubStart', 'agentKick', 'agentSite', 'agentStatus', 'agentUpdate', 'branches', 'cloudflareAccount', 'cloudflareAddress', 'cloudflareCatchUp', 'cloudflareConnect', 'cloudflareDisconnect',
     'cloudflareDomain', 'cloudflarePublish', 'cloudflareSearch', 'cloudflareStatus', 'cloudflareUnpublish', 'createBranch', 'deployStatus', 'disconnect', 'discard',
     'finish', 'history', 'inspectRepo', 'makePublic', 'pagesBranch', 'publish', 'publishChanges', 'publishInto', 'pull', 'push', 'refresh', 'repos', 'resolve', 'restore', 'save',
-    'setHost', 'signIn', 'signInCancel', 'signInWait', 'signOut', 'status', 'switchBranch', 'typeCheck', 'user'].sort());
+    'scheduleSetup', 'scheduleStatus', 'setHost', 'signIn', 'signInCancel', 'signInWait', 'signOut', 'status', 'switchBranch', 'typeCheck', 'user'].sort());
   const ctx = createGitContext({ auth: signedOut, http });
   const dir = await tmp();
   await rejectsWith(runGitOp(ctx, dir, 'constructor', {}), 'invalid');
@@ -243,7 +243,7 @@ function fakeCloudflare(over = {}) {
 }
 function cfCtx(cf, build = async () => BUILT) {
   const builds = [];
-  const ctx = createGitContext({ auth: signedOut, http, cloudflare: cf, build: async dir => { builds.push(dir); return build(dir); } });
+  const ctx = createGitContext({ auth: signedOut, http, cloudflare: cf, build: async (dir, opts) => { builds.push(dir); return build(dir, opts); } });
   return Object.assign(ctx, { builds });
 }
 const cfg = (dir, key) => createEngine(dir, { http }).config(key);
@@ -745,4 +745,115 @@ it('48. GitHub does not let the site branch deploy → siteBlocked; a wildcard e
     const fresh = await pagesSite({ github: { defaultBranch: async () => 'debugging', pagesRule: async () => r } });
     expect((await runGitOp(fresh.ctx, fresh.dir, 'deployStatus')).siteBlocked).toBe(false);
   }
+});
+
+const SCHEDULE = '.github/workflows/starquix-schedule.yml';
+const scheduled = async (host, github, files = {}) => {
+  const ctx = createGitContext({ auth: signedOut, http, github: { repo: async () => ({ private: false }), ...github } }); const dir = await tmp(); await onGithub(ctx, dir);
+  if (host) await createEngine(dir, { http }).setConfig('starquix.host', host);
+  for (const [f, t] of Object.entries(files)) { await fsp.mkdir(path.dirname(path.join(dir, f)), { recursive: true }); await fsp.writeFile(path.join(dir, f), t); }
+  const exists = () => fsp.access(path.join(dir, SCHEDULE)).then(() => true, () => false);
+  return { ctx, dir, exists };
+};
+
+it('scheduleSetup pages: a check writes nothing; write: true writes the workflow; the hook secret is never asked', async () => {
+  const { ctx, dir, exists } = await scheduled('pages', { hasSecret: async () => { throw new Error('asked'); } });
+  expect(await runGitOp(ctx, dir, 'scheduleSetup')).toEqual({ host: 'pages', public: true, wrote: false });
+  expect(await exists()).toBe(false);
+  expect(await runGitOp(ctx, dir, 'scheduleSetup', { write: true })).toEqual({ host: 'pages', public: true, wrote: true });
+  expect(await exists()).toBe(true);
+});
+
+it('scheduleSetup netlify: writes the workflow once the hook secret exists', async () => {
+  const asked = [];
+  const { ctx, dir, exists } = await scheduled('netlify', { repo: async () => ({ private: true }), hasSecret: async (...a) => { asked.push(a); return true; } });
+  expect(await runGitOp(ctx, dir, 'scheduleSetup', { write: true })).toEqual({ host: 'netlify', public: false, wrote: true });
+  expect(asked).toEqual([['o', 'site', 'STARQUIX_DEPLOY_HOOK']]);
+  expect(await exists()).toBe(true);
+});
+
+it('scheduleSetup vercel without the secret: writes nothing, returns the page that adds it', async () => {
+  const { ctx, dir, exists } = await scheduled('vercel', { hasSecret: async () => false });
+  expect(await runGitOp(ctx, dir, 'scheduleSetup', { write: true }))
+    .toEqual({ host: 'vercel', public: true, wrote: false, secretUrl: 'https://github.com/o/site/settings/secrets/actions/new' });
+  expect(await exists()).toBe(false);
+});
+
+it("scheduleSetup pages with the repo's own Pages workflow: writes nothing, names that workflow", async () => {
+  const { ctx, dir, exists } = await scheduled('pages', {}, { '.github/workflows/deploy.yml': 'steps:\n  - uses: actions/deploy-pages@v4\n' });
+  expect(await runGitOp(ctx, dir, 'scheduleSetup', { write: true })).toEqual({ host: 'pages', public: true, wrote: false, own: 'deploy.yml' });
+  expect(await exists()).toBe(false);
+});
+
+it('scheduleSetup: cloudflare and an unpublished site get no workflow', async () => {
+  const cf = await scheduled('cloudflare', { repo: async () => { throw new Error('asked'); } });
+  expect(await runGitOp(cf.ctx, cf.dir, 'scheduleSetup', { write: true })).toEqual({ host: 'cloudflare', wrote: false });
+  expect(await cf.exists()).toBe(false);
+  const none = await scheduled(null, {});
+  expect(await runGitOp(none.ctx, none.dir, 'scheduleSetup', { write: true })).toEqual({ host: null, wrote: false });
+});
+
+it('scheduleStatus: a workflow GitHub turned off for inactivity is turned back on', async () => {
+  const enabled = [];
+  const { ctx, dir } = await scheduled('pages', { workflowState: async () => 'disabled_inactivity', enableWorkflow: async (...a) => { enabled.push(a); } });
+  expect(await runGitOp(ctx, dir, 'scheduleStatus')).toEqual({ state: 'active', reenabled: true });
+  expect(enabled).toEqual([['o', 'site', 'starquix-schedule.yml']]);
+  const on = await scheduled('pages', { workflowState: async () => 'active', enableWorkflow: async () => { throw new Error('enabled'); } });
+  expect(await runGitOp(on.ctx, on.dir, 'scheduleStatus')).toEqual({ state: 'active' });
+  const refused = await scheduled('pages', { workflowState: async () => 'disabled_inactivity', enableWorkflow: async () => { throw new Error('403'); } });
+  expect(await runGitOp(refused.ctx, refused.dir, 'scheduleStatus')).toEqual({ state: 'disabled_inactivity' });
+});
+
+const TODAY = new Date().toISOString().slice(0, 10);
+const POST = 'src/content/blog/a.mdx';
+/** A Cloudflare site published with one post dated `date`; its upload day moved back to 2000-01-01. */
+const cfScheduled = async (date, build) => {
+  const cf = fakeCloudflare(); const ctx = cfCtx(cf, build); const dir = await tmp();
+  await fsp.mkdir(path.join(dir, 'src/content/blog'), { recursive: true });
+  await fsp.writeFile(path.join(dir, POST), `---\ndate: ${date}\n---\nPublished`);
+  await runGitOp(ctx, dir, 'cloudflarePublish', PUBLISH());
+  expect(await cfg(dir, 'starquix.cloudflareUploadedOn')).toBe(TODAY);
+  return { cf, ctx, dir, old: () => createEngine(dir, { http }).setConfig('starquix.cloudflareUploadedOn', '2000-01-01') };
+};
+
+it('cloudflareCatchUp: a post of the published version came due → rebuilds that version, uploads, records the day', async () => {
+  const filled = [];
+  const { cf, ctx, dir, old } = await cfScheduled(TODAY, async (_dir, opts) => {
+    if (opts?.fill) { const site = await tmp(); await opts.fill(site); filled.push(await fsp.readFile(path.join(site, POST), 'utf8')); }
+    return BUILT;
+  });
+  expect(await runGitOp(ctx, dir, 'cloudflareCatchUp')).toEqual({ ran: false }); // uploaded today already
+  await old();
+  await fsp.writeFile(path.join(dir, POST), 'an unpublished edit');
+  const uploads = cf.log.length;
+  expect(await runGitOp(ctx, dir, 'cloudflareCatchUp')).toEqual({ ran: true });
+  expect(filled).toEqual([`---\ndate: ${TODAY}\n---\nPublished`]); // the published commit, never the folder
+  expect(cf.log.slice(uploads)).toEqual(['upload:a1:my-site:2']);
+  expect(await cfg(dir, 'starquix.cloudflareUploadedOn')).toBe(TODAY);
+  expect(await cfg(dir, 'starquix.cloudflareProbe')).toBe(`${INDEX_HASH} /`);
+  expect(await fsp.readFile(path.join(dir, POST), 'utf8')).toBe('an unpublished edit');
+});
+
+it('cloudflareCatchUp does nothing: no post due, another host, nothing published', async () => {
+  const later = await cfScheduled('2999-01-01'); await later.old();
+  expect(await runGitOp(later.ctx, later.dir, 'cloudflareCatchUp')).toEqual({ ran: false });
+  expect(later.ctx.builds).toHaveLength(1); // the publish only
+  await createEngine(later.dir, { http }).setConfig('starquix.host', 'netlify');
+  expect(await runGitOp(later.ctx, later.dir, 'cloudflareCatchUp')).toEqual({ ran: false });
+  const ctx = cfCtx(fakeCloudflare()); const fresh = await tmp();
+  expect(await runGitOp(ctx, fresh, 'cloudflareCatchUp')).toEqual({ ran: false });
+  expect(ctx.builds).toEqual([]);
+});
+
+it('cloudflareCatchUp signed in to another account: refused, the error kept for the Publish panel', async () => {
+  const { cf, ctx, dir, old } = await cfScheduled(TODAY); await old();
+  cf.state.account = { id: 'a2', name: 'Other' };
+  await rejectsWith(runGitOp(ctx, dir, 'cloudflareCatchUp'), 'invalid');
+  expect(await cfg(dir, 'starquix.cloudflareCatchUpError')).toBe('Sign in to the Cloudflare account this site was published with');
+  expect(ctx.builds).toHaveLength(1);
+  cf.state.account = { id: 'a1', name: 'Mine' };
+  expect((await runGitOp(ctx, dir, 'cloudflareStatus')).catchUpError).toBe('Sign in to the Cloudflare account this site was published with');
+  expect(await runGitOp(ctx, dir, 'cloudflareCatchUp')).toEqual({ ran: true });
+  expect(await cfg(dir, 'starquix.cloudflareCatchUpError')).toBe(null);
+  expect((await runGitOp(ctx, dir, 'cloudflareStatus')).catchUpError).toBeUndefined();
 });
