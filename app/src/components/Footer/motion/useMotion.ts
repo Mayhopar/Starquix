@@ -4,7 +4,7 @@
  * through rewriteLocalFile (one durable write, one ⌘Z), the class through the class store. Previews go to every
  * canvas frame through MOTION_PREVIEW (forwarded by ViewportFrame).
  */
-import { useContext, useEffect, useMemo, useState, useSyncExternalStore } from 'react';
+import { useCallback, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { useSelectedElement, useScannedElements, type ScannedElement } from '@/context/SelectionContext';
 import { useClassStore } from '@/context/ClassStoreContext';
 import { useUndoContext } from '@/context/UndoContext';
@@ -13,6 +13,8 @@ import { parseSourceLocationFromKey } from '@/utils/sourceLocationKey';
 import { getGestureScope } from '@/components/ui/valueGesture';
 import BreakpointContext from '@/context/BreakpointContext';
 import type { MotionPreviewMessage } from '@/bridge/types';
+import { getActiveSaveProjectId } from '@/services/pendingProjectMutations';
+import { getDurableEditStatus, subscribeDurableEditStatus } from '@/services/durableEdits/status';
 import {
   findKeyframes, foundOrder, keyframesCss, newName, previewOf, previewTime, readElementMotion, setPose, upsertKeyframes,
   writeMotionClasses, type ElementMotion, type FoundAnimation, type Motion, type MotionAxis, type Pose,
@@ -20,6 +22,9 @@ import {
 import { askFrames } from './motionQuery';
 import { CONFIG_FILES, mergeSources, partFiles, type SourceKeyframe } from './keyframeSources';
 import { writeFound } from './keyframeWrite';
+import { usePlayback, remap, type Playback } from './usePlayback';
+import type { Mode } from './playbackSource';
+import type { Scope } from './playbackEdit';
 
 // ── Shared state: the timeline's axis and playhead, and each file's keyframes ──
 
@@ -73,39 +78,100 @@ const fileOfKey = (key: string) => parseSourceLocationFromKey(key)?.file ?? key;
 let animations: Map<string, FoundAnimation[]> | null = null;
 /** The Tailwind config and parts: each file's text in merge order, and their keyframes (null = not read yet). */
 let parts: { files: string[]; texts: Map<string, string | null>; merged: Map<string, SourceKeyframe> } | null = null;
-let askingAnimations: Promise<void> | null = null;
-let readingParts: Promise<void> | null = null;
+let activeBreakpoint = 'xs';
 
 /** The last report as JSON: a rescan that reports the same animations keeps the read, so rows do not re-read. */
 let animationsJson = '';
 
-function loadAnimations(breakpoint: string) {
-  askingAnimations ??= askFrames<FoundAnimation[]>({ kind: 'animations' }, breakpoint).then((list) => {
-    const json = JSON.stringify(list ?? []);
-    if (animations && json === animationsJson) return;
+type FrameJob = { breakpoint: string; force: boolean; generation: number };
+let frameGeneration = 0;
+let frameActive: FrameJob | null = null;
+let frameRequested: FrameJob | null = null;
+let frameWaiters: Array<() => void> = [];
+
+function applyAnimations(list: FoundAnimation[] | null, force: boolean) {
+  const json = JSON.stringify(list ?? []);
+  if (json === animationsJson && !force) return;
+  if (json !== animationsJson) {
     const next = new Map<string, FoundAnimation[]>();
     for (const a of list ?? []) next.set(a.key, [...next.get(a.key) ?? [], a]);
-    animations = next; animationsJson = json; filesVersion++; emit();
-  }).finally(() => { askingAnimations = null; });
-  return askingAnimations;
+    animations = next; animationsJson = json;
+  }
+  filesVersion++; emit();
+}
+
+function startFrameJob(job: FrameJob) {
+  frameActive = job;
+  frameRequested = null;
+  void askFrames<FoundAnimation[]>({ kind: 'animations' }, job.breakpoint).catch(() => null).then((list) => {
+    if (frameActive !== job) return;
+    frameActive = null;
+    if (job.generation === frameGeneration) applyAnimations(list, job.force);
+    if (frameRequested) { const next = frameRequested; frameRequested = null; startFrameJob(next); }
+    else { const waiters = frameWaiters; frameWaiters = []; waiters.forEach(resolve => resolve()); }
+  });
+}
+
+/** Coalesces invalidations; a superseding breakpoint request starts at once, other invalidations trail the read. */
+function queueFrameRefresh(breakpoint: string, force = false, supersede = false): Promise<void> {
+  const job: FrameJob = { breakpoint, force, generation: ++frameGeneration };
+  const waiter = new Promise<void>(resolve => frameWaiters.push(resolve));
+  if (!frameActive || supersede) {
+    if (supersede) frameRequested = null;
+    startFrameJob(job);
+  } else {
+    frameRequested = job;
+  }
+  return waiter;
 }
 
 const merge = (files: string[], texts: Map<string, string | null>) => mergeSources(files.map(f => [f, texts.get(f) ?? null]));
 
-function loadParts() {
-  readingParts ??= (async () => {
-    const read = (f: string) => readLocalFile(f).catch(() => null);
-    // The first config that exists wins (CONFIG_FILES order).
-    const configs = await Promise.all(CONFIG_FILES.map(read));
-    const i = configs.findIndex(t => t !== null);
-    const files = i < 0 ? [] : partFiles(CONFIG_FILES[i], configs[i]!);
-    const texts = new Map<string, string | null>(i < 0 ? [] : [[CONFIG_FILES[i], configs[i]], ...await Promise.all(files.slice(1).map(async f => [f, await read(f)] as const))]);
-    // Unchanged files keep the read, so a rescan does not re-read every row.
-    if (parts && files.join() === parts.files.join() && files.every(f => texts.get(f) === parts!.texts.get(f))) return;
-    parts = { files, texts, merged: merge(files, texts) };
-    filesVersion++; emit();
-  })().finally(() => { readingParts = null; });
-  return readingParts;
+type PartsJob = { force: boolean; generation: number };
+let partsGeneration = 0;
+let partsActive: PartsJob | null = null;
+let partsRequested: PartsJob | null = null;
+let partsWaiters: Array<() => void> = [];
+
+async function readPartsData() {
+  const read = (f: string) => readLocalFile(f).catch(() => null);
+  // The first config that exists wins (CONFIG_FILES order).
+  const configs = await Promise.all(CONFIG_FILES.map(read));
+  const i = configs.findIndex(t => t !== null);
+  const files = i < 0 ? [] : partFiles(CONFIG_FILES[i], configs[i]!);
+  const texts = new Map<string, string | null>(i < 0 ? [] : [[CONFIG_FILES[i], configs[i]], ...await Promise.all(files.slice(1).map(async f => [f, await read(f)] as const))]);
+  return { files, texts };
+}
+
+function applyParts(data: { files: string[]; texts: Map<string, string | null> }, force: boolean) {
+  const { files, texts } = data;
+  // Unchanged files keep the read, so a rescan does not re-read every row.
+  if (parts && files.join() === parts.files.join() && files.every(f => texts.get(f) === parts!.texts.get(f))) {
+    if (force) { filesVersion++; emit(); }
+    return;
+  }
+  parts = { files, texts, merged: merge(files, texts) };
+  filesVersion++; emit();
+}
+
+function startPartsJob(job: PartsJob) {
+  partsActive = job;
+  partsRequested = null;
+  void readPartsData().then((data) => {
+    if (partsActive !== job) return;
+    partsActive = null;
+    if (job.generation === partsGeneration) applyParts(data, job.force);
+    if (partsRequested) { const next = partsRequested; partsRequested = null; startPartsJob(next); }
+    else { const waiters = partsWaiters; partsWaiters = []; waiters.forEach(resolve => resolve()); }
+  });
+}
+
+function queuePartsRefresh(force = false): Promise<void> {
+  const job: PartsJob = { force, generation: ++partsGeneration };
+  const waiter = new Promise<void>(resolve => partsWaiters.push(resolve));
+  if (!partsActive) startPartsJob(job);
+  else partsRequested = job;
+  return waiter;
 }
 
 function setPartText(file: string, text: string) {
@@ -141,15 +207,72 @@ export function useMotionItems(only?: string | null): MotionItem[] {
     wanted.forEach(f => void loadFile(f));
   }, [scannedElements]); // eslint-disable-line react-hooks/exhaustive-deps
   // Each scan asks again: a scan follows each page reload, an agent's edits included. A selection change does not.
-  useEffect(() => { void loadAnimations(breakpoint); void loadParts(); }, [all, breakpoint]);
-  // A raw-file undo/redo (Tailwind config and parts) changes the keyframe source: re-read it.
   useEffect(() => {
+    const changed = activeBreakpoint !== breakpoint;
+    activeBreakpoint = breakpoint;
+    void queueFrameRefresh(breakpoint, false, changed);
+    void queuePartsRefresh(false);
+  }, [all, breakpoint]);
+  // Class-store changes (a write, undo or redo) can change the running animations: invalidate the frame report.
+  const storeSignature = useMemo(() => { try { return JSON.stringify(store ?? {}); } catch { return ''; } }, [store]);
+  const lastStoreSignature = useRef(storeSignature);
+  useEffect(() => {
+    if (lastStoreSignature.current === storeSignature) return;
+    lastStoreSignature.current = storeSignature;
+    void queueFrameRefresh(activeBreakpoint, true);
+  }, [storeSignature]);
+  const scanFiles = useMemo(() => {
+    const set = new Set<string>();
+    for (const el of all) {
+      const file = el.sourceLocation?.file ?? parseSourceLocationFromKey(el.key)?.file;
+      if (file) set.add(file);
+    }
+    for (const file of parts?.files ?? []) set.add(file);
+    for (const file of CONFIG_FILES) set.add(file);
+    return set;
+  }, [all, version]); // eslint-disable-line react-hooks/exhaustive-deps
+  const scanFilesRef = useRef(scanFiles);
+  scanFilesRef.current = scanFiles;
+  const partsFilesRef = useRef<string[]>([]);
+  partsFilesRef.current = parts?.files ?? [];
+  // Accepted durable edits, undo/redo and outside file changes invalidate the shared frame and source reads.
+  useEffect(() => {
+    const isRelevant = (file: string) => scanFilesRef.current.has(file);
+    const touchesParts = (files: string[]) => files.some(file => partsFilesRef.current.includes(file) || CONFIG_FILES.includes(file));
+    const onFilesChanged = (e: Event) => {
+      const detail = (e as CustomEvent<{ files?: string[]; gone?: string[]; projectId?: string }>).detail;
+      const active = getActiveSaveProjectId();
+      if (detail?.projectId && active && detail.projectId !== active) return;
+      const files = [...(detail?.files ?? []), ...(detail?.gone ?? [])];
+      if (!files.some(isRelevant)) return;
+      if (touchesParts(files)) void queuePartsRefresh(true);
+      void queueFrameRefresh(activeBreakpoint, true);
+    };
     const onRawFileChanged = (e: Event) => {
       const files = (e as CustomEvent<{ files?: string[] }>).detail?.files ?? [];
-      if (files.some(file => parts?.files.includes(file))) void Promise.resolve(readingParts).finally(() => loadParts());
+      if (!files.some(isRelevant)) return;
+      if (touchesParts(files)) void queuePartsRefresh(true);
+      void queueFrameRefresh(activeBreakpoint, true);
     };
+    window.addEventListener('sq:files-changed', onFilesChanged);
     window.addEventListener('sq:raw-file-changed', onRawFileChanged);
-    return () => window.removeEventListener('sq:raw-file-changed', onRawFileChanged);
+    const observed = new Map<string, number>();
+    const current = getActiveSaveProjectId();
+    if (current) observed.set(current, getDurableEditStatus(current).acceptedRevision);
+    const offAccepted = subscribeDurableEditStatus(() => {
+      const projectId = getActiveSaveProjectId();
+      if (!projectId) return;
+      const status = getDurableEditStatus(projectId);
+      const previous = observed.get(projectId) ?? 0;
+      if (status.acceptedRevision <= previous) return;
+      observed.set(projectId, status.acceptedRevision);
+      if (status.phase === 'accepted') void queueFrameRefresh(activeBreakpoint, true);
+    });
+    return () => {
+      window.removeEventListener('sq:files-changed', onFilesChanged);
+      window.removeEventListener('sq:raw-file-changed', onRawFileChanged);
+      offAccepted();
+    };
   }, []);
   return useMemo(() => {
     const users = animations ? usersOf(animations) : new Map<string, number>();
@@ -209,7 +332,7 @@ export function useMotionWriter() {
         }, claimSnapshot());
         return null;
       } catch (e) {
-        void loadParts();
+        void queuePartsRefresh();
         return e instanceof Error ? e.message : String(e);
       }
     }
@@ -244,14 +367,60 @@ export function autoKey(item: MotionItem, at: number, axis: MotionAxis, patch: P
   return setPose(item.read.motion ?? emptyMotion(item.element.tagName, axis), at, patch);
 }
 
+const playbackModeOf = (effect: FoundAnimation): Mode =>
+  effect.axis === 'scroll' ? 'scroll' : effect.loop ? 'loop' : 'once';
+
 /** The selected element's motion and the actions on it. */
 export function useSelectedMotion() {
   const { key } = useSelectedElement();
+  const { scannedElements: fullScan } = useScannedElements();
   const item = useMotionItems(key)[0] ?? null;
   const write = useMotionWriter();
   const motionUi = useMotionUi();
+  const revision = useSyncExternalStore(subscribe, () => filesVersion);
   const [problem, setProblem] = useState<string | null>(null);
   useEffect(() => setProblem(null), [key]);
+  const keyRef = useRef(key);
+  keyRef.current = key;
+  const changeStart = useRef<{ key: string | null; effect: FoundAnimation | null; at: number } | null>(null);
+
+  // A post-save frame report matching the requested mode remaps the playhead once; a newly selected element is untouched.
+  const refreshPlayback = useCallback(async (mode: Mode) => {
+    const captured = changeStart.current;
+    changeStart.current = null;
+    const selectedKey = keyRef.current;
+    if (captured && captured.key !== selectedKey) {
+      await queueFrameRefresh(activeBreakpoint, true);
+      return;
+    }
+    const before = captured?.effect
+      ?? (selectedKey ? foundOrder(animations?.get(selectedKey) ?? [])[0] ?? null : null);
+    const previousAt = captured?.at ?? ui.at;
+    await queueFrameRefresh(activeBreakpoint, true);
+    if (keyRef.current !== selectedKey || !before || !selectedKey) return;
+    const after = foundOrder(animations?.get(selectedKey) ?? []).find(a => a.name === before.name && a.pseudo === before.pseudo);
+    if (!after || playbackModeOf(after) !== mode || playbackModeOf(before) === mode) return;
+    setMotionUi({ axis: after.axis, at: remap(previousAt, [before.start, before.end], [after.start, after.end]), recording: false });
+  }, []);
+
+  const found = item?.read.motion?.found;
+  const effects = key ? animations?.get(key) : undefined;
+  const target = found && effects ? foundOrder(effects)[0] ?? null : null;
+  const rawPlayback: Playback | null = usePlayback({
+    target, rows: fullScan, revision, refresh: refreshPlayback, onProblem: setProblem,
+  });
+  const playback: Playback | null = rawPlayback && {
+    ...rawPlayback,
+    change: async (mode: Mode, scope: Scope) => {
+      const selectedKey = keyRef.current;
+      changeStart.current = {
+        key: selectedKey,
+        effect: selectedKey ? foundOrder(animations?.get(selectedKey) ?? [])[0] ?? null : null,
+        at: ui.at,
+      };
+      await rawPlayback.change(mode, scope);
+    },
+  };
 
   const apply = async (next: Motion | null) => {
     if (!item) return;
@@ -260,7 +429,7 @@ export function useSelectedMotion() {
     setProblem(await write(item, next));
   };
   return {
-    key, item, problem, ui: motionUi, apply,
+    key, item, problem, ui: motionUi, apply, playback,
     motion: item?.read.motion ?? null,
     // A field commits once per gesture: arrow ticks only preview, a half-typed value ('stash') does nothing.
     setPose: (patch: Partial<Pose>) => {
