@@ -62,6 +62,24 @@ export async function savePlayback(
 
 const combine = (...parts: (string | null | undefined)[]) => parts.filter(Boolean).join('; ') || null;
 
+/** Small bounded memo for immutable parsed results keyed by the exact source text read this pass. */
+function memoText<T>(cache: Map<string, T>, key: string, make: () => T, limit = 8): T {
+  const hit = cache.get(key);
+  if (hit !== undefined) {
+    cache.delete(key);
+    cache.set(key, hit);
+    return hit;
+  }
+  const value = make();
+  cache.set(key, value);
+  while (cache.size > limit) {
+    const oldest = cache.keys().next().value;
+    if (oldest === undefined) break;
+    cache.delete(oldest);
+  }
+  return value;
+}
+
 function playbackToken(token: string): boolean {
   const [, utility] = splitToken(token);
   return /^!?animate-/.test(utility)
@@ -101,15 +119,20 @@ function normalizedSource(source: string): string {
   return source.replace(/\r\n/g, '\n');
 }
 
-function offsetAt(source: string, line: number, column: number): number {
-  const lines = normalizedSource(source).split('\n');
-  let offset = 0;
-  for (let i = 0; i < Math.min(line - 1, lines.length); i++) offset += lines[i].length + 1;
-  offset += Math.max(0, column - 1);
-  return offset;
+type SourceTag = { start: number; end: number; tag: string; classes: string; dynamic: boolean; opening: string };
+type ParsedSource = { tags: SourceTag[]; lineStarts: number[] };
+const sourceParseCache = new Map<string, ParsedSource>();
+
+function lineStartsOf(text: string): number[] {
+  const starts = [0];
+  for (let i = 0; i < text.length; i++) if (text.charCodeAt(i) === 10) starts.push(i + 1);
+  return starts;
 }
 
-type SourceTag = { start: number; end: number; tag: string; classes: string; dynamic: boolean; opening: string };
+function offsetFromStarts(starts: number[], line: number, column: number): number {
+  const index = Math.min(Math.max(0, line - 1), starts.length - 1);
+  return (starts[index] ?? 0) + Math.max(0, column - 1);
+}
 
 /** The opening tag starting at `<`; quotes and braces hide their contents from the closing `>`. */
 function openingTagAt(text: string, start: number): { opening: string; end: number } | null {
@@ -126,8 +149,7 @@ function openingTagAt(text: string, start: number): { opening: string; end: numb
 }
 
 /** Every opening tag with a class attribute or expression, skipping frontmatter, comments, scripts and styles. */
-function sourceTags(source: string): SourceTag[] {
-  const text = normalizedSource(source);
+function collectSourceTags(text: string, lower: string): SourceTag[] {
   const out: SourceTag[] = [];
   const front = /^---\s*\n/.exec(text);
   let i = 0;
@@ -135,6 +157,7 @@ function sourceTags(source: string): SourceTag[] {
     const close = /(^|\n)---\s*(\n|$)/.exec(text.slice(front[0].length));
     if (close) i = front[0].length + (close.index ?? 0) + close[0].length;
   }
+  const startTag = /<([A-Za-z][\w.:-]*)/y;
   while (i < text.length) {
     if (text[i] !== '<') { i++; continue; }
     if (text.startsWith('<!--', i)) {
@@ -142,7 +165,8 @@ function sourceTags(source: string): SourceTag[] {
       i = end < 0 ? text.length : end + 3;
       continue;
     }
-    const nameMatch = /^<([A-Za-z][\w.:-]*)/.exec(text.slice(i));
+    startTag.lastIndex = i;
+    const nameMatch = startTag.exec(text);
     if (!nameMatch) { i++; continue; }
     const tag = openingTagAt(text, i);
     if (!tag) { i++; continue; }
@@ -153,13 +177,20 @@ function sourceTags(source: string): SourceTag[] {
     const classes = literal?.[2] ?? '';
     if (classes || dynamic) out.push({ start: i, end: tag.end, tag: nameMatch[1], classes, dynamic, opening });
     i = tag.end;
-    const lower = nameMatch[1].toLowerCase();
-    if (lower === 'script' || lower === 'style') {
-      const close = text.toLowerCase().indexOf(`</${lower}`, i);
+    const name = nameMatch[1].toLowerCase();
+    if (name === 'script' || name === 'style') {
+      const close = lower.indexOf(`</${name}`, i);
       if (close >= 0) i = close;
     }
   }
   return out;
+}
+
+function parseSource(source: string): ParsedSource {
+  return memoText(sourceParseCache, source, () => {
+    const text = normalizedSource(source);
+    return { tags: collectSourceTags(text, text.toLowerCase()), lineStarts: lineStartsOf(text) };
+  });
 }
 
 function namesInTag(tag: SourceTag): string[] {
@@ -175,6 +206,7 @@ type TailwindWorld = {
   defs: Map<string, Definition>;
   keyframes: Map<string, SourceKeyframe>;
 };
+const tailwindParseCache = new Map<string, { defs: Map<string, Definition>; keyframes: Map<string, SourceKeyframe> }>();
 
 async function readTailwindWorld(): Promise<TailwindWorld> {
   const configs = await Promise.all(CONFIG_FILES.map(async file => {
@@ -192,12 +224,12 @@ async function readTailwindWorld(): Promise<TailwindWorld> {
   }));
   for (const [file, text] of rest) texts.set(file, text);
   const entries = files.map(file => [file, texts.get(file) ?? null] as [string, string | null]);
-  return {
-    files,
-    texts,
+  const cacheKey = entries.map(([file, text]) => `${file}\u0000${text ?? '\u0001'}`).join('\u0002');
+  const parsed = memoText(tailwindParseCache, cacheKey, () => ({
     defs: definitions(entries),
     keyframes: mergeSources(entries),
-  };
+  }), 4);
+  return { files, texts, defs: parsed.defs, keyframes: parsed.keyframes };
 }
 
 type SourceWorld = {
@@ -212,10 +244,15 @@ type SourceWorld = {
 
 async function readSourceWorld(scan: readonly ScannedElement[], projectId: string): Promise<SourceWorld> {
   const locations = new Map<string, number>();
+  const locationsByFile = new Map<string, Array<{ line: number; column: number }>>();
   for (const el of scan) {
-    if (!el.sourceLocation) continue;
-    const key = `${el.sourceLocation.file}:${el.sourceLocation.line}:${el.sourceLocation.column}`;
+    if (!el.sourceLocation?.file) continue;
+    const { file, line, column } = el.sourceLocation;
+    const key = `${file}:${line}:${column}`;
     locations.set(key, (locations.get(key) ?? 0) + 1);
+    const list = locationsByFile.get(file) ?? [];
+    list.push({ line, column });
+    locationsByFile.set(file, list);
   }
 
   const fileTexts = new Map<string, Promise<string | null>>();
@@ -290,17 +327,18 @@ async function readSourceWorld(scan: readonly ScannedElement[], projectId: strin
   const uncoveredUtilities = new Set<string>();
   for (const [file, text] of readFiles) {
     if (text == null) continue;
-    const tags = sourceTags(text);
-    const offsets = scan
-      .map(el => el.sourceLocation && el.sourceLocation.file === file
-        ? offsetAt(text, el.sourceLocation.line, el.sourceLocation.column) : null)
-      .filter((value): value is number => value !== null);
-    for (const tag of tags) {
+    const parsed = parseSource(text);
+    const offsets = (locationsByFile.get(file) ?? [])
+      .map(loc => offsetFromStarts(parsed.lineStarts, loc.line, loc.column))
+      .sort((a, b) => a - b);
+    let offsetIndex = 0;
+    for (const tag of parsed.tags) {
       const tokens = timelineTokens(tag.classes);
       const playback = tag.dynamic ? namesInTag(tag).length > 0 || /animate-|view-timeline-name|animation-timeline|--sq-motion-/.test(tag.opening)
         : hasPlaybackTokens(tag.classes);
       if (!playback) continue;
-      const covered = offsets.some(offset => offset >= tag.start && offset <= tag.end);
+      while (offsetIndex < offsets.length && offsets[offsetIndex] < tag.start) offsetIndex++;
+      const covered = offsetIndex < offsets.length && offsets[offsetIndex] <= tag.end;
       if (!covered) {
         if (tag.dynamic) {
           for (const name of namesInTag(tag)) sourceProblems.set(name, `Source contains a dynamic ${name} timeline reference missing from the scan.`);
@@ -529,7 +567,7 @@ export type PlaybackInput = {
   rows: readonly ScannedElement[];
   revision: number;
   refresh: (mode: Mode) => Promise<void>;
-  onProblem?: (message: string | null) => void;
+  onProblem?: (message: string | null, key?: string | null) => void;
 };
 
 export function usePlayback(input: PlaybackInput): Playback | null {
@@ -600,19 +638,18 @@ export function usePlayback(input: PlaybackInput): Playback | null {
     pending.current = false;
   }, []);
 
-  const notifyProblem = useCallback((message: string | null) => {
-    inputRef.current.onProblem?.(message);
+  const notifyProblem = useCallback((message: string | null, key?: string | null) => {
+    inputRef.current.onProblem?.(message, key);
   }, []);
 
-  const change = useCallback(async (mode: Mode, scope: Scope) => {
-    const current = loadedRef.current;
-    if (!current || busyRef.current) return;
-    if (current.reason) { notifyProblem(current.reason); return; }
+  const performChange = useCallback(async (current: Loaded, mode: Mode, scope: Scope) => {
+    if (busyRef.current) return;
+    if (current.reason) { notifyProblem(current.reason, current.targetKey); return; }
     if (current.binding?.mode === mode) return;
     const previousMode = current.binding?.mode ?? mode;
     busyRef.current = true;
     setBusy(true);
-    notifyProblem(null);
+    notifyProblem(null, current.targetKey);
     let failure: unknown;
     try {
       if (typeof setClassesMany !== 'function') throw new Error('The class change was not saved.');
@@ -633,7 +670,7 @@ export function usePlayback(input: PlaybackInput): Playback | null {
       await inputRef.current.refresh(failure ? previousMode : mode);
     } catch { /* refresh failure leaves the panel problem from the save */ }
     try { await requestLoad(); } catch { /* the panel keeps the error */ }
-    if (failure) notifyProblem(failure instanceof Error ? failure.message : String(failure));
+    if (failure) notifyProblem(failure instanceof Error ? failure.message : String(failure), current.targetKey);
     busyRef.current = false;
     setBusy(false);
   }, [notifyProblem, requestLoad, setClassesMany]);
@@ -646,6 +683,6 @@ export function usePlayback(input: PlaybackInput): Playback | null {
     labels: current.labels,
     reason: current.reason,
     busy,
-    change,
+    change: (mode: Mode, scope: Scope) => performChange(current, mode, scope),
   };
 }

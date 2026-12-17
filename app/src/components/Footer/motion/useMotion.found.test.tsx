@@ -7,7 +7,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { act, renderHook, waitFor } from '@testing-library/react';
 import { splitRows } from './__fixtures__/split';
 
-interface Ask { query: unknown; breakpoint: string; resolve: (value: unknown) => void }
+interface Ask { query: unknown; breakpoint: string; resolve: (value: unknown) => void; reject: (reason: unknown) => void }
 const h = vi.hoisted(() => ({
   selected: null as string | null,
   breakpoint: 'xs',
@@ -39,8 +39,8 @@ vi.mock('@/context/ClassStoreContext', () => ({
 }));
 vi.mock('@/context/UndoContext', () => ({ useUndoContext: () => ({ takeSnapshot: h.takeSnapshot, claimSnapshot: () => undefined }) }));
 vi.mock('@/components/Footer/motion/motionQuery', () => ({
-  askFrames: (query: unknown, breakpoint: string) => new Promise((resolve) => {
-    const ask: Ask = { query, breakpoint, resolve };
+  askFrames: (query: unknown, breakpoint: string) => new Promise((resolve, reject) => {
+    const ask: Ask = { query, breakpoint, resolve, reject };
     h.asks.push(ask);
     h.answer = resolve;
     if (h.autoAnswer) resolve(h.autoAnswer(ask));
@@ -203,6 +203,138 @@ describe('found motions', () => {
     expect(result.current.playback!.busy).toBe(false);
   });
 
+
+  it('remaps the playhead on the matching post-save report', async () => {
+    const { source, scanned } = splitHarness();
+    h.selected = 'box';
+    h.scanned = scanned;
+    h.sourceFiles = { [FILE]: source };
+    const { result } = renderHook(() => useSelectedMotion());
+    await waitFor(() => expect(h.answer).not.toBeNull());
+    act(() => h.answer!([scrollBox('box')]));
+    await waitFor(() => expect(result.current.playback).not.toBeNull());
+    act(() => setMotionUi({ at: 25 }));
+    h.autoAnswer = () => [onceBox('box')];
+    await act(async () => { await result.current.playback!.change('once', 'group'); });
+    expect(result.current.ui.axis).toBe('time');
+    expect(result.current.ui.at).toBe(250);
+  });
+
+  it('keeps a newer report pending after a mismatched reply and does not poll', async () => {
+    const { source, scanned } = splitHarness();
+    h.selected = 'box';
+    h.scanned = scanned;
+    h.sourceFiles = { [FILE]: source };
+    const { result } = renderHook(() => useSelectedMotion());
+    await waitFor(() => expect(h.answer).not.toBeNull());
+    act(() => h.answer!([scrollBox('box')]));
+    await waitFor(() => expect(result.current.playback).not.toBeNull());
+    act(() => setMotionUi({ at: 25 }));
+    h.autoAnswer = () => [scrollBox('box')]; // delayed reload still reports the old mode
+    await act(async () => { await result.current.playback!.change('once', 'group'); });
+    const asksAfterSave = h.asks.length;
+    expect(result.current.ui.at).toBe(25);
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 20)); });
+    expect(h.asks).toHaveLength(asksAfterSave);
+
+    h.autoAnswer = () => [onceBox('box')];
+    act(() => { window.dispatchEvent(new CustomEvent('sq:files-changed', { detail: { projectId: 'test-project', files: [FILE], gone: [] } })); });
+    await waitFor(() => expect(result.current.ui.at).toBe(250));
+    expect(result.current.ui.axis).toBe('time');
+    expect(h.asks.length).toBeGreaterThan(asksAfterSave);
+  });
+
+  it('preserves a scrub during the async save when remapping', async () => {
+    const { source, scanned } = splitHarness();
+    h.selected = 'box';
+    h.scanned = scanned;
+    h.sourceFiles = { [FILE]: source };
+    const { result } = renderHook(() => useSelectedMotion());
+    await waitFor(() => expect(h.answer).not.toBeNull());
+    act(() => h.answer!([scrollBox('box')]));
+    await waitFor(() => expect(result.current.playback).not.toBeNull());
+    act(() => setMotionUi({ at: 25 }));
+    let release!: (ok: boolean) => void;
+    h.setClassesMany.mockImplementationOnce((_edits: unknown, check?: () => Promise<void>) => new Promise<boolean>((resolve) => {
+      void check!().then(() => { release = resolve; });
+    }));
+    h.autoAnswer = () => [onceBox('box')];
+    const pending = result.current.playback!.change('once', 'group');
+    await waitFor(() => expect(release).toBeDefined());
+    act(() => setMotionUi({ at: 60 }));
+    act(() => release(true));
+    await act(async () => { await pending; });
+    expect(result.current.ui.at).toBe(600);
+  });
+
+  it('ignores double submits and keeps a failed problem off a newly selected element', async () => {
+    const { source, scanned } = splitHarness();
+    h.selected = 'box';
+    h.scanned = scanned;
+    h.sourceFiles = { [FILE]: source };
+    const { result, rerender } = renderHook(() => useSelectedMotion());
+    await waitFor(() => expect(h.answer).not.toBeNull());
+    act(() => h.answer!([scrollBox('box')]));
+    await waitFor(() => expect(result.current.playback).not.toBeNull());
+    act(() => setMotionUi({ at: 25 }));
+    let release!: () => void;
+    h.setClassesMany.mockImplementationOnce(async (_edits: unknown, check?: () => Promise<void>) => {
+      await new Promise<void>((resolve) => { release = resolve; });
+      try { await check!(); return true } catch { return false }
+    });
+    h.autoAnswer = () => [scrollBox('box')];
+    const first = result.current.playback!.change('once', 'group');
+    const second = result.current.playback!.change('loop', 'group');
+    await waitFor(() => expect(release).toBeDefined());
+    expect(h.setClassesMany).toHaveBeenCalledTimes(1);
+    expect(await second).toBeUndefined();
+
+    // Change the source and select another element while the first save waits.
+    h.sourceFiles = { [FILE]: source.replace(`<div class="${splitRows()[3].classes}">`, `<div class="${splitRows()[3].classes} stale-token">`) };
+    h.selected = 'split-t1';
+    rerender();
+    act(() => release());
+    await act(async () => { await first; });
+    expect(result.current.problem).toBeNull();
+    expect(result.current.ui.at).toBe(25);
+  });
+
+  it('submits the displayed snapshot even after a refresh', async () => {
+    const { source, scanned } = splitHarness();
+    h.selected = 'box';
+    h.scanned = scanned;
+    h.sourceFiles = { [FILE]: source };
+    const { result } = renderHook(() => useSelectedMotion());
+    await waitFor(() => expect(h.answer).not.toBeNull());
+    act(() => h.answer!([scrollBox('box')]));
+    await waitFor(() => expect(result.current.playback).not.toBeNull());
+    const displayed = result.current.playback!;
+    const updated = source.replace(`<div class="${splitRows()[3].classes}">`, `<div class="${splitRows()[3].classes} external-token">`);
+    h.sourceFiles = { [FILE]: updated };
+    h.autoAnswer = () => [scrollBox('box')];
+    act(() => { window.dispatchEvent(new CustomEvent('sq:files-changed', { detail: { projectId: 'test-project', files: [FILE], gone: [] } })); });
+    await waitFor(() => expect(result.current.playback!.revision).not.toBe(displayed.revision));
+    let refused = false;
+    h.setClassesMany.mockImplementationOnce(async (_edits: unknown, check?: () => Promise<void>) => {
+      try { await check!(); return true } catch { refused = true; return false }
+    });
+    await act(async () => { await displayed.change('once', 'group'); });
+    expect(refused).toBe(true);
+    expect(result.current.problem).toMatch(/changed/i);
+  });
+
+  it('leaves animations in place when a frame read rejects', async () => {
+    const { result, rerender } = renderHook(() => useMotionItems());
+    await waitFor(() => expect(h.asks).toHaveLength(1));
+    act(() => h.asks[0].resolve([{ key: 'k1', ...SPIN }]));
+    await waitFor(() => expect(result.current[0].read.motion?.found).toBeDefined());
+    h.store = { k1: 'animate-edm-c1-spin1' };
+    rerender();
+    await waitFor(() => expect(h.asks).toHaveLength(2));
+    act(() => h.asks[1].reject(new Error('frame gone')));
+    await act(async () => { await Promise.resolve(); await Promise.resolve(); });
+    expect(result.current[0].read.motion?.found?.source.name).toBe('edm-c1-spin1');
+  });
 
   it('shows a visible refusal for finite repeated playback and unknown clocks', async () => {
     const site = 'src/pages/blink.astro';

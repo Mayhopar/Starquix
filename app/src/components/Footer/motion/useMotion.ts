@@ -88,6 +88,12 @@ let frameGeneration = 0;
 let frameActive: FrameJob | null = null;
 let frameRequested: FrameJob | null = null;
 let frameWaiters: Array<() => void> = [];
+let pendingRemap: { run: () => boolean } | null = null;
+
+function checkPendingRemap() {
+  if (!pendingRemap) return;
+  if (pendingRemap.run()) pendingRemap = null;
+}
 
 function applyAnimations(list: FoundAnimation[] | null, force: boolean) {
   const json = JSON.stringify(list ?? []);
@@ -98,18 +104,21 @@ function applyAnimations(list: FoundAnimation[] | null, force: boolean) {
     animations = next; animationsJson = json;
   }
   filesVersion++; emit();
+  checkPendingRemap();
 }
 
 function startFrameJob(job: FrameJob) {
   frameActive = job;
   frameRequested = null;
-  void askFrames<FoundAnimation[]>({ kind: 'animations' }, job.breakpoint).catch(() => null).then((list) => {
+  const finish = (list: FoundAnimation[] | null, ok: boolean) => {
     if (frameActive !== job) return;
     frameActive = null;
-    if (job.generation === frameGeneration) applyAnimations(list, job.force);
+    if (ok && job.generation === frameGeneration) applyAnimations(list, job.force);
     if (frameRequested) { const next = frameRequested; frameRequested = null; startFrameJob(next); }
     else { const waiters = frameWaiters; frameWaiters = []; waiters.forEach(resolve => resolve()); }
-  });
+  };
+  askFrames<FoundAnimation[]>({ kind: 'animations' }, job.breakpoint)
+    .then(list => finish(list, true), () => finish(null, false));
 }
 
 /** Coalesces invalidations; a superseding breakpoint request starts at once, other invalidations trail the read. */
@@ -174,6 +183,18 @@ function queuePartsRefresh(force = false): Promise<void> {
   return waiter;
 }
 
+function storeStateSignature(store: Record<string, unknown> | null | undefined): string {
+  if (!store) return '';
+  const entries = Object.entries(store);
+  const parts = new Array<string>(entries.length);
+  for (let i = 0; i < entries.length; i++) {
+    const [key, entry] = entries[i];
+    const classes = typeof entry === 'string' ? entry : (entry as { classes?: string } | null)?.classes ?? '';
+    parts[i] = `${key}\u0000${classes}`;
+  }
+  return parts.join('\u0001');
+}
+
 function setPartText(file: string, text: string) {
   if (!parts) return;
   parts.texts.set(file, text);
@@ -214,7 +235,7 @@ export function useMotionItems(only?: string | null): MotionItem[] {
     void queuePartsRefresh(false);
   }, [all, breakpoint]);
   // Class-store changes (a write, undo or redo) can change the running animations: invalidate the frame report.
-  const storeSignature = useMemo(() => { try { return JSON.stringify(store ?? {}); } catch { return ''; } }, [store]);
+  const storeSignature = useMemo(() => storeStateSignature(store), [store]);
   const lastStoreSignature = useRef(storeSignature);
   useEffect(() => {
     if (lastStoreSignature.current === storeSignature) return;
@@ -378,47 +399,80 @@ export function useSelectedMotion() {
   const write = useMotionWriter();
   const motionUi = useMotionUi();
   const revision = useSyncExternalStore(subscribe, () => filesVersion);
-  const [problem, setProblem] = useState<string | null>(null);
-  useEffect(() => setProblem(null), [key]);
+  const [problemState, setProblemState] = useState<{ key: string | null; message: string | null }>({ key: null, message: null });
+  useEffect(() => { setProblemState({ key, message: null }); }, [key]);
   const keyRef = useRef(key);
   keyRef.current = key;
-  const changeStart = useRef<{ key: string | null; effect: FoundAnimation | null; at: number } | null>(null);
+  const aliveRef = useRef(true);
+  useEffect(() => {
+    aliveRef.current = true;
+    return () => { aliveRef.current = false; };
+  }, []);
+  const changeStart = useRef<{ key: string | null; effect: FoundAnimation | null } | null>(null);
+  const submittingRef = useRef(false);
 
-  // A post-save frame report matching the requested mode remaps the playhead once; a newly selected element is untouched.
+  // A matching post-save frame report remaps the old span once. A mismatch keeps waiting for a later report
+  // (without polling); selection changes drop it and a scrub during the save is preserved.
   const refreshPlayback = useCallback(async (mode: Mode) => {
     const captured = changeStart.current;
     changeStart.current = null;
     const selectedKey = keyRef.current;
-    if (captured && captured.key !== selectedKey) {
+    if (!captured || !aliveRef.current || captured.key === null || captured.key !== selectedKey) {
       await queueFrameRefresh(activeBreakpoint, true);
       return;
     }
-    const before = captured?.effect
-      ?? (selectedKey ? foundOrder(animations?.get(selectedKey) ?? [])[0] ?? null : null);
-    const previousAt = captured?.at ?? ui.at;
+    const before = captured.effect;
+    const originKey = captured.key;
+    if (!before) { await queueFrameRefresh(activeBreakpoint, true); return; }
+    if (playbackModeOf(before) === mode) {
+      await queueFrameRefresh(activeBreakpoint, true);
+      return;
+    }
+    const expected = mode;
+    pendingRemap = {
+      run: () => {
+        if (!aliveRef.current || keyRef.current !== originKey) return true;
+        const after = foundOrder(animations?.get(originKey) ?? [])
+          .find(a => a.name === before.name && a.pseudo === before.pseudo);
+        if (!after || playbackModeOf(after) !== expected) return false;
+        const previousAt = ui.at;
+        setMotionUi({
+          axis: after.axis,
+          at: remap(previousAt, [before.start, before.end], [after.start, after.end]),
+          recording: false,
+        });
+        return true;
+      },
+    };
     await queueFrameRefresh(activeBreakpoint, true);
-    if (keyRef.current !== selectedKey || !before || !selectedKey) return;
-    const after = foundOrder(animations?.get(selectedKey) ?? []).find(a => a.name === before.name && a.pseudo === before.pseudo);
-    if (!after || playbackModeOf(after) !== mode || playbackModeOf(before) === mode) return;
-    setMotionUi({ axis: after.axis, at: remap(previousAt, [before.start, before.end], [after.start, after.end]), recording: false });
   }, []);
 
   const found = item?.read.motion?.found;
   const effects = key ? animations?.get(key) : undefined;
   const target = found && effects ? foundOrder(effects)[0] ?? null : null;
+  const reportProblem = useCallback((message: string | null, originKey?: string | null) => {
+    setProblemState({ key: originKey ?? keyRef.current, message });
+  }, []);
   const rawPlayback: Playback | null = usePlayback({
-    target, rows: fullScan, revision, refresh: refreshPlayback, onProblem: setProblem,
+    target, rows: fullScan, revision, refresh: refreshPlayback, onProblem: reportProblem,
   });
   const playback: Playback | null = rawPlayback && {
     ...rawPlayback,
     change: async (mode: Mode, scope: Scope) => {
+      if (rawPlayback.busy || submittingRef.current || changeStart.current) return;
+      submittingRef.current = true;
       const selectedKey = keyRef.current;
-      changeStart.current = {
+      const token = {
         key: selectedKey,
         effect: selectedKey ? foundOrder(animations?.get(selectedKey) ?? [])[0] ?? null : null,
-        at: ui.at,
       };
-      await rawPlayback.change(mode, scope);
+      changeStart.current = token;
+      pendingRemap = null;
+      try { await rawPlayback.change(mode, scope); }
+      finally {
+        submittingRef.current = false;
+        if (changeStart.current === token) changeStart.current = null;
+      }
     },
   };
 
@@ -426,10 +480,11 @@ export function useSelectedMotion() {
     if (!item) return;
     // With the timeline open the playhead hold shows the change; otherwise the animation plays once.
     if (!motionUi.open) playMotion(item.element.key, next);
-    setProblem(await write(item, next));
+    const message = await write(item, next);
+    setProblemState({ key: item.element.key, message });
   };
   return {
-    key, item, problem, ui: motionUi, apply, playback,
+    key, item, problem: problemState.key === key ? problemState.message : null, ui: motionUi, apply, playback,
     motion: item?.read.motion ?? null,
     // A field commits once per gesture: arrow ticks only preview, a half-typed value ('stash') does nothing.
     setPose: (patch: Partial<Pose>) => {
