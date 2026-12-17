@@ -133,3 +133,23 @@ for (const attribute of ['type={kind}', '{...props}']) it(`refuses a setting con
   await expect(pick('type', 'stroke')).rejects.toThrow('is set in code');
   expect(accepted).toHaveLength(0);
 });
+
+for (const scanState of ['missing', 'shared'] as const) it(`refuses an affected override with a ${scanState} scan chain`, async () => {
+  noteScan(scanState === 'missing' ? [] : [
+    { key: ROOT, parentKey: null, tagName: 'button', sourceLocation: loc(BTN, 5, 1), usageLocation: usage },
+    { key: `${BTN}:5:1~p00000000000000bb`, parentKey: null, tagName: 'button', sourceLocation: loc(BTN, 5, 1), usageLocation: usage },
+  ]);
+  const before = { ...files };
+  await expect(pick('type', 'stroke')).rejects.toThrow();
+  expect(files).toEqual(before);
+  expect(accepted).toHaveLength(0);
+  expect(localOverridesForPlacement(doc, BTN, P).map(o => o.key)).toEqual([ROOT, LABEL]);
+  expect(stillSettling(ROOT, 'classes', true)).toBe(false);
+});
+
+it('allows a setting unrelated to classes when override scan information is missing', async () => {
+  noteScan([]);
+  await pick('label', 'Sell');
+  expect(files[PAGE]).toBe('<Button buttonClass="flex bg-red-500" spanClass="italic" label="Sell" />\n');
+  expect(localOverridesForPlacement(doc, BTN, P)).toHaveLength(2);
+});

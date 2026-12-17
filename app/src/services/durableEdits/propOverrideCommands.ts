@@ -162,13 +162,14 @@ export async function acceptComponentProp(doc: Y.Doc, edit: { component: string;
   if (!projectId) throw new Error('Project storage is not ready');
   const { component, usage, prop, value } = edit;
   const origin = captureLocalWriteOrigin();
-  const classes = edit.overrides.filter(o => o.kind === 'classes').flatMap(entry => {
-    const target = captureForKey(entry.key, 'class', origin);
-    return target ? [{ entry, item: { target, value: null, key: entry.key } as Item }] : [];
-  });
+  // Keep failed captures: an affected override must be removed or the pick
+  // would appear accepted while its old class prop still hides the setting.
+  const classes = edit.overrides.filter(o => o.kind === 'classes').map(entry => ({
+    entry, target: capturePropOverride(entry.key, entry.sourceLocation, origin, 'class'),
+  }));
   const [{ acceptFileChanges, finishAcceptedFiles }, { clearLocalOverrides }] = await Promise.all([
     import('./fileAcceptance'), import('@/store/localMasterOverrides')]);
-  let dropped: typeof classes = [];
+  let dropped: { entry: LocalMasterOverride; item: Item }[] = [];
   const accepted = await acceptFileChanges(`wc://${projectId}`, async () => {
     const source = await readProjectedSourceState(projectId, component);
     const pageSource = await readProjectedSourceState(projectId, usage.file);
@@ -183,7 +184,11 @@ export async function acceptComponentProp(doc: Y.Doc, edit: { component: string;
     const tag = readOpeningTag(pageSource, usage);
     const props = readTagProps(pageSource, usage);
     if (props.spread || props.code.has(prop)) throw new SourcePreparationRefused(`${prop} is set in code`);
-    dropped = classes.filter(c => classReadsProp(source, c.item.target.element, prop));
+    dropped = classes.filter(c => classReadsProp(source, c.entry.sourceLocation, prop)).map(({ entry, target }) => {
+      if (!target || target.refused)
+        throw new SourcePreparationRefused(target?.refused ?? 'Cannot locate the affected class override — reload the selection');
+      return { entry, item: { target, value: null, key: entry.key } };
+    });
     const { files, refused } = await planAll(projectId, dropped.map(c => c.item));
     if (refused) throw new SourcePreparationRefused(refused);
     const prior = files.find(f => f.file === usage.file);
