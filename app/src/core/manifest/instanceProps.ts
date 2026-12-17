@@ -50,7 +50,7 @@ const mentions = (code: string, names: Iterable<string>) => {
     // Named object keys are labels; shorthand and computed keys are reads.
     if (after.startsWith(':') && /[{,]$/.test(before)) continue;
     // Member names on unrelated objects are not references to this prop.
-    if (before.endsWith('.') && !/\bAstro\s*\.\s*props\s*\.$/.test(before)) continue;
+    if (before.endsWith('.') && !before.endsWith('...') && !/\bAstro\s*\.\s*props\s*\.$/.test(before)) continue;
     return true;
   }
   return false;

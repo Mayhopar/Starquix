@@ -125,3 +125,12 @@ const { size = 'm', url = 'https://example.test', label = '/* hello */' } = Astr
 {Astro.props.title ?? 'Title'}`)).toEqual({ size: 'm', url: 'https://example.test', label: '/* hello */', title: 'Title' });
   });
 });
+
+it('follows spread operands in a class list', () => {
+  const source = `---
+const { size = 'm' } = Astro.props;
+const classes = sizes[size];
+---
+<b class:list={[...classes, 'flex']} />`;
+  expect(classReadsProp(source, loc(5, 1), 'size')).toBe(true);
+});
