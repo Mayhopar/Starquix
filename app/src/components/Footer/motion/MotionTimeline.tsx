@@ -282,7 +282,8 @@ export function MotionTimeline() {
         </Button>
         <Button variant="ghost" size="sm" label="Fit" aria-label="Zoom to fit" data-testid="motion-zoom-fit"
           disabled={zoom <= TIMELINE_ZOOMS[0]} onClick={() => { dropWheel(); zoomTo(TIMELINE_ZOOMS[0]); }} />
-        <span className="text-xs tabular-nums text-text w-24">{formatAt(ui.axis, at)} / {formatAt(ui.axis, total)}</span>
+        {/* One line, at least as wide as "10.00s / 12.50s": a wrap would make the whole timeline jump. */}
+        <span data-testid="motion-readout" className="text-xs tabular-nums text-text min-w-28 shrink-0 whitespace-nowrap">{formatAt(ui.axis, at)} / {formatAt(ui.axis, total)}</span>
         <span className={cx('text-xs truncate', problem ? 'text-error' : 'text-text-secondary')}>
           {problem ?? (recordingIndex >= 0 ? `Recording key point ${recordingIndex + 1}. Design bar edits go into it. Esc ends.`
             : selected ? 'Move the playhead, then drag the selected element on the canvas to set a key point.' : 'Select an element, move the playhead, then drag it on the canvas.')}
