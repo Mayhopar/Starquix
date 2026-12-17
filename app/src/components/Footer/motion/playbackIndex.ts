@@ -103,19 +103,22 @@ export function indexPlayback(rows: Row[], defs: Map<string, Definition>): Bindi
     const duplicate = duplicates.has(info.row.key)
       ? `duplicate element key ${info.row.key} in scan` : null;
     for (const [prefix, utilities] of info.scopes) {
-      // A named reference in a prefix with no emitted animate utility would otherwise disappear from its group.
-      if (!utilities.some(u => ANIMATE_RE.test(u))) {
-        for (const utility of utilities) {
-          const ref = namedTimelineRef(utility);
-          if (!ref) continue;
-          const owned = ownerOf(info, ref, byKey);
-          const kind = utility.includes('--sq-motion-timeline') ? 'dormant' : 'native';
-          unresolved.push({
-            problem: `unpaired ${kind} timeline reference ${ref} in prefix ${prefix || '(base)'} on ${info.row.file}:${info.row.key}`,
-            candidates: owned.owner ? [owned.owner] : owned.candidates,
-            name: ref,
-          });
-        }
+      // A named reference not consumed by an emitted animation in the same prefix would disappear from its group.
+      // Important timeline references are never consumed even when an animate utility sits in the same prefix.
+      const hasAnimation = utilities.some(u => ANIMATE_RE.test(u));
+      for (const utility of utilities) {
+        const ref = namedTimelineRef(utility);
+        if (!ref) continue;
+        const importantTimeline = /^!\[animation-timeline:/.test(utility);
+        if (hasAnimation && !importantTimeline) continue;
+        const owned = ownerOf(info, ref, byKey);
+        const kind = importantTimeline ? 'important native'
+          : utility.includes('--sq-motion-timeline') ? 'dormant' : 'native';
+        unresolved.push({
+          problem: `unpaired ${kind} timeline reference ${ref} in prefix ${prefix || '(base)'} on ${info.row.file}:${info.row.key}`,
+          candidates: owned.owner ? [owned.owner] : owned.candidates,
+          name: ref,
+        });
       }
       for (const utility of utilities) {
         const match = ANIMATE_RE.exec(utility);
@@ -315,7 +318,8 @@ function hasImportantShadowOverride(b: Binding): boolean {
   });
 }
 
-/** A direct binding is dead CSS only when the same owner's guarded descendant path is provably more specific. */
+/** A direct binding is dead CSS only when the same owner's guarded descendant path is provably more specific.
+ * Equal-origin non-important rules: the tag-only descendant path adds type specificity, so source order cannot win. */
 function isShadowed(b: Binding, all: Binding[], by: Map<string, Row[]>): boolean {
   if (!b.group || b.problem || hasImportantShadowOverride(b)) return false;
   const self = selectorOf(b.prefix);

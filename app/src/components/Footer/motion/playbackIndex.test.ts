@@ -283,6 +283,8 @@ describe('shadowed direct fallback on a descendant path', () => {
   })
 
   it('keeps the stronger descendant rule with a distinct range in either row order', () => {
+    // Equal guards: the tag-only descendant selector has strictly higher specificity (type selectors),
+    // so equal-origin non-important declarations win regardless of source/scan order.
     const distinct = 'exit-crossing_0px_exit-crossing_calc(2*var(--split-step))'
     const build = (reverse: boolean) => {
       const rows = siteRows()
@@ -314,7 +316,8 @@ describe('unpaired timeline references and competing longhands', () => {
     ['animate-[third_1s] [animation-timeline:--a]', /unpaired|reference/i],
     ['animate-spin animate-box [animation-timeline:--a]', /multiple animation utilities/i],
     ['animate-spin [animation-timeline:--a] [animation-delay:var(--d)]', /animation-delay|competing longhand/i],
-    ['animate-spin [animation-timeline:--a] ![animation-timeline:view()]', /animation-timeline|competing longhand|important/i],
+    ['animate-spin [animation-timeline:--a] ![animation-timeline:view()]',
+      /^important animation-timeline longhand conflicts with playback: !\[animation-timeline:view\(\)\]$/],
     ['[animation-timeline:--a] md:animate-spin', /unpaired|reference/i],
     ['[--sq-motion-timeline:timeline(--a)]', /unpaired|dormant|reference/i],
   ]
@@ -334,5 +337,40 @@ describe('unpaired timeline references and competing longhands', () => {
       expect(() => planPlayback(all, binding.id, 'once', group.length === 1 ? 'single' : 'group'), otherClasses).toThrow()
       expect(all.find(b => b.row.key === 'boxB')?.problem, otherClasses).toBeNull()
     }
+  })
+
+  it('rejects non-important duration and iteration longhand expressions', () => {
+    const all = indexPlayback([
+      owner,
+      row('duration', 'animate-spin [animation-duration:var(--dur)]'),
+      row('iterations', 'animate-spin [animation-iteration-count:var(--iters)]'),
+    ], defs())
+    expect(all.find(b => b.row.key === 'duration')?.problem)
+      .toMatch(/conflicting animation-duration longhand var\(--dur\)/)
+    expect(all.find(b => b.row.key === 'iterations')?.problem)
+      .toMatch(/conflicting animation-iteration-count longhand var\(--iters\)/)
+  })
+
+  it('refuses important-only timeline references on the named owner and keeps unrelated owners editable', () => {
+    const ownerB = { key: 'ownerB', file: 'y.astro', parentKey: null, classes: '[view-timeline-name:--b]', tag: 'DIV' }
+    const boxB = { ...box, key: 'boxB', parentKey: 'ownerB', file: 'y.astro', classes: 'animate-box [animation-timeline:--b]' }
+    const lockedA = indexPlayback([
+      owner, box, row('importantA', 'animate-spin ![animation-timeline:--a]'),
+      ownerB, boxB,
+    ], defs())
+    expect(lockedA.find(b => b.row.key === 'box')?.problem)
+      .toMatch(/^unpaired important native timeline reference --a/)
+    expect(lockedA.find(b => b.row.key === 'boxB')?.problem).toBeNull()
+
+    // Nested ownerB --b above ownerA --a: an important reference to --b locks the named owner B, not --a.
+    const ownerA = { ...owner, key: 'ownerA', parentKey: 'ownerB', file: 'y.astro' }
+    const boxA = { ...box, key: 'boxA', parentKey: 'ownerA', file: 'y.astro', classes: 'animate-box [animation-timeline:--a]' }
+    const conflicting = indexPlayback([
+      ownerB, boxB, ownerA, boxA,
+      { ...owner, key: 'otherA', parentKey: 'ownerA', file: 'y.astro', classes: 'animate-spin ![animation-timeline:--b]' },
+    ], defs())
+    expect(conflicting.find(b => b.row.key === 'boxB')?.problem)
+      .toMatch(/^unpaired important native timeline reference --b/)
+    expect(conflicting.find(b => b.row.key === 'boxA')?.problem).toBeNull()
   })
 })
