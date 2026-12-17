@@ -25,14 +25,9 @@ const TIMELINE_RE = /^\[animation-timeline:([\s\S]+)\]$/;
 const RANGE_RE = /^\[animation-range:([\s\S]+)\]$/;
 const DEFINES_RE = /^\[(?:view|scroll)-timeline-name:(--[A-Za-z0-9_-]+)\]$/;
 
-const rowId = (row: Row) => JSON.stringify([row.file, row.key]);
 const sameRow = (a: Row, b: Row) => a.file === b.file && a.key === b.key;
 const combine = (...parts: (string | null | undefined)[]) =>
   parts.filter(Boolean).join('; ') || null;
-
-function parentOf(row: Row, by: Map<string, Row>): Row | null {
-  return row.parentKey === null ? null : by.get(JSON.stringify([row.file, row.parentKey])) ?? null;
-}
 
 type Info = { row: Row; scopes: Map<string, string[]>; defines: Map<string, number> };
 
@@ -60,32 +55,52 @@ function uniqueToken(utilities: string[], re: RegExp): { value: string | null; p
     : { value: found[0] ?? null, problem: null };
 }
 
-function ownerOf(info: Info, name: string, byId: Map<string, Info>): { owner?: Row; problem?: string } {
-  const seen = new Set<string>([rowId(info.row)]);
+type Owned = { owner?: Row; candidates: Row[]; problem?: string };
+
+/** Resolves by scan-wide unique key (rows may span .astro files). Candidates are visited owners for refusals. */
+function ownerOf(info: Info, name: string, byKey: Map<string, Info[]>): Owned {
+  const candidates: Row[] = [];
+  if (info.defines.has(name)) candidates.push(info.row);
+  const seen = new Set<string>([info.row.key]);
   let parentKey = info.row.parentKey;
   while (parentKey !== null) {
-    const id = JSON.stringify([info.row.file, parentKey]);
-    if (seen.has(id)) return { problem: `timeline ${name} owner chain has a cycle` };
-    seen.add(id);
-    const parent = byId.get(id);
-    if (!parent) return {};
+    if (seen.has(parentKey)) return { candidates, problem: `timeline ${name} owner chain has a cycle` };
+    seen.add(parentKey);
+    const parents = byKey.get(parentKey);
+    if (!parents) return { candidates, problem: `timeline ${name} has no unambiguous owner` };
+    if (parents.length > 1) {
+      for (const p of parents) if (p.defines.has(name)) candidates.push(p.row);
+      return { candidates, problem: `duplicate element key ${parentKey} in timeline owner chain` };
+    }
+    const parent = parents[0];
     const count = parent.defines.get(name);
     if (count) {
-      if (count > 1) return { problem: `timeline ${name} is declared ambiguously on ${parent.row.key}` };
-      return { owner: parent.row };
+      if (count > 1) {
+        candidates.push(parent.row);
+        return { candidates, problem: `timeline ${name} is declared ambiguously on ${parent.row.key}` };
+      }
+      return { owner: parent.row, candidates };
     }
     parentKey = parent.row.parentKey;
   }
-  return {};
+  return { candidates, problem: `timeline ${name} has no unambiguous owner` };
 }
 
 /** Every animation declaration on the rows, grouped by its named timeline owner (not keyframe name). */
 export function indexPlayback(rows: Row[], defs: Map<string, Definition>): Binding[] {
   const infos = rows.map(scan);
-  const byId = new Map<string, Info>();
-  for (const info of infos) if (!byId.has(rowId(info.row))) byId.set(rowId(info.row), info);
-  const all: Binding[] = [];
+  const byKey = new Map<string, Info[]>();
   for (const info of infos) {
+    const list = byKey.get(info.row.key) ?? [];
+    list.push(info);
+    byKey.set(info.row.key, list);
+  }
+  const duplicates = new Set([...byKey].filter(([, list]) => list.length > 1).map(([key]) => key));
+  const all: Binding[] = [];
+  const unresolved: { problem: string; candidates: Row[]; name: string }[] = [];
+  for (const info of infos) {
+    const duplicate = duplicates.has(info.row.key)
+      ? `duplicate element key ${info.row.key} in scan` : null;
     for (const [prefix, utilities] of info.scopes) {
       const timeline = uniqueToken(utilities, TIMELINE_RE);
       const range = uniqueToken(utilities, RANGE_RE);
@@ -98,15 +113,16 @@ export function indexPlayback(rows: Row[], defs: Map<string, Definition>): Bindi
           easing: 'ease', direction: 'normal', fill: 'none',
           problem: `missing playback definition for ${utility}`,
         };
-        let problem = combine(info.row.problem, def.problem, timeline.problem, range.problem);
+        let problem = combine(duplicate, info.row.problem, def.problem, timeline.problem, range.problem);
         let group: string | null = null;
         if (timeline.value?.startsWith('--')) {
-          const owned = ownerOf(info, timeline.value, byId);
+          const owned = ownerOf(info, timeline.value, byKey);
           if (owned.owner) {
             group = groupId(owned.owner, timeline.value);
             if (owned.owner.problem) problem = combine(problem, owned.owner.problem);
           } else {
             problem = combine(problem, owned.problem ?? `timeline ${timeline.value} has no unambiguous owner`);
+            unresolved.push({ problem: problem!, candidates: owned.candidates, name: timeline.value });
           }
         }
         const mode: Mode = timeline.value !== null ? 'scroll' : def.iterations === Infinity ? 'loop' : 'once';
@@ -125,8 +141,23 @@ export function indexPlayback(rows: Row[], defs: Map<string, Definition>): Bindi
     list.push(b);
     groups.set(b.group, list);
   }
-  for (const list of groups.values()) {
-    const problems = [...new Set(list.flatMap(b => (b.problem ? [b.problem] : [])))];
+  // An unresolved member refuses every plausible candidate owner's group, without touching distinct sections.
+  const extra = new Map<string, string[]>();
+  for (const u of unresolved) {
+    if (!u.problem) continue;
+    for (const candidate of u.candidates) {
+      const id = groupId(candidate, u.name);
+      if (!groups.has(id)) continue;
+      const list = extra.get(id) ?? [];
+      list.push(u.problem);
+      extra.set(id, list);
+    }
+  }
+  for (const [id, list] of groups) {
+    const problems = [...new Set([
+      ...list.flatMap(b => (b.problem ? [b.problem] : [])),
+      ...(extra.get(id) ?? []),
+    ])];
     if (!problems.length) continue;
     const message = problems.join('; ');
     for (const b of list) b.problem = message;
@@ -175,49 +206,60 @@ function selectorOf(prefix: string): Selector {
   return selector ?? { tags: [] };
 }
 
-function relation(carrier: Row, target: Row, by: Map<string, Row>): 'self' | 'ancestor' | 'none' {
+function parentRow(row: Row, by: Map<string, Row[]>): Row | null {
+  if (row.parentKey === null) return null;
+  const list = by.get(row.parentKey);
+  return list && list.length === 1 ? list[0] : null;
+}
+
+function relation(carrier: Row, target: Row, by: Map<string, Row[]>): 'self' | 'ancestor' | 'none' {
   const seen = new Set<string>();
   let cur: Row | null = target;
   while (cur) {
     if (sameRow(cur, carrier)) return cur === target ? 'self' : 'ancestor';
-    const id = rowId(cur);
-    if (seen.has(id)) return 'none';
-    seen.add(id);
-    cur = parentOf(cur, by);
+    if (seen.has(cur.key)) return 'none';
+    seen.add(cur.key);
+    cur = parentRow(cur, by);
   }
   return 'none';
 }
 
-function matchesTarget(b: Binding, target: Row, tags: string[], by: Map<string, Row>): boolean {
+function matchesTarget(b: Binding, target: Row, tags: string[], by: Map<string, Row[]>): boolean {
   if (!tags.length) return sameRow(b.row, target);
   let cur: Row | null = target;
   for (const tag of tags) {
     if (!cur || cur.tag.toLowerCase() !== tag) return false;
-    cur = parentOf(cur, by);
+    cur = parentRow(cur, by);
   }
   return cur !== null && sameRow(b.row, cur);
 }
 
-/** The source binding a reported animation belongs to, or a locked binding explaining why it cannot resolve. */
+/** The source binding a reported animation belongs to; refusals return a copy so the index is never mutated. */
 export function resolveEffect(all: Binding[], rows: Row[], effect: FoundAnimation): Binding | null {
-  const by = new Map<string, Row>();
-  for (const row of rows) if (!by.has(rowId(row))) by.set(rowId(row), row);
-  const target = rows.find(row => row.key === effect.key);
+  const by = new Map<string, Row[]>();
+  for (const row of rows) {
+    const list = by.get(row.key) ?? [];
+    list.push(row);
+    by.set(row.key, list);
+  }
+  const targetRows = rows.filter(row => row.key === effect.key);
+  const target = targetRows.length === 1 ? targetRows[0] : undefined;
   const named = all.filter(b => b.def.name === effect.name);
   if (!named.length) return null;
-  const lock = (b: Binding, why: string) => {
-    b.problem = combine(b.problem, why);
-    return b;
-  };
+  const lock = (b: Binding, why: string): Binding => ({ ...b, problem: combine(b.problem, why) });
   const relOf = (b: Binding) => (target ? relation(b.row, target, by) : 'none');
 
+  if (targetRows.length > 1) {
+    const related = named.find(b => targetRows.some(row => sameRow(row, b.row)));
+    return related ? lock(related, `duplicate element key ${effect.key} makes the target ambiguous`) : null;
+  }
   if (effect.pseudo) {
     const related = named.filter(b => {
       const rel = relOf(b);
       return rel === 'self' || rel === 'ancestor';
     });
-    const pick = related[0] ?? (named.length === 1 ? named[0] : undefined);
-    return pick ? lock(pick, `pseudo-element ${effect.pseudo} cannot be resolved from element classes`) : null;
+    return related.length
+      ? lock(related[0], `pseudo-element ${effect.pseudo} cannot be resolved from element classes`) : null;
   }
   if (!target) {
     return named.length === 1 ? lock(named[0], `target ${effect.key} is not in the scanned page`) : null;
@@ -235,11 +277,8 @@ export function resolveEffect(all: Binding[], rows: Row[], effect: FoundAnimatio
     if (matchesTarget(b, target, selector.tags, by)) candidates.push(b);
   }
   if (candidates.length === 1) return candidates[0];
-  if (candidates.length > 1) {
-    const why = `ambiguous animation ${effect.name} for ${effect.key}`;
-    for (const b of candidates) lock(b, why);
-    return candidates[0];
-  }
+  if (candidates.length > 1)
+    return lock(candidates[0], `ambiguous animation ${effect.name} for ${effect.key}`);
   if (unresolved.length) return lock(unresolved[0].b, unresolved[0].why);
   return null;
 }
