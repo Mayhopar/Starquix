@@ -28,6 +28,9 @@ test('component artboard centers a flex button at its natural size and honors au
     await expect(page).toHaveURL(/\/editor\/browser_/, { timeout: BOOT });
     const id = new URL(page.url()).pathname.split('/').pop();
     const frame = preview(page);
+    // In packaged Electron the preview runs in a separate renderer. Measure
+    // canvas zoom on the iframe, and authored dimensions inside the document.
+    const displayedWidth = async () => (await frame.owner().boundingBox()).width;
     await frame.locator('main').waitFor({ timeout: BOOT });
 
     await page.getByRole('button', { name: /^xs/ }).click();
@@ -56,7 +59,7 @@ test('component artboard centers a flex button at its natural size and honors au
       return { x, y, width, height, vw: innerWidth, vh: innerHeight, link: el.querySelector('a').getBoundingClientRect().width };
     });
     await expect(page.getByTestId('layer-item').filter({ hasText: /^\s*div\s*$/ })).toHaveClass(/bg-bg-selected/);
-    await expect.poll(async () => (await root.boundingBox()).width).toBeCloseTo(rect.width, 0);
+    await expect.poll(displayedWidth).toBeCloseTo(rect.vw, 0);
     await page.screenshot({ scale: 'css', path: info.outputPath('button.png') });
     expect(rect.width).toBeCloseTo(rect.link, 0);
     expect(rect.x * 2 + rect.width).toBeCloseTo(rect.vw, 0);
@@ -112,7 +115,8 @@ test('component artboard centers a flex button at its natural size and honors au
     await row.click();
     await expect(heading).toHaveText('Artboard');
     await page.keyboard.press('Shift+Digit1');
-    await expect.poll(async () => (await root.boundingBox()).width).toBeLessThan(rect.width);
+    await expect.poll(displayedWidth).toBeLessThan(rect.vw);
+    expect(await root.evaluate(el => el.getBoundingClientRect().width)).toBeCloseTo(rect.width, 0);
     await expect(title).toBeInViewport();
     const frameBox = await outline.boundingBox();
     const panel = await page.locator('[data-sq-panel="right"]').boundingBox();
@@ -132,7 +136,7 @@ test('component artboard centers a flex button at its natural size and honors au
     const banner = await open('Banner');
     await expect(frame.locator('body')).toHaveCSS('background-color', 'rgb(12, 10, 9)');
     expect(await banner.evaluate(el => el.offsetWidth === innerWidth)).toBe(true);
-    await expect.poll(async () => (await banner.boundingBox()).width).toBeLessThan(1280);
+    await expect.poll(displayedWidth).toBeLessThan(1280);
     await title.click();
     await expect(heading).toHaveText('Artboard');
     await page.screenshot({ scale: 'css', path: info.outputPath('full-artboard.png') });
