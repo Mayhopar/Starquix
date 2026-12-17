@@ -12,10 +12,14 @@
  * "what may a user edit?". Unifying them would need a generated artifact with
  * a byte-parity test for ~80 lines of regex.
  */
+import { literalValue } from '../../../../preview-template/src/plugins/sq-prop-fallback.js';
 import { EMPTY_MANIFEST, type Control, type Manifest, type PropSpec } from './types';
 
 /** Props that land in a class attribute or are ours, never user knobs (A13). */
 const HIDDEN = /^(class|className|customClass|style|id|key|slot)$/i;
+/** Props generated for hand edits on a placed copy. */
+const OVERRIDE_PROP = /[a-z0-9](Class|Html)\d*$/;
+const isHidden = (name: string) => HIDDEN.test(name) || OVERRIDE_PROP.test(name);
 
 /** A prop whose NAME reads as an asset path. Anchored so `srcset` misses. */
 const MEDIA_NAME = /^(src|image|img|poster|thumb|thumbnail|avatar|logo|cover|photo|picture|video)\d*$/i;
@@ -99,7 +103,7 @@ function parseTyped(fm: string): PropSpec[] {
     const [, name, type] = m;
     const tags = parseTags(pending);
     pending = '';
-    if (tags.hidden || HIDDEN.test(name)) continue;
+    if (tags.hidden || isHidden(name)) continue;
     const control = controlForType(type, tags, name);
     if (!control) continue;
     out.push({ name, label: tags.label ?? humanize(name), control });
@@ -119,7 +123,7 @@ function parseDestructured(fm: string): PropSpec[] {
     const named = part.match(/^(\w+)\s*(?::\s*\w+)?\s*(?:=\s*([\s\S]+))?$/);
     if (!named) continue;
     const [, name, rawDefault] = named;
-    if (HIDDEN.test(name)) continue;
+    if (isHidden(name)) continue;
     const spec: PropSpec = {
       name,
       label: humanize(name),
@@ -168,4 +172,20 @@ export function manifestForComponent(
   if (!frontmatter) return fallback;
   const parsed = manifestFromFrontmatter(frontmatter);
   return parsed.props.length > 0 ? parsed : fallback;
+}
+
+/**
+ * The value each prop has when the tag does not pass it: a literal default in
+ * the `Astro.props` destructuring, or the fallback of `Astro.props.x ?? "…"`.
+ */
+export function propDefaults(source: string): Record<string, string | number | boolean> {
+  const out: Record<string, string | number | boolean> = {};
+  const literal = `("(?:[^"\\\\]|\\\\.)*"|'(?:[^'\\\\]|\\\\.)*'|true|false|-?\\d+(?:\\.\\d+)?)`;
+  const note = (name: string, raw: string) => {
+    out[name] ??= raw === 'true' || raw === 'false' ? raw === 'true' : /^["']/.test(raw) ? literalValue(raw) ?? '' : Number(raw);
+  };
+  const destructured = /(?:const|let)\s*\{([\s\S]*?)\}\s*=\s*Astro\.props/.exec(source)?.[1] ?? '';
+  for (const m of destructured.matchAll(new RegExp(`(\\w+)\\s*(?::\\s*\\w+\\s*)?=\\s*${literal}\\s*(?=,|$)`, 'g'))) note(m[1], m[2]);
+  for (const m of source.matchAll(new RegExp(`Astro\\.props\\.(\\w+)\\s*\\?\\?\\s*${literal}\\s*(?=[};)]|$)`, 'g'))) note(m[1], m[2]);
+  return out;
 }
