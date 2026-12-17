@@ -413,11 +413,11 @@ export function useSelectedMotion() {
 
   // A matching post-save frame report remaps the old span once. A mismatch keeps waiting for a later report
   // (without polling); selection changes drop it and a scrub during the save is preserved.
-  const refreshPlayback = useCallback(async (mode: Mode) => {
+  const refreshPlayback = useCallback(async (mode: Mode, changed = true) => {
     const captured = changeStart.current;
     changeStart.current = null;
     const selectedKey = keyRef.current;
-    if (!captured || !aliveRef.current || captured.key === null || captured.key !== selectedKey) {
+    if (!changed || !captured || !aliveRef.current || captured.key === null || captured.key !== selectedKey) {
       await queueFrameRefresh(activeBreakpoint, true);
       return;
     }

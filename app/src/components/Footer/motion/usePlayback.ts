@@ -8,7 +8,8 @@ import type { SourceLocation } from '@/bridge';
 import type { ScannedElement } from '@/context/SelectionContext';
 import { useClassStore } from '@/context/ClassStoreContext';
 import { readOpeningTag, extractClassAtPosition } from '@/vite-plugin/ast-updater';
-import { readProjectedSourceState } from '@/services/durableEdits/projectedSource';
+import { inspectAcceptedProject } from '@/services/durableEdits/acceptance';
+import { hasProjectedSource, readProjectedSourceState, withProjectedSource } from '@/services/durableEdits/projectedSource';
 import { getActiveSaveProjectId } from '@/services/pendingProjectMutations';
 import { readLocalFile } from '@/utils/localElementSource';
 import { parseSourceLocationFromKey } from '@/utils/sourceLocationKey';
@@ -20,7 +21,7 @@ import type { FoundAnimation } from './motionKeyframes';
 
 export type Snapshot = { selected: string; id: string; all: Binding[]; revision: string };
 export type Playback = {
-  revision: string, name: string, labels: string[], reason: string | null, busy: boolean,
+  revision: string, name: string, labels: string[], mode: Mode | null, reason: string | null, busy: boolean,
   change: (mode: Mode, scope: Scope) => Promise<void>
 };
 
@@ -255,16 +256,6 @@ async function readSourceWorld(scan: readonly ScannedElement[], projectId: strin
     locationsByFile.set(file, list);
   }
 
-  const fileTexts = new Map<string, Promise<string | null>>();
-  const readAstro = (file: string): Promise<string | null> => {
-    let entry = fileTexts.get(file);
-    if (!entry) {
-      entry = readProjectedSourceState(projectId, file).then(text => text ?? null).catch(() => null);
-      fileTexts.set(file, entry);
-    }
-    return entry;
-  };
-
   const baseRows: Row[] = scan.map(el => {
     const file = el.sourceLocation?.file ?? parseSourceLocationFromKey(el.key)?.file ?? el.key.split(':')[0] ?? '';
     return {
@@ -277,6 +268,20 @@ async function readSourceWorld(scan: readonly ScannedElement[], projectId: strin
   });
 
   const relevant = scan.map(el => hasPlaybackTokens(el.classes ?? ''));
+  const astroFiles = [...new Set(scan.flatMap((el, index) =>
+    relevant[index] && el.sourceLocation?.file ? [el.sourceLocation.file] : []))];
+  const astroTexts = new Map<string, string | null>();
+  const loadAstro = async () => {
+    await Promise.all(astroFiles.map(async file => {
+      astroTexts.set(file, await readProjectedSourceState(projectId, file).then(text => text ?? null).catch(() => null));
+    }));
+  };
+  // Inside a guarded acceptance slot the projection is already open; inspecting would queue on this lane.
+  // Elsewhere read only the accepted Astro files under a short projection, then leave it before unrelated reads.
+  if (astroFiles.length) {
+    if (hasProjectedSource(projectId)) await loadAstro();
+    else await inspectAcceptedProject(projectId, revision => withProjectedSource(projectId, revision, loadAstro));
+  }
   const rowProblems = new Map<number, string>();
   const scannedSourceClasses = new Map<number, string>();
   const readFiles = new Map<string, string | null>();
@@ -293,7 +298,7 @@ async function readSourceWorld(scan: readonly ScannedElement[], projectId: strin
       rowProblems.set(index, 'Repeated component instances make timeline ownership ambiguous.');
     }
     try {
-      const text = await readAstro(file);
+      const text = astroTexts.get(file) ?? null;
       if (!readFiles.has(file)) readFiles.set(file, text);
       if (text == null) { rowProblems.set(index, combine(rowProblems.get(index), 'Animation source is unavailable.')!); return; }
       const opening = readOpeningTag(text, loc);
@@ -488,7 +493,8 @@ function revisionOf(
     const source = world.keyframes.get(name);
     return { name, text: source?.text ?? null, file: source?.file ?? null, problem: source?.problem ?? null };
   });
-  const missingDefinitions = [...new Set(groupMembers.map(b => b.utility.replace(/^!?animate-/, '')).filter(suffix => !world.defs.has(suffix)))].sort();
+  const suffixes = [...new Set(groupMembers.map(b => b.utility.replace(/^!?animate-/, '')))].sort();
+  const missingDefinitions = suffixes.filter(suffix => !world.defs.has(suffix));
   const page = world.sourceRows.filter(row => row.parentKey === null)
     .map(row => ({ key: row.key, file: row.file, tag: row.tag }))
     .sort((a, b) => `${a.file}\u0000${a.key}`.localeCompare(`${b.file}\u0000${b.key}`));
@@ -502,7 +508,7 @@ function revisionOf(
     target: { key: target.key, name: target.name, pseudo: target.pseudo ?? null },
     rows: [...rows.entries()].sort(([a], [b]) => a.localeCompare(b)).map(([, row]) => normalizedRow(row)),
     membership: sortedMembers,
-    config: { files: world.configFiles, definitions: names.map(name => world.defs.get(name)?.text ?? null), missingDefinitions },
+    config: { files: world.configFiles, definitions: suffixes.map(suffix => world.defs.get(suffix)?.text ?? null), missingDefinitions },
     keyframes,
   });
 }
@@ -558,6 +564,9 @@ function errorLoaded(target: FoundAnimation, error: unknown): Loaded {
   };
 }
 
+const sameAnimation = (a: FoundAnimation | null, b: FoundAnimation | null) =>
+  !!a && !!b && a.key === b.key && a.name === b.name && (a.pseudo ?? null) === (b.pseudo ?? null);
+
 const sameTarget = (loaded: Loaded | null, target: FoundAnimation | null) =>
   !!loaded && !!target && loaded.targetKey === target.key && loaded.targetName === target.name
   && loaded.targetPseudo === (target.pseudo ?? null);
@@ -566,7 +575,7 @@ export type PlaybackInput = {
   target: FoundAnimation | null;
   rows: readonly ScannedElement[];
   revision: number;
-  refresh: (mode: Mode) => Promise<void>;
+  refresh: (mode: Mode, changed?: boolean) => Promise<void>;
   onProblem?: (message: string | null, key?: string | null) => void;
 };
 
@@ -576,14 +585,13 @@ export function usePlayback(input: PlaybackInput): Playback | null {
   const setClassesMany = store?.setClassesMany;
   const [loaded, setLoaded] = useState<Loaded | null>(null);
   const [busy, setBusy] = useState(false);
-  const loadedRef = useRef<Loaded | null>(null);
   const inputRef = useRef(input);
   inputRef.current = input;
   const busyRef = useRef(false);
   const mounted = useRef(true);
   const generation = useRef(0);
   const pending = useRef(false);
-  const running = useRef<Promise<void> | null>(null);
+  const running = useRef(false);
   const waiters = useRef<Array<() => void>>([]);
 
   const requestLoad = useCallback((): Promise<void> => {
@@ -591,16 +599,14 @@ export function usePlayback(input: PlaybackInput): Playback | null {
     pending.current = true;
     const waiter = new Promise<void>(resolve => waiters.current.push(resolve));
     if (!running.current) {
-      running.current = (async () => {
+      running.current = true;
+      void (async () => {
         while (pending.current) {
           pending.current = false;
           const gen = generation.current;
           const current = inputRef.current;
           if (!current.target) {
-            if (gen === generation.current && mounted.current) {
-              loadedRef.current = null;
-              setLoaded(null);
-            }
+            if (gen === generation.current && mounted.current) setLoaded(null);
             continue;
           }
           let next: Loaded;
@@ -608,10 +614,9 @@ export function usePlayback(input: PlaybackInput): Playback | null {
           catch (error) { next = errorLoaded(current.target, error); }
           if (!mounted.current) break;
           if (gen !== generation.current) continue;
-          loadedRef.current = next;
           setLoaded(next);
         }
-        running.current = null;
+        running.current = false;
         const done = waiters.current;
         waiters.current = [];
         done.forEach(resolve => resolve());
@@ -625,7 +630,6 @@ export function usePlayback(input: PlaybackInput): Playback | null {
     if (!target) {
       generation.current++;
       pending.current = false;
-      loadedRef.current = null;
       setLoaded(null);
       return;
     }
@@ -657,8 +661,10 @@ export function usePlayback(input: PlaybackInput): Playback | null {
         current.snapshot, mode, scope,
         async () => {
           const latest = inputRef.current;
-          if (!latest.target) throw new Error('Animation changed. Select it again.');
-          const built = await buildLoaded(latest.target, latest.rows);
+          const selected = latest.target;
+          if (!selected) throw new Error('Animation changed. Select it again.');
+          const built = await buildLoaded(selected, latest.rows);
+          if (!sameAnimation(inputRef.current.target, selected)) throw new Error('Animation changed. Select it again.');
           return built.snapshot;
         },
         (edits, check) => setClassesMany(edits, check),
@@ -667,7 +673,7 @@ export function usePlayback(input: PlaybackInput): Playback | null {
       failure = error;
     }
     try {
-      await inputRef.current.refresh(failure ? previousMode : mode);
+      await inputRef.current.refresh(failure ? previousMode : mode, !failure);
     } catch { /* refresh failure leaves the panel problem from the save */ }
     try { await requestLoad(); } catch { /* the panel keeps the error */ }
     if (failure) notifyProblem(failure instanceof Error ? failure.message : String(failure), current.targetKey);
@@ -681,6 +687,7 @@ export function usePlayback(input: PlaybackInput): Playback | null {
     revision: current.snapshot.revision,
     name: current.name,
     labels: current.labels,
+    mode: current.reason ? null : current.binding?.mode ?? null,
     reason: current.reason,
     busy,
     change: (mode: Mode, scope: Scope) => performChange(current, mode, scope),

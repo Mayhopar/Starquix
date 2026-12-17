@@ -140,6 +140,26 @@ describe('playback index edges', () => {
     expect(all.find(b => b.row.key === 'boxB')?.problem).toBeNull()
   })
 
+  it('keeps a self-declared timeline on its own element instead of an ancestor', () => {
+    const rows: Row[] = [
+      { key: 'outer', parentKey: null, file: 'p.astro',
+        classes: prefix + '[view-timeline-name:--split] ' + prefix + 'animate-split-t1 ' + prefix + '[animation-timeline:--split]', tag: 'DIV' },
+      { key: 'inner', parentKey: 'outer', file: 'p.astro',
+        classes: prefix + '[view-timeline-name:--split] ' + prefix + 'animate-split-box ' + prefix + '[animation-timeline:--split]', tag: 'DIV' },
+      { key: 'child', parentKey: 'inner', file: 'p.astro',
+        classes: prefix + 'animate-split-t2 ' + prefix + '[animation-timeline:--split]', tag: 'DIV' },
+    ]
+    const all = indexPlayback(rows, splitDefs())
+    const outer = all.find(b => b.row.key === 'outer')!
+    const inner = all.find(b => b.row.key === 'inner')!
+    const child = all.find(b => b.row.key === 'child')!
+    expect([outer.problem, inner.problem, child.problem]).toEqual([null, null, null])
+    expect(outer.group).toBe(JSON.stringify(['p.astro', 'outer', '--split']))
+    expect(inner.group).toBe(JSON.stringify(['p.astro', 'inner', '--split']))
+    expect(child.group).toBe(inner.group)
+    expect(outer.group).not.toBe(inner.group)
+  })
+
   it('refuses duplicate scan keys and ambiguous timeline declarations', () => {
     const defs = definitions([['site.mjs', "const animation = { ok: 'ok 1s' }"]])
     const rows: Row[] = [

@@ -20,6 +20,7 @@ import { setActiveSaveProjectId } from '@/services/pendingProjectMutations';
 import { resetClassWriteBaselines } from '@/services/classWriteBaseline';
 import { _resetLocalPageSyncForTests } from '@/utils/localPageSync';
 import { _resetClassIntentsForTests, unlandedIntents } from '@/services/classIntents';
+import { readProjectedSourceState } from '@/services/durableEdits/projectedSource';
 import { stashEntries } from '@/services/gestureStash';
 import { UndoProvider, useUndoContext } from '../UndoContext';
 import { ClassStoreProvider, useClassStore } from '../ClassStoreContext';
@@ -216,6 +217,29 @@ describe('a group edit (setClassesMany)', () => {
     await act(async () => { await undoApi.redo() })
     expect([docClass(), docClass(KEY2)]).toEqual(['p-3', 'p-4'])
   })
+
+  it('guarded checks read an earlier accepted class prefix before the worker writes the file', async () => {
+    await mount();
+    let first = false;
+    await act(async () => { first = await storeApi.setClassesMany(group('p-2', 'p-3'), async () => {}); });
+    expect(first).toBe(true);
+    expect(runtime!.read(LOC.file)).toBe(PAGE);
+    let checkRan = false;
+    let projected: string | null = null;
+    let second = false;
+    await act(async () => {
+      second = await storeApi.setClassesMany([{ key: KEY, classes: 'p-4' }], async () => {
+        checkRan = true;
+        projected = await readProjectedSourceState(projectId, LOC.file);
+      });
+    });
+    expect(checkRan).toBe(true);
+    expect(second).toBe(true);
+    expect(projected).not.toBeNull();
+    expect(projected).toContain('class="p-2"');
+    expect(projected).toContain('class="p-3"');
+    expect(projected).not.toContain('class="w-full rounded"');
+  });
 
   it('a newer single edit of a member never skips a QUEUED group (a group has no supersede key)', async () => {
     await mount();

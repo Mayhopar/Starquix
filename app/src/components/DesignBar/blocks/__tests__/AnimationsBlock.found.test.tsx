@@ -19,7 +19,7 @@ const motion: Motion = {
 };
 
 const playbackOf = (patch: Partial<Playback> = {}): Playback => ({
-  revision: 'one', name: 'edm-c1-spin1', labels: ['scene', 'one', 'two'], reason: null, busy: false,
+  revision: 'one', name: 'edm-c1-spin1', labels: ['scene', 'one', 'two'], mode: 'loop', reason: null, busy: false,
   change: vi.fn(async () => {}), ...patch,
 });
 
@@ -71,12 +71,26 @@ describe('Animations section, found motion', () => {
     expect(screen.queryByRole('button', { name: 'Remove animation' })).toBeNull();
   });
 
-  it('keeps Plays disabled with a reason when playback is unavailable', () => {
+  it('shows a reading state while playback loads', () => {
     h.playback = null;
     render(<AnimationsSection />);
     expect(screen.getByLabelText('Plays')).toBeDisabled();
-    expect(screen.getByText('Playback is unavailable for this animation.')).toBeVisible();
+    expect(screen.getByText('Reading playback…')).toBeVisible();
     expect(screen.getByLabelText('Opacity')).not.toBeDisabled();
+  });
+
+  it('takes the shown mode from the loaded binding and falls back to the frame while loading or locked', () => {
+    h.playback = playbackOf({ mode: 'scroll' });
+    const { rerender } = render(<AnimationsSection />);
+    expect((screen.getByLabelText('Plays') as HTMLSelectElement).value).toBe('scroll');
+    h.playback = playbackOf({ mode: null, reason: 'Timing depends on var(--t).' });
+    rerender(<AnimationsSection />);
+    expect((screen.getByLabelText('Plays') as HTMLSelectElement).value).toBe('loop');
+    expect(screen.getByLabelText('Plays')).toBeDisabled();
+    h.playback = null;
+    rerender(<AnimationsSection />);
+    expect((screen.getByLabelText('Plays') as HTMLSelectElement).value).toBe('loop');
+    expect(screen.getByText('Reading playback…')).toBeVisible();
   });
 
   it('keeps Plays disabled and offers no scope while playback is busy', () => {

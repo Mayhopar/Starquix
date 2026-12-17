@@ -27,6 +27,9 @@ describe('splitToken', () => {
 describe('millis', () => {
   it('converts seconds and milliseconds and rejects expressions', () => {
     expect(millis('1.25s')).toBe(1250)
+    expect(millis('1.001s')).toBe(1001)
+    expect(millis('0.0005s')).toBe(0.5)
+    expect(millis('0.5ms')).toBe(0.5)
     expect(millis('250ms')).toBe(250)
     expect(millis('calc(1s + 2s)')).toBeNull()
     expect(millis('-0.5s')).toBe(-500)

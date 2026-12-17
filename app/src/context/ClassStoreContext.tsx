@@ -33,6 +33,7 @@ import { useSourceImageSync } from '@/hooks/useSourceImageSync';
 import { selectProjectId } from '@/store/selectors';
 import { useClassPersistenceQueue } from './hooks/useClassPersistenceQueue';
 import { acceptProjectEdit } from '@/services/durableEdits/acceptance';
+import { withProjectedSource } from '@/services/durableEdits/projectedSource';
 import { classCommands } from '@/services/durableEdits/classCommands';
 import type { MaterializationCommand, DurableFileChange } from '@/services/durableEdits/types';
 import { captureLocalWriteOrigin } from '@/utils/localWriteScope';
@@ -566,7 +567,8 @@ export const ClassStoreProvider: React.FC<ClassStoreProviderProps> = ({
         supersedeKey: !check && members.length === 1 ? `${members[0].key}\u0000${JSON.stringify(origin)}` : undefined,
         prepare: async revision => {
           // Revalidate before preparing or accepting anything: a refusal leaves every earlier gesture untouched.
-          await check?.();
+          // The guard reads accepted source through a short projection of earlier pending writes (never nested).
+          if (check) await withProjectedSource(projectId, revision, () => check());
           acceptedRevision = revision + 1;
           for (const m of members) {
             try {

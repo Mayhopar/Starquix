@@ -39,7 +39,8 @@ export function AnimationsSection() {
   const index = motion ? pointIndexAt(motion, ui.at) : -1;
   const pose = poseAt(motion?.points ?? [], ui.at);
   const found = motion?.found;
-  const mode = motion?.axis === 'scroll' ? 'scroll' : motion?.loop ? 'loop' : 'once';
+  const frameMode = motion?.axis === 'scroll' ? 'scroll' : motion?.loop ? 'loop' : 'once';
+  const mode = playback?.mode ?? frameMode;
   const raw = index >= 0 ? rawPoseProps(motion!.points[index].css) : [];
   const add = () => {
     if (motion || custom.length) return;
@@ -106,7 +107,7 @@ export function AnimationsSection() {
                 <Field as="select" aria-label="Plays" value={mode} options={PLAYS} disabled
                   containerClassName="flex-1 min-w-0" onChange={() => {}} />
               </div>
-              <span className={NOTE}>Playback is unavailable for this animation.</span>
+              <span className={NOTE}>Reading playback…</span>
             </div>
           )) : (
             <div className="flex items-center gap-1 pr-8">

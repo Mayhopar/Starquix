@@ -7,7 +7,7 @@ import { PlaybackField } from '../PlaybackField';
 
 const playbackOf = (patch: Partial<Playback> = {}): Playback => ({
   revision: 'one', name: '--split', labels: ['box', 'scene', 'one', 'two', 'three', 'pause'],
-  reason: null, busy: false, change: vi.fn(async () => {}), ...patch,
+  mode: 'scroll', reason: null, busy: false, change: vi.fn(async () => {}), ...patch,
 });
 
 describe('PlaybackField', () => {
@@ -15,7 +15,7 @@ describe('PlaybackField', () => {
     '%s only commits the requested scope', async (action, scope) => {
       const change = vi.fn(async () => {});
       const playback = { revision: 'one', name: '--split', labels: ['box', 'scene', 'one', 'two', 'three', 'pause'],
-        reason: null, busy: false, change };
+        mode: 'scroll' as const, reason: null, busy: false, change };
       render(<PlaybackField mode="scroll" playback={playback} />);
       expect(screen.getByText('Shared trigger · 6 animations')).toBeVisible();
       fireEvent.change(screen.getByLabelText('Plays'), { target: { value: 'once' } });

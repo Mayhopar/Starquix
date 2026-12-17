@@ -20,6 +20,13 @@ const h = vi.hoisted(() => ({
   autoAnswer: null as null | ((ask: Ask) => unknown),
   sourceFiles: {} as Record<string, string>,
   localFiles: {} as Record<string, string | null>,
+  acceptedFiles: {} as Record<string, string>,
+  projection: null as Record<string, string> | null,
+  acceptedRevision: 4,
+  inspections: 0,
+  projections: 0,
+  sourceReads: 0,
+  sourceDelay: null as Promise<void> | null,
   store: {} as Record<string, string>,
   setClasses: vi.fn(),
   setClassesMany: vi.fn(),
@@ -47,7 +54,26 @@ vi.mock('@/components/Footer/motion/motionQuery', () => ({
   }),
 }));
 vi.mock('@/services/durableEdits/projectedSource', () => ({
-  readProjectedSourceState: async (_projectId: string, file: string) => h.sourceFiles[file] ?? null,
+  hasProjectedSource: () => h.projection !== null,
+  withProjectedSource: async (_projectId: string, _revision: number, run: () => Promise<unknown>) => {
+    if (h.projection !== null) throw new Error('nested source projection');
+    h.projection = h.acceptedFiles;
+    h.projections++;
+    try { return await run(); } finally { h.projection = null; }
+  },
+  readProjectedSourceState: async (_projectId: string, file: string) => {
+    h.sourceReads++;
+    if (h.sourceDelay) await h.sourceDelay;
+    if (h.projection !== null && Object.prototype.hasOwnProperty.call(h.projection, file)) return h.projection[file];
+    return h.sourceFiles[file] ?? null;
+  },
+}));
+vi.mock('@/services/durableEdits/acceptance', () => ({
+  inspectAcceptedProject: async (_projectId: string, read: (revision: number) => Promise<unknown>) => {
+    if (h.projection !== null) throw new Error('inspection queued inside projection');
+    h.inspections++;
+    return read(h.acceptedRevision);
+  },
 }));
 vi.mock('@/services/pendingProjectMutations', () => ({
   getActiveSaveProjectId: () => 'test-project',
@@ -92,6 +118,16 @@ function splitHarness() {
   return { source: `${lines.join('\n')}\n`, scanned, boxKey: 'box' };
 }
 
+function applyClassEdits(source: string, scanned: Array<Record<string, any>>, edits: Array<{ key: string; classes: string }>): string {
+  const lines = source.split('\n');
+  for (const edit of edits) {
+    const row = scanned.find(r => r.key === edit.key);
+    if (!row) continue;
+    lines[(row.sourceLocation as { line: number }).line - 1] = `<div class="${edit.classes}"></div>`;
+  }
+  return lines.join('\n');
+}
+
 const scrollBox = (key: string) => ({ key, name: 'split-box', pseudo: null, axis: 'scroll', start: 0, end: 100, loop: false, approx: true });
 const onceBox = (key: string) => ({ key, name: 'split-box', pseudo: null, axis: 'time', start: 0, end: 1000, loop: false });
 
@@ -108,6 +144,13 @@ beforeEach(() => {
   h.autoAnswer = null;
   h.sourceFiles = {};
   h.localFiles = {};
+  h.acceptedFiles = {};
+  h.projection = null;
+  h.acceptedRevision = 4;
+  h.inspections = 0;
+  h.projections = 0;
+  h.sourceReads = 0;
+  h.sourceDelay = null;
   h.store = {};
   h.setClassesMany.mockImplementation(async (_edits: unknown, check?: () => Promise<void>) => {
     try { await check?.(); return true } catch { return false }
@@ -265,6 +308,129 @@ describe('found motions', () => {
     act(() => release(true));
     await act(async () => { await pending; });
     expect(result.current.ui.at).toBe(600);
+  });
+
+  it('reads accepted pending edits in the guard and refreshed panel before the worker writes', async () => {
+    const { source, scanned } = splitHarness();
+    h.selected = 'box';
+    h.scanned = scanned;
+    h.sourceFiles = { [FILE]: source };
+    const { result } = renderHook(() => useSelectedMotion());
+    await waitFor(() => expect(h.answer).not.toBeNull());
+    act(() => h.answer!([scrollBox('box')]));
+    await waitFor(() => expect(result.current.playback).not.toBeNull());
+    expect(result.current.playback!.mode).toBe('scroll');
+
+    // Gesture A: group -> Once. Acceptance records the accepted source; the worker has not written disk yet.
+    h.autoAnswer = () => [scrollBox('box')];
+    h.setClassesMany.mockImplementationOnce(async (edits: Array<{ key: string; classes: string }>, check?: () => Promise<void>) => {
+      await check!();
+      h.acceptedFiles = { [FILE]: applyClassEdits(source, scanned, edits) };
+      return true;
+    });
+    await act(async () => { await result.current.playback!.change('once', 'group'); });
+    expect(h.sourceFiles[FILE]).toBe(source);
+    await waitFor(() => expect(result.current.playback!.mode).toBe('once'));
+    expect(result.current.playback!.labels).toHaveLength(6);
+
+    // Gesture B: immediately Detach/Scroll before the worker writes. The guard must see A's accepted prefix, not disk.
+    const { withProjectedSource } = await import('@/services/durableEdits/projectedSource');
+    h.setClassesMany.mockImplementationOnce(async (edits: Array<{ key: string; classes: string }>, check?: () => Promise<void>) => {
+      try { await withProjectedSource('test-project', 5, check!); } catch { return false; }
+      h.acceptedFiles = { [FILE]: applyClassEdits(h.acceptedFiles[FILE] ?? source, scanned, edits) };
+      return true;
+    });
+    h.autoAnswer = () => [scrollBox('box')];
+    await act(async () => { await result.current.playback!.change('scroll', 'detach'); });
+    expect(h.setClassesMany).toHaveBeenCalledTimes(2);
+    await waitFor(() => expect(result.current.playback!.labels).toHaveLength(1));
+    expect(result.current.playback!.mode).toBe('scroll');
+  });
+
+  it('skips remapping the playhead when the save fails', async () => {
+    const { source, scanned } = splitHarness();
+    h.selected = 'box';
+    h.scanned = scanned;
+    h.sourceFiles = { [FILE]: source };
+    const { result } = renderHook(() => useSelectedMotion());
+    await waitFor(() => expect(h.answer).not.toBeNull());
+    act(() => h.answer!([scrollBox('box')]));
+    await waitFor(() => expect(result.current.playback).not.toBeNull());
+    act(() => setMotionUi({ at: 25 }));
+    h.autoAnswer = () => [scrollBox('box')]; // the frame still reports the old mode
+    h.setClassesMany.mockImplementationOnce(async (edits: Array<{ key: string; classes: string }>, check?: () => Promise<void>) => {
+      await check!();
+      h.acceptedFiles = { [FILE]: applyClassEdits(source, scanned, edits) };
+      return true;
+    });
+    await act(async () => { await result.current.playback!.change('once', 'group'); });
+    expect(result.current.playback!.mode).toBe('once');
+    h.setClassesMany.mockImplementationOnce(async () => false);
+    await act(async () => { await result.current.playback!.change('scroll', 'detach'); });
+    h.autoAnswer = () => [onceBox('box')];
+    act(() => { window.dispatchEvent(new CustomEvent('sq:files-changed', { detail: { projectId: 'test-project', files: [FILE], gone: [] } })); });
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 20)); });
+    expect(result.current.ui.at).toBe(25);
+  });
+
+  it('loads playback again after selection moves to a plain element during a pending save', async () => {
+    const { source, scanned } = splitHarness();
+    const plain = {
+      key: 'plain', parentKey: null, tagName: 'DIV', classes: '',
+      sourceLocation: { file: FILE, line: scanned.length + 3, column: 1 },
+      rect: { top: 0, left: 0, width: 0, height: 0 }, hasSourceTracking: true,
+    };
+    h.selected = 'box';
+    h.scanned = [...scanned, plain];
+    h.sourceFiles = { [FILE]: source };
+    const { result, rerender } = renderHook(() => useSelectedMotion());
+    await waitFor(() => expect(h.answer).not.toBeNull());
+    act(() => h.answer!([scrollBox('box')]));
+    await waitFor(() => expect(result.current.playback).not.toBeNull());
+    let release!: (ok: boolean) => void;
+    h.setClassesMany.mockImplementationOnce(async (_edits: unknown, check?: () => Promise<void>) => {
+      await check!();
+      return new Promise<boolean>(resolve => { release = resolve; });
+    });
+    h.autoAnswer = () => [scrollBox('box')];
+    const pending = result.current.playback!.change('once', 'group');
+    await waitFor(() => expect(release).toBeDefined());
+    h.selected = 'plain';
+    rerender();
+    await waitFor(() => expect(result.current.playback).toBeNull());
+    act(() => release(true));
+    await act(async () => { await pending; });
+    h.selected = 'box';
+    rerender();
+    await waitFor(() => expect(result.current.playback).not.toBeNull());
+    expect(result.current.playback!.labels).toHaveLength(6);
+  });
+
+  it('refuses a guard snapshot when selection changes while the source is being read', async () => {
+    const { source, scanned } = splitHarness();
+    h.selected = 'box';
+    h.scanned = scanned;
+    h.sourceFiles = { [FILE]: source };
+    const { result, rerender } = renderHook(() => useSelectedMotion());
+    await waitFor(() => expect(h.answer).not.toBeNull());
+    act(() => h.answer!([scrollBox('box')]));
+    await waitFor(() => expect(result.current.playback).not.toBeNull());
+    let release!: () => void;
+    h.sourceDelay = new Promise<void>(resolve => { release = resolve; });
+    h.autoAnswer = () => [scrollBox('box')];
+    let guardError: unknown;
+    h.setClassesMany.mockImplementationOnce(async (_edits: unknown, check?: () => Promise<void>) => {
+      try { await check!(); return true; } catch (error) { guardError = error; return false; }
+    });
+    const readsBefore = h.sourceReads;
+    const pending = result.current.playback!.change('once', 'group');
+    await waitFor(() => expect(h.sourceReads).toBeGreaterThan(readsBefore));
+    h.selected = 'split-t1';
+    rerender();
+    act(() => release());
+    await act(async () => { await pending; });
+    expect(guardError).toBeInstanceOf(Error);
+    expect((guardError as Error).message).toMatch(/changed/i);
   });
 
   it('ignores double submits and keeps a failed problem off a newly selected element', async () => {

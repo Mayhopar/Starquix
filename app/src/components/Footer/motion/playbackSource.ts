@@ -22,7 +22,7 @@ export type Definition = {
 
 /** A CSS time (`1.25s`, `250ms`) in milliseconds; anything else (calc, var, a unitless number) is null. */
 export const millis = (t: string) => /^-?(?:\d+\.?\d*|\.\d+)m?s$/.test(t)
-  ? parseFloat(t) * (t.endsWith('ms') ? 1 : 1000) : null;
+  ? Math.round(parseFloat(t) * (t.endsWith('ms') ? 1 : 1000) * 1000) / 1000 : null;
 
 /** Splits a Tailwind class token into its variant prefix (including the final colon) and its utility. Colons inside
  *  brackets, functions, quotes and escapes stay in the prefix. */

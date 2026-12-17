@@ -61,7 +61,11 @@ type Owned = { owner?: Row; candidates: Row[]; problem?: string };
 /** Resolves by scan-wide unique key (rows may span .astro files). Candidates are visited owners for refusals. */
 function ownerOf(info: Info, name: string, byKey: Map<string, Info[]>): Owned {
   const candidates: Row[] = [];
-  if (info.defines.has(name)) candidates.push(info.row);
+  const selfCount = info.defines.get(name);
+  if (selfCount) {
+    candidates.push(info.row);
+    if (selfCount > 1) return { candidates, problem: `timeline ${name} is declared ambiguously on ${info.row.key}` };
+  }
   const seen = new Set<string>([info.row.key]);
   let parentKey = info.row.parentKey;
   while (parentKey !== null) {
@@ -80,11 +84,12 @@ function ownerOf(info: Info, name: string, byKey: Map<string, Info[]>): Owned {
         candidates.push(parent.row);
         return { candidates, problem: `timeline ${name} is declared ambiguously on ${parent.row.key}` };
       }
-      return { owner: parent.row, candidates };
+      // CSS resolves a declaration on the element itself before any ancestor, but the chain still has to be sound.
+      if (!selfCount) return { owner: parent.row, candidates };
     }
     parentKey = parent.row.parentKey;
   }
-  return { candidates, problem: `timeline ${name} has no unambiguous owner` };
+  return selfCount ? { owner: info.row, candidates } : { candidates, problem: `timeline ${name} has no unambiguous owner` };
 }
 
 /** Every animation declaration on the rows, grouped by its named timeline owner (not keyframe name). */
