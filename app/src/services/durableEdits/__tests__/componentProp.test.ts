@@ -1,6 +1,8 @@
 /** A pick in a placed component's settings: one write, one undo step, and the hand edits it hides go with it. */
 import { beforeEach, expect, it, vi } from 'vitest';
 import * as Y from 'yjs';
+import type { MutationSnapshot } from '@/store/documentMutation';
+import { currentSourceClassValue } from '../sourceClassIdentity';
 
 const files: Record<string, string> = {};
 let rejectAfterPlan = false;
@@ -10,8 +12,10 @@ vi.mock('@/utils/localWriteScope', async (orig) => ({ ...(await orig<object>()),
 vi.mock('../projectedSource', () => ({ readProjectedSourceState: async (_p: string, f: string) => files[f] ?? null,
   withProjectedSource: async (_p: string, _r: number, run: () => Promise<unknown>) => run() }));
 vi.mock('../fileAcceptance', () => ({
-  acceptFileChanges: async (_f: string, plan: () => Promise<typeof accepted[number]>, doc: Y.Doc, mutate: (d: Y.Doc) => void) => {
-    const changes = await plan(); if (rejectAfterPlan) throw new Error('Acceptance rejected'); accepted.push(changes); for (const c of changes) files[c.file] = c.afterSource; mutate(doc); return {};
+  acceptFileChanges: async (_f: string, plan: () => Promise<typeof accepted[number]>, doc: Y.Doc, mutate: (d: Y.Doc) => void, snapshot?: MutationSnapshot) => {
+    const changes = await plan(); if (rejectAfterPlan) throw new Error('Acceptance rejected'); accepted.push(changes); for (const c of changes) files[c.file] = c.afterSource;
+    const staged = new Y.Doc(); Y.applyUpdate(staged, Y.encodeStateAsUpdate(doc));
+    snapshot?.stage(staged); mutate(staged); Y.applyUpdate(doc, Y.encodeStateAsUpdate(staged)); staged.destroy(); return {};
   },
   finishAcceptedFiles: async () => ({}),
 }));
@@ -152,4 +156,24 @@ it('allows a setting unrelated to classes when override scan information is miss
   await pick('label', 'Sell');
   expect(files[PAGE]).toBe('<Button buttonClass="flex bg-red-500" spanClass="italic" label="Sell" />\n');
   expect(localOverridesForPlacement(doc, BTN, P)).toHaveLength(2);
+});
+
+
+it('captures the current source owner so undo repaints the restored override after plumbing changed the component', async () => {
+  const entry = doc.getMap<Y.Map<unknown>>('sourceClasses').get(ROOT)!;
+  (entry.get('sourceLocation') as Y.Map<unknown>).set('sourceVersion', 'before-override-plumbing');
+  const currentLocation = { ...loc(BTN, 5, 1), sourceVersion: 'with-override-plumbing', sourceRevision: 2 };
+  noteScan([{ key: ROOT, parentKey: null, tagName: 'button', sourceLocation: currentLocation, usageLocation: usage }]);
+  const undoState = new Y.Doc();
+  const snapshot: MutationSnapshot = {
+    stage: staged => Y.applyUpdate(undoState, Y.encodeStateAsUpdate(staged)), commit: () => {},
+  };
+  await acceptComponentProp(doc, { component: BTN, usage, prop: 'type', value: 'stroke',
+    overrides: localOverridesForPlacement(doc, BTN, P), expectedSources: { component: files[BTN], page: files[PAGE] } }, snapshot);
+  expect(doc.getMap('sourceClasses').has(ROOT)).toBe(false);
+  const restored = undoState.getMap<Y.Map<unknown>>('sourceClasses').get(ROOT)!;
+  expect(restored.get('classes')).toBe('flex bg-red-500');
+  expect(currentSourceClassValue(restored, { sourceLocation: currentLocation, classes: 'border' }, undoState)).toBe('flex bg-red-500');
+  expect((restored.get('sourceLocation') as Y.Map<unknown>).toJSON()).toEqual(currentLocation);
+  undoState.destroy();
 });

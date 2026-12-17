@@ -10,6 +10,7 @@ import { getActiveSaveProjectId } from '@/services/pendingProjectMutations';
 import { readProjectedSourceState, withProjectedSource } from './projectedSource';
 import { SourcePreparationRefused } from './commandReceipts';
 import type { MaterializationCommand } from './types';
+import { applySourceClassTarget } from './sourceClassIdentity';
 import type { MutationSnapshot } from '@/store/documentMutation';
 import type { LocalMasterOverride } from '@/store/localMasterOverrides';
 import { classReadsProp, readTagProps } from '@/core/manifest/instanceProps';
@@ -170,6 +171,18 @@ export async function acceptComponentProp(doc: Y.Doc, edit: { component: string;
   const [{ acceptFileChanges, finishAcceptedFiles }, { clearLocalOverrides }] = await Promise.all([
     import('./fileAcceptance'), import('@/store/localMasterOverrides')]);
   let dropped: { entry: LocalMasterOverride; item: Item }[] = [];
+  const currentOwnerSnapshot = snapshot && {
+    ...snapshot,
+    stage: (staged: Y.Doc) => {
+      // The first hand edit may have added override plumbing to the component.
+      // Its entry still owns the older source version; capturing it unchanged
+      // makes undo's repaint prefer the current scan over the restored edit.
+      // Normalize only the entries being removed, on the acceptance staging doc.
+      for (const { entry, item } of dropped)
+        applySourceClassTarget(staged, entry.key, { sourceLocation: item.target.element, reset: false });
+      snapshot.stage(staged);
+    },
+  };
   const accepted = await acceptFileChanges(`wc://${projectId}`, async () => {
     const source = await readProjectedSourceState(projectId, component);
     const pageSource = await readProjectedSourceState(projectId, usage.file);
@@ -202,7 +215,7 @@ export async function acceptComponentProp(doc: Y.Doc, edit: { component: string;
       identityMaps: [...prior?.identityMaps ?? [], ...afterSource === before ? [] : [identityMapOf(before, afterSource)]] };
     settleOverrides(dropped.map(c => c.entry));
     return [...files.filter(f => f !== prior), page].filter(f => f.afterSource !== f.beforeSource);
-  }, doc, staged => clearLocalOverrides(staged, dropped.map(c => c.entry)), snapshot).catch(error => {
+  }, doc, staged => clearLocalOverrides(staged, dropped.map(c => c.entry)), currentOwnerSnapshot).catch(error => {
     settleOverrides(dropped.map(c => c.entry), false);
     throw error;
   });
