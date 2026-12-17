@@ -142,6 +142,15 @@ export function useMotionItems(only?: string | null): MotionItem[] {
   }, [scannedElements]); // eslint-disable-line react-hooks/exhaustive-deps
   // Each scan asks again: a scan follows each page reload, an agent's edits included. A selection change does not.
   useEffect(() => { void loadAnimations(breakpoint); void loadParts(); }, [all, breakpoint]);
+  // A raw-file undo/redo (Tailwind config and parts) changes the keyframe source: re-read it.
+  useEffect(() => {
+    const onRawFileChanged = (e: Event) => {
+      const files = (e as CustomEvent<{ files?: string[] }>).detail?.files ?? [];
+      if (files.some(file => parts?.files.includes(file))) void Promise.resolve(readingParts).finally(() => loadParts());
+    };
+    window.addEventListener('sq:raw-file-changed', onRawFileChanged);
+    return () => window.removeEventListener('sq:raw-file-changed', onRawFileChanged);
+  }, []);
   return useMemo(() => {
     const users = animations ? usersOf(animations) : new Map<string, number>();
     return scannedElements.map((element) => {

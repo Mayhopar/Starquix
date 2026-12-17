@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { TIMELINE_ZOOMS, scrollToKeep, stepZoom, tickSpacing, timeTicks } from './timelineZoom';
+import { TIMELINE_ZOOMS, scrollToKeep, stepZoom, tickSpacing, timeTicks, wheelZoom } from './timelineZoom';
 
 describe('timeline zoom', () => {
   it('uses the canvas levels from 1 up', () => expect(TIMELINE_ZOOMS).toEqual([1, 1.25, 1.5, 2, 3, 4, 5, 6, 8, 10]));
@@ -10,6 +10,13 @@ describe('timeline zoom', () => {
     expect(stepZoom(10, 1)).toBe(10);
     expect(stepZoom(2.5, 1)).toBe(3); // between levels: the next one up
     expect(stepZoom(2.5, -1)).toBe(2);
+  });
+  it('wheelZoom: continuous, clamped to 1–10', () => {
+    expect(wheelZoom(1, -100)).toBeCloseTo(Math.exp(0.5));
+    expect(wheelZoom(2, 100)).toBeCloseTo(2 * Math.exp(-0.5));
+    expect(wheelZoom(1, 100)).toBe(1);
+    expect(wheelZoom(9, -100)).toBe(10);
+    expect(wheelZoom(1, -4)).toBeCloseTo(Math.exp(0.04));
   });
   it("tickSpacing at Fit for a 3 s timeline on today's 528px track is today's 100/500 ms", () =>
     expect(tickSpacing(3000, 528)).toEqual({ minor: 100, major: 500 }));

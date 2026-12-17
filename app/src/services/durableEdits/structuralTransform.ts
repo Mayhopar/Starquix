@@ -11,7 +11,7 @@ export function structuralFile(op: StructuralOp): string {
       if (op.from.file !== op.to.file) throw new Error('A structural move must stay in one source file');
       return op.from.file;
     case 'page-delete': case 'page-restore': return op.file;
-    case 'page-move': case 'content-body': throw new Error(`Structural command ${op.kind} requires its dedicated materializer`);
+    case 'page-move': case 'content-body': case 'raw-file': throw new Error(`Structural command ${op.kind} requires its dedicated materializer`);
     default: { const exhaustive: never = op; throw new Error(String(exhaustive)); }
   }
 }
@@ -33,7 +33,7 @@ export function applyStructuralTransform(source: string, op: StructuralOp): { co
       const added = content !== source;
       return { content, added, lineDelta: added ? content.split('\n').length - source.split('\n').length : 0 };
     }
-    case 'page-delete': case 'page-restore': case 'page-move': case 'content-body':
+    case 'page-delete': case 'page-restore': case 'page-move': case 'content-body': case 'raw-file':
       throw new Error(`Structural command ${op.kind} requires its dedicated materializer`);
     default: { const exhaustive: never = op; throw new Error(String(exhaustive)); }
   }
