@@ -151,3 +151,35 @@ describe('unavailable settings', () => {
     expect(h.take).not.toHaveBeenCalled();
   });
 });
+
+describe('source values replace completed drafts', () => {
+  const fields = [
+    { label: 'Label', original: 'Button', replacement: 'Continue', draft: 'Draft' },
+    { label: 'Count', original: '3', replacement: '5', draft: '9' },
+  ];
+  const withCount = () => {
+    h.files[BTN] = h.files[BTN].replace('label?: string;', 'label?: string;\n  count?: number;')
+      .replace("wide = false", "wide = false, count = 3");
+  };
+
+  it.each(fields)('restores the $label default after clearing an absent prop without writing', async ({ label, original }) => {
+    withCount();
+    show();
+    const field = await screen.findByLabelText(label);
+    fireEvent.change(field, { target: { value: '' } });
+    fireEvent.blur(field);
+    expect((screen.getByLabelText(label) as HTMLInputElement).value).toBe(original);
+    expect(h.accept).not.toHaveBeenCalled();
+    expect(h.take).not.toHaveBeenCalled();
+  });
+
+  it.each(fields)('replaces a $label draft when a scan reads a new component default', async ({ label, replacement, draft }) => {
+    withCount();
+    const view = show();
+    fireEvent.change(await screen.findByLabelText(label), { target: { value: draft } });
+    h.files[BTN] = h.files[BTN].replace('"Button"', '"Continue"').replace('count = 3', 'count = 5');
+    view.rerender(<InstanceSettingsBlock target={target()} scan={2} />);
+    await waitFor(() => expect((screen.getByLabelText(label) as HTMLInputElement).value).toBe(replacement));
+    expect(h.accept).not.toHaveBeenCalled();
+  });
+});

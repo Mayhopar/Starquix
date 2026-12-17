@@ -38,6 +38,7 @@ export const InstanceSettingsBlock: FC<{ target: SettingsTarget; scan: unknown }
   const mounted = useRef(true);
   const saving = useRef(false);
   const [busy, setBusy] = useState(false);
+  const [draftReset, setDraftReset] = useState(0);
 
   const load = useCallback(async (): Promise<Loaded | null> => {
     const [source, page, here] = await Promise.all([readLocalFile(component), readLocalFile(usage.file), currentSourceLocation(usage)]);
@@ -58,13 +59,17 @@ export const InstanceSettingsBlock: FC<{ target: SettingsTarget; scan: unknown }
 
   if (!loaded || loaded.identity !== identity || loaded.manifest.props.length === 0) return null;
   const { manifest, defaults, tag } = loaded;
+  const values = { ...defaults, ...tag.values };
   const name = basenameFromAstroSource(component) ?? 'Component';
   const locked = new Set(tag.spread ? manifest.props.map(p => p.name) : tag.code);
 
   const apply = async (prop: string, picked: PropValue) => {
     if (target.readOnly !== null || locked.has(prop) || saving.current) return;
     const value = picked === defaults[prop] ? null : picked;
-    if (value === (tag.values[prop] ?? null)) return;
+    if (value === (tag.values[prop] ?? null)) {
+      setDraftReset(n => n + 1);
+      return;
+    }
     saving.current = true;
     setBusy(true);
     ++generation.current;
@@ -95,8 +100,8 @@ export const InstanceSettingsBlock: FC<{ target: SettingsTarget; scan: unknown }
     && !p.control.values.some(v => String(v) === String(tag.values[p.name])));
   return (
     <div data-testid="instance-settings" className="pt-2 pb-1 border-b border-stroke">
-      <ComponentSettingsBlock key={`${rootKey}|${JSON.stringify(tag.values)}`} name={name} manifest={manifest} captions locked={locked}
-        values={{ ...defaults, ...tag.values }} readOnly={target.readOnly !== null || busy} onChange={(p, v) => void apply(p, v)}>
+      <ComponentSettingsBlock key={`${rootKey}|${JSON.stringify(values)}|${draftReset}`} name={name} manifest={manifest} captions locked={locked}
+        values={values} readOnly={target.readOnly !== null || busy} onChange={(p, v) => void apply(p, v)}>
         {target.readOnly === 'placed-elsewhere' && (
           <div className="px-2 py-1 text-2xs text-text-secondary">
             Placed in {basenameFromAstroSource(usage.file)}. Change it there.{' '}
