@@ -13,6 +13,7 @@
  * Existing-file structural replay accepts its complete command group first
  * Page/content structural replay still uses the legacy fallback below
  */
+import type { RawFileSnapshot, FileWriteResult } from '@/utils/localElementSource';
 import { awaitClassEditsInFlight, hasClassEditsInFlight } from '@/services/inFlightClassEdits';
 import React, { useContext, useState, useCallback, type ReactNode } from 'react';
 import * as Y from 'yjs';
@@ -172,9 +173,7 @@ interface UndoContextValue {
   redo: () => void | Promise<void>;
   /** With defer=true, return a commit callback; rejected edits leave both stacks untouched. */
   takeSnapshot: (assetSideEffect?: AssetSideEffect, commandType?: string, defer?: boolean) => (() => void) | void;
-  claimSnapshot: () => (import('@/store/documentMutation').MutationSnapshot & {
-    rawFile?(change: { file: string; before: string | null; after: string }): void;
-  }) | undefined;
+  claimSnapshot: () => (import('@/store/documentMutation').MutationSnapshot & RawFileSnapshot) | undefined;
   createSnapshot: (scope?: SnapshotScopeField[]) => UndoSnapshot;
   isUndoingRef: React.MutableRefObject<boolean>;  // Flag for observers to check
   /** Attach file undo records to the most recent snapshot (for AI batch file operations) */
@@ -1073,6 +1072,19 @@ export function UndoProvider({ children }: { children: ReactNode }) {
     setFuture([]);
   }, []);
 
+  // The next drag must read the bytes left by the preceding drag, even if its save is still pending.
+  const priorPressRef = React.useRef<Promise<void> | null>(null);
+  const rawWriteRef = React.useRef<Promise<FileWriteResult> | null>(null);
+  const runRawFile = useCallback((write: () => Promise<FileWriteResult>) => {
+    // A press waiting for a save has not acquired the structural guard yet. Let it replay before a later drag.
+    const turn = priorPressRef.current?.then(acquireStructuralWrite) ?? acquireStructuralWrite();
+    const pending = turn.then(write).finally(releaseStructuralWrite);
+    rawWriteRef.current = pending;
+    const clear = () => { if (rawWriteRef.current === pending) rawWriteRef.current = null; };
+    void pending.then(clear, clear);
+    return pending;
+  }, []);
+
   const claimSnapshot = useCallback(() => {
     const pending = pendingSnapshot.current;
     pendingSnapshot.current = undefined;
@@ -1087,6 +1099,7 @@ export function UndoProvider({ children }: { children: ReactNode }) {
       },
       stage: (staged: Y.Doc) => { captured = { ...createSnapshot(pending.snapshot.scope, staged), assetSideEffect: pending.snapshot.assetSideEffect, fileChanges }; },
       commit: () => pending.commit(captured),
+      runRawFile,
       rawFile: ({ file, before, after }: { file: string; before: string | null; after: string }) => {
         // A created file has nothing to put back on undo (the tools that make files own their removal).
         if (before === null) return;
@@ -1098,7 +1111,7 @@ export function UndoProvider({ children }: { children: ReactNode }) {
         });
       },
     };
-  }, [createSnapshot, pushStructuralUndo]);
+  }, [createSnapshot, pushStructuralUndo, runRawFile]);
 
   React.useEffect(() => {
     // Legacy direct owners are migrated independently; their explicit user
@@ -1286,8 +1299,8 @@ export function UndoProvider({ children }: { children: ReactNode }) {
   const pressesRef = React.useRef<Press[]>([]);
   const replayingRef = React.useRef(false);
   const lastPressRef = React.useRef<{ dir: 'undo' | 'redo'; entry: unknown } | null>(null);
-  const stacksRef = React.useRef({ past, future });
-  stacksRef.current = { past, future };
+  const stacksRef = React.useRef({ past, future, generation: stackGenerationRef.current });
+  stacksRef.current = { past, future, generation: stackGenerationRef.current };
   const [pressTick, setPressTick] = useState(0);
   const runNextPress = useCallback(() => {
     if (replayingRef.current) return;
@@ -1316,15 +1329,30 @@ export function UndoProvider({ children }: { children: ReactNode }) {
     }
     runNextPress();
   }, [pressTick, runNextPress]);
-  const press = useCallback((dir: 'undo' | 'redo') => new Promise<void>((done) => {
-    // A class edit still in flight is undone BY this press: wait for it (acceptance + its undo step), then queue.
-    // Presses keep their order: the waits resolve in call order.
+  const queuePress = useCallback((dir: 'undo' | 'redo') => new Promise<void>((done) => {
     const projectId = doc.getMap('meta').get('projectId') as string | undefined;
-    if (!hasClassEditsInFlight(projectId)) { pressesRef.current.push({ dir, done }); runNextPress(); return; }
-    // The edit's undo step went in through setPast and the stacks are read from a render-time snapshot: queue the press
-    // and let the next render (which carries that step) start it, via the pressTick effect.
-    void awaitClassEditsInFlight(projectId).then(() => { pressesRef.current.push({ dir, done }); setPressTick(t => t + 1); });
+    const raw = rawWriteRef.current;
+    // A save can have resolved just before React renders the step it pushed.
+    const rendered = stacksRef.current.generation === stackGenerationRef.current;
+    if (rendered && !raw && !hasClassEditsInFlight(projectId)) {
+      pressesRef.current.push({ dir, done });
+      runNextPress();
+      return;
+    }
+    // Wait only for edits already started. Read the updated stacks on the render carrying their undo steps.
+    void Promise.all([raw, awaitClassEditsInFlight(projectId)]).then(([result, classSaved]) => {
+      // A failed save, no-op or new file made no step. Never fall through to an unrelated edit.
+      // A refused class edit (guard or acceptance) consumes the press for the same reason.
+      if (!classSaved || (result && (!result.changed || result.created))) { done(); return; }
+      pressesRef.current.push({ dir, done });
+      setPressTick(t => t + 1);
+    }, done);
   }), [runNextPress, doc]);
+  const press = useCallback((dir: 'undo' | 'redo') => {
+    const pending = queuePress(dir);
+    priorPressRef.current = pending;
+    return pending;
+  }, [queuePress]);
   const undo = useCallback(() => press('undo'), [press]);
   const redo = useCallback(() => press('redo'), [press]);
 
