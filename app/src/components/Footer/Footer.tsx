@@ -583,7 +583,7 @@ export function Footer({ projectId, onOpenModal, addOpen = false, onCloseAdd, on
     setAiSettingsOpen(true);
   }, []);
 
-  // The strip's tabs; on a canvas Add sits after AI. tabCount below counts exactly these.
+  // The strip's tabs; on a canvas Add sits after Design. tabCount below counts exactly these.
   const stripTabs = SEGMENT_TABS.filter(({ tab }) => !CANVAS_TABS.includes(tab) || controls === 'canvas');
   const showAdd = controls === 'canvas';
   const segmentedControl = (
@@ -603,7 +603,7 @@ export function Footer({ projectId, onOpenModal, addOpen = false, onCloseAdd, on
                 />
               )}
             </span>
-            {tab === 'ai' && showAdd && (
+            {tab === 'manual' && showAdd && (
               <StripButton
                 on={addOpen}
                 off="bg-bg-hover text-text hover:bg-bg-selected-hover"
@@ -621,7 +621,7 @@ export function Footer({ projectId, onOpenModal, addOpen = false, onCloseAdd, on
   );
   // The bar's track is explicitly px-sized like the panel (TAB_SIZE tabs, gap-0.5),
   // so it can ease px→px and the collapsing panel lands exactly on it.
-  const tabCount = controls === 'preview' ? 0 : stripTabs.length + (showAdd ? 1 : 0); // canvas: AI · Add · Design · Motion · Settings
+  const tabCount = controls === 'preview' ? 0 : stripTabs.length + (showAdd ? 1 : 0); // canvas: AI · Design · Add · Motion · Settings
   const trackWidth = tabCount ? tabCount * TAB_SIZE + (tabCount - 1) * 2 : 0;
   const controlTabWidth = CONTROL_TAB_CHROME + trackWidth;
 
