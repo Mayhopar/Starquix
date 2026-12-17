@@ -30,14 +30,44 @@ export const runLauncher = (launcher, args, options) =>
   promisify(execFile)(win ? 'cmd.exe' : launcher, win ? ['/d', '/c', launcher, ...args] : args, options);
 /** A home of its own (os.homedir() reads USERPROFILE on Windows, HOME elsewhere). */
 export const homeEnv = temp => ({ HOME: temp, USERPROFILE: temp });
-export async function importFixture(page, name, dir = fixture) {
+async function submitImport(page, name, dir) {
   await page.getByRole('button', { name: 'Import project', exact: true }).click();
   await page.getByTestId('import-folder-input').setInputFiles(dir);
   await page.getByLabel('Project name', { exact: true }).fill(name);
   await page.getByRole('button', { name: 'Import', exact: true }).click();
+}
+export async function importFixture(page, name, dir = fixture) {
+  await submitImport(page, name, dir);
   await expect(page).toHaveURL(/\/editor\/browser_/, { timeout: 30_000 });
   return new URL(page.url()).pathname.split('/').pop();
 }
+/** Project tabs have their own Page; Home remains at / after import. */
+export async function importProjectFixture(home, name, dir = fixture) {
+  const before = new Set(home.context().pages());
+  await submitImport(home, name, dir);
+  let page;
+  await expect.poll(() => {
+    page = home.context().pages().find(p => !before.has(p) && /\/editor\/browser_/.test(p.url()));
+    return !!page;
+  }, { timeout: BOOT }).toBe(true);
+  page.on('console', m => logs.push(`[${m.type()}] ${m.text()}`));
+  page.on('pageerror', e => logs.push('[pageerror] ' + e.stack));
+  return { page, id: new URL(page.url()).pathname.split('/').pop() };
+}
+
+/** Reopen the project from Home, then follow its newly opened tab. */
+export async function reopenedProject(app, home, editorUrl, name) {
+  await home.getByText(name, { exact: true }).click();
+  let page;
+  await expect.poll(() => {
+    page = app.windows().find(p => p.url() === editorUrl);
+    return !!page;
+  }, { timeout: BOOT }).toBe(true);
+  page.on('console', m => logs.push(`[${m.type()}] ${m.text()}`));
+  page.on('pageerror', e => logs.push('[pageerror] ' + e.stack));
+  return page;
+}
+
 /** AI → + → kind: a blank tab of the AI tab, then its launcher's button. The AI click repeats until the strip shows: an
  *  early click can land while the editor still mounts, and a click on the open AI tab would close it. */
 export async function addAITab(page, kind) {
