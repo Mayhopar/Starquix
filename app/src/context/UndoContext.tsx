@@ -1340,9 +1340,10 @@ export function UndoProvider({ children }: { children: ReactNode }) {
       return;
     }
     // Wait only for edits already started. Read the updated stacks on the render carrying their undo steps.
-    void Promise.all([raw, awaitClassEditsInFlight(projectId)]).then(([result]) => {
+    void Promise.all([raw, awaitClassEditsInFlight(projectId)]).then(([result, classSaved]) => {
       // A failed save, no-op or new file made no step. Never fall through to an unrelated edit.
-      if (result && (!result.changed || result.created)) { done(); return; }
+      // A refused class edit (guard or acceptance) consumes the press for the same reason.
+      if (!classSaved || (result && (!result.changed || result.created))) { done(); return; }
       pressesRef.current.push({ dir, done });
       setPressTick(t => t + 1);
     }, done);

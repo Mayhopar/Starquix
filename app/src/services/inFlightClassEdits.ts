@@ -21,9 +21,14 @@ export function hasClassEditsInFlight(projectId: string | null | undefined): boo
   return !!projectId && (inFlight.get(projectId)?.size ?? 0) > 0;
 }
 
-/** Resolves when every class edit called BEFORE now has finished (accepted + its undo step recorded, or rejected). */
-export async function awaitClassEditsInFlight(projectId: string | null | undefined): Promise<void> {
-  if (!projectId) return;
-  const now = [...inFlight.get(projectId) ?? []];
-  if (now.length) await Promise.allSettled(now);
+/** Resolves when every class edit called BEFORE now has finished (accepted + its undo step recorded, or rejected).
+ *  Reports whether the most recently started pending edit succeeded: a refusal consumes the waiting press instead of
+ *  falling through to an earlier, unrelated undo step. */
+export async function awaitClassEditsInFlight(projectId: string | null | undefined): Promise<boolean> {
+  if (!projectId) return true;
+  const pending = [...inFlight.get(projectId) ?? []];
+  if (!pending.length) return true;
+  const settled = await Promise.allSettled(pending);
+  const last = settled[settled.length - 1];
+  return last.status === 'fulfilled' && last.value !== false;
 }

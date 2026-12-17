@@ -168,6 +168,55 @@ describe('a group edit (setClassesMany)', () => {
     expect(docClass(KEY2)).toBe('w-full rounded');
   });
 
+  it('a refused group with an immediate undo leaves the preceding edit alone', async () => {
+    await mount()
+    expect(await set('p-2')).toBe(true)
+    let undo!: Promise<void> | void
+    await act(async () => {
+      const save = storeApi.setClassesMany([{ key: KEY, classes: 'p-3' }, { key: KEY2, classes: 'p-4' }],
+        async () => { throw new Error('Timeline changed') })
+      undo = undoApi.undo()
+      expect(await save).toBe(false)
+    })
+    await act(async () => { await undo })
+    expect(docClass()).toBe('p-2')
+    expect(docClass(KEY2)).toBe('w-full rounded')
+    expect(undoApi.canUndo).toBe(true)
+    expect(stashEntries(projectId)).toHaveLength(0)
+  })
+
+  it('a group refused at acceptance with an immediate undo leaves the preceding edit alone', async () => {
+    await mount()
+    expect(await set('p-2')).toBe(true)
+    vi.spyOn(store, 'acceptStoredEdit').mockRejectedValueOnce(new Error('quota'))
+    let undo!: Promise<void> | void
+    await act(async () => {
+      const save = storeApi.setClassesMany([{ key: KEY, classes: 'p-3' }, { key: KEY2, classes: 'p-4' }])
+      undo = undoApi.undo()
+      expect(await save).toBe(false)
+    })
+    await act(async () => { await undo })
+    expect(docClass()).toBe('p-2')
+    expect(docClass(KEY2)).toBe('w-full rounded')
+    expect(undoApi.canUndo).toBe(true)
+    expect(stashEntries(projectId)).toHaveLength(0)
+  })
+
+  it('undo during guarded acceptance restores both members, then redo restores both changes', async () => {
+    await mount()
+    let undo!: Promise<void> | void
+    await act(async () => {
+      const save = storeApi.setClassesMany([{ key: KEY, classes: 'p-3' }, { key: KEY2, classes: 'p-4' }],
+        async () => {})
+      undo = undoApi.undo()
+      expect(await save).toBe(true)
+    })
+    await act(async () => { await undo })
+    expect([docClass(), docClass(KEY2)]).toEqual(['w-full rounded', 'w-full rounded'])
+    await act(async () => { await undoApi.redo() })
+    expect([docClass(), docClass(KEY2)]).toEqual(['p-3', 'p-4'])
+  })
+
   it('a newer single edit of a member never skips a QUEUED group (a group has no supersede key)', async () => {
     await mount();
     const calls: Array<Promise<boolean>> = [];
