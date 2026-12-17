@@ -3,6 +3,7 @@
  * class lists a setting decides. Pure source readers — the writes live in
  * services/durableEdits/propOverrideCommands.ts (acceptComponentProp).
  */
+import { maskSourceText } from './sourceText';
 import type { SourceLocation } from '@/store/types';
 import { readOpeningTag } from '@/vite-plugin/ast-updater';
 import { openingTagAttributes } from '../../../../preview-template/src/plugins/sq-image-fill.js';
@@ -40,9 +41,19 @@ export function readTagProps(source: string, usage: SourceLocation): TagProps {
 }
 
 const mentions = (code: string, names: Iterable<string>) => {
-  // A class name in a plain string ("size-4") is not a read of the prop `size`.
-  const bare = code.replace(/"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|\/\*[\s\S]*?\*\/|\/\/[^\n]*/g, '""');
-  return [...names].some(n => new RegExp(`(?<![\\w$-])${n}(?![\\w$-])`).test(bare));
+  const bare = maskSourceText(code, true);
+  const wanted = new Set(names);
+  for (const match of bare.matchAll(/[A-Za-z_$][\w$]*/g)) {
+    if (!wanted.has(match[0])) continue;
+    const before = bare.slice(0, match.index).trimEnd();
+    const after = bare.slice(match.index + match[0].length).trimStart();
+    // Named object keys are labels; shorthand and computed keys are reads.
+    if (after.startsWith(':') && /[{,]$/.test(before)) continue;
+    // Member names on unrelated objects are not references to this prop.
+    if (before.endsWith('.') && !/\bAstro\s*\.\s*props\s*\.$/.test(before)) continue;
+    return true;
+  }
+  return false;
 };
 
 /**
@@ -60,7 +71,7 @@ export function classReadsProp(source: string, loc: SourceLocation, prop: string
       .map(a => tag.slice(a.valueStart!, a.end)).filter(v => v.startsWith('{')).join(' ');
   } catch { return false; }
   if (!expr) return false;
-  const fm = /^\s*---\r?\n([\s\S]*?)\r?\n---/.exec(source)?.[1] ?? '';
+  const fm = maskSourceText(/^\s*---\r?\n([\s\S]*?)\r?\n---/.exec(source)?.[1] ?? '');
   const names = new Set([prop]);
   const alias = new RegExp(`\\{[^}]*\\b${prop}\\s*:\\s*(\\w+)[^}]*\\}\\s*=\\s*Astro\\.props`).exec(fm);
   if (alias) names.add(alias[1]);

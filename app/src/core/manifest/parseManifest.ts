@@ -13,6 +13,7 @@
  * a byte-parity test for ~80 lines of regex.
  */
 import { literalValue } from '../../../../preview-template/src/plugins/sq-prop-fallback.js';
+import { maskSourceText } from './sourceText';
 import { EMPTY_MANIFEST, type Control, type Manifest, type PropSpec } from './types';
 
 /** Props that land in a class attribute or are ours, never user knobs (A13). */
@@ -179,6 +180,7 @@ export function manifestForComponent(
  * the `Astro.props` destructuring, or the fallback of `Astro.props.x ?? "…"`.
  */
 export function propDefaults(source: string): Record<string, string | number | boolean> {
+  source = maskSourceText(source);
   const out: Record<string, string | number | boolean> = {};
   const literal = `("(?:[^"\\\\]|\\\\.)*"|'(?:[^'\\\\]|\\\\.)*'|true|false|-?\\d+(?:\\.\\d+)?)`;
   const note = (name: string, raw: string) => {

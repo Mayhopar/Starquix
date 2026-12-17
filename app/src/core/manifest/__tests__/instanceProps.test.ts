@@ -93,3 +93,35 @@ const look = sizes[buttonSize];
     expect(classReadsProp(source, loc(5, 1), 'size')).toBe(true);
   });
 });
+
+describe('lexical prop reads', () => {
+  it('ignores template text but follows interpolated prop reads', () => {
+    expect(classReadsProp('<b class={`border rounded`} />', loc(1, 1), 'border')).toBe(false);
+    expect(classReadsProp('<b class={`border ${size}`} />', loc(1, 1), 'size')).toBe(true);
+    expect(classReadsProp('<b class={`border ${`nested ${size}`}`} />', loc(1, 1), 'size')).toBe(true);
+  });
+
+  it('distinguishes object keys from shorthand, computed keys, and values', () => {
+    expect(classReadsProp('<b class:list={{ wide: enabled }} />', loc(1, 1), 'wide')).toBe(false);
+    expect(classReadsProp('<b class:list={{ wide }} />', loc(1, 1), 'wide')).toBe(true);
+    expect(classReadsProp('<b class:list={{ [wide]: enabled }} />', loc(1, 1), 'wide')).toBe(true);
+    expect(classReadsProp('<b class:list={{ active: wide }} />', loc(1, 1), 'wide')).toBe(true);
+    expect(classReadsProp('<b class={active ? wide : narrow} />', loc(1, 1), 'wide')).toBe(true);
+  });
+
+  it('distinguishes prop reads from unrelated member names', () => {
+    expect(classReadsProp('<b class={theme.wide} />', loc(1, 1), 'wide')).toBe(false);
+    expect(classReadsProp('<b class={Astro.props.wide} />', loc(1, 1), 'wide')).toBe(true);
+  });
+
+  it('ignores commented defaults while preserving strings containing comment delimiters', () => {
+    expect(propDefaults(`---
+// const { size = 'wrong' } = Astro.props;
+/* const { wide = true } = Astro.props; */
+const { size = 'm', url = 'https://example.test', label = '/* hello */' } = Astro.props;
+---
+{/* Astro.props.title ?? 'wrong'; */}
+<!-- {Astro.props.subtitle ?? 'wrong'} -->
+{Astro.props.title ?? 'Title'}`)).toEqual({ size: 'm', url: 'https://example.test', label: '/* hello */', title: 'Title' });
+  });
+});
