@@ -96,6 +96,13 @@ describe('timeline math', () => {
 });
 
 describe('Motion timeline', () => {
+  it('the position readout stays on one line, so the timeline never jumps', async () => {
+    render(<MotionTimeline />); await ready();
+    const readout = screen.getByTestId('motion-readout');
+    expect(readout.className).toMatch(/whitespace-nowrap/);
+    expect(readout.className).toMatch(/shrink-0/);
+    expect(readout.className).toMatch(/min-w-28/);
+  });
   it('Time shows time animations and custom code; Scroll shows scroll animations', async () => {
     render(<MotionTimeline />);
     await ready();
