@@ -227,6 +227,11 @@ async function setUsageValue(source: string, file: string, usage: SourceLocation
   return updateAttributeExpression(source, usage, prop, JSON.stringify(value));
 }
 
+/** A setting on its usage tag: literals stay strings, numbers/booleans are expressions. */
+export const setTagProp = (source: string, usage: SourceLocation, prop: string, value: string | number | boolean | null): Promise<string> =>
+  value === null || typeof value === 'string' ? setUsageValue(source, usage.file, usage, prop, value)
+    : updateAttributeExpression(source, usage, prop, String(value));
+
 /** Component tags in `file` whose import resolves to `component`. */
 function placementsIn(source: string, file: string, component: string): SourceLocation[] {
   const fm = FRONTMATTER.exec(source);
@@ -272,7 +277,7 @@ const sameValue = (kind: OverrideKind, a: string, b: string) =>
 export interface PropFileChange { file: string; beforeSource: string; afterSource: string; identityMaps?: SourceIdentityMap[] }
 
 /** One edit as a single splice (common prefix/suffix) → its identity map. */
-function identityMapOf(before: string, after: string): SourceIdentityMap {
+export function identityMapOf(before: string, after: string): SourceIdentityMap {
   let start = 0;
   while (start < before.length && start < after.length && before[start] === after[start]) start++;
   let tail = 0;

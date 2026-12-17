@@ -1,7 +1,7 @@
 import type * as Y from 'yjs';
 import type { SourceLocation } from '@/store/types';
 import { isCrossFileAtOrigin, allowsCrossFileOverrideWrite, captureLocalWriteOrigin, localFileLabel, type LocalWriteOrigin } from '@/utils/localWriteScope';
-import { overrideChain, sharedChain, planOverride, latestScan, type OverrideHop, type OverrideKind, type PropFileChange } from '@/utils/propOverrides';
+import { overrideChain, sharedChain, planOverride, setTagProp, identityMapOf, settleOverrides, latestScan, type OverrideHop, type OverrideKind, type PropFileChange } from '@/utils/propOverrides';
 import { parseSourceLocationFromKey } from '@/utils/sourceLocationKey';
 import { forEachEditedSourceClassEntry, editedSourceClassValue, sourceClassBaseValue, FILE_FIELD } from '@/store/sourceOverrideEntries';
 import { forEachSourceTextEntry } from '@/store/sourceTextEntries';
@@ -10,6 +10,11 @@ import { getActiveSaveProjectId } from '@/services/pendingProjectMutations';
 import { readProjectedSourceState, withProjectedSource } from './projectedSource';
 import { SourcePreparationRefused } from './commandReceipts';
 import type { MaterializationCommand } from './types';
+import type { MutationSnapshot } from '@/store/documentMutation';
+import type { LocalMasterOverride } from '@/store/localMasterOverrides';
+import { classReadsProp, readTagProps } from '@/core/manifest/instanceProps';
+import { readOpeningTag } from '@/vite-plugin/ast-updater';
+import { projectCoordinate } from '@/vite-plugin/source-transform-identity';
 
 /** `refused`: no file can carry the edit — the reason preparePropOverrides refuses it with. */
 export interface PropOverrideTarget { hops: OverrideHop[]; element: SourceLocation; tagName: string; kind: OverrideKind; refused?: string }
@@ -62,7 +67,19 @@ async function planAll(projectId: string, items: readonly Item[]): Promise<{ fil
   for (const { target, value } of items) {
     if (target.refused) { refused ??= target.refused; continue; }
     let changes: PropFileChange[];
-    try { changes = await planOverride(read, target.hops, target.element, target.tagName, target.kind, value, base); }
+    try {
+      // Dropping multiline attributes can move later tags, but never moves the
+      // start of the tag being edited. Rebase by identity, not total line delta.
+      const at = (loc: SourceLocation) => {
+        if (!loc.line) return loc;
+        const projected = projectCoordinate(loc, files.get(loc.file)?.identityMaps ?? []);
+        if (!projected) throw new Error('Override tag moved while preparing the setting');
+        return projected;
+      };
+      changes = value === null
+        ? await planOverride(read, target.hops.map(hop => ({ ...hop, usage: at(hop.usage) })), at(target.element), target.tagName, target.kind, value)
+        : await planOverride(read, target.hops, target.element, target.tagName, target.kind, value, base);
+    }
     catch (error) { refused ??= error instanceof Error ? error.message : String(error); continue; }
     for (const change of changes) {
       const prior = files.get(change.file);
@@ -131,6 +148,61 @@ export async function dropPropOverrides(entries: readonly { key: string; kind: '
   const changed = await acceptPlanned(projectId, async () => (await planAll(projectId, items)).files);
   noteWritten(projectId, items);
   return changed;
+}
+
+/**
+ * One pick in a placed component's settings: the page tag passes `prop`, and
+ * hand-edited classes that setting decides are dropped — they hold the full
+ * class list, so they would hide the pick. One accepted write, one ⌘Z.
+ * Text, image and unrelated class edits stay.
+ */
+export async function acceptComponentProp(doc: Y.Doc, edit: { component: string; usage: SourceLocation; prop: string;
+  value: string | number | boolean | null; overrides: readonly LocalMasterOverride[]; expectedSources?: { component: string; page: string } }, snapshot?: MutationSnapshot): Promise<void> {
+  const projectId = getActiveSaveProjectId();
+  if (!projectId) throw new Error('Project storage is not ready');
+  const { component, usage, prop, value } = edit;
+  const origin = captureLocalWriteOrigin();
+  const classes = edit.overrides.filter(o => o.kind === 'classes').flatMap(entry => {
+    const target = captureForKey(entry.key, 'class', origin);
+    return target ? [{ entry, item: { target, value: null, key: entry.key } as Item }] : [];
+  });
+  const [{ acceptFileChanges, finishAcceptedFiles }, { clearLocalOverrides }] = await Promise.all([
+    import('./fileAcceptance'), import('@/store/localMasterOverrides')]);
+  let dropped: typeof classes = [];
+  const accepted = await acceptFileChanges(`wc://${projectId}`, async () => {
+    const source = await readProjectedSourceState(projectId, component);
+    const pageSource = await readProjectedSourceState(projectId, usage.file);
+    if (source === null || pageSource === null) throw new SourcePreparationRefused('Source no longer exists — reload the selection');
+    if (edit.expectedSources && (source !== edit.expectedSources.component || pageSource !== edit.expectedSources.page))
+      throw new SourcePreparationRefused('Source changed since settings were loaded — reload the selection');
+    // The shared writer searches nearby tags. Settings must require the exact tag
+    // the scan selected, before removing any overrides or touching the store.
+    const line = pageSource.replace(/\r\n/g, '\n').split('\n')[usage.line - 1];
+    if (!line || !/^<[A-Z][\w.$]*(?=[\s/>]|$)/.test(line.slice(usage.column - 1)))
+      throw new SourcePreparationRefused('Component tag is gone — reload the selection');
+    const tag = readOpeningTag(pageSource, usage);
+    const props = readTagProps(pageSource, usage);
+    if (props.spread || props.code.has(prop)) throw new SourcePreparationRefused(`${prop} is set in code`);
+    dropped = classes.filter(c => classReadsProp(source, c.item.target.element, prop));
+    const { files, refused } = await planAll(projectId, dropped.map(c => c.item));
+    if (refused) throw new SourcePreparationRefused(refused);
+    const prior = files.find(f => f.file === usage.file);
+    const before = prior?.afterSource ?? await readProjectedSourceState(projectId, usage.file);
+    if (before === null) throw new Error(`Source does not exist: ${usage.file}`);
+    const at = prior ? projectCoordinate(usage, prior.identityMaps ?? []) : usage;
+    if (!at || readOpeningTag(before, at).match(/^<[^\s/>]+/)?.[0] !== tag.match(/^<[^\s/>]+/)?.[0])
+      throw new SourcePreparationRefused('Component tag moved while preparing the setting');
+    const afterSource = await setTagProp(before, at, prop, value);
+    const page: PropFileChange = { file: usage.file, beforeSource: prior?.beforeSource ?? before, afterSource,
+      identityMaps: [...prior?.identityMaps ?? [], ...afterSource === before ? [] : [identityMapOf(before, afterSource)]] };
+    settleOverrides(dropped.map(c => c.entry));
+    return [...files.filter(f => f !== prior), page].filter(f => f.afterSource !== f.beforeSource);
+  }, doc, staged => clearLocalOverrides(staged, dropped.map(c => c.entry)), snapshot).catch(error => {
+    settleOverrides(dropped.map(c => c.entry), false);
+    throw error;
+  });
+  noteWritten(projectId, dropped.map(c => c.item));
+  await finishAcceptedFiles(accepted);
 }
 
 /**
