@@ -27,7 +27,7 @@ export function PlaybackField({ mode, playback }: { mode: Mode; playback: Playba
     if (shared) setPending(next);
     else void playback.change(next, 'single');
   }
-  function confirm(scope: Scope) {
+  function applyScope(scope: Scope) {
     if (!pending || playback.busy) return;
     setPending(null);
     void playback.change(pending, scope);
@@ -50,8 +50,8 @@ export function PlaybackField({ mode, playback }: { mode: Mode; playback: Playba
         <div role="group" aria-label="Change shared trigger" className="flex flex-col gap-1 rounded-inner border border-stroke p-1.5">
           <span className={NOTE}>{playback.name} · {playback.labels.join(', ')}</span>
           <div className="flex flex-wrap gap-1">
-            <Button size="sm" label="Edit group" disabled={playback.busy} onClick={() => confirm('group')} />
-            <Button variant="outline" size="sm" label="Detach" disabled={playback.busy} onClick={() => confirm('detach')} />
+            <Button size="sm" label="Edit group" disabled={playback.busy} onClick={() => applyScope('group')} />
+            <Button variant="outline" size="sm" label="Detach" disabled={playback.busy} onClick={() => applyScope('detach')} />
             <Button variant="ghost" size="sm" label="Cancel" onClick={() => setPending(null)} />
           </div>
         </div>

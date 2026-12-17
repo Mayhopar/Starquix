@@ -1,7 +1,10 @@
 import { describe, expect, it } from 'vitest'
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
 import type { FoundAnimation } from './motionKeyframes'
 import { definitions } from './playbackSource'
 import { indexPlayback, members, resolveEffect, type Row } from './playbackIndex'
+import { planPlayback } from './playbackEdit'
 import { prefix, range, scene, splitDefs, splitRows } from './__fixtures__/split'
 
 it('counts six declarations on five carriers, separately for each owner', () => {
@@ -183,5 +186,86 @@ describe('playback index edges', () => {
     const mismatch = indexPlayback(mismatchRows, splitDefs())
     const effect: FoundAnimation = { key: 'timer', name: 'sqm-fx-scene-early', pseudo: null, axis: 'scroll', start: 0, end: 100, loop: false }
     expect(resolveEffect(mismatch, mismatchRows, effect)).toBeNull()
+  })
+})
+
+describe('shadowed direct fallback on a descendant path', () => {
+  const chained = 'lg:motion-safe:supports-[animation-timeline:view()]:supports-[scale:calc(1px/1px)]:'
+  const guarded = 'lg:motion-safe:supports-[(animation-timeline:view())_and_(scale:calc(1px/1px))]:[&>div>div]:'
+  const siteDefs = () => definitions([
+    ['tailwind/pages.mjs', readFileSync(join(__dirname, '__fixtures__/landing/tailwind/pages.mjs'), 'utf8')],
+    ['tailwind/mocks-fade.mjs', readFileSync(join(__dirname, '__fixtures__/landing/tailwind/mocks-fade.mjs'), 'utf8')],
+  ])
+  const bind = (name: string, p: string) =>
+    [p + 'animate-' + name, p + '[animation-timeline:--split]', p + '[animation-range:' + range + ']'].join(' ')
+  const siteRows = (opts: { directPrefix?: string; directExtra?: string; directProblem?: string } = {}): Row[] => {
+    const row = (key: string, parentKey: string | null, tag: string, classes: string, problem?: string): Row =>
+      ({ key, parentKey, file: 'src/pages/index.astro', classes, tag, ...(problem ? { problem } : {}) })
+    const direct = opts.directPrefix ?? chained
+    const directClasses = [bind('fade-scene', direct), opts.directExtra]
+      .filter(Boolean).join(' ')
+    return [
+      row('track', null, 'SECTION', prefix + '[view-timeline-name:--split]'),
+      row('box', 'track', 'DIV', 'mx-auto ' + bind('split-box', prefix) + ' ' + bind('fx-scene-early', guarded)),
+      row('inside', 'box', 'DIV', ''),
+      row('scene', 'inside', 'DIV', directClasses, opts.directProblem),
+      ...['split-t1', 'split-t2', 'split-t3', 'split-pause-in'].map(n => row(n, 'track', 'DIV', bind(n, prefix))),
+    ]
+  }
+
+  it('excludes the shadowed direct fallback initially, after a group mode change and on a single detach', () => {
+    expect(guarded).toBe(scene)
+    const rows = siteRows()
+    const all = indexPlayback(rows, siteDefs())
+    expect(all.filter(b => b.def.name === 'fade-scene')).toHaveLength(0)
+    const box = all.find(b => b.def.name === 'split-box')!
+    const group = members(all, box)
+    expect(group).toHaveLength(6)
+    expect(new Set(group.map(b => b.row.key)).size).toBe(5)
+    expect(group.find(b => b.def.name === 'sqm-fx-scene-early')?.prefix).toBe(guarded)
+
+    const once = planPlayback(all, box.id, 'once', 'group')
+    expect(once).toHaveLength(5)
+    expect(once.map(e => e.key)).not.toContain('scene')
+    const onceRows = rows.map(r => ({ ...r, classes: once.find(e => e.key === r.key)?.classes ?? r.classes }))
+    expect(onceRows.find(r => r.key === 'scene')?.classes).toBe(rows.find(r => r.key === 'scene')?.classes)
+    const timed = indexPlayback(onceRows, siteDefs())
+    expect(timed.filter(b => b.def.name === 'fade-scene')).toHaveLength(0)
+    const timedBox = timed.find(b => b.def.name === 'split-box')!
+    expect(members(timed, timedBox)).toHaveLength(6)
+    expect(new Set(members(timed, timedBox).map(b => b.row.key)).size).toBe(5)
+
+    const sceneBinding = all.find(b => b.def.name === 'sqm-fx-scene-early')!
+    const detached = planPlayback(all, sceneBinding.id, 'loop', 'detach')
+    const detachedRows = rows.map(r => ({ ...r, classes: detached.find(e => e.key === r.key)?.classes ?? r.classes }))
+    expect(detachedRows.find(r => r.key === 'scene')?.classes).toBe(rows.find(r => r.key === 'scene')?.classes)
+    const solo = indexPlayback(detachedRows, siteDefs())
+    expect(solo.filter(b => b.def.name === 'fade-scene')).toHaveLength(0)
+    expect(members(solo, solo.find(b => b.def.name === 'sqm-fx-scene-early')!)).toHaveLength(1)
+  })
+
+  it('keeps different guards, malformed bindings and important overrides in membership', () => {
+    const different = indexPlayback(siteRows({ directPrefix: chained + 'dark:' }), siteDefs())
+    expect(different.some(b => b.def.name === 'fade-scene')).toBe(true)
+    expect(members(different, different.find(b => b.def.name === 'split-box')!)).toHaveLength(7)
+
+    const malformed = indexPlayback(siteRows({ directProblem: 'Dynamic class expression' }), siteDefs())
+    const broken = malformed.find(b => b.def.name === 'fade-scene')
+    expect(broken).toBeTruthy()
+    expect(broken?.problem).toMatch(/dynamic/i)
+
+    const important = indexPlayback(siteRows({ directExtra: chained + '!animate-fade-scene' }), siteDefs())
+    expect(important.some(b => b.def.name === 'fade-scene')).toBe(true)
+  })
+
+  it('does not treat a reversed descendant path as shadowing the direct binding', () => {
+    const rows = siteRows()
+    const reversed = rows.map(r => r.key === 'box'
+      ? { ...r, classes: 'mx-auto ' + bind('split-box', prefix) }
+      : r.key === 'scene'
+        ? { ...r, classes: r.classes + ' ' + bind('fx-scene-early', guarded) }
+        : r)
+    const all = indexPlayback(reversed, siteDefs())
+    expect(all.some(b => b.def.name === 'fade-scene')).toBe(true)
   })
 })

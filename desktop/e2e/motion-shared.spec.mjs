@@ -4,9 +4,12 @@ import { test, expect } from '@playwright/test';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { BOOT, fixture, launch, preview, select, setupEnv } from './helpers.mjs';
+import { BOOT, fixture, launch, preview, setupEnv } from './helpers.mjs';
 
 const SIX = ['split-box', 'split-pause-in', 'split-t1', 'split-t2', 'split-t3', 'sqm-fx-scene-early'];
+const ACTION = 20_000;
+const WRITE = 60_000;
+const TEST_TIMEOUT = 240_000;
 
 async function makeSite(temp) {
   const dir = path.join(temp, 'site');
@@ -33,20 +36,29 @@ async function importSite(home, name, dir) {
   await page.waitForURL(/\/editor\/browser_/, { timeout: BOOT });
   const id = new URL(page.url()).pathname.split('/').pop();
   await page.locator('iframe[data-viewport]').first().waitFor({ timeout: BOOT });
+  page.setDefaultTimeout(ACTION);
   return { page, id };
 }
 
 async function openHome(page) {
-  await page.getByRole('button', { name: /^(?:xs|sm|md|lg|xl|2xl)/ }).first().click();
-  await page.getByRole('menuitem', { name: /^xl/ }).first().click();
+  if (!(await page.getByRole('button', { name: /^xl/ }).count())) {
+    await page.getByRole('button', { name: /^xs/ }).first().click();
+    await page.getByText('xl', { exact: true }).first().click();
+  }
+  await expect(page.getByTestId('pages-list')).toBeVisible({ timeout: ACTION });
   const homeLink = page.getByTestId('pages-list').getByText('Home', { exact: true });
   if (await homeLink.count()) await homeLink.first().click();
   await page.locator('iframe[title="xl preview"]').waitFor({ timeout: BOOT });
   let frame = preview(page);
   await expect(frame.locator('body')).toBeVisible({ timeout: BOOT });
-  const pathname = () => { try { return new URL(frame.url()).pathname; } catch { return ''; } };
-  const on404 = async () => /(^|\/)404\/?$/.test(pathname())
-    || await frame.locator('body').evaluate(b => /^\s*404(?:\b|\s|$)/.test((b.textContent ?? '').trim())).catch(() => false);
+  const on404 = async () => {
+    const frame404 = page.frames().some(f => {
+      try { return /(^|\/)404\/?$/.test(new URL(f.url()).pathname); } catch { return false; }
+    });
+    const body404 = await frame.locator('body')
+      .evaluate(b => /^\s*404(?:\b|\s|$)/.test((b.textContent ?? '').trim())).catch(() => false);
+    return frame404 || body404;
+  };
   if (await on404()) {
     const indexRow = page.getByTestId('pages-list').locator('input[value="/"]').first();
     if (await indexRow.count()) await indexRow.click();
@@ -61,37 +73,29 @@ async function openHome(page) {
   return frame;
 }
 
-async function ensureDesign(page) {
-  const design = page.getByRole('button', { name: 'Design', exact: true });
-  await expect(design).toBeVisible({ timeout: BOOT });
-  if ((await design.getAttribute('aria-pressed')) !== 'true') await design.click();
-  await expect(page.getByTestId('footer-panel')).toBeVisible({ timeout: 15_000 });
+async function closeMotion(page) {
+  const timeline = page.getByTestId('motion-timeline');
+  if (await timeline.count()) {
+    await page.getByTitle('Motion', { exact: true }).click();
+    await expect(timeline).toHaveCount(0, { timeout: ACTION });
+  }
 }
 
-/** Canvas selection first; if overlays or panning defeat it, select the exact box row on the Motion timeline. */
-async function selectBox(page, box) {
-  await ensureDesign(page);
-  const plays = page.getByLabel('Plays', { exact: true });
-  try {
-    await select(page, box);
-    await expect(plays).toBeVisible({ timeout: 20_000 });
-    return;
-  } catch { /* fall back to the Motion timeline row */ }
-  const key = await box.getAttribute('data-sq-source').catch(() => null);
-  await page.getByRole('button', { name: 'Motion', exact: true }).click();
+async function selectBox(page, box, axis = 'Scroll', { close = true } = {}) {
+  await expect(box).toHaveAttribute('data-key', /\S+/, { timeout: BOOT });
+  const key = await box.getAttribute('data-key');
+  await page.getByTitle('Motion', { exact: true }).click();
   const timeline = page.getByTestId('motion-timeline');
-  await expect(timeline).toBeVisible({ timeout: 15_000 });
-  const scroll = timeline.getByRole('button', { name: 'Scroll', exact: true });
-  if ((await scroll.getAttribute('aria-pressed')) !== 'true') await scroll.click();
-  const bar = key ? page.getByTestId(`motion-bar-${key}`) : null;
-  if (bar && await bar.count()) await bar.first().click();
-  else {
-    const row = timeline.getByRole('button', { name: '<div>', exact: true }).first();
-    await expect(row).toBeVisible({ timeout: 15_000 });
-    await row.click();
-  }
-  await ensureDesign(page);
-  await expect(plays).toBeVisible({ timeout: 30_000 });
+  await expect(timeline).toBeVisible({ timeout: ACTION });
+  await timeline.getByText(axis, { exact: true }).click();
+  const point = page.getByTestId(`motion-point-${key}-2`);
+  await expect(point).toBeVisible({ timeout: ACTION });
+  await point.click();
+  const section = page.getByTestId('animations-section');
+  await expect(section).toBeVisible({ timeout: ACTION });
+  await expect(section.getByLabel('Plays', { exact: true })).toBeVisible({ timeout: ACTION });
+  if (close) await closeMotion(page);
+  return key;
 }
 
 async function computedEffects(frame) {
@@ -145,16 +149,71 @@ async function collectSiteInventory(frame) {
       box: {
         name: css(box).animationName, timeline: css(box).animationTimeline,
         range: css(box).animationRange, source: box.getAttribute('data-sq-source'),
+        key: box.getAttribute('data-key'),
       },
       scene: {
         name: css(scene).animationName, timeline: css(scene).animationTimeline,
         range: css(scene).animationRange, source: scene.getAttribute('data-sq-source'),
+        key: scene.getAttribute('data-key'),
         direct: scene.parentElement?.parentElement === box,
         targets: box.querySelectorAll(':scope > div > div').length,
       },
     };
   });
 }
+
+async function carrierSourceKeys(frame) {
+  return frame.locator('[data-split-track]').evaluate(track => {
+    const keys = new Set();
+    for (const el of track.querySelectorAll('[data-key]')) {
+      const cls = el.getAttribute('class') || '';
+      if (/animate-(?:split-box|split-t[123]|split-pause-in|fade-scene|fx-scene-early)/.test(cls)) {
+        const key = el.getAttribute('data-key');
+        if (key) keys.add(key);
+      }
+    }
+    return [...keys].sort();
+  });
+}
+
+async function sourceClassAt(project, key) {
+  const base = key.split('~')[0];
+  const m = /^(.*):(\d+):(\d+)$/.exec(base);
+  if (!m) throw new Error(`Cannot parse source key ${key}`);
+  const file = path.join(project, m[1]);
+  const text = await fs.readFile(file, 'utf8');
+  const line = Number(m[2]), column = Number(m[3]);
+  let offset = 0;
+  for (let i = 0; i < line - 1; i++) { const nl = text.indexOf('\n', offset); if (nl < 0) break; offset = nl + 1; }
+  offset += column - 1;
+  if (text[offset] !== '<') {
+    const lineStart = text.lastIndexOf('\n', Math.max(0, offset - 1)) + 1;
+    const prev = text.lastIndexOf('<', offset);
+    const next = text.indexOf('<', offset);
+    offset = prev >= lineStart && offset - prev < 80 ? prev : next;
+  }
+  if (offset < 0) throw new Error(`Cannot find tag for ${key}`);
+  let quote = '', brace = 0, end = -1;
+  for (let i = offset + 1; i < text.length; i++) {
+    const c = text[i];
+    if (quote) { if (c === quote && text[i - 1] !== '\\') quote = ''; continue; }
+    if (c === '"' || c === "'" || c === '`') { quote = c; continue; }
+    if (c === '{') brace++;
+    else if (c === '}') brace--;
+    else if (c === '>' && brace === 0) { end = i; break; }
+  }
+  if (end < 0) throw new Error(`Cannot parse tag for ${key}`);
+  const opening = text.slice(offset, end + 1);
+  const cls = /\bclass\s*=\s*(["'])([\s\S]*?)\1/.exec(opening);
+  return cls ? cls[2] : null;
+}
+
+async function carrierClasses(project, keys) {
+  const pairs = await Promise.all(keys.map(async key => [key, await sourceClassAt(project, key)]));
+  return Object.fromEntries(pairs);
+}
+
+const editorMockFadeDivClassCount = text => (text.match(/<EditorMockFade\b[^>]*\bdivClass\s*=/g) ?? []).length;
 
 async function readProjectFiles(dir) {
   const out = [];
@@ -170,7 +229,7 @@ async function readProjectFiles(dir) {
   return out;
 }
 
-async function authoredSplitStops(project) {
+async function authoredSplitKeyframes(project) {
   for (const file of await readProjectFiles(project)) {
     const src = await fs.readFile(file, 'utf8');
     const m = /['"]split-box['"]\s*:\s*\{/.exec(src);
@@ -185,9 +244,13 @@ async function authoredSplitStops(project) {
     for (const key of block.matchAll(/['"]([^'"]+)['"]\s*:/g)) {
       for (const percent of key[1].matchAll(/(\d+(?:\.\d+)?)%/g)) stops.add(parseFloat(percent[1]));
     }
-    if (stops.size) return [...stops].sort((a, b) => a - b);
+    if (stops.size) return { file, text: src, stops: [...stops].sort((a, b) => a - b) };
   }
   throw new Error('split-box keyframe stops not found in the project');
+}
+
+async function authoredSplitStops(project) {
+  return (await authoredSplitKeyframes(project)).stops;
 }
 
 const roundPoint = value => Math.round(value * 100) / 100;
@@ -233,7 +296,7 @@ async function sampleTrack(frame, points) {
 }
 
 test('six effects change together and restore after reload', async () => {
-  test.setTimeout(600_000);
+  test.setTimeout(TEST_TIMEOUT);
   const temp = await fs.mkdtemp(path.join(os.tmpdir(), 'sq-shared-motion-'));
   const { app, page: home } = await launch(setupEnv(temp));
   try {
@@ -245,40 +308,45 @@ test('six effects change together and restore after reload', async () => {
     const box = () => preview(page).locator('#box');
     await openHome(page);
     await expect(box()).toBeVisible({ timeout: BOOT });
-    await expect(box()).toHaveCSS('animation-timeline', '--split');
+    await expect(box()).toHaveCSS('animation-timeline', '--split', { timeout: ACTION });
     await expect.poll(() => computedEffects(preview(page)), { timeout: BOOT }).toEqual(SIX);
     expect(await preview(page).locator('body').evaluate(() => innerWidth)).toBeGreaterThanOrEqual(1024);
+    const pauseButton = preview(page).locator('[data-split-track] button');
+    await expect(pauseButton).toHaveCSS('animation-name', 'split-pause-in', { timeout: ACTION });
+    await pauseButton.click();
+    await expect.poll(() => computedEffects(preview(page)), { timeout: ACTION }).toEqual(SIX);
     const before = await source(), keyframes = await part();
-    await selectBox(page, box());
-    const plays = page.getByLabel('Plays', { exact: true });
-    await expect(page.getByText('Shared trigger · 6 animations')).toBeVisible();
+    await selectBox(page, box(), 'Scroll');
+    const section = page.getByTestId('animations-section');
+    const plays = section.getByLabel('Plays', { exact: true });
+    await expect(section.getByText('Shared trigger · 6 animations')).toBeVisible({ timeout: ACTION });
     await plays.selectOption('once');
-    await page.getByRole('button', { name: 'Cancel', exact: true }).click();
+    await section.getByRole('button', { name: 'Cancel', exact: true }).click();
     await expect(plays).toHaveValue('scroll');
     expect(await source()).toBe(before);
     await plays.selectOption('once');
-    await page.getByRole('button', { name: 'Edit group', exact: true }).click();
-    await expect.poll(async () => (await source()).split('[--sq-motion-play:once]').length - 1, { timeout: 30_000 }).toBe(6);
+    await section.getByRole('button', { name: 'Edit group', exact: true }).click();
+    await expect.poll(async () => (await source()).split('[--sq-motion-play:once]').length - 1, { timeout: WRITE }).toBe(6);
     await expect(box()).toHaveCSS('animation-duration', '1s', { timeout: BOOT });
     await expect(box()).toHaveCSS('animation-timeline', 'auto', { timeout: BOOT });
     await page.reload();
     await openHome(page);
     await expect(box()).toBeVisible({ timeout: BOOT });
-    await selectBox(page, box());
-    await expect(plays).toHaveValue('once', { timeout: BOOT });
+    await selectBox(page, box(), 'Time');
+    await expect(plays).toHaveValue('once', { timeout: ACTION });
     await plays.selectOption('scroll');
-    await page.getByRole('button', { name: 'Edit group', exact: true }).click();
-    await expect.poll(source, { timeout: 30_000 }).toBe(before);
+    await section.getByRole('button', { name: 'Edit group', exact: true }).click();
+    await expect.poll(source, { timeout: WRITE }).toBe(before);
     await expect(box()).toHaveCSS('animation-timeline', '--split', { timeout: BOOT });
     expect(await part()).toBe(keyframes);
   } finally {
-    await app.close();
-    await fs.rm(temp, { recursive: true, force: true, maxRetries: 10 });
+    await app.close().catch(() => {});
+    await fs.rm(temp, { recursive: true, force: true, maxRetries: 10 }).catch(() => {});
   }
 });
 
 test('detach changes only the direct effect and undo/redo survive reload', async () => {
-  test.setTimeout(600_000);
+  test.setTimeout(TEST_TIMEOUT);
   const temp = await fs.mkdtemp(path.join(os.tmpdir(), 'sq-shared-motion-detach-'));
   const { app, page: home } = await launch(setupEnv(temp));
   try {
@@ -290,36 +358,37 @@ test('detach changes only the direct effect and undo/redo survive reload', async
     const scene = () => preview(page).locator('#scene');
     await openHome(page);
     await expect(box()).toBeVisible({ timeout: BOOT });
-    await expect(box()).toHaveCSS('animation-timeline', '--split');
+    await expect(box()).toHaveCSS('animation-timeline', '--split', { timeout: ACTION });
     await expect.poll(() => computedEffects(preview(page)), { timeout: BOOT }).toEqual(SIX);
     const before = await source();
-    await selectBox(page, box());
-    const plays = page.getByLabel('Plays', { exact: true });
-    await expect(page.getByText('Shared trigger · 6 animations')).toBeVisible();
+    await selectBox(page, box(), 'Scroll');
+    const section = page.getByTestId('animations-section');
+    const plays = section.getByLabel('Plays', { exact: true });
+    await expect(section.getByText('Shared trigger · 6 animations')).toBeVisible({ timeout: ACTION });
     await plays.selectOption('loop');
-    await page.getByRole('button', { name: 'Detach', exact: true }).click();
+    await section.getByRole('button', { name: 'Detach', exact: true }).click();
     await expect(box()).toHaveCSS('animation-iteration-count', 'infinite', { timeout: BOOT });
     await expect(box()).toHaveCSS('animation-timeline', 'auto', { timeout: BOOT });
     await expect(scene()).toHaveCSS('animation-timeline', '--split', { timeout: BOOT });
     await expect.poll(async () => preview(page).locator('[data-split-track]').evaluate(track =>
       [...track.querySelectorAll('#scene, p, button')].map(el => getComputedStyle(el).animationTimeline)
     ), { timeout: BOOT }).toEqual(['--split', '--split', '--split', '--split', '--split']);
-    await expect.poll(source, { timeout: 30_000 }).toContain('[--sq-motion-detached:1]');
+    await expect.poll(source, { timeout: WRITE }).toContain('[--sq-motion-detached:1]');
     const detached = await source();
     const beforeLines = before.split('\n'), afterLines = detached.split('\n');
     expect(afterLines.length).toBe(beforeLines.length);
     const changed = beforeLines.map((line, i) => line === afterLines[i] ? null : i).filter(i => i !== null);
     expect(changed).toEqual([beforeLines.findIndex(line => line.includes('id="box"'))]);
     expect(detached.split('[--sq-motion-detached:1]').length - 1).toBe(1);
-    await expect(page.getByText('Shared trigger · 6 animations')).toHaveCount(0, { timeout: BOOT });
-    await expect(plays).toHaveValue('loop', { timeout: BOOT });
+    await expect(section.getByText('Shared trigger · 6 animations')).toHaveCount(0, { timeout: BOOT });
+    await expect(plays).toHaveValue('loop', { timeout: ACTION });
     await page.keyboard.press('ControlOrMeta+z');
-    await expect.poll(source, { timeout: 30_000 }).toBe(before);
+    await expect.poll(source, { timeout: WRITE }).toBe(before);
     await expect(box()).toHaveCSS('animation-timeline', '--split', { timeout: BOOT });
     await expect(box()).toHaveCSS('animation-iteration-count', '1', { timeout: BOOT });
     await expect(scene()).toHaveCSS('animation-timeline', '--split', { timeout: BOOT });
     await page.keyboard.press('ControlOrMeta+Shift+z');
-    await expect.poll(source, { timeout: 30_000 }).toContain('[--sq-motion-detached:1]');
+    await expect.poll(source, { timeout: WRITE }).toContain('[--sq-motion-detached:1]');
     await expect(box()).toHaveCSS('animation-iteration-count', 'infinite', { timeout: BOOT });
     await expect(box()).toHaveCSS('animation-timeline', 'auto', { timeout: BOOT });
     await expect(scene()).toHaveCSS('animation-timeline', '--split', { timeout: BOOT });
@@ -330,18 +399,20 @@ test('detach changes only the direct effect and undo/redo survive reload', async
     await expect(box()).toHaveCSS('animation-timeline', 'auto', { timeout: BOOT });
     await expect(scene()).toHaveCSS('animation-timeline', '--split', { timeout: BOOT });
     expect((await source()).split('[--sq-motion-detached:1]').length - 1).toBe(1);
-    await selectBox(page, box());
-    await expect(page.getByLabel('Plays', { exact: true })).toHaveValue('loop', { timeout: BOOT });
-    await expect(page.getByText('Shared trigger · 6 animations')).toHaveCount(0, { timeout: BOOT });
+    await selectBox(page, box(), 'Time');
+    await expect(page.getByTestId('animations-section').getByLabel('Plays', { exact: true }))
+      .toHaveValue('loop', { timeout: ACTION });
+    await expect(page.getByTestId('animations-section').getByText('Shared trigger · 6 animations'))
+      .toHaveCount(0, { timeout: ACTION });
   } finally {
-    await app.close();
-    await fs.rm(temp, { recursive: true, force: true, maxRetries: 10 });
+    await app.close().catch(() => {});
+    await fs.rm(temp, { recursive: true, force: true, maxRetries: 10 }).catch(() => {});
   }
 });
 
 test('real site inventory and shared playback round trip', async ({}, info) => {
   test.skip(!process.env.SQ_MOTION_SITE, 'Requires a disposable site export');
-  test.setTimeout(600_000);
+  test.setTimeout(TEST_TIMEOUT);
   const temp = await fs.mkdtemp(path.join(os.tmpdir(), 'sq-shared-motion-site-'));
   const { app, page: home } = await launch(setupEnv(temp));
   try {
@@ -349,10 +420,12 @@ test('real site inventory and shared playback round trip', async ({}, info) => {
     const { page, id } = await importSite(home, 'Motion site', dir);
     const project = path.join(temp, 'projects', id);
     const source = () => fs.readFile(path.join(project, 'src/pages/index.astro'), 'utf8');
-    const box = () => preview(page).locator('[class*=":animate-split-box"]').first();
-    const stops = await authoredSplitStops(project);
+    const boxes = () => preview(page).locator('[data-key][class*=":animate-split-box"]');
+    const splitKeyframes = await authoredSplitKeyframes(project);
+    const stops = splitKeyframes.stops;
     expect(stops.length).toBe(7);
-    const boundary = stops.find(s => s > 20 && s < 50) ?? stops[2];
+    const boundary = stops.find(s => s > 20 && s < 50);
+    expect(boundary).toBeDefined();
     const points = [...new Set([
       0, 100,
       ...stops.filter(s => s > 0 && s < 100).flatMap(s => {
@@ -362,6 +435,7 @@ test('real site inventory and shared playback round trip', async ({}, info) => {
     ])].sort((a, b) => a - b);
     const needleRules = ['fade-scene', 'sqm-fx-scene-early', '@keyframes fade-scene', '@keyframes sqm-fx-scene-early'];
     let frame = await openHome(page);
+    await expect(frame.locator('[data-split-track]')).toBeVisible({ timeout: BOOT });
     const cold = await collectSiteInventory(frame);
     expect(cold.width).toBeGreaterThanOrEqual(1024);
     expect(cold.names).toEqual(SIX);
@@ -382,6 +456,7 @@ test('real site inventory and shared playback round trip', async ({}, info) => {
     expect(await findCssRules(frame, needleRules)).toEqual(Object.fromEntries(needleRules.map(n => [n, true])));
     expect(reloaded.reduced).toBe(cold.reduced);
     const desktopWidth = reloaded.width;
+    await expect(boxes()).toHaveCount(1, { timeout: BOOT });
     const beforeSamples = await sampleTrack(frame, points);
     expect(beforeSamples.rows.every(r => Number.isFinite(r.progress) && r.height != null)).toBe(true);
     const leftP = roundPoint(boundary - 0.1), rightP = roundPoint(boundary + 0.1);
@@ -391,18 +466,55 @@ test('real site inventory and shared playback round trip', async ({}, info) => {
     expect(right).toBeTruthy();
     expect(left.height).not.toBe(right.height);
 
-    const beforeSource = await source();
-    await selectBox(page, box());
-    const plays = page.getByLabel('Plays', { exact: true });
-    await expect(page.getByText('Shared trigger · 6 animations')).toBeVisible({ timeout: BOOT });
+    const carrierKeys = await carrierSourceKeys(frame);
+    expect(carrierKeys.length).toBeGreaterThanOrEqual(5);
+    const sourceBefore = await source();
+    const sceneKey = await frame.locator('[class*=":animate-fade-scene"]').first().getAttribute('data-key');
+    expect(sceneKey).toBeTruthy();
+    const keys = [...new Set([...carrierKeys, sceneKey])].sort();
+    const beforeClasses = await carrierClasses(project, keys);
+    const beforeDivClass = editorMockFadeDivClassCount(sourceBefore);
+
+    const boxKey = await selectBox(page, boxes(), 'Scroll', { close: false });
+    expect(boxKey).toBe(reloaded.box.key);
+    const section = page.getByTestId('animations-section');
+    const plays = section.getByLabel('Plays', { exact: true });
+    await expect(section.getByText('Shared trigger · 6 animations')).toBeVisible({ timeout: BOOT });
+    const boundaryLabel = `${boundary}%`;
+    await expect(section).toContainText(`◆ 3 of 7 · ${boundaryLabel}`, { timeout: ACTION });
     await plays.selectOption('once');
-    await page.getByRole('button', { name: 'Edit group', exact: true }).click();
-    await expect.poll(async () => (await source()).split('[--sq-motion-play:once]').length - 1, { timeout: 30_000 }).toBe(6);
-    await expect(box()).toHaveCSS('animation-timeline', 'auto', { timeout: BOOT });
+    await section.getByRole('button', { name: 'Edit group', exact: true }).click();
+    await expect.poll(async () => (await source()).split('[--sq-motion-play:once]').length - 1, {
+      timeout: WRITE, intervals: [250, 500, 1000],
+    }).toBe(6);
+    const onceTime = `${(boundary / 100).toFixed(2)}s`;
+    await expect(section).toContainText(`◆ 3 of 7 · ${onceTime}`, { timeout: WRITE });
+    await expect(boxes()).toHaveCSS('animation-timeline', 'auto', { timeout: BOOT });
+    const onceSource = await source();
+    expect(editorMockFadeDivClassCount(onceSource)).toBe(beforeDivClass);
+    expect(await sourceClassAt(project, sceneKey)).toBe(beforeClasses[sceneKey]);
+    const onceClasses = await carrierClasses(project, keys);
+    const changedOnce = keys.filter(key => onceClasses[key] !== beforeClasses[key]);
+    expect(changedOnce).toEqual(keys.filter(key => key !== sceneKey));
+    await closeMotion(page);
     await plays.selectOption('scroll');
-    await page.getByRole('button', { name: 'Edit group', exact: true }).click();
-    await expect.poll(source, { timeout: 30_000 }).toBe(beforeSource);
-    await expect(box()).toHaveCSS('animation-timeline', '--split', { timeout: BOOT });
+    await section.getByRole('button', { name: 'Edit group', exact: true }).click();
+    await expect.poll(async () => JSON.stringify(await carrierClasses(project, keys)), {
+      timeout: WRITE, intervals: [250, 500, 1000],
+    }).toBe(JSON.stringify(beforeClasses));
+    await expect.poll(async () => (await source()).split('[--sq-motion-play:once]').length - 1, { timeout: WRITE }).toBe(0);
+    expect(editorMockFadeDivClassCount(await source())).toBe(beforeDivClass);
+    expect(await fs.readFile(splitKeyframes.file, 'utf8')).toBe(splitKeyframes.text);
+    expect(await authoredSplitStops(project)).toEqual(stops);
+    expect(stops.length).toBe(7);
+    const restored = await collectSiteInventory(preview(page));
+    expect(restored.names).toEqual(SIX);
+    expect(restored.box.timeline).toBe(cold.box.timeline);
+    expect(restored.box.range).toBe(cold.box.range);
+    expect(restored.scene.name).toBe(cold.scene.name);
+    expect(restored.scene.timeline).toBe(cold.scene.timeline);
+    expect(restored.scene.range).toBe(cold.scene.range);
+    await expect(boxes()).toHaveCSS('animation-timeline', '--split', { timeout: BOOT });
     const afterSamples = await sampleTrack(preview(page), points);
     expect(afterSamples.step).toBe(beforeSamples.step);
     expect(afterSamples.range).toBe(beforeSamples.range);
@@ -412,8 +524,6 @@ test('real site inventory and shared playback round trip', async ({}, info) => {
       expect(Math.abs(after.progress - row.progress), `progress ${row.p}%`).toBeLessThanOrEqual(0.01);
       expect(after.height, `scene height ${row.p}%`).toBe(row.height);
     }
-    expect(await authoredSplitStops(project)).toEqual(stops);
-    expect(stops.length).toBe(7);
 
     const viewport = page.locator('iframe[data-viewport]').first();
     const originalWidth = await viewport.evaluate(el => el.style.width);
@@ -474,32 +584,40 @@ test('real site inventory and shared playback round trip', async ({}, info) => {
       matchMedia('(prefers-reduced-motion: reduce)').matches), { timeout: BOOT }).toBe(originalReduced);
 
     const pause = await preview(page).locator('[data-split-track]').evaluate(async track => {
-      const control = track.querySelector('[class*=":animate-split-pause-in"]');
+      const control = track.querySelector('[data-mock-pause]') || track.querySelector('[class*="animate-split-pause-in"]');
       if (!control) return { error: 'Missing pause control' };
-      const box = track.querySelector('[class*=":animate-split-box"]');
-      const scene = track.querySelector('[class*=":animate-fade-scene"]')
-        || box?.querySelector('[class*=":animate-fx-scene-early"]');
-      if (!scene) return { error: 'Missing scene container' };
-      const targets = [...scene.querySelectorAll('*')].filter(el => el !== control && !control.contains(el));
-      const read = () => targets.flatMap((el, index) => el.getAnimations().map(a => ({
-        key: index + ':' + a.animationName, name: a.animationName, state: a.playState,
-      })));
+      const inert = [];
+      const seen = new Set();
+      for (const root of track.querySelectorAll('[inert]')) {
+        for (const el of [root, ...root.querySelectorAll('*')]) {
+          if (!seen.has(el)) { seen.add(el); inert.push(el); }
+        }
+      }
+      const read = () => inert.map(el => ({
+        target: el.tagName + ':' + (el.getAttribute('class') || '').slice(0, 60),
+        play: getComputedStyle(el).getPropertyValue('--sqm-play').trim(),
+        animations: el.getAnimations({ subtree: true }).map(a => ({ name: a.animationName, state: a.playState })),
+      }));
       const before = read();
       control.click();
       await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
       const paused = read();
-      const pausedKeys = paused
-        .filter(x => x.state === 'paused' && before.some(b => b.key === x.key && b.state !== 'paused'))
-        .map(x => x.key);
       control.click();
       await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
       const resumed = read();
-      const resumedKeys = pausedKeys.filter(key => resumed.some(x => x.key === key && x.state !== 'paused'));
-      return { before, paused, resumed, pausedKeys, pausedCount: pausedKeys.length, resumedCount: resumedKeys.length };
+      return { before, paused, resumed };
     });
     expect(pause.error).toBeUndefined();
-    expect(pause.pausedCount).toBeGreaterThan(0);
-    expect(pause.resumedCount).toBe(pause.pausedCount);
+    expect(pause.before.length).toBeGreaterThan(0);
+    const changedToPaused = pause.paused
+      .map((entry, i) => ({ entry, before: pause.before[i] }))
+      .filter(({ entry, before }) => entry.play === 'paused' && before?.play !== 'paused');
+    expect(changedToPaused.length).toBeGreaterThan(0);
+    expect(changedToPaused.some(({ entry }) => entry.animations.some(a => a.state === 'paused'))).toBe(true);
+    const pausedIndexes = pause.paused
+      .map((entry, i) => entry.play === 'paused' && pause.before[i]?.play !== 'paused' ? i : -1)
+      .filter(i => i >= 0);
+    expect(pausedIndexes.every(i => pause.resumed[i]?.play !== 'paused')).toBe(true);
 
     const triggers = await preview(page).locator('body').evaluate(() => [...document.querySelectorAll('[data-sq-source]')]
       .flatMap(el => {
@@ -522,17 +640,18 @@ test('real site inventory and shared playback round trip', async ({}, info) => {
     console.log('[motion-site]', JSON.stringify({
       width: cold.width, names: cold.names, fonts: coldFonts.loaded.length,
       stops, samples: beforeSamples.rows.length, mobile: mobile.split.length,
-      reduced: reduced.split.length, pause: pause.pausedCount, unsupported: triggers.length,
+      reduced: reduced.split.length, pause: changedToPaused.length, unsupported: triggers.length,
     }));
     await info.attach('motion-site-inventory.json', {
       body: JSON.stringify({
         cold, reloaded, fonts: coldFonts, fontsAfter, stops,
         beforeSamples, afterSamples, mobile, reduced, pause, unsupported: triggers,
+        carriers: { keys, before: beforeClasses, once: onceClasses, changedOnce },
       }, null, 2),
       contentType: 'application/json',
     });
   } finally {
-    await app.close();
-    await fs.rm(temp, { recursive: true, force: true, maxRetries: 10 });
+    await app.close().catch(() => {});
+    await fs.rm(temp, { recursive: true, force: true, maxRetries: 10 }).catch(() => {});
   }
 });

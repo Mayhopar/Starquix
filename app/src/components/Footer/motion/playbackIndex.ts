@@ -123,8 +123,15 @@ export function indexPlayback(rows: Row[], defs: Map<string, Definition>): Bindi
       }
     }
   }
+  const byRow = new Map<string, Row[]>();
+  for (const row of rows) {
+    const list = byRow.get(row.key) ?? [];
+    list.push(row);
+    byRow.set(row.key, list);
+  }
+  const visible = all.filter(b => !isShadowed(b, all, byRow));
   const groups = new Map<string, Binding[]>();
-  for (const b of all) {
+  for (const b of visible) {
     if (!b.group || b.detached) continue;
     const list = groups.get(b.group) ?? [];
     list.push(b);
@@ -151,7 +158,7 @@ export function indexPlayback(rows: Row[], defs: Map<string, Definition>): Bindi
     const message = problems.join('; ');
     for (const b of list) b.problem = message;
   }
-  return all;
+  return visible;
 }
 
 // ── Resolving a reported animation to its source binding ──
@@ -193,6 +200,110 @@ function selectorOf(prefix: string): Selector {
     selector = { tags: [...m[1].matchAll(/>\s*([a-zA-Z][\w-]*)/g)].map(x => x[1].toLowerCase()) };
   }
   return selector ?? { tags: [] };
+}
+
+type Guards = { variants: string[]; supports: string[] };
+
+const unescapeArbitrary = (s: string) => s.replace(/\\_/g, '\u0000').replace(/_/g, ' ').replace(/\u0000/g, '_');
+
+function stripOuterParens(s: string): string {
+  let out = s.trim();
+  for (;;) {
+    if (!out.startsWith('(') || !out.endsWith(')')) break;
+    let depth = 0, wraps = true;
+    for (let i = 0; i < out.length; i++) {
+      if (out[i] === '(') depth++;
+      else if (out[i] === ')') {
+        depth--;
+        if (depth === 0 && i < out.length - 1) { wraps = false; break; }
+      }
+    }
+    if (!wraps || depth !== 0) break;
+    out = out.slice(1, -1).trim();
+  }
+  return out;
+}
+
+function normalizeCondition(s: string): string {
+  return stripOuterParens(s).replace(/\s+/g, ' ').replace(/\s*:\s*/g, ':').replace(/\s*\/\s*/g, '/').trim();
+}
+
+function splitConjunction(s: string): string[] {
+  const parts: string[] = [];
+  let depth = 0, start = 0;
+  for (let i = 0; i < s.length; i++) {
+    const c = s[i];
+    if (c === '(') depth++;
+    else if (c === ')') depth--;
+    else if (depth === 0 && s.slice(i, i + 5).toLowerCase() === ' and ') {
+      parts.push(s.slice(start, i));
+      start = i + 5;
+      i += 4;
+    }
+  }
+  parts.push(s.slice(start));
+  return parts.map(normalizeCondition).filter(Boolean);
+}
+
+/** Break a chained supports-[A]:supports-[B] and a conjunction supports-[(A)_and_(B)] into the same atoms. */
+function supportAtoms(inner: string): string[] | null {
+  const condition = unescapeArbitrary(inner).trim();
+  if (!condition) return null;
+  let depth = 0;
+  for (const c of condition) {
+    if (c === '(') depth++;
+    else if (c === ')') { depth--; if (depth < 0) return null; }
+  }
+  if (depth !== 0) return null;
+  return splitConjunction(condition);
+}
+
+function guardsOf(prefix: string): Guards | null {
+  const variants: string[] = [];
+  const supports: string[] = [];
+  for (const seg of prefixSegments(prefix)) {
+    if (!seg) continue;
+    if (seg.startsWith('[') && seg.endsWith(']') && seg.includes('&')) continue;
+    if (seg.startsWith('supports-[') && seg.endsWith(']')) {
+      const atoms = supportAtoms(seg.slice('supports-['.length, -1));
+      if (!atoms || !atoms.length) return null;
+      supports.push(...atoms);
+      continue;
+    }
+    variants.push(seg);
+  }
+  supports.sort();
+  return { variants, supports };
+}
+
+const sameGuards = (a: Guards, b: Guards) => JSON.stringify(a) === JSON.stringify(b);
+
+/** A malformed binding or an important animation/timeline/range declaration must never be hidden. */
+function hasImportantShadowOverride(b: Binding): boolean {
+  return b.row.classes.split(/\s+/).filter(Boolean).some(token => {
+    const [prefix, utility] = splitToken(token);
+    if (prefix !== b.prefix) return false;
+    const bare = utility.replace(/^!/, '').replace(/!$/, '');
+    if (bare === utility) return false;
+    return bare === b.utility || /^animate-/.test(bare) || /^\[animation-(?:timeline|range):/.test(bare);
+  });
+}
+
+/** A direct binding is dead CSS only when the same owner's guarded descendant path is provably more specific. */
+function isShadowed(b: Binding, all: Binding[], by: Map<string, Row[]>): boolean {
+  if (!b.group || b.problem || hasImportantShadowOverride(b)) return false;
+  const self = selectorOf(b.prefix);
+  if ('problem' in self || self.tags.length) return false;
+  const guards = guardsOf(b.prefix);
+  if (!guards) return false;
+  return all.some(other => {
+    if (other === b || other.group !== b.group || other.problem || hasImportantShadowOverride(other)) return false;
+    const path = selectorOf(other.prefix);
+    if ('problem' in path || path.tags.length === 0) return false;
+    const otherGuards = guardsOf(other.prefix);
+    if (!otherGuards || !sameGuards(guards, otherGuards)) return false;
+    return matchesTarget(other, b.row, path.tags, by);
+  });
 }
 
 function parentRow(row: Row, by: Map<string, Row[]>): Row | null {
