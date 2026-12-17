@@ -33,6 +33,7 @@ import { useSourceImageSync } from '@/hooks/useSourceImageSync';
 import { selectProjectId } from '@/store/selectors';
 import { useClassPersistenceQueue } from './hooks/useClassPersistenceQueue';
 import { acceptProjectEdit } from '@/services/durableEdits/acceptance';
+import { withProjectedSource } from '@/services/durableEdits/projectedSource';
 import { classCommands } from '@/services/durableEdits/classCommands';
 import type { MaterializationCommand, DurableFileChange } from '@/services/durableEdits/types';
 import { captureLocalWriteOrigin } from '@/utils/localWriteScope';
@@ -125,7 +126,7 @@ interface ClassStoreContextValue {
   /** Update several elements as ONE edit: one durable acceptance, one undo step,
    *  all-or-nothing (multi-select group edits — design ledger E1–E6,
    *  docs/plans/2026-11-16-multi-select-edit-design.md). */
-  setClassesMany: (edits: readonly { key: ElementKey; classes: string }[]) => Promise<boolean>;
+  setClassesMany: (edits: readonly { key: ElementKey; classes: string }[], check?: () => Promise<void>) => Promise<boolean>;
   /** Store truth for event-time reads: draft ?? entry, null when the store has never seen the key
    *  (callers fall back to the scan, like DesignBar's fullClasses). Instance children always resolve. */
   getStoredClasses: (key: ElementKey) => string | null;
@@ -507,7 +508,7 @@ export const ClassStoreProvider: React.FC<ClassStoreProviderProps> = ({
   // ONE writer for every class edit: a single edit is a batch of one. A group
   // (multi-select) is ONE acceptance, ONE undo snapshot and N per-kind commands;
   // any member's refusal rejects the whole group (ledger E1–E3).
-  const setClassesManyNow = useCallback(async (edits: readonly { key: ElementKey; classes: string }[]): Promise<boolean> => {
+  const setClassesManyNow = useCallback(async (edits: readonly { key: ElementKey; classes: string }[], check?: () => Promise<void>): Promise<boolean> => {
     const valid = edits.filter(e => e.key && typeof e.key === 'string');
     if (valid.length === 0) return false;
     const operationId = `class-edit:${crypto.randomUUID()}`;
@@ -561,9 +562,13 @@ export const ClassStoreProvider: React.FC<ClassStoreProviderProps> = ({
       if (!projectId) throw new Error('Project storage is not ready');
       await acceptProjectEdit(doc, { projectId, operationId, commands, holdKeys, intentSeq: seq,
         // Only a single edit supersedes an older un-started one of the same key and origin: a group covers several keys, so an
-        // older slot is never fully replaced by it.
-        supersedeKey: members.length === 1 ? `${members[0].key}\u0000${JSON.stringify(origin)}` : undefined,
+        // older slot is never fully replaced by it. A guarded edit is never superseded: a detached gesture must not
+        // disappear behind a later edit.
+        supersedeKey: !check && members.length === 1 ? `${members[0].key}\u0000${JSON.stringify(origin)}` : undefined,
         prepare: async revision => {
+          // Revalidate before preparing or accepting anything: a refusal leaves every earlier gesture untouched.
+          // The guard reads accepted source through a short projection of earlier pending writes (never nested).
+          if (check) await withProjectedSource(projectId, revision, () => check());
           acceptedRevision = revision + 1;
           for (const m of members) {
             try {
@@ -662,8 +667,8 @@ export const ClassStoreProvider: React.FC<ClassStoreProviderProps> = ({
   }, [doc, projectId, takeSnapshot, claimSnapshot, restoreCanvas]);
 
   // Tracked so an undo pressed while an edit is still in flight waits for it (services/inFlightClassEdits.ts).
-  const setClassesMany = useCallback((edits: readonly { key: ElementKey; classes: string }[]): Promise<boolean> =>
-    trackClassEdit(projectId, setClassesManyNow(edits)), [projectId, setClassesManyNow]);
+  const setClassesMany = useCallback((edits: readonly { key: ElementKey; classes: string }[], check?: () => Promise<void>): Promise<boolean> =>
+    trackClassEdit(projectId, setClassesManyNow(edits, check)), [projectId, setClassesManyNow]);
 
   const setClasses = useCallback((key: ElementKey, classes: string): Promise<boolean> =>
     (key && typeof key === 'string') ? setClassesMany([{ key, classes }]) : Promise.resolve(false), [setClassesMany]);

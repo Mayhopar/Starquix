@@ -13,10 +13,7 @@ import { EASES, type MotionEase } from '@/components/Footer/motion/motionClasses
 import {
   defaultMotion, ends, formatAt, pointIndexAt, poseAt, rawPoseProps, PROP_OF, type Motion, type MotionAxis, type Pose,
 } from '@/components/Footer/motion/motionKeyframes';
-
-const PLAYS: SelectOption[] = [
-  { value: 'once', label: 'Once on page load' }, { value: 'loop', label: 'Loop' }, { value: 'scroll', label: 'While scrolling' },
-];
+import { PLAYS, PlaybackField } from './PlaybackField';
 /** Every easing to pick; 'From code' (an unnamed curve the site wrote) only on the point that has it. */
 const easeOptions = (current: MotionEase): SelectOption[] => (Object.keys(EASES) as MotionEase[])
   .filter(e => e !== 'code' || current === 'code').map(e => ({ value: e, label: EASES[e].label }));
@@ -36,12 +33,14 @@ export function AnimationsSection() {
   const m = useSelectedMotion();
   const { setPreview } = useTool();
   if (!m.item) return null;
-  const { item, motion, ui } = m;
+  const { item, motion, ui, playback } = m;
   const custom = item.read.custom;
   const axis = motion?.axis ?? ui.axis;
   const index = motion ? pointIndexAt(motion, ui.at) : -1;
   const pose = poseAt(motion?.points ?? [], ui.at);
   const found = motion?.found;
+  const frameMode = motion?.axis === 'scroll' ? 'scroll' : motion?.loop ? 'loop' : 'once';
+  const mode = playback?.mode ?? frameMode;
   const raw = index >= 0 ? rawPoseProps(motion!.points[index].css) : [];
   const add = () => {
     if (motion || custom.length) return;
@@ -99,15 +98,28 @@ export function AnimationsSection() {
         <div className="flex flex-col gap-1 pb-2 pr-1">
           {found && (item.read.users ?? 0) > 1 && <span className={NOTE}>Used by {item.read.users} elements. An edit changes all of them.</span>}
           {item.read.others?.length ? <span className={NOTE}>Also runs: {item.read.others.join(', ')}</span> : null}
-          <div className="flex items-center gap-1 pr-8" title={found ? 'Timing comes from the site\'s code' : undefined}>
-            <span className={LABEL}>Plays</span>
-            <Field as="select" aria-label="Plays" value={motion.axis === 'scroll' ? 'scroll' : motion.loop ? 'loop' : 'once'} options={PLAYS}
-              disabled={!!found} containerClassName="flex-1 min-w-0" onChange={(v) => {
-                const next = onAxis(motion, v === 'scroll' ? 'scroll' : 'time');
-                setMotionUi({ axis: next.axis, at: next.points[0].at });
-                void m.apply({ ...next, loop: v === 'loop' });
-              }} />
-          </div>
+          {found ? (playback ? (
+            <PlaybackField key={`${m.key}:${playback.revision}`} mode={mode} playback={playback} />
+          ) : (
+            <div className="flex flex-col gap-1 pr-8" title="Timing comes from the site's code">
+              <div className="flex items-center gap-1">
+                <span className={LABEL}>Plays</span>
+                <Field as="select" aria-label="Plays" value={mode} options={PLAYS} disabled
+                  containerClassName="flex-1 min-w-0" onChange={() => {}} />
+              </div>
+              <span className={NOTE}>Reading playback…</span>
+            </div>
+          )) : (
+            <div className="flex items-center gap-1 pr-8">
+              <span className={LABEL}>Plays</span>
+              <Field as="select" aria-label="Plays" value={mode} options={PLAYS}
+                containerClassName="flex-1 min-w-0" onChange={(v) => {
+                  const next = onAxis(motion, v === 'scroll' ? 'scroll' : 'time');
+                  setMotionUi({ axis: next.axis, at: next.points[0].at });
+                  void m.apply({ ...next, loop: v === 'loop' });
+                }} />
+            </div>
+          )}
 
           <div className="flex items-center gap-1" data-testid="animation-key-point">
             <span className={LABEL}>Key point</span>

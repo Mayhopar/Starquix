@@ -27,12 +27,18 @@ export async function readLocalElementSource(loc: SourceLocation): Promise<{ sou
   return getElementSource(content, loc);
 }
 
+export type FileWriteResult = { created: boolean; changed: boolean };
+
+export interface RawFileSnapshot {
+  /** Register the entire read/modify/write before the first await so an immediate undo sees it. */
+  runRawFile?(write: () => Promise<FileWriteResult>): Promise<FileWriteResult>;
+  rawFile?(change: { file: string; before: string | null; after: string }): void;
+}
+
 /** A snapshot hook-in for ⌘Z (UndoContext claimSnapshot shape, file inverses only). */
-export interface FileWriteSnapshot {
+export interface FileWriteSnapshot extends RawFileSnapshot {
   commit(): void;
   attachFiles?(files: unknown[]): void;
-  /** Whole-file write outside src/: the bytes before and after, for the raw-file undo step. */
-  rawFile?(change: { file: string; before: string | null; after: string }): void;
 }
 
 /**
@@ -44,21 +50,21 @@ export interface FileWriteSnapshot {
  * ones (null = the file does not exist) inside the gesture; throw to refuse.
  * Resolves only once the bytes are on disk.
  */
-export async function rewriteLocalFile(file: string, compute: (before: string | null) => string, snapshot?: FileWriteSnapshot): Promise<{ created: boolean; changed: boolean }> {
-  const { getActiveSaveProjectId } = await import('@/services/pendingProjectMutations');
-  const projectId = getActiveSaveProjectId();
-  // No open project (scaffold/import before the editor arms) or a file the
-  // journal does not admit (outside src/): the instance's plain journaled route.
-  // Only a MISSING file is null; a read error rejects so a fresh file never overwrites AGENTS.md.
-  if (!projectId || !file.startsWith('src/')) {
+export async function rewriteLocalFile(file: string, compute: (before: string | null) => string, snapshot?: FileWriteSnapshot): Promise<FileWriteResult> {
+  const writeRaw = async (): Promise<FileWriteResult> => {
+    // Only a missing file is null. A read error must never overwrite an existing file.
     const before = await readLocalFileOrNull(file);
     const after = compute(before);
     if (after === before) return { created: false, changed: false };
     await rawWriteLocalFile(file, after);
-    // Undo for the files the journal never takes; a src/ file before the editor arms has no undo (as before).
     if (!file.startsWith('src/')) snapshot?.rawFile?.({ file, before, after });
     return { created: before === null, changed: true };
-  }
+  };
+  if (!file.startsWith('src/')) return snapshot?.runRawFile?.(writeRaw) ?? writeRaw();
+
+  const { getActiveSaveProjectId } = await import('@/services/pendingProjectMutations');
+  const projectId = getActiveSaveProjectId();
+  if (!projectId) return writeRaw(); // Scaffold/import before the editor arms, without undo.
   const [{ acceptFileChanges, finishAcceptedFiles }, { readProjectedSourceState }] = await Promise.all([
     import('@/services/durableEdits/fileAcceptance'), import('@/services/durableEdits/projectedSource')]);
   let created = false, changed = false;

@@ -295,13 +295,17 @@ describe('zoom', () => {
       configurable: true,
       value: () => {
         const z = Number(screen.getByTestId('motion-track').getAttribute('data-zoom'));
-        return rect(112, 520 * z);
+        return rect(112 - scroller.scrollLeft, 520 * z);
       },
     });
     expect(scroller.scrollLeft).toBe(0);
     act(() => { scroller.dispatchEvent(new WheelEvent('wheel', { deltaY: -100, ctrlKey: true, clientX: 50, bubbles: true, cancelable: true })); });
     expect(zoomOf()).toBeCloseTo(Math.exp(0.5));
     expect(scroller.scrollLeft).toBe(0);
+    // With the track scrolled, the leftmost visible time is the anchor even over the sticky names.
+    scroller.scrollLeft = 160;
+    wheelOn(scroller, -4, { clientX: 50 });
+    expect(scroller.scrollLeft).toBeCloseTo(160 * Math.exp(0.04));
   });
   it('clips the track horizontally so the end ticks do not spill into a sideways scrollbar', async () => {
     render(<MotionTimeline />); await ready();
