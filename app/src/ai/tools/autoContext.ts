@@ -20,6 +20,8 @@ import { selectProjectFonts } from '@/store/fontSelectors';
 import { selectContentCollections } from '@/store/collectionSelectors';
 import { readBlogSlotBinding } from '@/core/collections/yjsAccessors';
 import { BLOG_SLOT_COMPONENT_TYPE, DEFAULT_BLOG_SETTINGS } from '@/core/collections/types';
+import { BREAKPOINTS, type Breakpoint } from '@/store/types';
+import type { WhereYouAre } from '../utils/contextPrompt';
 import type { BlogSlotSettings } from '@/core/collections/types';
 
 export interface AutoContext {
@@ -30,6 +32,13 @@ export interface AutoContext {
   pages: Array<{ id: string; name: string; href: string | null; isPost: boolean }>;
   /** Font families the project has (picked or uploaded in the Design panel). */
   fonts: string[];
+}
+
+/** The open page and canvas width, for the "Where you are" line agent tabs get (withWhere). */
+export function whereYouAre(doc: Y.Doc): WhereYouAre {
+  const { activePage, pages, breakpoint } = buildAutoContext(doc, null);
+  const page = activePage && { name: activePage.name, href: pages.find(p => p.id === activePage.id)?.href ?? null };
+  return { page, breakpoint, width: BREAKPOINTS[breakpoint as Breakpoint] };
 }
 
 /**

@@ -1,6 +1,7 @@
 import { beforeEach, expect, it, vi } from 'vitest';
 import { renderHook, act } from '@testing-library/react';
 import { useAIAgent } from '../useAIAgent';
+import { ASKING_RULE } from '../../agentFiles/agentFiles';
 import { CONFIRM_RULE } from '../../tools/commandRegistry';
 import type { ToolExecutionContext } from '../../tools/commandTools';
 import { countWeekly } from '@/services/numbers';
@@ -207,7 +208,7 @@ it('measures the stable start of the system prompt — saved prompt, editable-co
   h.generate.mockImplementationOnce(async (_c, messages, _t, cb) => { system = messages[0]; cb.onComplete('Done'); });
   const { result } = renderHook(() => useAIAgent());
   await act(async () => { await result.current.submitAgentPrompt('Change spacing'); });
-  const stable = `SAVED PROMPT\n\nEDITABLE RULE\n\n${CONFIRM_RULE}\n\n## Style Prompt`;
+  const stable = `SAVED PROMPT\n\nEDITABLE RULE\n\n${CONFIRM_RULE}\n\n${ASKING_RULE}\n\n## Style Prompt`;
   expect(system.content).toBe(`${stable}\n\n## Current Editor State\n\n## Design Variables\n\n## Blog & Collections\n\n## Page Structure`);
   expect(system.content.slice(0, system.stableChars)).toBe(stable);
 });

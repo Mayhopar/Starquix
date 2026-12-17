@@ -14,6 +14,12 @@ it('claude runs its adapter on the app runtime, pointed at the installed claude,
     env: { HOME: '/u', PATH: '/u/bin:/usr/bin', ELECTRON_RUN_AS_NODE: '1', CLAUDE_CODE_EXECUTABLE: '/u/bin/claude' } });
 });
 
+it('claude always uses the subscription login: an API key or auth token in the environment never reaches it', () => {
+  const env = { ...opts.env, ANTHROPIC_API_KEY: 'sk-ant-x', ANTHROPIC_AUTH_TOKEN: 'tok' };
+  expect(agentSpec('claude', { ...opts, env }).env).toEqual(
+    { HOME: '/u', PATH: '/u/bin:/usr/bin', ELECTRON_RUN_AS_NODE: '1', CLAUDE_CODE_EXECUTABLE: '/u/bin/claude' });
+});
+
 it('codex gets CODEX_PATH; opencode runs its own acp command; none inherits CLAUDE* or ELECTRON_RUN_AS_NODE', () => {
   expect(agentSpec('codex', opts)).toEqual({ command: '/app/Starquix', args: ['/app/codex-acp.js'],
     env: { HOME: '/u', PATH: '/u/bin:/usr/bin', ELECTRON_RUN_AS_NODE: '1', CODEX_PATH: '/u/bin/codex' } });
@@ -71,6 +77,17 @@ it('a saved session reloads, and its history replays as updates', async () => {
   await expect(chats.start('p', 't1', 'codex', cwd, 'fake-1')).resolves.toEqual({ sessionId: 'fake-1' });
   expect(sent()[1]).toMatchObject({ method: 'session/load', params: { sessionId: 'fake-1', cwd } });
   expect(events.map(e => e[3].sessionUpdate)).toEqual(['user_message_chunk', 'agent_message_chunk']);
+});
+
+it('a saved session the agent cannot find (never prompted) starts a new one instead of failing', async () => {
+  const { chats, sent } = rig();
+  await expect(chats.start('p', 't1', 'claude', cwd, 'gone')).resolves.toEqual({ sessionId: 'fake-1' });
+  expect(sent().slice(1).map(m => m.method)).toEqual(['session/load', 'session/new']);
+  expect(sent()[2]).toMatchObject({ params: { cwd, mcpServers: [{ name: 'starquix', command: '/relay', args: [], env: [] }] } });
+});
+
+it('any other session/load failure still fails the start', async () => {
+  await expect(rig().chats.start('p', 't1', 'claude', cwd, 'broken')).resolves.toMatchObject({ error: 'failed', detail: 'Internal error' });
 });
 
 it('not installed, signed out and bad input come back as plain codes', async () => {

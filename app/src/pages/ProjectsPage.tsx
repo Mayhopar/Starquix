@@ -283,7 +283,7 @@ export default function ProjectsPage() {
   return (
     <section className="mx-auto p-8 pt-0 bg-bg min-h-screen">
       {/* macOS: the window's drag strip, clear of its red, yellow and green buttons */}
-      {(ownTitleBar() || desktopTabs()) && <TitleBar className="-mx-8">{desktopTabs() && <TabStrip />}</TitleBar>}
+      {(ownTitleBar() || desktopTabs()) && <TitleBar className="-mx-8" drag={homeShown}>{desktopTabs() && <TabStrip />}</TitleBar>}
       {/* Header */}
       <div className="flex items-center justify-between pt-3 pb-12 gap-8">
         <h1 className="text-3xl tracking-tight font-medium text-text">

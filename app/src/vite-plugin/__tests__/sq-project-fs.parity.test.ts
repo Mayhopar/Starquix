@@ -11,7 +11,7 @@
  */
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import { createServer, type Server, type IncomingMessage, type ServerResponse } from 'node:http';
-import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync, existsSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync, existsSync, symlinkSync, lstatSync, readlinkSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { registerProjectFsRoutes, rootFromRequest } from '../../../../preview-template/src/plugins/sq-project-fs-routes.js';
@@ -257,6 +257,14 @@ describe('files-truth write-through: the change journal + raw file reads', () =>
     const afterWrite = await (await fetch(`${url}/__sq/local/changes?since=4`)).json() as { entries: Array<{ file: string }> };
     expect(afterWrite.entries.map((e) => e.file)).toEqual(['src/styles/sq-variables.css', 'package.json']);
 
+    // The agent files at the project root: written and read back; other root files stay refused.
+    for (const name of ['AGENTS.md', 'CLAUDE.md']) {
+      const w = await fetch(`${url}/__sq/local/write-file`, { method: 'POST', body: JSON.stringify({ file: name, content: `# ${name}\n` }) });
+      expect(await w.json()).toEqual({ ok: true, file: name });
+      expect(await (await fetch(`${url}/__sq/local/file?file=${name}`)).text()).toBe(`# ${name}\n`);
+    }
+    expect((await fetch(`${url}/__sq/local/write-file`, { method: 'POST', body: JSON.stringify({ file: 'nested/AGENTS.md', content: 'x' }) })).status).toBe(400);
+
     const bytes = await (await fetch(`${url}/__sq/local/file?file=src/pages/journal.astro`)).text();
     expect(bytes).toBe(readFileSync(join(dir, 'src/pages/journal.astro'), 'utf8'));
     expect((await fetch(`${url}/__sq/local/file?file=../etc/passwd`)).status).toBe(400);
@@ -269,5 +277,43 @@ describe('files-truth write-through: the change journal + raw file reads', () =>
     expect(probe.headers.get('x-sq-missing')).toBe('1');
     expect(await probe.text()).toBe('');
     expect((await fetch(`${url}/__sq/local/file?file=src/pages/journal.astro&probe=1`)).headers.get('x-sq-missing')).toBeNull();
+  });
+});
+
+describe('write-file keeps a symlinked AGENTS.md / CLAUDE.md a link', () => {
+  let dir: string;
+  let outside: string;
+  let url: string;
+  let srv: Server;
+  beforeAll(async () => {
+    dir = scaffold();
+    outside = mkdtempSync(join(tmpdir(), 'sq-outside-'));
+    const s = fakeServer();
+    registerProjectFsRoutes(s, { resolveRoot: () => dir, sqComponentsDir });
+    srv = s.http;
+    url = await listen(srv);
+  });
+  afterAll(() => { srv.close(); rmSync(dir, { recursive: true, force: true }); rmSync(outside, { recursive: true, force: true }); });
+  const post = (file: string, content: string) => fetch(`${url}/__sq/local/write-file`, { method: 'POST', body: JSON.stringify({ file, content }) });
+
+  it.each([['AGENTS.md', 'CLAUDE.md'], ['CLAUDE.md', 'AGENTS.md']])('%s → %s inside the project: the link stays, the target gets the bytes', async (link, target) => {
+    rmSync(join(dir, link), { force: true });
+    writeFileSync(join(dir, target), 'old');
+    symlinkSync(target, join(dir, link));
+    expect((await post(link, 'new bytes')).status).toBe(200);
+    expect(lstatSync(join(dir, link)).isSymbolicLink()).toBe(true);
+    expect(readFileSync(join(dir, target), 'utf8')).toBe('new bytes');
+    rmSync(join(dir, link)); rmSync(join(dir, target));
+  });
+
+  it('a link to a file outside the project: the write is refused, nothing changes', async () => {
+    const real = join(outside, 'notes.md');
+    writeFileSync(real, 'mine');
+    rmSync(join(dir, 'AGENTS.md'), { force: true });
+    symlinkSync(real, join(dir, 'AGENTS.md'));
+    expect((await post('AGENTS.md', 'new')).status).toBe(400);
+    expect(readFileSync(real, 'utf8')).toBe('mine');
+    expect(lstatSync(join(dir, 'AGENTS.md')).isSymbolicLink()).toBe(true);
+    expect(readlinkSync(join(dir, 'AGENTS.md'))).toBe(real);
   });
 });

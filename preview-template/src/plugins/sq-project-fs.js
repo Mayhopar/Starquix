@@ -781,6 +781,19 @@ export function resolveLocalContentPath(dir, rel) {
   return full;
 }
 
+/** AGENTS.md / CLAUDE.md are often a symlink to each other (`ln -s CLAUDE.md AGENTS.md`). A rename over a link would
+ *  replace it with a plain file, so write the link's real file instead; a link out of the project is refused. */
+function agentFileTarget(root, abs) {
+  if (path.dirname(abs) !== root || !/^(AGENTS|CLAUDE)\.md$/.test(path.basename(abs))) return abs;
+  let isLink = false;
+  try { isLink = lstatSync(abs).isSymbolicLink(); } catch { /* a new file */ }
+  if (!isLink) return abs;
+  let real;
+  try { real = realpathSync(abs); } catch { throw new Error(`${path.basename(abs)} is a link to a missing file`); }
+  if (!real.startsWith(realpathSync(root) + path.sep)) throw new Error(`${path.basename(abs)} is a link to a file outside the project`);
+  return real;
+}
+
 /**
  * Generic TEXT file write inside src/ or public/ (files-truth Phase 3.2:
  * `src/styles/sq-variables.css` and friends). Never node_modules or .sq/.
@@ -792,15 +805,15 @@ export async function writeLocalFile(dir, file, content) {
   const root = path.resolve(dir);
   const inSrc = abs.startsWith(path.join(root, 'src') + path.sep);
   const inPublic = abs.startsWith(path.join(root, 'public') + path.sep);
-  // The site's own settings the editor owns a line of (SEO: `site:`, the sitemap integration + its package).
-  const rootConfig = path.dirname(abs) === root && /^(astro\.config\.(mjs|mts|ts|js|cjs)|package\.json)$/.test(path.basename(abs));
+  // The site's own settings the editor owns a line of (SEO: `site:`, the sitemap integration + its package), and the agent files (AGENTS.md, CLAUDE.md).
+  const rootConfig = path.dirname(abs) === root && /^(astro\.config\.(mjs|mts|ts|js|cjs)|package\.json|AGENTS\.md|CLAUDE\.md)$/.test(path.basename(abs));
   // The Tailwind config and its part files: the Motion tab rewrites keyframe stops there (motion v3).
   const tailwind = (path.dirname(abs) === root && /^tailwind\.config\.(mjs|js|cjs|ts)$/.test(path.basename(abs)))
     || (path.dirname(abs) === path.join(root, 'tailwind') && /\.(mjs|js|cjs|ts)$/.test(abs));
   if (!inSrc && !inPublic && !rootConfig && !tailwind) throw new Error('path outside src/ or public/');
   if (/[\\/](node_modules|\.sq)[\\/]/.test(abs + path.sep)) throw new Error('path refused');
   mkdirSync(path.dirname(abs), { recursive: true });
-  await rewriteFile(abs, () => content);
+  await rewriteFile(agentFileTarget(root, abs), () => content);
   return { ok: true, file: path.relative(root, abs).replace(/\\/g, '/') };
 }
 

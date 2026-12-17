@@ -103,6 +103,8 @@ export interface AIMessage {
   textAnchors?: { activityIndex: number; offset: number }[];
   /** When the reply settled (complete, error, needs-continue, cancelled): "Worked for Ns". */
   endedAt?: number;
+  /** The reply asked the user one question (ask_user): the chat shows Skip under it. 'site' = about the business. */
+  asks?: 'site' | 'task';
 }
 
 /** Default models per provider */

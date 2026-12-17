@@ -1,5 +1,6 @@
 // The MCP tool catalogue = the chat's registry tools (same generator, same
 // confirm gate) + the MCP-only get_project. Parity guard: catalogue.test.
+import { CHAT_ONLY_TOOLS } from '@/ai/tools/agentVisibility';
 import { asSchema, type Tool } from 'ai';
 import { generateCommandTools, type ToolExecutionContext } from '@/ai/tools/commandTools';
 import { commandRegistry } from '@/ai/tools/commandRegistry';
@@ -23,7 +24,11 @@ export interface Catalogue {
 
 export function buildCatalogue(ctx: ToolExecutionContext, meta: ExtraToolMeta): Catalogue {
   const extras = extraTools(ctx, meta);
-  const tools = { ...generateCommandTools(ctx), ...extras } as Record<string, Tool>;
+  // Chat-only tools (ask_user) stay out: CLI agents ask in their own UI and a Skip button cannot appear for them.
+  const registryTools = Object.fromEntries(
+    Object.entries(generateCommandTools(ctx) as Record<string, Tool>).filter(([name]) => !CHAT_ONLY_TOOLS.has(name)),
+  );
+  const tools = { ...registryTools, ...extras } as Record<string, Tool>;
   const callables = new Map<string, Callable>();
   for (const [name, t] of Object.entries(tools)) {
     const schema = asSchema(t.inputSchema as never);

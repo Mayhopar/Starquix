@@ -14,6 +14,14 @@ export async function readLocalFile(file: string): Promise<string> {
   return new TextDecoder('utf-8', { ignoreBOM: true }).decode(await r.arrayBuffer());
 }
 
+/** Like readLocalFile, but a file that does not exist is null; any other failure throws. */
+export async function readLocalFileOrNull(file: string): Promise<string | null> {
+  const r = await localFetch(`/__sq/local/file?file=${encodeURIComponent(file)}&probe=1`);
+  if (r.status === 404 || r.headers.get('x-sq-missing') === '1') return null;
+  if (!r.ok) throw new Error(`Could not read ${file} (${r.status})`);
+  return new TextDecoder('utf-8', { ignoreBOM: true }).decode(await r.arrayBuffer());
+}
+
 export async function readLocalElementSource(loc: SourceLocation): Promise<{ source: string; startLine: number; endLine: number }> {
   const content = await readLocalFile(loc.file);
   return getElementSource(content, loc);
@@ -36,7 +44,8 @@ export async function rewriteLocalFile(file: string, compute: (before: string | 
   const projectId = getActiveSaveProjectId();
   // No open project (scaffold/import before the editor arms) or a file the
   // journal does not admit (outside src/): the instance's plain journaled route.
-  if (!projectId || !file.startsWith('src/')) return rawWriteLocalFile(file, compute(await readLocalFile(file).catch(() => null)));
+  // Only a MISSING file is null; a read error rejects so a fresh file never overwrites AGENTS.md.
+  if (!projectId || !file.startsWith('src/')) return rawWriteLocalFile(file, compute(await readLocalFileOrNull(file)));
   const [{ acceptFileChanges, finishAcceptedFiles }, { readProjectedSourceState }] = await Promise.all([
     import('@/services/durableEdits/fileAcceptance'), import('@/services/durableEdits/projectedSource')]);
   let created = false, changed = false;

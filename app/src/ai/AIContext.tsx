@@ -3,13 +3,15 @@ import React, { useContext, useState, useCallback, useRef, useEffect } from 'rea
 import type { AIConfig, AIMessage, AIContextElement } from './types';
 import { OFF, isAgent, isAgentTab, newTab, onAgentEvent, restoreTabs, savedTabs, type AgentState, type TabKind } from './agentSessions';
 import { endAgentTurn } from './agentFeed';
-import { withContextElements } from './utils/contextPrompt';
+import { withContextElements, withWhere } from './utils/contextPrompt';
 import { desktopDriver, isDesktop, type AgentStartResult } from '@/services/desktopDriver';
 import { parseKey } from '@/store/types';
 import { selectResolvedStaticMarkup } from '@/store/selectors';
 import { useEditorDoc } from '@/store';
 import { useTool } from '@/context';
 import { stableContext } from '@/utils/stableContext';
+import { useAgentFiles } from './agentFiles/useAgentFiles';
+import { whereYouAre } from './tools/autoContext';
 import { onAgentKeysAdded } from '@/services/agentCanvasActivity';
 
 const STORAGE_KEY = 'starquix:ai-config';
@@ -235,6 +237,7 @@ export const AIProvider: React.FC<{ children: React.ReactNode; projectId?: strin
 
   // Agent tabs (agentSessions.ts). Desktop only: the agents and terminals live in Electron main.
   const desktop = !!projectId && isDesktop();
+  useAgentFiles(projectId);
   // The tabs still open and the provider still mounted: a call waiting for the project to open stops when this is false.
   const openTabs = useRef(new Set<string>());
   openTabs.current = new Set(sessions.map(s => s.id));
@@ -285,7 +288,8 @@ export const AIProvider: React.FC<{ children: React.ReactNode; projectId?: strin
     patchTab(tab.id, s => ({ ...s,
       messages: [...s.messages, { id: `msg-${Date.now().toString(36)}`, role: 'user', content: text, timestamp: Date.now(), ...(elements.length ? { contextElements: elements } : {}) }],
       agent: { ...(s.agent ?? OFF), status: 'working', problem: null } }));
-    const r = await desktopDriver.agents.prompt(projectId!, tab.id, withContextElements(text, elements))
+    const prompt = withContextElements(text, elements);
+    const r = await desktopDriver.agents.prompt(projectId!, tab.id, doc ? withWhere(prompt, whereYouAre(doc)) : prompt)
       .catch(failed);
     patchTab(tab.id, s => {
       const agent = s.agent ?? OFF;
@@ -294,7 +298,7 @@ export const AIProvider: React.FC<{ children: React.ReactNode; projectId?: strin
         : r.noReply ? { code: 'no-reply' as const, detail: r.detail || undefined } : null;
       return { ...s, messages: endAgentTurn(s.messages, !('error' in r)), agent: { ...agent, status: 'idle', permission: null, problem } };
     });
-  }, [desktop, projectId, patchTab]);
+  }, [desktop, projectId, patchTab, doc]);
 
   const cancelAgent = useCallback((tab: ChatSession) => {
     if (desktop) void desktopDriver.agents.cancel(projectId!, tab.id).catch(() => {});

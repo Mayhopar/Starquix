@@ -13,6 +13,7 @@ describe('MCP catalogue', () => {
     const callables = catalogue.callables;
     const names = descriptors.map(d => d.name);
     for (const [name, e] of Object.entries(commandRegistry)) {
+      if (name === 'ask_user') continue; // chat-only: CLI agents ask in their own UI
       const gatedOff = 'isAvailable' in e && typeof e.isAvailable === 'function' && !e.isAvailable(KEYLESS);
       if (!gatedOff) expect(names).toContain(name);
     }
@@ -23,6 +24,11 @@ describe('MCP catalogue', () => {
       expect(d.description.length).toBeGreaterThan(0);
       expect(callables.has(d.name)).toBe(true);
     }
+  });
+  it('leaves ask_user out: CLI agents ask in their own UI and have no Skip button', () => {
+    const catalogue = buildCatalogue(makeCtx({ availability: ALL_ON }), { projectId: 'browser_x' });
+    expect(catalogue.descriptors().map(d => d.name)).not.toContain('ask_user');
+    expect(catalogue.callables.has('ask_user')).toBe(false);
   });
   it('gated tools carry the confirm param in their schema — only the public deploy (⌘Z takes a push back)', async () => {
     const descriptors = buildCatalogue(makeCtx({ availability: ALL_ON }), { projectId: 'browser_x' }).descriptors();
@@ -49,6 +55,6 @@ describe('MCP catalogue', () => {
   });
   it('get_project reports the tab state', async () => {
     const { callables } = buildCatalogue(makeCtx({ availability: KEYLESS, currentPageId: 'pg1', selectedElementKey: 'k' }), { projectId: 'browser_x', projectName: 'Site' });
-    expect(await callables.get('get_project')!.execute({})).toEqual({ projectId: 'browser_x', projectName: 'Site', currentPageId: 'pg1', selectedElementKey: 'k', breakpoint: 'base', style: null, designGuide: expect.any(String) });
+    expect(await callables.get('get_project')!.execute({})).toEqual({ projectId: 'browser_x', projectName: 'Site', currentPageId: 'pg1', selectedElementKey: 'k', breakpoint: 'base', style: null, designGuide: expect.any(String), about: '' });
   });
 });

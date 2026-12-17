@@ -18,7 +18,7 @@ import type { SettingsTab } from './AISettings';
 import { StylePickerModal } from './StylePickerModal';
 import { getActiveStyleName, loadBundledThemes } from '@/ai/styles/styleLibrary';
 import { useElapsed } from './AIActivityFeed';
-import { AIChat } from './AIChat';
+import { AIChat, SKIP_SITE_PROMPT, SKIP_TASK_PROMPT } from './AIChat';
 import {
   CloseIcon,
   ContainerIcon,
@@ -549,6 +549,11 @@ export function Footer({ projectId, onOpenModal, addOpen = false, onCloseAdd, on
     submitAgentPrompt('', undefined, { continueRun: true });
   }, [isGenerating, submitAgentPrompt]);
 
+  const handleSkip = useCallback((asks: 'site' | 'task') => {
+    if (isGenerating) return;
+    submitAgentPrompt(asks === 'task' ? SKIP_TASK_PROMPT : SKIP_SITE_PROMPT);
+  }, [isGenerating, submitAgentPrompt]);
+
   const handleResizeStart = useCallback((e: React.MouseEvent) => {
     e.preventDefault();
     const startY = e.clientY;
@@ -952,6 +957,7 @@ export function Footer({ projectId, onOpenModal, addOpen = false, onCloseAdd, on
                 onSubmit={handleSubmit}
                 onStop={handleStop}
                 onContinue={agentTab ? () => {} : handleContinue}
+                onSkip={agentTab ? undefined : handleSkip}
                 contextElements={contextElements}
                 onRemoveContext={removeContextElement}
                 // No "connect a provider" banner: the placeholder and the "No model" pill say it, the launcher's

@@ -28,12 +28,6 @@ import { settleAcceptedWrites } from '@/utils/acceptedSource';
 import type { ToolCallResult, ToolExecutionContext } from './commandTools';
 import { fail, findScannedByKey, localProjectPathOf } from './localToolUtils';
 
-/** Tools the files-truth runtime cannot honor (no file-level meaning) — hidden from the catalogue. */
-export const LOCAL_HIDDEN_BLOG_TOOLS = new Set([
-  'update_blog_card_classes',
-  'rename_collection', 'rename_collection_field',
-]);
-
 /** How an agent gets a Blog list onto a page (owner 2026-11-11: an MCP agent found no tool for it and left an empty div). */
 export const PLACE_BLOG_HINT = 'place one: place_component_instance {"componentPath":"BlogSlot","targetKey":"<key of the element to put it in>","collectionName":"<collection>"}';
 

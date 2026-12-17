@@ -2,6 +2,7 @@
 // FAKE_ACP_MODE: ok (echoes) | auth (signed out) | crash (dies on a prompt) | ask (asks permission first)
 // | silent (ends the turn with no reply, the error on stderr only: what codex does when its model is not on the plan).
 // FAKE_ACP_LOG: a file that gets every line the client sent.
+// session/load of 'gone' answers -32002 (Claude Code before a session's first prompt); 'broken' answers -32603.
 import fs from 'node:fs';
 import readline from 'node:readline';
 
@@ -24,6 +25,8 @@ readline.createInterface({ input: process.stdin }).on('line', line => {
       return mode === 'auth' ? send({ id, error: { code: -32000, message: 'Authentication required' } })
         : send({ id, result: { sessionId: 'fake-1' } });
     case 'session/load':
+      if (params.sessionId === 'gone') return send({ id, error: { code: -32002, message: 'Resource not found' } });
+      if (params.sessionId === 'broken') return send({ id, error: { code: -32603, message: 'Internal error' } });
       update(params.sessionId, { sessionUpdate: 'user_message_chunk', content: { type: 'text', text: 'earlier question' } });
       say(params.sessionId, 'earlier answer');
       return send({ id, result: {} });
