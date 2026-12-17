@@ -40,18 +40,20 @@ export function readTagProps(source: string, usage: SourceLocation): TagProps {
   return out;
 }
 
-const mentions = (code: string, names: Iterable<string>) => {
+const mentions = (code: string, names: Iterable<string>, prop: string) => {
   const bare = maskSourceText(code, true);
   const wanted = new Set(names);
   for (const match of bare.matchAll(/[A-Za-z_$][\w$]*/g)) {
-    if (!wanted.has(match[0])) continue;
     const before = bare.slice(0, match.index).trimEnd();
     const after = bare.slice(match.index + match[0].length).trimStart();
     // Named object keys are labels; shorthand and computed keys are reads.
     if (after.startsWith(':') && /[{,]$/.test(before)) continue;
     // Member names on unrelated objects are not references to this prop.
-    if (before.endsWith('.') && !before.endsWith('...') && !/\bAstro\s*\.\s*props\s*\.$/.test(before)) continue;
-    return true;
+    if (before.endsWith('.') && !before.endsWith('...')) {
+      if (match[0] === prop && /(?:^|[^\w$.])Astro\s*\.\s*props\s*\.$/.test(before)) return true;
+      continue;
+    }
+    if (wanted.has(match[0])) return true;
   }
   return false;
 };
@@ -72,11 +74,17 @@ export function classReadsProp(source: string, loc: SourceLocation, prop: string
   } catch { return false; }
   if (!expr) return false;
   const fm = maskSourceText(/^\s*---\r?\n([\s\S]*?)\r?\n---/.exec(source)?.[1] ?? '');
-  const names = new Set([prop]);
-  const alias = new RegExp(`\\{[^}]*\\b${prop}\\s*:\\s*(\\w+)[^}]*\\}\\s*=\\s*Astro\\.props`).exec(fm);
-  if (alias) names.add(alias[1]);
-  for (const m of fm.matchAll(/(?:const|let)\s+(\w+)[^=\n]*=([\s\S]*?)(?=;|\n\s*(?:const|let|interface|type|import|function)\b|$)/g)) {
-    if (mentions(m[2], names)) names.add(m[1]);
+  // The public key and its local binding can differ. Only destructuring
+  // introduces bare references; explicit Astro.props reads are checked separately.
+  const names = new Set<string>();
+  for (const binding of maskSourceText(fm, true).matchAll(/(?:const|let)\s*\{([^{}]*)\}\s*=\s*Astro\s*\.\s*props\b/g)) {
+    for (const part of binding[1].split(',')) {
+      const entry = /^\s*([\w$]+)\s*(?::\s*([\w$]+))?\s*(?:=[\s\S]*)?$/.exec(part);
+      if (entry?.[1] === prop) names.add(entry[2] ?? entry[1]);
+    }
   }
-  return mentions(expr, names);
+  for (const m of fm.matchAll(/(?:const|let)\s+(\w+)[^=\n]*=([\s\S]*?)(?=;|\n\s*(?:const|let|interface|type|import|function)\b|$)/g)) {
+    if (mentions(m[2], names, prop)) names.add(m[1]);
+  }
+  return mentions(expr, names, prop);
 }
