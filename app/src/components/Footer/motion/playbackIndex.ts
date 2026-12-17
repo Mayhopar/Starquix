@@ -23,6 +23,18 @@ export function members(all: Binding[], b: Binding): Binding[] {
 
 const ANIMATE_RE = /^animate-([A-Za-z0-9_-]+)$/;
 const DEFINES_RE = /^\[(?:view|scroll)-timeline-name:(--[A-Za-z0-9_-]+)\]$/;
+const NAMED_REF_RESP = [
+  /^!?\[animation-timeline:(--[A-Za-z0-9_-]+)\]$/,
+  /^\[--sq-motion-timeline:timeline\((--[A-Za-z0-9_-]+)\)\]$/,
+];
+
+function namedTimelineRef(utility: string): string | null {
+  for (const re of NAMED_REF_RESP) {
+    const match = re.exec(utility);
+    if (match) return match[1];
+  }
+  return null;
+}
 
 const sameRow = (a: Row, b: Row) => a.file === b.file && a.key === b.key;
 const combine = (...parts: (string | null | undefined)[]) =>
@@ -91,6 +103,20 @@ export function indexPlayback(rows: Row[], defs: Map<string, Definition>): Bindi
     const duplicate = duplicates.has(info.row.key)
       ? `duplicate element key ${info.row.key} in scan` : null;
     for (const [prefix, utilities] of info.scopes) {
+      // A named reference in a prefix with no emitted animate utility would otherwise disappear from its group.
+      if (!utilities.some(u => ANIMATE_RE.test(u))) {
+        for (const utility of utilities) {
+          const ref = namedTimelineRef(utility);
+          if (!ref) continue;
+          const owned = ownerOf(info, ref, byKey);
+          const kind = utility.includes('--sq-motion-timeline') ? 'dormant' : 'native';
+          unresolved.push({
+            problem: `unpaired ${kind} timeline reference ${ref} in prefix ${prefix || '(base)'} on ${info.row.file}:${info.row.key}`,
+            candidates: owned.owner ? [owned.owner] : owned.candidates,
+            name: ref,
+          });
+        }
+      }
       for (const utility of utilities) {
         const match = ANIMATE_RE.exec(utility);
         if (!match) continue;

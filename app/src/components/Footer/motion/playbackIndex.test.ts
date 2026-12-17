@@ -268,4 +268,71 @@ describe('shadowed direct fallback on a descendant path', () => {
     const all = indexPlayback(reversed, siteDefs())
     expect(all.some(b => b.def.name === 'fade-scene')).toBe(true)
   })
+
+  it('does not hide a direct binding whose named timeline owner or name differs', () => {
+    const rows = siteRows()
+    rows[0] = { ...rows[0], classes: prefix + '[view-timeline-name:--split] [view-timeline-name:--other]' }
+    rows[1] = { ...rows[1], classes: 'mx-auto ' + bind('split-box', prefix) + ' ' + [
+      guarded + 'animate-fx-scene-early',
+      guarded + '[animation-timeline:--other]',
+      guarded + '[animation-range:' + range + ']',
+    ].join(' ') }
+    const all = indexPlayback(rows, siteDefs())
+    expect(all.some(b => b.def.name === 'fade-scene')).toBe(true)
+    expect(all.find(b => b.def.name === 'sqm-fx-scene-early')?.problem).toBeNull()
+  })
+
+  it('keeps the stronger descendant rule with a distinct range in either row order', () => {
+    const distinct = 'exit-crossing_0px_exit-crossing_calc(2*var(--split-step))'
+    const build = (reverse: boolean) => {
+      const rows = siteRows()
+      rows.find(r => r.key === 'scene')!.classes = [
+        chained + 'animate-fade-scene',
+        chained + '[animation-timeline:--split]',
+        chained + '[animation-range:' + distinct + ']',
+      ].join(' ')
+      return reverse ? [...rows].reverse() : rows
+    }
+    for (const reverse of [false, true]) {
+      const all = indexPlayback(build(reverse), siteDefs())
+      expect(all.filter(b => b.def.name === 'fade-scene')).toHaveLength(0)
+      const winner = all.find(b => b.def.name === 'sqm-fx-scene-early')!
+      expect(winner.range).toBe(range)
+      expect(members(all, all.find(b => b.def.name === 'split-box')!)).toHaveLength(6)
+    }
+  })
+})
+
+describe('unpaired timeline references and competing longhands', () => {
+  const defs = () => definitions([['x.mjs',
+    'export default {animation:{box:"box ease both",spin:"spin 1s linear infinite"}}']])
+  const owner = { key: 'owner', file: 'x.astro', parentKey: null, classes: '[view-timeline-name:--a]', tag: 'DIV' }
+  const row = (key: string, classes: string, parentKey = 'owner'): Row => ({ ...owner, key, classes, parentKey })
+  const box = row('box', 'animate-box [animation-timeline:--a]')
+  const cases: [string, RegExp][] = [
+    ['[animation-name:third] [animation-timeline:--a]', /unpaired|reference/i],
+    ['animate-[third_1s] [animation-timeline:--a]', /unpaired|reference/i],
+    ['animate-spin animate-box [animation-timeline:--a]', /multiple animation utilities/i],
+    ['animate-spin [animation-timeline:--a] [animation-delay:var(--d)]', /animation-delay|competing longhand/i],
+    ['animate-spin [animation-timeline:--a] ![animation-timeline:view()]', /animation-timeline|competing longhand|important/i],
+    ['[animation-timeline:--a] md:animate-spin', /unpaired|reference/i],
+    ['[--sq-motion-timeline:timeline(--a)]', /unpaired|dormant|reference/i],
+  ]
+
+  it('refuses the affected owner group without locking an unrelated owner', () => {
+    for (const [otherClasses, expected] of cases) {
+      const ownerB = { key: 'ownerB', file: 'y.astro', parentKey: null, classes: '[view-timeline-name:--b]', tag: 'DIV' }
+      const rows: Row[] = [
+        owner, box, row('other', otherClasses),
+        ownerB,
+        { ...box, key: 'boxB', parentKey: 'ownerB', file: 'y.astro', classes: 'animate-box [animation-timeline:--b]' },
+      ]
+      const all = indexPlayback(rows, defs())
+      const binding = all.find(b => b.row.key === 'box')!
+      expect(binding.problem, otherClasses).toMatch(expected)
+      const group = all.filter(b => b.group && b.group === binding.group && !b.detached)
+      expect(() => planPlayback(all, binding.id, 'once', group.length === 1 ? 'single' : 'group'), otherClasses).toThrow()
+      expect(all.find(b => b.row.key === 'boxB')?.problem, otherClasses).toBeNull()
+    }
+  })
 })

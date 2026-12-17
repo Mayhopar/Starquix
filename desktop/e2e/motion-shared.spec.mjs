@@ -41,6 +41,7 @@ async function importSite(home, name, dir) {
 }
 
 async function openHome(page) {
+  await page.getByRole('button', { name: /^(xs|xl)/ }).first().waitFor({ timeout: BOOT });
   if (!(await page.getByRole('button', { name: /^xl/ }).count())) {
     await page.getByRole('button', { name: /^xs/ }).first().click();
     await page.getByText('xl', { exact: true }).first().click();
@@ -255,6 +256,32 @@ async function authoredSplitStops(project) {
 
 const roundPoint = value => Math.round(value * 100) / 100;
 
+async function withDesignHeight(page, fn) {
+  const iframe = page.locator('iframe[data-viewport]').first();
+  const original = await iframe.evaluate(el => {
+    const old = { value: el.style.getPropertyValue('height'), priority: el.style.getPropertyPriority('height') };
+    el.style.setProperty('height', '900px', 'important');
+    return old;
+  });
+  try {
+    await expect.poll(() => preview(page).locator('body').evaluate(() => innerHeight), { timeout: BOOT }).toBe(900);
+    return await fn();
+  } finally {
+    await iframe.evaluate((el, old) => {
+      if (old.value) el.style.setProperty('height', old.value, old.priority);
+      else el.style.removeProperty('height');
+    }, original);
+  }
+}
+
+async function cleanup(app, temp) {
+  try {
+    await app.close();
+  } finally {
+    await fs.rm(temp, { recursive: true, force: true, maxRetries: 10 });
+  }
+}
+
 async function sampleTrack(frame, points) {
   return frame.locator('[data-split-track]').evaluate(async (track, samples) => {
     await document.fonts.ready;
@@ -313,7 +340,6 @@ test('six effects change together and restore after reload', async () => {
     expect(await preview(page).locator('body').evaluate(() => innerWidth)).toBeGreaterThanOrEqual(1024);
     const pauseButton = preview(page).locator('[data-split-track] button');
     await expect(pauseButton).toHaveCSS('animation-name', 'split-pause-in', { timeout: ACTION });
-    await pauseButton.click();
     await expect.poll(() => computedEffects(preview(page)), { timeout: ACTION }).toEqual(SIX);
     const before = await source(), keyframes = await part();
     await selectBox(page, box(), 'Scroll');
@@ -340,8 +366,7 @@ test('six effects change together and restore after reload', async () => {
     await expect(box()).toHaveCSS('animation-timeline', '--split', { timeout: BOOT });
     expect(await part()).toBe(keyframes);
   } finally {
-    await app.close().catch(() => {});
-    await fs.rm(temp, { recursive: true, force: true, maxRetries: 10 }).catch(() => {});
+    await cleanup(app, temp);
   }
 });
 
@@ -405,8 +430,7 @@ test('detach changes only the direct effect and undo/redo survive reload', async
     await expect(page.getByTestId('animations-section').getByText('Shared trigger · 6 animations'))
       .toHaveCount(0, { timeout: ACTION });
   } finally {
-    await app.close().catch(() => {});
-    await fs.rm(temp, { recursive: true, force: true, maxRetries: 10 }).catch(() => {});
+    await cleanup(app, temp);
   }
 });
 
@@ -457,7 +481,7 @@ test('real site inventory and shared playback round trip', async ({}, info) => {
     expect(reloaded.reduced).toBe(cold.reduced);
     const desktopWidth = reloaded.width;
     await expect(boxes()).toHaveCount(1, { timeout: BOOT });
-    const beforeSamples = await sampleTrack(frame, points);
+    const beforeSamples = await withDesignHeight(page, () => sampleTrack(frame, points));
     expect(beforeSamples.rows.every(r => Number.isFinite(r.progress) && r.height != null)).toBe(true);
     const leftP = roundPoint(boundary - 0.1), rightP = roundPoint(boundary + 0.1);
     const left = beforeSamples.rows.find(r => r.p === leftP);
@@ -515,7 +539,7 @@ test('real site inventory and shared playback round trip', async ({}, info) => {
     expect(restored.scene.timeline).toBe(cold.scene.timeline);
     expect(restored.scene.range).toBe(cold.scene.range);
     await expect(boxes()).toHaveCSS('animation-timeline', '--split', { timeout: BOOT });
-    const afterSamples = await sampleTrack(preview(page), points);
+    const afterSamples = await withDesignHeight(page, () => sampleTrack(preview(page), points));
     expect(afterSamples.step).toBe(beforeSamples.step);
     expect(afterSamples.range).toBe(beforeSamples.range);
     for (const row of beforeSamples.rows) {
@@ -583,41 +607,51 @@ test('real site inventory and shared playback round trip', async ({}, info) => {
     await expect.poll(() => preview(page).locator('body').evaluate(() =>
       matchMedia('(prefers-reduced-motion: reduce)').matches), { timeout: BOOT }).toBe(originalReduced);
 
+    await page.getByTitle('Preview', { exact: true }).click();
+    await expect(page.getByTitle('Exit preview (Esc)', { exact: true })).toBeVisible({ timeout: ACTION });
+    await expect.poll(() => preview(page).locator('body').evaluate(() => innerWidth), { timeout: ACTION })
+      .toBeGreaterThanOrEqual(1024);
     const pause = await preview(page).locator('[data-split-track]').evaluate(async track => {
-      const control = track.querySelector('[data-mock-pause]') || track.querySelector('[class*="animate-split-pause-in"]');
+      const control = track.querySelector('input[data-mock-pause]');
       if (!control) return { error: 'Missing pause control' };
-      const inert = [];
-      const seen = new Set();
-      for (const root of track.querySelectorAll('[inert]')) {
-        for (const el of [root, ...root.querySelectorAll('*')]) {
-          if (!seen.has(el)) { seen.add(el); inert.push(el); }
-        }
-      }
-      const read = () => inert.map(el => ({
-        target: el.tagName + ':' + (el.getAttribute('class') || '').slice(0, 60),
+      const frames = async (count = 3) => {
+        for (let i = 0; i < count; i++) await new Promise(resolve => requestAnimationFrame(resolve));
+      };
+      const stage = track.querySelector('[data-split-stage]');
+      scrollTo(0, scrollY + track.getBoundingClientRect().top - parseFloat(getComputedStyle(stage).top) + 0.9 * innerHeight);
+      await frames(2);
+      const roots = [...track.querySelectorAll('[inert]')];
+      const read = () => roots.map((el, index) => ({
+        index,
         play: getComputedStyle(el).getPropertyValue('--sqm-play').trim(),
         animations: el.getAnimations({ subtree: true }).map(a => ({ name: a.animationName, state: a.playState })),
       }));
       const before = read();
       control.click();
-      await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+      await frames(3);
       const paused = read();
+      const checkedPaused = control.checked;
       control.click();
-      await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+      await frames(3);
       const resumed = read();
-      return { before, paused, resumed };
+      return { before, paused, resumed, checkedPaused, checkedResumed: control.checked, scrollY, innerHeight };
     });
     expect(pause.error).toBeUndefined();
+    expect(pause.checkedPaused).toBe(true);
+    expect(pause.checkedResumed).toBe(false);
     expect(pause.before.length).toBeGreaterThan(0);
-    const changedToPaused = pause.paused
-      .map((entry, i) => ({ entry, before: pause.before[i] }))
-      .filter(({ entry, before }) => entry.play === 'paused' && before?.play !== 'paused');
-    expect(changedToPaused.length).toBeGreaterThan(0);
-    expect(changedToPaused.some(({ entry }) => entry.animations.some(a => a.state === 'paused'))).toBe(true);
     const pausedIndexes = pause.paused
       .map((entry, i) => entry.play === 'paused' && pause.before[i]?.play !== 'paused' ? i : -1)
       .filter(i => i >= 0);
+    expect(pausedIndexes.length).toBeGreaterThan(0);
     expect(pausedIndexes.every(i => pause.resumed[i]?.play !== 'paused')).toBe(true);
+    const flat = reads => reads.flatMap(root => root.animations);
+    const anims = [...flat(pause.before), ...flat(pause.paused), ...flat(pause.resumed)];
+    const transitions = [...new Set(anims.map(a => a.name))].filter(name => name && name !== 'none'
+      && flat(pause.before).some(a => a.name === name && a.state === 'running')
+      && flat(pause.paused).some(a => a.name === name && a.state === 'paused')
+      && flat(pause.resumed).some(a => a.name === name && a.state === 'running'));
+    expect(transitions.length).toBeGreaterThan(0);
 
     const triggers = await preview(page).locator('body').evaluate(() => [...document.querySelectorAll('[data-sq-source]')]
       .flatMap(el => {
@@ -640,7 +674,7 @@ test('real site inventory and shared playback round trip', async ({}, info) => {
     console.log('[motion-site]', JSON.stringify({
       width: cold.width, names: cold.names, fonts: coldFonts.loaded.length,
       stops, samples: beforeSamples.rows.length, mobile: mobile.split.length,
-      reduced: reduced.split.length, pause: changedToPaused.length, unsupported: triggers.length,
+      reduced: reduced.split.length, pause: transitions.length, unsupported: triggers.length,
     }));
     await info.attach('motion-site-inventory.json', {
       body: JSON.stringify({
@@ -651,7 +685,6 @@ test('real site inventory and shared playback round trip', async ({}, info) => {
       contentType: 'application/json',
     });
   } finally {
-    await app.close().catch(() => {});
-    await fs.rm(temp, { recursive: true, force: true, maxRetries: 10 }).catch(() => {});
+    await cleanup(app, temp);
   }
 });

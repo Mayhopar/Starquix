@@ -39,6 +39,8 @@ const durationMs = (value: string): number | null => {
 export function decodeTokens(tokens: string[], def: Definition): DecodedPlayback {
   const problems: string[] = [];
   const fail = (reason: string) => { if (!problems.includes(reason)) problems.push(reason); };
+  const animationUtilities = tokens.filter(token => /^!?animate-/.test(token));
+  if (animationUtilities.length > 1) fail(`multiple animation utilities in one prefix (${animationUtilities.length})`);
 
   const plays: Mode[] = [];
   const remembers: string[] = [];
@@ -66,6 +68,14 @@ export function decodeTokens(tokens: string[], def: Definition): DecodedPlayback
     if (duration) { durations.push({ important: duration[1] === '!', value: duration[2] }); continue; }
     const iteration = ITERATION_RE.exec(utility);
     if (iteration) { iterations.push({ important: iteration[1] === '!', value: iteration[2] }); continue; }
+    const competing = /^!?\[animation-([a-z-]+):/.exec(utility);
+    if (competing) {
+      const prop = competing[1];
+      fail(utility.startsWith('!')
+        ? `important animation-${prop} longhand conflicts with playback: ${utility}`
+        : `unsupported competing animation-${prop} longhand: ${utility}`);
+      continue;
+    }
   }
 
   const duplicate = (count: number) => { if (count > 1) fail(`duplicate playback tokens (${count})`); };
