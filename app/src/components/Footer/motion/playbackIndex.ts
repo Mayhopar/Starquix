@@ -1,5 +1,6 @@
 import type { FoundAnimation } from './motionKeyframes';
 import { splitToken, type Definition, type Mode } from './playbackSource';
+import { decodeTokens } from './playbackTokens';
 
 export type Row = {
   key: string, parentKey: string | null, file: string, classes: string,
@@ -21,8 +22,6 @@ export function members(all: Binding[], b: Binding): Binding[] {
 }
 
 const ANIMATE_RE = /^animate-([A-Za-z0-9_-]+)$/;
-const TIMELINE_RE = /^\[animation-timeline:([\s\S]+)\]$/;
-const RANGE_RE = /^\[animation-range:([\s\S]+)\]$/;
 const DEFINES_RE = /^\[(?:view|scroll)-timeline-name:(--[A-Za-z0-9_-]+)\]$/;
 
 const sameRow = (a: Row, b: Row) => a.file === b.file && a.key === b.key;
@@ -43,16 +42,6 @@ function scan(row: Row): Info {
     if (d) defines.set(d[1], (defines.get(d[1]) ?? 0) + 1);
   }
   return { row, scopes, defines };
-}
-
-function uniqueToken(utilities: string[], re: RegExp): { value: string | null; problem: string | null } {
-  const found = utilities.flatMap(t => {
-    const m = re.exec(t);
-    return m ? [m[1]] : [];
-  });
-  return found.length > 1
-    ? { value: found[0], problem: `duplicate playback tokens (${found.length})` }
-    : { value: found[0] ?? null, problem: null };
 }
 
 type Owned = { owner?: Row; candidates: Row[]; problem?: string };
@@ -102,8 +91,6 @@ export function indexPlayback(rows: Row[], defs: Map<string, Definition>): Bindi
     const duplicate = duplicates.has(info.row.key)
       ? `duplicate element key ${info.row.key} in scan` : null;
     for (const [prefix, utilities] of info.scopes) {
-      const timeline = uniqueToken(utilities, TIMELINE_RE);
-      const range = uniqueToken(utilities, RANGE_RE);
       for (const utility of utilities) {
         const match = ANIMATE_RE.exec(utility);
         if (!match) continue;
@@ -113,23 +100,25 @@ export function indexPlayback(rows: Row[], defs: Map<string, Definition>): Bindi
           easing: 'ease', direction: 'normal', fill: 'none',
           problem: `missing playback definition for ${utility}`,
         };
-        let problem = combine(duplicate, info.row.problem, def.problem, timeline.problem, range.problem);
+        const decoded = decodeTokens(utilities, def);
+        const timeline = decoded.timeline;
+        let problem = combine(duplicate, info.row.problem, def.problem, decoded.problem);
         let group: string | null = null;
-        if (timeline.value?.startsWith('--')) {
-          const owned = ownerOf(info, timeline.value, byKey);
+        if (timeline?.startsWith('--')) {
+          const owned = ownerOf(info, timeline, byKey);
           if (owned.owner) {
-            group = groupId(owned.owner, timeline.value);
+            group = groupId(owned.owner, timeline);
             if (owned.owner.problem) problem = combine(problem, owned.owner.problem);
           } else {
-            problem = combine(problem, owned.problem ?? `timeline ${timeline.value} has no unambiguous owner`);
-            unresolved.push({ problem: problem!, candidates: owned.candidates, name: timeline.value });
+            problem = combine(problem, owned.problem ?? `timeline ${timeline} has no unambiguous owner`);
+            unresolved.push({ problem: problem!, candidates: owned.candidates, name: timeline });
           }
         }
-        const mode: Mode = timeline.value !== null ? 'scroll' : def.iterations === Infinity ? 'loop' : 'once';
         all.push({
-          id: bindingId(info.row, prefix, utility), row: info.row, prefix, utility, def, mode,
-          timeline: timeline.value, range: range.value, group, detached: false, problem,
-          clock: def.ms !== null && def.ms > 0 ? def.ms : null, generatedScroll: false,
+          id: bindingId(info.row, prefix, utility), row: info.row, prefix, utility, def,
+          mode: decoded.mode, timeline: decoded.timeline, range: decoded.range,
+          group, detached: decoded.detached, problem,
+          clock: decoded.clock, generatedScroll: decoded.generatedScroll,
         });
       }
     }
