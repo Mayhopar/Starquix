@@ -89,6 +89,7 @@ import { InstanceMenu } from './InstanceMenu';
 import { ElementHeaderActions } from './ElementHeaderActions';
 import { DesignBarHeader } from './DesignBarHeader';
 import { VariablesQuickPanel } from './VariablesQuickPanel';
+import { isComponentArtboard } from '../Canvas/componentArtboard';
 import { ComponentBackdropBlock } from './blocks/ComponentBackdropBlock';
 import ElementDesignPanel, { type ElementDesignBundle } from './ElementDesignPanel';
 import { useMotionRecorder } from '@/components/Footer/motion/useMotionRecorder';
@@ -190,7 +191,7 @@ export const DesignBar: React.FC<DesignBarProps> = ({ onClassesChange }) => {
   // Multi-select gate: while extras exist the bar shows a static count panel
   // and NO editing — showing the primary's blocks would invite edits the user
   // believes apply to the whole group (design doc §4.4).
-  const { additionalSelections, selectedSourceLocation: sourceLocation, select } = useSelectionContext();
+  const { artboardSelected, additionalSelections, selectedSourceLocation: sourceLocation, select } = useSelectionContext();
   const isMultiSelect = hasSelection && additionalSelections.length > 0;
   // For drawn elements, read tag reactively from Yjs (auto-converts div↔section by position)
   const yjsTag = useYjsValue((d) => selectElementTag(d, key));
@@ -619,8 +620,6 @@ export const DesignBar: React.FC<DesignBarProps> = ({ onClassesChange }) => {
   // Files-truth blog binding (task-240): the BlogSlot on a PAGE is a scanned
   // source element (no Yjs instance, so `isBlogSlot` never fires for it); its
   // binding is the page's own code. Gate = the slot's placement ROOT on a page.
-  // A component opened from Assets with its ROOT selected (what opening it selects) → Backdrop.
-  const isComponentViewRoot = isLocalComponentView && isLocalPlacementRoot && parsedKey?.type === 'source' && parsedKey.file === localComponentViewFile;
   const isFilesTruthBlogSlot = isLocalProject && !isLocalComponentView && isLocalPlacementRoot
     && parsedKey?.type === 'source' && basenameFromAstroSource(parsedKey.file) === 'BlogSlot';
   // task-240 Phase 2: a text/img element inside a collection card binds to a
@@ -1543,6 +1542,8 @@ export const DesignBar: React.FC<DesignBarProps> = ({ onClassesChange }) => {
   // A layout opened from Assets sits in the editor with nothing selected — show
   // the Layout panel (not the empty Styles/variables panel) so the right bar is
   // identical to selecting the layout node on the canvas.
+  const artboardFile = artboardSelected && isLocalProject && isComponentArtboard(localComponentViewFile)
+    ? localComponentViewFile : null;
   const layoutEditorPanel = isLayoutEditor && !!editorLayoutName && !hasSelection;
 
   // Bundle for the extracted ElementDesignPanel (task-043). Recreated each
@@ -1579,17 +1580,17 @@ export const DesignBar: React.FC<DesignBarProps> = ({ onClassesChange }) => {
           gets ONLY the relevant Design tab; a real element gets all three. A
           layout open in the editor with nothing selected shows the Design tab too,
           so its panel is identical to the canvas layout node. */}
-      {(hasSelection || layoutEditorPanel) && !isMultiSelect && (
+      {(hasSelection || layoutEditorPanel || artboardFile) && !isMultiSelect && (
         <div className="flex items-stretch gap-2 px-3 h-10 box-border border-b border-stroke">
           <Tabs
-            options={isLayoutSelection || layoutEditorPanel
+            options={isLayoutSelection || layoutEditorPanel || artboardFile
               ? [{ value: 'design', label: 'Design' }]
               : [
                   { value: 'design', label: 'Design' },
                   { value: 'classes', label: 'Classes' },
                   { value: 'source', label: 'Source' },
                 ]}
-            value={activeTab}
+            value={artboardFile ? 'design' : activeTab}
             onChange={handleTabChange}
             size="sm"
           />
@@ -1598,7 +1599,14 @@ export const DesignBar: React.FC<DesignBarProps> = ({ onClassesChange }) => {
 
       {/* Tab Content */}
       {!hasSelection ? (
-        layoutEditorPanel ? (
+        artboardFile ? (
+          <div className="p-2">
+            <DesignBarHeader heading="Artboard" />
+            <BlockErrorBoundary blockName="Background" resetKey={artboardFile}>
+              <ComponentBackdropBlock key={artboardFile} file={artboardFile} projectId={projectId} />
+            </BlockErrorBoundary>
+          </div>
+        ) : layoutEditorPanel ? (
           // A layout opened from Assets enters the editor with nothing selected.
           // Render the SAME Layout panel the canvas layout node shows (name +
           // actions + LayoutPropsEditor) so the right bar is identical regardless
@@ -1800,12 +1808,6 @@ export const DesignBar: React.FC<DesignBarProps> = ({ onClassesChange }) => {
                 <BlogBindingBlock binding={pageBlogBinding} collections={diskCollections} builtIn={builtIn} />
               </BlockErrorBoundary>
             </ExpandableRow>
-          )}
-
-          {isComponentViewRoot && (
-            <BlockErrorBoundary blockName="Backdrop" resetKey={key}>
-              <ComponentBackdropBlock file={localComponentViewFile} />
-            </BlockErrorBoundary>
           )}
 
           {/* BlogCard field binding (task-240 Phase 2). */}

@@ -2,6 +2,8 @@
 // __tests__/zoomMath.test.ts. Both gesture zoom (zoomAtPoint) and programmatic
 // zoom (zoomCommands.ts) MUST go through these functions so the math never forks.
 
+import type { SimpleRect } from '@/utils/boundsUnion';
+
 export const MIN_SCALE = 0.1;
 export const MAX_SCALE = 10;
 
@@ -66,6 +68,8 @@ export interface FitInput {
   viewportWidth: number; // BREAKPOINTS[currentBreakpoint]
   /** Frame height in CONTENT px (screen px ÷ current scale). <2 → width-only fit. */
   frameHeight: number;
+  /** Automatic component framing: use 1:1 when all the roots fit on screen. */
+  componentBounds?: SimpleRect | null;
   margin?: number;
   /** Canvas width covered by the floating side panels: the fit uses the gap between them. */
   insetLeft?: number;
@@ -89,9 +93,17 @@ export function fitView(input: FitInput): ViewTransform {
   const raw = widthOnly
     ? availW / input.viewportWidth
     : Math.min(availW / input.viewportWidth, availH / input.frameHeight);
-  const scale = clampScale(raw);
+  const scale = clampScale(input.componentBounds ? Math.min(1, raw) : raw);
 
   const frameLeft = (input.canvasWidth - input.viewportWidth) / 2;
+  const bounds = input.componentBounds;
+  if (bounds && bounds.width <= availW && bounds.height <= availH) {
+    return {
+      scale: 1,
+      x: left + (visibleW - bounds.width) / 2 - frameLeft - bounds.left,
+      y: (input.canvasHeight - bounds.height) / 2 - FRAME_TOP_PADDING - bounds.top,
+    };
+  }
   const x = left + (visibleW - input.viewportWidth * scale) / 2 - frameLeft * scale;
 
   const heightFits = !widthOnly && input.frameHeight * scale <= availH + STEP_EPS;

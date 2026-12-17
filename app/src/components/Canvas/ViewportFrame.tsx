@@ -1,4 +1,4 @@
-import { ImageIcon as SharedImageIcon, PlusIcon as SharedPlusIcon } from '@/assets/icons';
+import { FrameIcon, ImageIcon as SharedImageIcon, PlusIcon as SharedPlusIcon } from '@/assets/icons';
 import { editorMetricsEnabled, recordEditorMetric } from '@/performance/editorMetrics';
 import { useRef, useEffect, useLayoutEffect, useCallback, useState, useMemo } from 'react';
 import { Button, OperationNotice } from '@/components/ui';
@@ -76,6 +76,7 @@ import { COMPONENT_EDITOR_PAGE_ID as COMPONENT_PAGE_ID } from '@/store/constants
 import { ArtboardSizing } from './artboardSizing';
 import { DEVICE_OF, SCREEN_PRESETS, setScreenHeight, useScreenHeight } from './viewportHeightPreferences';
 import { ScreenHeightHandle } from './ScreenHeightHandle';
+import { isComponentArtboard, useArtboardBackground } from './componentArtboard';
 import { handleViewportWheel } from './viewportWheel';
 import type { ContentHeightPayload, UpdateClassesPayload } from '@/bridge/types';
 import { buildMessageHandlers } from './viewportMessages/registry';
@@ -319,6 +320,8 @@ export function ViewportFrame({ breakpoint, scale = 1, isDragging = false, isDra
     toggleInSelection,
     additionalSelections,
     patchSelection,
+    artboardSelected,
+    selectArtboard,
     clearSelection,
     setSelectionDocScope,
     selectedKey,
@@ -1664,6 +1667,9 @@ export function ViewportFrame({ breakpoint, scale = 1, isDragging = false, isDra
   useEffect(() => { if (revealed) window.dispatchEvent(new CustomEvent('sq:canvas-revealed')); }, [revealed]);
 
 
+  const hasArtboard = isComponentArtboard(currentPagePath);
+  const artboardBackground = useArtboardBackground(hasArtboard ? projectId : null);
+
   // task-116: tell the bridge which mode it is in. Keyed on reloadCount too —
   // a reloaded bridge (Vite HMR full-reload included) constructs itself back
   // in design mode. Re-sending here is what keeps preview from silently
@@ -1673,10 +1679,14 @@ export function ViewportFrame({ breakpoint, scale = 1, isDragging = false, isDra
     iframeRef.current?.contentWindow?.postMessage(
       // designViewportHeight: what a vh means in design mode (bridge vh-pin);
       // re-sent on a breakpoint change so the pin follows the design viewport.
-      { type: 'SET_MODE', payload: { mode: isPreview ? 'preview' : 'design', designViewportHeight: designScreenHeight } },
+      { type: 'SET_MODE', payload: {
+        mode: isPreview ? 'preview' : 'design',
+        designViewportHeight: designScreenHeight,
+        ...(hasArtboard && { artboardBackground }),
+      } },
       '*',
     );
-  }, [isPreview, isIframeReady, reloadCount, designScreenHeight]);
+  }, [isPreview, isIframeReady, reloadCount, designScreenHeight, hasArtboard, artboardBackground]);
 
   // Theme-mode preview: keyed on reloadCount for the same reload-resend
   // reason as SET_MODE above.
@@ -2072,6 +2082,7 @@ export function ViewportFrame({ breakpoint, scale = 1, isDragging = false, isDra
       takeSnapshot,
       pushStructuralUndo,
       getClassesFromYjs,
+      selectArtboard: () => { if (hasArtboard && !isPreview) selectArtboard(); },
       clearSelection,
       updateBgImagePreview,
       updateImagePreview,
@@ -2440,6 +2451,24 @@ export function ViewportFrame({ breakpoint, scale = 1, isDragging = false, isDra
             warning buttons (pointer-events-auto, z 999) would steal clicks
             from the page. None of them belong in a live website. */}
         {!isPreview && <>
+        {isIframeReady && hasArtboard && (
+          <>
+            <div className="absolute bottom-full left-0 pb-1 origin-bottom-left" style={{ transform: 'scale(var(--sq-inv-scale, 1))' }}>
+              <Button
+                variant="ghost" size="sm" label="Artboard" icon={<FrameIcon className="w-4 h-4" />}
+                aria-label="Select artboard" aria-pressed={artboardSelected} active={artboardSelected}
+                onMouseDown={e => e.stopPropagation()} onClick={selectArtboard}
+              />
+            </div>
+            {artboardSelected && (
+              <div
+                data-testid="artboard-selection"
+                className="absolute inset-0 pointer-events-none z-overlay border-solid border-overlay-selection"
+                style={{ borderWidth: 'calc(2px * var(--sq-inv-scale, 1))' }}
+              />
+            )}
+          </>
+        )}
         {/* The alignment grid (top-bar Grid chip) comes first in DOM order, so every chrome below paints over it. */}
         {isIframeReady && <LayoutGridOverlay projectId={projectId} />}
         {isIframeReady && localInstanceState && (

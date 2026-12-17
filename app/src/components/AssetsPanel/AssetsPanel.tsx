@@ -53,7 +53,7 @@ import {
   type TreeItemBase,
 } from '@/components/ui';
 import { useLayersDrag } from '@/components/Editor/useLayersDrag';
-import { ComponentIcon, FolderIcon, PageIcon, TrashIcon } from '@/assets/icons';
+import { ComponentIcon, FrameIcon, FolderIcon, PageIcon, TrashIcon } from '@/assets/icons';
 import { PlusIcon } from '@/assets/icons';
 import { DRAG_TYPES } from '@/types/drag';
 import { useUndoContext } from '@/context/UndoContext';
@@ -64,6 +64,7 @@ import { isPageWrapperKey } from '@/utils/pageWrapperKey';
 import { useVariables } from '@/context/VariablesContext';
 import { ElementsTree } from '@/components/LayersPanel/ElementsTree';
 import { viewRootKey } from '@/utils/treeUtils';
+import { isComponentArtboard } from '../Canvas/componentArtboard';
 import { useSelectionContext, useScannedElementsRef } from '@/context/SelectionContext';
 import { createDefaultCollection } from '@/core/variables/types';
 
@@ -239,6 +240,8 @@ interface TreeCtx {
   /** Open editor doc's root id — computed once by AssetsPanel so each row
    *  doesn't open its own (identical) Yjs subscription. */
   editorRootId: string | null;
+  artboardSelected: boolean;
+  selectArtboard: () => void;
   selectedKey: string | null;
 }
 
@@ -439,20 +442,46 @@ function TreeNode({ id, depth, ctx }: { id: string; depth: number; ctx: TreeCtx 
 
   const path = item.component?.path;
   const isActive = ctx.activeComponentPath === path;
+  const hasArtboard = isActive && isComponentArtboard(path);
+  const componentSelected = docRowSelected(isActive, ctx.selectedKey, ctx.editorRootId) || ctx.isMultiSelected(item.id);
   return (
     <>
       <ComponentNode
         item={item}
         depth={depth}
         isActive={isActive}
-        isSelected={docRowSelected(isActive, ctx.selectedKey, ctx.editorRootId) || ctx.isMultiSelected(item.id)}
+        isSelected={componentSelected && !(hasArtboard && ctx.artboardSelected)}
         isEditing={ctx.editingId === item.id}
         ctx={ctx}
         onSelect={ctx.onSelectComponent}
         onStartEditing={() => ctx.onStartEditing(item.id)}
         onFinishEditing={(newName) => ctx.onFinishEditing(item.id, newName)}
       />
-      {isActive && <ElementsTree baseDepth={depth + 1} viewedComponentFile={item.component?.path ?? null} dynamicIndex={ctx.dynamicIndex} />}
+      {hasArtboard && (
+        <Row
+          title="Artboard"
+          depth={depth + 1}
+          size="sm"
+          className="h-7 px-2 rounded gap-1"
+          left={[
+            { type: 'chevron', expanded: false, visible: false },
+            { type: 'icon', icon: <FrameIcon className="w-4 h-4" /> },
+          ]}
+          selected={ctx.artboardSelected}
+          onClick={ctx.selectArtboard}
+          rowProps={{
+            role: 'button', tabIndex: 0, 'data-canvas-keys': true, 'aria-label': 'Artboard', 'aria-pressed': ctx.artboardSelected,
+            onKeyDown: e => {
+              if (e.key === 'Enter' || e.key === ' ') {
+                e.preventDefault();
+                e.stopPropagation();
+                ctx.selectArtboard();
+              }
+            },
+          }}
+        />
+      )}
+      {isActive && <ElementsTree baseDepth={depth + (hasArtboard ? 2 : 1)} viewedComponentFile={path ?? null} dynamicIndex={ctx.dynamicIndex} />}
     </>
   );
 }
@@ -747,7 +776,7 @@ export function AssetsPanel({ activeComponentPath, onSelectComponent, onClearCom
     [builtIn, userProject, layouts],
   );
   const { takeSnapshot, claimSnapshot } = useUndoContext();
-  const { selectedKey } = useSelectionContext();
+  const { selectedKey, artboardSelected, selectArtboard } = useSelectionContext();
   const { scannedElementsRef } = useScannedElementsRef();
   // Files-truth: the master's ROOT (utils/treeUtils viewRootKey — the layout
   // <body>, lifted out of the nested tree so it has no row of its own, or the
@@ -1385,13 +1414,13 @@ export function AssetsPanel({ activeComponentPath, onSelectComponent, onClearCom
     onStartEditing: handleStartEditing,
     onFinishEditing: handleFinishEditing,
     editorRootId,
-    selectedKey,
+    selectedKey, artboardSelected, selectArtboard,
   }), [
     canEditTree, unavailablePaths, itemById, expandedFolders, handleToggle, handleRowClick, sel.isSelected, sel.selectedIds.length,
     handleArmContextMenu, handleNewFolderFromSelection, handleDeleteSelection, handleSetDynamic,
     forcedDynamicIds, dynamicIndex, handlePromoteComponent,
     activeComponentPath, onSelectComponent,
-    editingId, handleStartEditing, handleFinishEditing, editorRootId, selectedKey,
+    editingId, handleStartEditing, handleFinishEditing, editorRootId, selectedKey, artboardSelected, selectArtboard,
   ]);
 
   return (

@@ -83,7 +83,7 @@ try {
 } catch { /* styling is best-effort — an unreadable layout never blocks the view */ }
 
 // The backdrop behind a component: the file's own `@sq-backdrop #hex` note
-// (Design panel, the component root selected), else a neutral white at zero
+// (Design panel, the artboard selected), else a neutral white at zero
 // specificity (the site's own background wins). Editor-only — the site never renders it.
 let backdrop: string | null = null;
 try { backdrop = readBackdrop(readFileSync(join(process.cwd(), file), 'utf-8')); } catch { /* best-effort */ }
@@ -301,11 +301,26 @@ const C = Component as import('astro/runtime/server/index.js').AstroComponentFac
       <head>
         <meta charset="utf-8" />
         <title>{file}</title>
-        {/* Editor viewer chrome: the backdrop (see backdropCss) — set:html, Astro does not evaluate {…} inside <style>. */}
+        {/* The project default persists across HMR. Only the file override refreshes with the source. */}
+        <style is:inline id="sq-artboard-background"></style>
         <style is:inline data-sq-head="backdrop" set:html={backdropCss} />
         <Fragment set:html={siteCssHtml} />
+        {/* Center auto-sized roots at their intrinsic width. The track still spans the
+            breakpoint for percentage widths. Keep the actual roots untouched and
+            directly under body so selection and source refresh see the same tree. */}
+        <style is:inline data-sq-head="artboard">
+          body[data-sq-artboard] {
+            margin: 0;
+            padding: 0;
+            min-height: 100vh;
+            display: grid;
+            grid-template-columns: minmax(0, 1fr);
+            justify-items: safe center;
+            align-content: safe center;
+          }
+        </style>
       </head>
-      <body>
+      <body data-sq-artboard>
         <C {...stubProps}>
           <div data-sq-view-slot style="display:grid;gap:16px;padding:8px 0;">
             <img src={PLACEHOLDER_IMG} alt="Placeholder" style="width:100%;aspect-ratio:3/2;object-fit:cover;border-radius:8px;" />

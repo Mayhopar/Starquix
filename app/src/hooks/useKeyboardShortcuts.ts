@@ -277,6 +277,7 @@ export function useKeyboardShortcuts(designSurface = true): void {
 
   const {
     selectedKey,
+    artboardSelected,
     selectedElementId,
     selectedSourceLocation,
     clearSelection,
@@ -292,8 +293,9 @@ export function useKeyboardShortcuts(designSurface = true): void {
   const { scannedElementsRef, scannedByKeyRef, treeNodesRef } = useScannedElementsRef();
 
   // Consolidated ref for event handler access (avoid stale closures)
-  const stateRef = useRef({ selectedKey, selectedSourceLocation, contextKey, activeTool, additionalSelections, isPreview, designSurface });
-  stateRef.current = { selectedKey, selectedSourceLocation, contextKey, activeTool, additionalSelections, isPreview, designSurface };
+  const state = { selectedKey, artboardSelected, selectedSourceLocation, contextKey, activeTool, additionalSelections, isPreview, designSurface };
+  const stateRef = useRef(state);
+  stateRef.current = state;
 
   const wrapSelection = useWrapSelection();
   const unwrapSelection = useWrapSelection(unwrapLocalElement);
@@ -647,7 +649,7 @@ export function useKeyboardShortcuts(designSurface = true): void {
         }
         if (currentContextKey) {
           exitContext();
-        } else if (currentSelectedKey) {
+        } else if (currentSelectedKey || stateRef.current.artboardSelected) {
           clearSelection();
         }
         return;

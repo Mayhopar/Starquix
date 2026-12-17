@@ -61,6 +61,18 @@ describe('executeZoomCommand', () => {
     );
   });
 
+  it('fits the entire artboard between the side panels', () => {
+    const env = makeEnv({
+      getCanvasSize: () => ({ width: 1440, height: 710, insetLeft: 260, insetRight: 324 }),
+      getFrameHeight: () => 900,
+      viewportWidth: 1280,
+    });
+    executeZoomCommand('fit', env);
+    expect(env.applyView).toHaveBeenCalledWith(
+      fitView({ canvasWidth: 1440, canvasHeight: 710, viewportWidth: 1280, frameHeight: 900, insetLeft: 260, insetRight: 324 }),
+    );
+  });
+
   it('no-ops when the canvas size is unavailable', () => {
     const env = makeEnv({ getCanvasSize: () => null });
     executeZoomCommand('in', env);

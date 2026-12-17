@@ -685,6 +685,9 @@ IFrameBridge.prototype.findAncestorWithInstanceChildKey = function(element) {
 
 IFrameBridge.prototype.getParentDisplay = function(element) {
     if (!element.parentElement) return null;
+    // The preview artboard's grid is editor scenery. Its placement controls
+    // would otherwise offer to write grid rows/columns onto the component.
+    if (element.parentElement === document.body && document.body.hasAttribute('data-sq-artboard')) return null;
     return window.getComputedStyle(element.parentElement).display;
   };
 

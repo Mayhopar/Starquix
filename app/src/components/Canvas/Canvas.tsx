@@ -31,11 +31,15 @@ import { useSidebarTab } from '@/context/SidebarTabContext';
 import { PostEditor } from '@/components/PostEditor/PostEditor';
 import { useContentCollections } from '@/hooks/useContentCollections';
 import { useLayoutLibrary } from '@/hooks/useLayoutLibrary';
+import { getLocalScannedRoute, subscribeLocalScan } from '@/utils/localPageSync';
+import { unionRect, type SimpleRect } from '@/utils/boundsUnion';
 import { useComponentLibrary } from '@/hooks/useComponentLibrary';
 import { resolvedLayoutChrome } from '@/store/layoutElement';
 import { PIXEL_GRID_ID, applyPixelGridStyle } from './PixelGridOverlay';
 import { selectProjectId } from '@/store/selectors';
 import { fitView, wheelZoomFactor, zoomAroundPoint, type ViewTransform } from './zoomMath';
+import { isComponentArtboard } from './componentArtboard';
+import { DEVICE_OF, useScreenHeight } from './viewportHeightPreferences';
 import { executeZoomCommand, ZOOM_COMMAND_EVENT, type ZoomCommandAction } from './zoomCommands';
 import { ZoomChip } from './ZoomChip';
 import { generateDrawnKey } from '@/utils/generateId';
@@ -130,6 +134,13 @@ interface CanvasProps {
   hideSite?: boolean;
 }
 
+function panelInsets() {
+  // The floating side panels cover the canvas edges: fit and centre in the gap. Measured here, not read from
+  // Editor's --sq-panel-* (its effects run after this child's on the first load).
+  const inset = (side: string) => document.querySelector<HTMLElement>(`[data-sq-panel="${side}"]`)?.offsetWidth ?? 0;
+  return { insetLeft: inset('left'), insetRight: inset('right') };
+}
+
 export function Canvas({ activeDragId, isReorderPending, localInstance, runtimeFailureKind, currentPagePath, currentPageFile, iframeRef, hideSite }: CanvasProps) {
   const dispatch = useDispatch();
   const routeProjectId = useParams<{ '*': string }>()['*'] ?? '';
@@ -149,6 +160,9 @@ export function Canvas({ activeDragId, isReorderPending, localInstance, runtimeF
 
   const currentBreakpoint = useYjsValue(selectCurrentBreakpoint);
   const currentPageId = useYjsValue(selectCurrentPageId);
+  const docProjectId = useYjsValue(selectProjectId);
+  const designHeight = useScreenHeight(docProjectId, DEVICE_OF[currentBreakpoint]);
+  const componentPath = isComponentArtboard(currentPagePath) ? currentPagePath : null;
   // Resolved layout bodies (from discovery) keyed by name. selectPageComponents
   // splices the page's flat content roots into the matching body's <slot>s.
   // We RESOLVE the body (expand composed <Header/>/<Div2/> into HTML) so a layout
@@ -268,36 +282,29 @@ export function Canvas({ activeDragId, isReorderPending, localInstance, runtimeF
     };
   }, []);
 
-  // Reset canvas position/zoom when navigating between pages.
-  // task-116: this fires on every page change — including a preview link
-  // navigation — so it must write 'none', not an identity transform, or it
-  // would silently re-trap the iframe's `position: fixed` mid-preview.
-  //
-  // Design mode never scrolls (wheel = pan), so a reset shows the artboard
-  // the way a web editor does: full WIDTH, top of page, never above 100% —
-  // a 1280 xl artboard in a 900px canvas used to sit at 1:1 under both
-  // sidebars (owner, 2026-09-10). Height is irrelevant to the width fit, so
-  // no frame measurement is needed. Unmeasurable canvas (jsdom, hidden) → 1:1.
-  // Computed in preview too: it is the design view restored when preview ends.
-  const viewportWidthRef = useRef(viewportWidth);
-  viewportWidthRef.current = viewportWidth;
-  const resetView = useCallback(() => {
+  // Fit pages to width at up to 100%. Components start on one design screen,
+  // then center on their measured roots. A live height drag must not reset zoom.
+  // Keep the transform off in preview so the fixed iframe stays full-window.
+  const frameHeight = componentPath ? designHeight : 0;
+  const fitSize = useRef({ viewportWidth, frameHeight });
+  fitSize.current = { viewportWidth, frameHeight };
+  const resetView = useCallback(({ restore, componentBounds }: {
+    restore?: ViewTransform;
+    componentBounds?: SimpleRect | null;
+  } = {}) => {
     const canvas = canvasRef.current;
-    let view: ViewTransform = { scale: 1, x: 0, y: 0 };
-    if (canvas && canvas.clientWidth > 2 && canvas.clientHeight > 2) {
-      // The floating side panels cover the canvas edges: fit and centre in the gap. Measured here, not read from
-      // Editor's --sq-panel-* (its effects run after this child's on the first load).
-      const inset = (side: string) => document.querySelector<HTMLElement>(`[data-sq-panel="${side}"]`)?.offsetWidth ?? 0;
-      const insetLeft = inset('left'), insetRight = inset('right');
+    let view: ViewTransform = restore ?? { scale: 1, x: 0, y: 0 };
+    if (!restore && canvas && canvas.clientWidth > 2 && canvas.clientHeight > 2) {
+      const { insetLeft, insetRight } = panelInsets();
       const fit = fitView({
         canvasWidth: canvas.clientWidth,
         canvasHeight: canvas.clientHeight,
-        viewportWidth: viewportWidthRef.current,
-        frameHeight: 0, // width-only, top-aligned
+        ...fitSize.current,
+        componentBounds,
         insetLeft,
         insetRight,
       });
-      view = fit.scale < 1 ? fit : { scale: 1, x: (insetLeft - insetRight) / 2, y: 0 };
+      view = fit.scale < 1 || componentBounds ? fit : { scale: 1, x: (insetLeft - insetRight) / 2, y: 0 };
     }
     scaleRef.current = view.scale;
     positionRef.current = { x: view.x, y: view.y };
@@ -316,14 +323,34 @@ export function Canvas({ activeDragId, isReorderPending, localInstance, runtimeF
     // Keep this callback stable: Preview toggles must not trigger page reset.
   }, []);
 
+  // Opening a component changes the route without changing the page id.
+  // Keep the original page's pan/zoom across switches between components.
+  const pageView = useRef<{ id: string | null; width: number; view: ViewTransform } | null>(null);
   useEffect(() => {
-    resetView();
-  }, [currentPageId, resetView]);
-
-  // The artboard changes size with the breakpoint → re-fit so it stays whole.
-  useEffect(() => {
-    resetView();
-  }, [viewportWidth, resetView]);
+    if (componentPath) {
+      pageView.current ??= { id: currentPageId, width: viewportWidth, view: { scale: scaleRef.current, ...positionRef.current } };
+      resetView();
+      // The first scan gives us the real size, including multi-root components.
+      // Later edits must leave the user's zoom alone. The scan notification
+      // precedes the synchronous update of scannedElementsRef in the same turn.
+      let active = true;
+      const unsubscribe = subscribeLocalScan(() => {
+        if (getLocalScannedRoute() !== componentPath) return;
+        unsubscribe();
+        queueMicrotask(() => {
+          if (!active || getLocalScannedRoute() !== componentPath) return;
+          const roots = scannedElementsRef.current.filter(el => el.parentKey === null);
+          resetView({ componentBounds: unionRect(roots.map(el => el.rect)) });
+        });
+      });
+      return () => { active = false; unsubscribe(); };
+    } else {
+      const saved = pageView.current;
+      pageView.current = null;
+      const samePage = saved && saved.id === currentPageId && saved.width === viewportWidth;
+      resetView({ restore: samePage ? saved.view : undefined });
+    }
+  }, [currentPageId, componentPath, viewportWidth, resetView]);
 
 
   // When the element count changes (add OR delete), make sure the frame is
@@ -487,7 +514,7 @@ export function Canvas({ activeDragId, isReorderPending, localInstance, runtimeF
         applyView,
         getCanvasSize: () => {
           const el = canvasRef.current;
-          return el ? { width: el.clientWidth, height: el.clientHeight } : null;
+          return el ? { width: el.clientWidth, height: el.clientHeight, ...panelInsets() } : null;
         },
         getFrameHeight: () => {
           // Screen px ÷ current scale = frame height in content px (same trick
@@ -732,8 +759,6 @@ export function Canvas({ activeDragId, isReorderPending, localInstance, runtimeF
   // An open waits for the route (up to 5 s) under the cover — no words meanwhile.
   const componentOpening = useSyncExternalStore(subscribeLocalComponentView, () => getLocalComponentViewFile() !== null);
   const { collections: diskCollections, refresh: refreshCollections } = useContentCollections();
-
-  const docProjectId = useYjsValue(selectProjectId);
 
   // Post editor / Content placeholder / variables editor render as an OVERLAY
   // on top of the canvas — never instead of it. Unmounting the canvas destroys

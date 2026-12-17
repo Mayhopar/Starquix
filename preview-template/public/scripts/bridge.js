@@ -755,6 +755,9 @@ IFrameBridge.prototype.findAncestorWithInstanceChildKey = function(element) {
 
 IFrameBridge.prototype.getParentDisplay = function(element) {
     if (!element.parentElement) return null;
+    // The preview artboard's grid is editor scenery. Its placement controls
+    // would otherwise offer to write grid rows/columns onto the component.
+    if (element.parentElement === document.body && document.body.hasAttribute('data-sq-artboard')) return null;
     return window.getComputedStyle(element.parentElement).display;
   };
 
@@ -5581,6 +5584,13 @@ IFrameBridge.prototype.handleSetMediaDemo = function(payload) {
     // re-sends with the same mode and a new height.
     var height = payload && payload.designViewportHeight;
     var validHeight = typeof height === 'number' && isFinite(height) && height > 0;
+    // The viewer owns this style. A file's @sq-backdrop has higher specificity.
+    if (payload && payload.artboardBackground !== undefined && document.body.hasAttribute('data-sq-artboard')) {
+      var style = document.getElementById('sq-artboard-background');
+      var color = payload.artboardBackground;
+      if (style) style.textContent = typeof color === 'string' && /^#(?:[a-f0-9]{6}|[a-f0-9]{8})$/i.test(color)
+        ? ':where(html,body){background:' + color + ' !important}' : '';
+    }
     if (newMode !== this.mode) {
       this.mode = newMode;
       if (this.mode === 'design') {
@@ -5831,6 +5841,15 @@ IFrameBridge.prototype.handleSetMediaDemo = function(payload) {
       if (event.target && event.target.closest && event.target.closest('[data-sq-predicted],[data-sq-insert-placeholder]')) {
         event.preventDefault();
         event.stopPropagation();
+        return;
+      }
+
+      // Only the isolated component document has an editable artboard.
+      if ((event.target === document.body || event.target === document.documentElement)
+          && document.body.hasAttribute('data-sq-artboard')) {
+        this.lastClickKey = null;
+        this.lastClickTime = 0;
+        if (!event.shiftKey) this.sendToParent({ type: 'ARTBOARD_CLICK', payload: {} });
         return;
       }
 

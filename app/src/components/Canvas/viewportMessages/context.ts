@@ -108,6 +108,7 @@ export interface ViewportMessageContext {
      *  so they are ⌘Z-able like the Layers/gutter paths. */
     pushStructuralUndo: UndoAPI['pushStructuralUndo'];
     getClassesFromYjs: ClassStoreAPI['getClassesFromYjs'];
+    selectArtboard: SelectionAPI['selectArtboard'];
     clearSelection: SelectionAPI['clearSelection'];
     updateBgImagePreview: SelectionAPI['updateBgImagePreview'];
     updateImagePreview: SelectionAPI['updateImagePreview'];

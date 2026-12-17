@@ -51,6 +51,13 @@ export function handleElementClicked(ctx: ViewportMessageContext, _payload: unkn
   ctx.actions.updateSelectionRect(rect);
 }
 
+export function handleArtboardClick(ctx: ViewportMessageContext): void {
+  layerMenu.takeArmed();
+  clearSelectedCellGeometry();
+  ctx.actions.selectArtboard();
+  ctx.actions.setHoveredRect(null);
+}
+
 export function handleElementClick(ctx: ViewportMessageContext, rawPayload: unknown): void {
   const clicked = rawPayload as ElementClickPayload;
   // A canvas right-click armed the layer menu; only a plain select below opens it.

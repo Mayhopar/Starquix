@@ -203,7 +203,8 @@ export interface MultiSelectionEntry {
 }
 
 interface SelectionState {
-  /** Currently selected element key */
+  /** The editor artboard has no element key or source node. */
+  artboardSelected: boolean;
   selectedKey: string | null;
   /** The doc (Yjs page id) the selection belongs to, stamped at select time
    *  from the scope set via setSelectionDocScope. Lets consumers ask "is the
@@ -300,7 +301,7 @@ interface SelectionContextValue extends SelectionState {
       ownerComponentFile?: string | null;
     }
   ) => void;
-  /** Clear selection */
+  selectArtboard: () => void;
   clearSelection: () => void;
   /** Refresh the facts of the CURRENT selection in place (the rescan after
    *  a write, or the writer itself): tag, classes, image src/alt/thumbnail.
@@ -517,6 +518,7 @@ interface SelectionProviderProps {
 
 /** Cleared selection fields (reusable for clearSelection) */
 const CLEARED_SELECTION = {
+  artboardSelected: false,
   selectedKey: null,
   selectedDocId: null,
   selectedSourceLocation: null,
@@ -702,7 +704,7 @@ export const SelectionProvider: React.FC<SelectionProviderProps> = ({
 
       // Update selection state
       setSelectionState(prev => {
-        if (prev.selectedKey === key && !options) {
+        if (prev.selectedKey === key && !prev.artboardSelected && !options) {
           // Re-anchoring the same primary keeps the extension set — the
           // multi-select toggle path relies on this.
           return prev;
@@ -711,6 +713,7 @@ export const SelectionProvider: React.FC<SelectionProviderProps> = ({
           ...prev,
           // Any plain select collapses the multi-selection extension set.
           additionalSelections: [],
+          artboardSelected: false,
           selectedKey: key,
           selectedDocId: key === null ? null : docScopeRef.current,
           selectedSourceLocation: options?.sourceLocation ?? null,
@@ -737,16 +740,19 @@ export const SelectionProvider: React.FC<SelectionProviderProps> = ({
     []
   );
 
-  const clearSelection = useCallback(() => {
+  const resetSelection = useCallback((artboardSelected: boolean) => {
     setIsEditingText(false);
     if (selectedKeyRef.current !== null) noteSelectionChanged();
     selectedKeyRef.current = null;
     additionalSelectionsRef.current = [];
     contextKeyRef.current = null;
     contextStackRef.current = [];
-    setSelectionState(prev => ({ ...prev, ...CLEARED_SELECTION }));
+    setSelectionState(prev => ({ ...prev, ...CLEARED_SELECTION, artboardSelected }));
     selectedRectRef.current = null; setSelectedRect(null);
   }, []);
+
+  const clearSelection = useCallback(() => resetSelection(false), [resetSelection]);
+  const selectArtboard = useCallback(() => resetSelection(true), [resetSelection]);
 
   const patchSelection = useCallback((key: string, patch: SelectionPatch) => {
     setSelectionState(prev => {
@@ -1177,6 +1183,7 @@ export const SelectionProvider: React.FC<SelectionProviderProps> = ({
       exitEditMode,
       select,
       patchSelection,
+      selectArtboard,
       clearSelection,
       addAdditionalSelection,
       removeAdditionalSelection,
@@ -1194,7 +1201,7 @@ export const SelectionProvider: React.FC<SelectionProviderProps> = ({
       setReparentDragKey,
     }),
     [selectionState, isEditingText, isLinkInteracting, handleSetLinkInteracting, enterEditMode, exitEditMode, select,
-      patchSelection, clearSelection, addAdditionalSelection, removeAdditionalSelection, clearAdditionalSelections, toggleInSelection, setSelectionDocScope, enterContext, exitContext, resetContext, setTextSelection, clearTextSelection, updateBgImagePreview, updateImagePreview, reparentDragKey]
+      patchSelection, selectArtboard, clearSelection, addAdditionalSelection, removeAdditionalSelection, clearAdditionalSelections, toggleInSelection, setSelectionDocScope, enterContext, exitContext, resetContext, setTextSelection, clearTextSelection, updateBgImagePreview, updateImagePreview, reparentDragKey]
   );
 
   const scannedValue = useMemo<ScannedElementsContextValue>(

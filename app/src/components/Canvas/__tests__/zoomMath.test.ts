@@ -63,6 +63,21 @@ describe('zoomAroundPoint', () => {
 });
 
 describe('fitView', () => {
+  it('shows a small component at 100% in the space between panels, including an off-center root', () => {
+    const componentBounds = { left: 500, top: 410, width: 180, height: 32 };
+    const v = fitView({ canvasWidth: 1440, canvasHeight: 700, viewportWidth: 1280, frameHeight: 900,
+      insetLeft: 260, insetRight: 320, componentBounds });
+    expect(v.scale).toBe(1);
+    expect(v.x + (1440 - 1280) / 2 + 500 + 90).toBe(690);
+    expect(v.y + FRAME_TOP_PADDING + 410 + 16).toBe(350);
+  });
+
+  it('keeps the design screen in view when the component is wider than the gap', () => {
+    const frame = { canvasWidth: 1440, canvasHeight: 700, viewportWidth: 1280, frameHeight: 900,
+      insetLeft: 260, insetRight: 320 };
+    expect(fitView({ ...frame, componentBounds: { left: 0, top: 400, width: 1280, height: 100 } })).toEqual(fitView(frame));
+  });
+
   // Frame geometry (Canvas.tsx content layer): frame left = (canvasWidth - viewportWidth)/2,
   // frame top = FRAME_TOP_PADDING (pt-8 = 32), transformOrigin 0 0.
   it('height-limited fit centres the frame', () => {

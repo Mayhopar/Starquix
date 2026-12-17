@@ -1,5 +1,3 @@
-// Component view, nothing selected → Backdrop: one journaled write of the
-// component file's `@sq-backdrop` note; Reset removes it (owner 2026-10-10).
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen, fireEvent, waitFor } from '@testing-library/react';
 
@@ -31,12 +29,26 @@ describe('ComponentBackdropBlock', () => {
     expect(h.takeSnapshot).toHaveBeenCalledTimes(1);
   });
 
-  it('shows the file\'s color; Reset removes the note', async () => {
+  it('choosing the default white removes the file override', async () => {
     h.src = CARD.replace(' * @name BlogCard\n', ' * @name BlogCard\n * @sq-backdrop #000000\n');
     render(<ComponentBackdropBlock file="src/components/BlogCard.astro" />);
     await waitFor(() => expect(screen.getByText('pick').getAttribute('data-value')).toBe('bg-[#000000]'));
-    fireEvent.click(screen.getByText('Reset'));
+    fireEvent.click(screen.getByRole('button', { name: 'White' }));
     await waitFor(() => expect(h.rewrite).toHaveBeenCalled());
     expect((h.rewrite.mock.calls[0][1] as (s: string) => string)(h.src)).toBe(CARD);
+  });
+
+  it('only offers Make default when the artboard differs from the project default', async () => {
+    h.src = CARD.replace(' * @name BlogCard\n', ' * @name BlogCard\n * @sq-backdrop #FFF\n');
+    render(<ComponentBackdropBlock file="src/components/BlogCard.astro" projectId="sample" />);
+    await waitFor(() => expect(screen.getByText('pick').getAttribute('data-value')).toBe('bg-[#FFF]'));
+    expect(screen.queryByText('Make default')).toBeNull();
+    fireEvent.click(screen.getByText('pick'));
+    fireEvent.click(await screen.findByText('Make default'));
+    expect(localStorage.getItem('sq:artboard-background:sample')).toBe('#111827');
+    expect(screen.queryByText('Make default')).toBeNull();
+    expect(screen.queryByText(/Reset/)).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'White' }));
+    expect(await screen.findByText('Make default')).toBeTruthy();
   });
 });
