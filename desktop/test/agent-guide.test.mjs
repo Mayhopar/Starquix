@@ -31,6 +31,8 @@ describe('siteGuide', () => {
     expect(g).toMatch(/big\s+headline[\s\S]*component/);
     expect(g).toMatch(/Do only what was asked/);
     expect(g).toContain('{Astro.props.h2Text ?? "Question"}');
+    expect(g).toContain("type?: 'main' | 'secondary' | 'stroke';");
+    expect(g).toContain('Never make one file per variant.');
     expect(g).toContain('/* Starquix motion: edit in the Motion tab */');
     expect(g).toContain('animate-[sq-<tag>-<4 hex>_<last minus first>ms_linear_<first>ms_both]');
   });
