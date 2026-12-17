@@ -6,9 +6,9 @@
  * hands the press to motionDragStore, and the offset is written as a key point at the playhead (auto-key). The right
  * panel's Animations section edits the values.
  */
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Button, SegmentedControl, cx } from '@/components/ui';
-import { PlayIcon, StopIcon } from '@/assets/icons';
+import { MinusIcon, PlayIcon, PlusIcon, StopIcon } from '@/assets/icons';
 import { useSelectedElement, useSelectionContext } from '@/context/SelectionContext';
 import { selectOptionsFor } from '@/utils/selectOptions';
 import { motionDragStore } from '@/components/Canvas/motionDragStore';
@@ -16,6 +16,7 @@ import { ends, formatAt, movePoint, pointIndexAt, poseAt, previewTime, round, sp
 import {
   autoKey, playMotion, postPreview, seekMotion, setMotionUi, setRecordTarget, useMotionItems, useMotionUi, useMotionWriter, type MotionItem,
 } from './useMotion';
+import { TIMELINE_ZOOMS, scrollToKeep, stepZoom, tickSpacing, timeTicks } from './timelineZoom';
 
 const AXES = [{ value: 'time', label: 'Time' }, { value: 'scroll', label: 'Scroll' }];
 /** Snap steps: 50 ms, or 1% of the trip. */
@@ -37,8 +38,12 @@ export function MotionTimeline() {
   const [playhead, setPlayhead] = useState<number | null>(null);
   const [drag, setDrag] = useState<Drag | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
+  const [zoom, setZoom] = useState(1);
   const frame = useRef(0);
   const track = useRef<HTMLDivElement>(null);
+  const scroller = useRef<HTMLDivElement>(null);
+  const pendingAnchor = useRef<{ at: number; x: number } | null>(null);
+  const wheelAcc = useRef(0);
   const held = useRef(new Set<string>());
 
   const selected = items.find(i => i.element.key === selectedKey);
@@ -46,12 +51,73 @@ export function MotionTimeline() {
     || (i === selected && !i.read.motion && !i.read.custom.length));
   const motionOf = (i: MotionItem) => (drag?.key === i.element.key ? drag.motion : i.read.motion);
   const total = timelineLength(ui.axis, rows.map(i => { const m = motionOf(i); return m ? span(m)[1] : 0; }));
+  const at = playhead ?? ui.at;
+  const z = zoom;
   // A found time motion can start before 0 (a negative delay): its part before 0 sits at 0.
   const pct = (at: number) => `${(Math.max(0, at) / total) * 100}%`;
   /** The element a ◆ click started recording for: selecting another element ends it. */
   const recordingKey = useRef<string | null>(null);
   const latest = useRef({ items, ui, write });
   latest.current = { items, ui, write };
+  const live = useRef({ zoom, axis: ui.axis, total, at });
+  live.current = { zoom, axis: ui.axis, total, at };
+
+  // Zoom controls and the wheel listener read the current zoom/axis/total through `live`.
+  const zoomTo = (next: number, anchor?: { at: number; x: number }) => {
+    const cur = live.current;
+    if (next === cur.zoom) return;
+    let target = anchor;
+    if (!target) {
+      const el = scroller.current;
+      const w = el?.clientWidth ?? 0;
+      const left = el?.scrollLeft ?? 0;
+      const playX = cur.total > 0 ? (cur.at / cur.total) * w * cur.zoom - left : 0;
+      target = { at: cur.at, x: playX >= 0 && playX <= w ? playX : w / 2 };
+    }
+    pendingAnchor.current = target;
+    setZoom(next);
+  };
+
+  useLayoutEffect(() => {
+    const el = scroller.current;
+    const anchor = pendingAnchor.current;
+    if (!el || !anchor) return;
+    pendingAnchor.current = null;
+    const w = el.clientWidth;
+    el.scrollLeft = scrollToKeep(anchor.at, live.current.total, w * live.current.zoom, anchor.x, w);
+  }, [zoom]);
+
+  const lastAxis = useRef(ui.axis);
+  useEffect(() => {
+    if (lastAxis.current === ui.axis) return;
+    lastAxis.current = ui.axis;
+    setZoom(1);
+  }, [ui.axis]);
+
+  useEffect(() => {
+    const el = scroller.current;
+    if (!el) return;
+    const onWheel = (e: WheelEvent) => {
+      const cur = live.current;
+      if (!(e.ctrlKey || e.metaKey)) return;
+      e.preventDefault();
+      if (e.deltaY !== 0 && wheelAcc.current !== 0 && Math.sign(wheelAcc.current) !== Math.sign(e.deltaY)) wheelAcc.current = 0;
+      wheelAcc.current += e.deltaY;
+      if (Math.abs(wheelAcc.current) < 50) return;
+      const dir = wheelAcc.current < 0 ? 1 : -1;
+      wheelAcc.current = 0;
+      const next = stepZoom(cur.zoom, dir);
+      if (next === cur.zoom) return;
+      const box = track.current?.getBoundingClientRect();
+      const anchorX = e.clientX - el.getBoundingClientRect().left;
+      const anchorAt = box && box.width > 0
+        ? Math.max(0, Math.min(cur.total, ((e.clientX - box.left) / box.width) * cur.total))
+        : cur.at;
+      zoomTo(next, { at: anchorAt, x: anchorX });
+    };
+    el.addEventListener('wheel', onWheel, { passive: false });
+    return () => el.removeEventListener('wheel', onWheel);
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
     setMotionUi({ open: true });
@@ -172,19 +238,28 @@ export function MotionTimeline() {
     setMotionUi({ at: drag.motion.points[drag.index].at, recording: true });
   };
 
-  const at = playhead ?? ui.at;
   const recordingIndex = recordItem ? pointIndexAt(recordItem.read.motion!, ui.at) : -1;
-  const ticks = ui.axis === 'time'
-    ? Array.from({ length: total / 100 + 1 }, (_, i) => ({ v: i * 100, major: i % 5 === 0 }))
-    : Array.from({ length: 21 }, (_, i) => ({ v: i * 5, major: i % 5 === 0 }));
+  const scrollerWidth = scroller.current?.clientWidth ?? 0;
+  const { minor, major } = tickSpacing(total, scrollerWidth * z, ui.axis);
+  const ticks = timeTicks(total, minor, major);
   return (
     <div data-testid="motion-timeline" className="flex flex-col gap-1 w-[640px] max-w-[calc(100vw-48px)] p-1 select-none">
       <div className="flex items-center gap-2">
-        <SegmentedControl options={AXES} className="w-32 shrink-0" value={ui.axis} onChange={v => { stop(); setMotionUi({ axis: v as MotionAxis, at: 0 }); }} />
+        <SegmentedControl options={AXES} className="w-32 shrink-0" value={ui.axis} onChange={v => { stop(); setZoom(1); pendingAnchor.current = null; setMotionUi({ axis: v as MotionAxis, at: 0 }); }} />
         <Button variant="ghost" size="sm" iconOnly aria-label={playhead !== null ? 'Stop' : 'Play all'} title={playhead !== null ? 'Stop' : 'Play all'}
           disabled={!rows.some(i => i.read.motion)} onClick={playhead !== null ? stop : play}>
           {playhead !== null ? <StopIcon className="w-4 h-4" /> : <PlayIcon className="w-4 h-4" />}
         </Button>
+        <Button variant="ghost" size="sm" iconOnly aria-label="Zoom out" data-testid="motion-zoom-out"
+          disabled={zoom <= TIMELINE_ZOOMS[0]} onClick={() => zoomTo(stepZoom(zoom, -1))}>
+          <MinusIcon className="w-4 h-4" />
+        </Button>
+        <Button variant="ghost" size="sm" iconOnly aria-label="Zoom in" data-testid="motion-zoom-in"
+          disabled={zoom >= TIMELINE_ZOOMS[TIMELINE_ZOOMS.length - 1]} onClick={() => zoomTo(stepZoom(zoom, 1))}>
+          <PlusIcon className="w-4 h-4" />
+        </Button>
+        <Button variant="ghost" size="sm" label="Fit" aria-label="Zoom to fit" data-testid="motion-zoom-fit"
+          disabled={zoom <= TIMELINE_ZOOMS[0]} onClick={() => zoomTo(TIMELINE_ZOOMS[0])} />
         <span className="text-xs tabular-nums text-text w-24">{formatAt(ui.axis, at)} / {formatAt(ui.axis, total)}</span>
         <span className={cx('text-xs truncate', problem ? 'text-error' : 'text-text-secondary')}>
           {problem ?? (recordingIndex >= 0 ? `Recording key point ${recordingIndex + 1}. Design bar edits go into it. Esc ends.`
@@ -192,56 +267,71 @@ export function MotionTimeline() {
         </span>
       </div>
 
-      <div className="grid grid-cols-[112px_1fr] max-h-56 overflow-y-auto">
-        <div />
-        {/* Ruler: drag to scrub */}
-        <div ref={track} data-testid="motion-ruler" className="relative h-6 border-b border-stroke cursor-ew-resize" onPointerDown={scrub} onPointerMove={scrub}>
-          {ticks.map(({ v, major }) => (
-            <div key={v} className={cx('absolute bottom-0 w-px bg-stroke-darker', major ? 'h-2' : 'h-1')} style={{ left: pct(v) }}>
-              {major && <span className={cx('absolute bottom-2 text-3xs text-text-secondary tabular-nums',
-                v === 0 ? '' : v === total ? '-translate-x-full' : '-translate-x-1/2')}>{ui.axis === 'time' ? `${v / 1000}s` : `${v}%`}</span>}
-            </div>
-          ))}
-          <div className="absolute -bottom-px size-2 -translate-x-1/2 rotate-45 bg-accent-strong" style={{ left: pct(at) }} />
-        </div>
+      <div className="max-h-56 overflow-y-auto">
+        <div className="flex">
+          {/* Names column: one button per row, aligned with the tracks beside it. */}
+          <div className="w-[112px] shrink-0">
+            <div className="h-6" />
+            {rows.map((item) => {
+              const { key } = item.element;
+              const m = motionOf(item);
+              const isSelected = key === selectedKey;
+              return (
+                <Button key={key} variant="ghost" size="sm" className={cx('w-full h-7 justify-start rounded-none', isSelected && 'bg-bg-selected')}
+                  label={`<${item.element.tagName.toLowerCase()}>${m?.found?.pseudo ?? ''}`} onClick={() => select(key, selectOptionsFor(item.element))} />
+              );
+            })}
+          </div>
 
-        {rows.map((item) => {
-          const { key } = item.element;
-          const m = motionOf(item);
-          const isSelected = key === selectedKey;
-          return (
-            <React.Fragment key={key}>
-              <Button variant="ghost" size="sm" className={cx('justify-start rounded-none', isSelected && 'bg-bg-selected')}
-                label={`<${item.element.tagName.toLowerCase()}>${m?.found?.pseudo ?? ''}`} onClick={() => select(key, selectOptionsFor(item.element))} />
-              <div className={cx('relative h-7', isSelected && 'bg-bg-selected')} data-testid={`motion-row-${key}`}>
-                <div className="absolute inset-y-0 w-px bg-accent-strong pointer-events-none z-10" style={{ left: pct(at) }} />
-                {item.read.custom.length > 0 ? (
-                  <div title={item.read.custom.join(' ')} onPointerDown={grab(item, null)}
-                    className="absolute inset-y-1 inset-x-0 rounded-md border border-stroke-darker bg-bg-hover px-1.5 flex items-center text-2xs text-text-secondary truncate cursor-pointer">
-                    Custom: {item.read.custom.join(' ')}
+          <div ref={scroller} data-testid="motion-scroller" className="flex-1 min-w-0 overflow-x-auto">
+            <div data-testid="motion-track" className="relative overflow-x-clip" style={{ width: `${z * 100}%` }}>
+              {/* Ruler: drag to scrub */}
+              <div ref={track} data-testid="motion-ruler" className="relative h-6 border-b border-stroke cursor-ew-resize" onPointerDown={scrub} onPointerMove={scrub}>
+                {ticks.map(({ v, major }) => (
+                  <div key={v} className={cx('absolute bottom-0 w-px bg-stroke-darker', major ? 'h-2' : 'h-1')} style={{ left: pct(v) }}>
+                    {major && <span className={cx('absolute bottom-2 text-3xs text-text-secondary tabular-nums',
+                      v === 0 ? '' : v === total ? '-translate-x-full' : '-translate-x-1/2')}>{ui.axis === 'time' ? `${v / 1000}s` : `${v}%`}</span>}
                   </div>
-                ) : !m ? (
-                  <span className="absolute inset-y-0 left-1.5 flex items-center text-2xs text-text-secondary">Drag it on the canvas to add a key point at {formatAt(ui.axis, ui.at)}</span>
-                ) : (
-                  <>
-                    <div data-testid={`motion-bar-${key}`} onPointerDown={grab(item, null)} onPointerMove={move(item)} onPointerUp={drop(item)}
-                      className={cx('absolute inset-y-2 rounded-sm bg-info-subtle border touch-none cursor-grab active:cursor-grabbing',
-                        isSelected ? 'border-accent-strong' : 'border-accent')}
-                      style={{ left: pct(m.points[0].at), width: `max(2px, ${pct(m.points[m.points.length - 1].at - m.points[0].at)})` }} />
-                    {m.points.map((p, i) => (
-                      <div key={i} data-testid={`motion-point-${key}-${i}`} title={formatAt(ui.axis, p.at)}
-                        onPointerDown={grab(item, i)} onPointerMove={move(item)} onPointerUp={drop(item)}
-                        className={cx('absolute top-1/2 size-2.5 -translate-x-1/2 -translate-y-1/2 rotate-45 border border-accent-strong touch-none cursor-ew-resize z-20',
-                          isSelected && Math.abs(p.at - ui.at) < STEP[ui.axis] / 2 ? 'bg-accent-strong' : 'bg-bg',
-                          isSelected && recordingIndex === i && 'ring-2 ring-accent-strong')}
-                        style={{ left: pct(p.at) }} />
-                    ))}
-                  </>
-                )}
+                ))}
+                <div className="absolute -bottom-px size-2 -translate-x-1/2 rotate-45 bg-accent-strong" style={{ left: pct(at) }} />
               </div>
-            </React.Fragment>
-          );
-        })}
+
+              {rows.map((item) => {
+                const { key } = item.element;
+                const m = motionOf(item);
+                const isSelected = key === selectedKey;
+                return (
+                  <div key={key} className={cx('relative h-7', isSelected && 'bg-bg-selected')} data-testid={`motion-row-${key}`}>
+                    <div className="absolute inset-y-0 w-px bg-accent-strong pointer-events-none z-10" style={{ left: pct(at) }} />
+                    {item.read.custom.length > 0 ? (
+                      <div title={item.read.custom.join(' ')} onPointerDown={grab(item, null)}
+                        className="absolute inset-y-1 inset-x-0 rounded-md border border-stroke-darker bg-bg-hover px-1.5 flex items-center text-2xs text-text-secondary truncate cursor-pointer">
+                        Custom: {item.read.custom.join(' ')}
+                      </div>
+                    ) : !m ? (
+                      <span className="absolute inset-y-0 left-1.5 flex items-center text-2xs text-text-secondary">Drag it on the canvas to add a key point at {formatAt(ui.axis, ui.at)}</span>
+                    ) : (
+                      <>
+                        <div data-testid={`motion-bar-${key}`} onPointerDown={grab(item, null)} onPointerMove={move(item)} onPointerUp={drop(item)}
+                          className={cx('absolute inset-y-2 rounded-sm bg-info-subtle border touch-none cursor-grab active:cursor-grabbing',
+                            isSelected ? 'border-accent-strong' : 'border-accent')}
+                          style={{ left: pct(m.points[0].at), width: `max(2px, ${pct(m.points[m.points.length - 1].at - m.points[0].at)})` }} />
+                        {m.points.map((p, i) => (
+                          <div key={i} data-testid={`motion-point-${key}-${i}`} title={formatAt(ui.axis, p.at)}
+                            onPointerDown={grab(item, i)} onPointerMove={move(item)} onPointerUp={drop(item)}
+                            className={cx('absolute top-1/2 size-2.5 -translate-x-1/2 -translate-y-1/2 rotate-45 border border-accent-strong touch-none cursor-ew-resize z-20',
+                              isSelected && Math.abs(p.at - ui.at) < STEP[ui.axis] / 2 ? 'bg-accent-strong' : 'bg-bg',
+                              isSelected && recordingIndex === i && 'ring-2 ring-accent-strong')}
+                            style={{ left: pct(p.at) }} />
+                        ))}
+                      </>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        </div>
       </div>
     </div>
   );

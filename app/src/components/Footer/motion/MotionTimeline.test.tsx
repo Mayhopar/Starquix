@@ -228,3 +228,79 @@ describe('Motion timeline', () => {
     expect(posted.at(-1)).toEqual({ type: 'SYNC_MOTION_PREVIEW', payload: { action: 'stop' } });
   });
 });
+
+describe('zoom', () => {
+  it('clips the track horizontally so the end ticks do not spill into a sideways scrollbar', async () => {
+    render(<MotionTimeline />); await ready();
+    expect(screen.getByTestId('motion-track').className).toContain('overflow-x-clip');
+  });
+  it('+ widens the track by one level, Fit puts it back', async () => {
+    render(<MotionTimeline />); await ready();
+    expect(screen.getByTestId('motion-track').style.width).toBe('100%');
+    fireEvent.click(screen.getByTestId('motion-zoom-in'));
+    expect(screen.getByTestId('motion-track').style.width).toBe('125%');
+    fireEvent.click(screen.getByTestId('motion-zoom-in'));
+    expect(screen.getByTestId('motion-track').style.width).toBe('150%');
+    fireEvent.click(screen.getByTestId('motion-zoom-out'));
+    expect(screen.getByTestId('motion-track').style.width).toBe('125%');
+    fireEvent.click(screen.getByTestId('motion-zoom-fit'));
+    expect(screen.getByTestId('motion-track').style.width).toBe('100%');
+  });
+  it('− is disabled at Fit and + at the deepest zoom', async () => {
+    render(<MotionTimeline />); await ready();
+    expect(screen.getByTestId('motion-zoom-out')).toBeDisabled();
+    for (let i = 0; i < 12; i++) fireEvent.click(screen.getByTestId('motion-zoom-in'));
+    expect(screen.getByTestId('motion-track').style.width).toBe('1000%');
+    expect(screen.getByTestId('motion-zoom-in')).toBeDisabled();
+  });
+  it('⌘/Ctrl + wheel zooms; a plain wheel does not', async () => {
+    render(<MotionTimeline />); await ready();
+    const scroller = screen.getByTestId('motion-scroller');
+    const plain = new WheelEvent('wheel', { deltaY: -100, bubbles: true, cancelable: true });
+    scroller.dispatchEvent(plain);
+    expect(plain.defaultPrevented).toBe(false);
+    expect(screen.getByTestId('motion-track').style.width).toBe('100%');
+    const zoomIn = new WheelEvent('wheel', { deltaY: -100, ctrlKey: true, clientX: 300, bubbles: true, cancelable: true });
+    act(() => { scroller.dispatchEvent(zoomIn); });
+    expect(zoomIn.defaultPrevented).toBe(true);
+    expect(screen.getByTestId('motion-track').style.width).toBe('125%');
+    act(() => { scroller.dispatchEvent(new WheelEvent('wheel', { deltaY: 100, metaKey: true, bubbles: true, cancelable: true })); });
+    expect(screen.getByTestId('motion-track').style.width).toBe('100%');
+  });
+  it('a trackpad pinch steps once per 50px of scroll', async () => {
+    render(<MotionTimeline />); await ready();
+    const scroller = screen.getByTestId('motion-scroller');
+    const pinch = () => new WheelEvent('wheel', { deltaY: -20, ctrlKey: true, clientX: 300, bubbles: true, cancelable: true });
+    const first = pinch();
+    act(() => { scroller.dispatchEvent(first); });
+    expect(first.defaultPrevented).toBe(true);
+    expect(screen.getByTestId('motion-track').style.width).toBe('100%');
+    act(() => { scroller.dispatchEvent(pinch()); });
+    expect(screen.getByTestId('motion-track').style.width).toBe('100%');
+    act(() => { scroller.dispatchEvent(pinch()); });
+    expect(screen.getByTestId('motion-track').style.width).toBe('125%');
+  });
+  it('zooms on Scroll too; switching axis resets zoom to Fit', async () => {
+    render(<MotionTimeline />); await ready();
+    fireEvent.click(screen.getByTestId('motion-zoom-in'));
+    expect(screen.getByTestId('motion-track').style.width).toBe('125%');
+    fireEvent.click(screen.getByText('Scroll'));
+    expect(screen.getByTestId('motion-track').style.width).toBe('100%');
+    fireEvent.click(screen.getByTestId('motion-zoom-in'));
+    expect(screen.getByTestId('motion-track').style.width).toBe('125%');
+    const scroller = screen.getByTestId('motion-scroller');
+    act(() => { scroller.dispatchEvent(new WheelEvent('wheel', { deltaY: -100, ctrlKey: true, bubbles: true, cancelable: true })); });
+    expect(screen.getByTestId('motion-track').style.width).toBe('150%');
+    fireEvent.click(screen.getByText('Time'));
+    expect(screen.getByTestId('motion-track').style.width).toBe('100%');
+  });
+  it("scrubbing while zoomed in maps the pointer through the track's on-screen box", async () => {
+    render(<MotionTimeline />); await ready();
+    fireEvent.click(screen.getByTestId('motion-zoom-in'));
+    // A zoomed track scrolled 500px to the left: its box starts at -500 and is 2000px wide.
+    vi.spyOn(screen.getByTestId('motion-ruler'), 'getBoundingClientRect').mockReturnValue({ left: -500, width: 2000, right: 1500, top: 0, bottom: 24, height: 24, x: -500, y: 0, toJSON() {} } as DOMRect);
+    fireEvent.pointerDown(screen.getByTestId('motion-ruler'), { clientX: 500, pointerId: 1 });
+    // (500 + 500) / 2000 of 3000 ms = 1500 ms; the header shows the playhead as "<at> / <total>".
+    expect(screen.getByText('1.50s / 3.00s')).toBeInTheDocument();
+  });
+});

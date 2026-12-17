@@ -84,9 +84,9 @@ describe('footer control row', () => {
     } finally { vi.useRealTimers(); }
   });
 
-  it('reads [AI · Add · Design · Motion · Settings], below the Design tools (owner 2026-11-11; ▶ is in the title bar)', () => {
+  it('reads [AI · Design · Add · Motion · Settings], the + in the middle (owner 2026-12-17)', () => {
     renderFooter();
-    expect(stripItems()).toEqual(['AI', 'Add', 'Design', 'Motion', 'Settings']);
+    expect(stripItems()).toEqual(['AI', 'Design', 'Add', 'Motion', 'Settings']);
     expect(screen.getByTitle(/^Undo \((⌘|Ctrl\+)Z\)$/)).toBeInTheDocument();
   });
 
