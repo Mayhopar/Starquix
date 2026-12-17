@@ -27,7 +27,7 @@ vi.mock('@/hooks/useLayoutLibrary', () => ({ useLayoutLibrary: () => useLayoutLi
 const aiConfig = vi.hoisted(() => ({ current: null as null | { provider: string; apiKey: string } }));
 vi.mock('@/ai/AIContext', () => ({ useAI: () => ({ config: aiConfig.current, addMessage }) }));
 const driver = vi.hoisted(() => ({ status: 'running' }));
-vi.mock('@/services/desktopDriver', () => ({ desktopDriver: { status: async () => ({ status: driver.status }) } }));
+vi.mock('@/services/desktopDriver', () => ({ isDesktop: () => false, desktopDriver: { status: async () => ({ status: driver.status }) } }));
 
 import { useMcpSession, useMcpTools, useWebMcp } from '../useMcpSession';
 import type { ModelContextLike, WebMcpTool } from '../webMcp';

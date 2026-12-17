@@ -38,9 +38,6 @@ import type { ThemeComponentTemplate } from '@/components/ComponentPickerModal/C
 import type { ToolCallResult, ToolExecutionContext } from './commandTools';
 import { fail, findScannedByKey, localProjectPathOf, requireCurrentLocalPage } from './localToolUtils';
 
-/** Doc-only concepts with no file meaning — hidden from the files-truth catalogue. */
-export const LOCAL_HIDDEN_SOURCE_TOOLS = new Set(['delete_instance_child']);
-
 const KEYS_HINT = 'read_source_elements lists the current canvas keys.';
 
 type Params = Record<string, unknown>;

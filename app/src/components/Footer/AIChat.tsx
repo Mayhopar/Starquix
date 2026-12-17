@@ -28,6 +28,8 @@ type Props = {
   onSubmit: () => void;
   onStop: () => void;
   onContinue: () => void;
+  /** Starquix AI only: answers a question the reply asked with "do it your way". Agent tabs pass nothing. */
+  onSkip?: (asks: 'site' | 'task') => void;
   contextElements: AIContextElement[];
   onRemoveContext: (key: string) => void;
   /** An empty chat's notice: the last request failed. */
@@ -55,8 +57,13 @@ const STICK_PX = 48; // within this much of the bottom still counts as "followin
 const duration = (s: number) => (s >= 60 ? `${Math.floor(s / 60)}m ${s % 60}s` : `${s}s`);
 const workedFor = (m: AIMessage) => (m.endedAt ? `Worked for ${duration(Math.max(0, Math.round((m.endedAt - m.timestamp) / 1000)))}` : null);
 
-function Reply({ message: m, onContinue, isGenerating, onOpenSettings }: {
-  message: AIMessage; onContinue: () => void; isGenerating: boolean; onOpenSettings: () => void;
+/** What Skip sends: the agent goes ahead with its best reading. A question about the site may be noted in About this
+ *  site as skipped; a question about one task must not touch it. */
+export const SKIP_SITE_PROMPT = 'Skip. Do it with your best reading.';
+export const SKIP_TASK_PROMPT = 'Skip this question. Do this task with your best reading. Do not change About this site.';
+
+function Reply({ message: m, onContinue, onSkip, isGenerating, onOpenSettings }: {
+  message: AIMessage; onContinue: () => void; onSkip?: (asks: 'site' | 'task') => void; isGenerating: boolean; onOpenSettings: () => void;
 }) {
   // An error without a typed failure is a legacy reply whose text may be a raw provider error (keys, tokens): not shown.
   const shown = m.status === 'error' && !m.failure ? { ...m, content: '' } : m;
@@ -71,6 +78,12 @@ function Reply({ message: m, onContinue, isGenerating, onOpenSettings }: {
             <Button variant="ghost" size="sm" label="Continue" onClick={onContinue} disabled={isGenerating} />
           ) }]} />
       )}
+      {onSkip && !isGenerating && m.asks && (
+        <Row size="sm" className="h-6 px-1" hover={false} title={<span className="text-xs text-text-secondary">Not sure? Let it decide.</span>}
+          right={[{ type: 'custom', unboxed: true, node: (
+            <Button variant="ghost" size="sm" label="Skip" onClick={() => onSkip(m.asks!)} />
+          ) }]} />
+      )}
       {meta && m.content && (
         <Row size="sm" className="h-6 px-1" hover={false} title={<span className="text-xs text-text-secondary">{meta}</span>}
           right={[{ type: 'custom', unboxed: true, showOnHover: true, node: (
@@ -83,7 +96,7 @@ function Reply({ message: m, onContinue, isGenerating, onOpenSettings }: {
 }
 
 export function AIChat({
-  messages, isGenerating, genSeconds, prompt, onPromptChange, queued, onUnqueue, onSubmit, onStop, onContinue,
+  messages, isGenerating, genSeconds, prompt, onPromptChange, queued, onUnqueue, onSubmit, onStop, onContinue, onSkip,
   contextElements, onRemoveContext, emptyNotice, above, tail, onOpenSettings, placeholder, pills, trailing,
 }: Props): React.ReactElement {
   // Follow the bottom only while the reader is parked there: reasoning streams several updates a second, and a
@@ -107,9 +120,9 @@ export function AIChat({
   return (
     <div className="flex-1 flex flex-col min-h-0">
       <div ref={listRef} onScroll={onScroll} data-testid="chat-messages" className={cx('min-h-0 overflow-y-auto scrollbar-thin px-4 pt-4 pb-4 flex-col gap-4', empty ? 'hidden' : 'flex flex-1')}>
-        {messages.map(m => (m.role === 'user'
+        {messages.map((m, i) => (m.role === 'user'
           ? <div key={m.id} className={USER_BLOCK}>{m.content}</div>
-          : <Reply key={m.id} message={m} onContinue={onContinue} isGenerating={isGenerating} onOpenSettings={onOpenSettings} />))}
+          : <Reply key={m.id} message={m} onContinue={onContinue} onSkip={i === messages.length - 1 ? onSkip : undefined} isGenerating={isGenerating} onOpenSettings={onOpenSettings} />))}
         {/* Paradev's live line at the end of the turn: plain text with a sweeping highlight, no box, no spinner. It
             becomes the reply's "Worked for Ns" when the turn ends. */}
         {isGenerating && <p data-testid="chat-working" className="w-fit px-1 text-xs sq-text-shimmer">Working for {duration(genSeconds)}</p>}

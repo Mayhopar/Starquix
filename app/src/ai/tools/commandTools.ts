@@ -24,6 +24,7 @@ import {
   selectPageLayout,
 } from '@/store/selectors';
 import { applyCommand, addKeysToMarkup } from '@/store/commands';
+import { replaceAbout, mergeAgentsMd, starquixPart } from '../agentFiles/agentFiles';
 import { acceptEditorCommands } from '@/store/commandGesture';
 import { acceptDocumentMutation } from '@/store/documentMutation';
 import { acceptFolderManifest } from '@/services/durableEdits/featureAcceptance';
@@ -68,15 +69,15 @@ import { loadAIConfig } from '@/ai/AIContext';
 import { uploadAssetBlob } from '@/hooks/useAssetUpload';
 import { transferAssetToIframe } from '@/utils/assetTransfer';
 import { isLocalProjectId, findLocalProjectEntry } from '@/utils/localMode';
-import { bindPlacedBlogSlot, LOCAL_BLOG_HANDLERS, LOCAL_HIDDEN_BLOG_TOOLS } from './localBlogTools';
-import { LOCAL_HIDDEN_SOURCE_TOOLS, LOCAL_SOURCE_HANDLERS } from './localSourceTools';
+import { bindPlacedBlogSlot, LOCAL_BLOG_HANDLERS } from './localBlogTools';
+import { LOCAL_SOURCE_HANDLERS } from './localSourceTools';
+import { LOCAL_HIDDEN_TOOLS } from './agentVisibility';
 import { LOCAL_SEO_HANDLERS } from './localSeoTools';
 
 /** Files-truth owners of tools whose registry executors are doc-only (localBlogTools / localSourceTools). */
 const LOCAL_HANDLERS = { ...LOCAL_BLOG_HANDLERS, ...LOCAL_SOURCE_HANDLERS, ...LOCAL_SEO_HANDLERS };
 /** Local write tools that never read the canvas (select_page waits on its own). */
-const PAGE_INDEPENDENT_LOCAL_WRITES = new Set<string>(['edit_file', 'write_file', 'select_page', 'set_breakpoint', 'update_page_seo']);
-const LOCAL_HIDDEN_TOOLS = new Set([...LOCAL_HIDDEN_BLOG_TOOLS, ...LOCAL_HIDDEN_SOURCE_TOOLS]);
+const PAGE_INDEPENDENT_LOCAL_WRITES = new Set<string>(['edit_file', 'write_file', 'select_page', 'set_breakpoint', 'update_page_seo', 'save_site_about', 'ask_user']);
 import { rewriteLocalFile } from '@/utils/localElementSource';
 import { stampPostCards } from '@/utils/blogBinding';
 import { awaitProjectFiles, awaitJournaledFiles } from '@/services/durableEdits/sourceMaterialization';
@@ -2412,6 +2413,29 @@ async function executeProjectCommand(
   console.log('params:', params);
 
   try {
+    // ask_user: a no-op. The question is in the reply text; the chat shows Skip.
+    if (commandType === 'ask_user') {
+      console.groupEnd();
+      return { success: true, message: 'Asked. End your reply with the question and wait for the answer.' };
+    }
+
+    // save_site_about: the agent's notes on the business go into the About this
+    // site section of AGENTS.md. compute re-reads the current file inside the
+    // write, so the user's own edits outside the section are kept.
+    if (commandType === 'save_site_about') {
+      const { about } = params as { about: string };
+      if (!isLocalCtx(ctx)) { console.groupEnd(); return fail('save_site_about needs a files-truth project.'); }
+      try {
+        // Not undoable: files outside src/ take the plain write route, which has no ⌘Z step.
+        await rewriteLocalFile('AGENTS.md', (before) => replaceAbout(mergeAgentsMd(before, starquixPart()), about));
+        console.groupEnd();
+        return { success: true, message: 'Saved About this site in AGENTS.md.' };
+      } catch (err) {
+        console.groupEnd();
+        return fail(`save_site_about failed: ${err instanceof Error ? err.message : 'AGENTS.md was not written'}`);
+      }
+    }
+
     if (commandType === 'rename_project') {
       const { name } = params as { name: string };
       const projectId = selectProjectId(ctx.doc);

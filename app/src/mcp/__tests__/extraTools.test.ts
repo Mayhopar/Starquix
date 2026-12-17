@@ -1,3 +1,4 @@
+import { ASKING_RULE } from '@/ai/agentFiles/agentFiles';
 import { describe, it, expect } from 'vitest';
 import 'fake-indexeddb/auto';
 import { extraTools, AGENT_GUIDE } from '../extraTools';
@@ -13,7 +14,7 @@ describe('MCP extra tool: get_project', () => {
     setActiveStyleId('browser_p', null);
     const plain = await run(t.get_project, {}) as { style: string | null; designGuide: string };
     expect(plain.style).toBeNull();
-    expect(plain.designGuide).toBe(`${DEFAULT_SYSTEM_PROMPT}\n\n${EDITABLE_COMPONENTS_RULE}\n\n${AGENT_GUIDE}`); // the agent skill rides along — nothing to install agent-side
+    expect(plain.designGuide).toBe(`${DEFAULT_SYSTEM_PROMPT}\n\n${EDITABLE_COMPONENTS_RULE}\n\n${ASKING_RULE}\n\n${AGENT_GUIDE}`); // the agent skill rides along — nothing to install agent-side
     const theme = saveCustomTheme({ name: 'Brutal Mono', markdown: 'colors:\n  primary: "#ff0000"' });
     setActiveStyleId('browser_p', `custom:${theme.id}`);
     const styled = await run(t.get_project, {}) as { style: string | null; designGuide: string };
@@ -28,7 +29,7 @@ describe('MCP extra tool: get_project', () => {
     const { saveCustomPrompts, EDITABLE_COMPONENTS_RULE } = await import('@/ai/prompts/userPrompts');
     saveCustomPrompts({ systemPrompt: 'My own prompt' });
     const { designGuide } = await run(extraTools(makeCtx(), { projectId: 'browser_p' }).get_project, {}) as { designGuide: string };
-    expect(designGuide).toBe(`My own prompt\n\n${EDITABLE_COMPONENTS_RULE}\n\n${AGENT_GUIDE}`);
+    expect(designGuide).toBe(`My own prompt\n\n${EDITABLE_COMPONENTS_RULE}\n\n${ASKING_RULE}\n\n${AGENT_GUIDE}`);
     saveCustomPrompts({});
   });
 });

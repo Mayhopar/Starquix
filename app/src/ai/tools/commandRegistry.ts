@@ -406,6 +406,26 @@ const instanceCommands = {
 // ============================================================================
 
 const projectCommands = {
+  ask_user: {
+    schema: z.object({
+      question: z.string().min(1).max(500).describe('The one question, in plain words'),
+      about: z.enum(['site', 'task']).describe('"site" for facts about the business, "task" for this request only'),
+    }),
+    description:
+      'Ask the user ONE question when the request is ambiguous (see When to ask). Put the same question in your reply text, then end your turn: do not call other tools after it. about = "site" for facts about the business, "task" for this request only.',
+    category: 'project' as const,
+    noSnapshot: true, // changes nothing — the chat shows the question and a Skip button
+  },
+
+  save_site_about: {
+    schema: z.object({
+      about: z.string().min(1).max(4000).describe('The whole new About this site section, in plain words'),
+    }),
+    description:
+      'Save what the user told you about their site and business (who it is for, what visitors should do, tone, facts) into the About this site section of AGENTS.md, which every agent in this project reads. Pass the whole new section text in plain words. Then show the user the lines you saved.',
+    category: 'project' as const,
+  },
+
   rename_project: {
     schema: z.object({
       name: z.string().describe('New project name (non-empty)'),

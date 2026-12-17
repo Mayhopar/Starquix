@@ -23,7 +23,7 @@ beforeEach(() => {
   projected.mockResolvedValue('old');
   accept.mockImplementation(async (_folder: string, input: () => Promise<unknown>) => ({ changes: await input(), projectId: 'browser_p', revision: 1 }));
   finish.mockResolvedValue({ status: 'materialized' });
-  localFetch.mockResolvedValue({ ok: true });
+  localFetch.mockResolvedValue({ ok: true, headers: { get: () => null }, arrayBuffer: async () => new ArrayBuffer(0) });
 });
 
 describe('writeLocalFile', () => {

@@ -33,6 +33,10 @@ describe('createMcpServer', () => {
     expect(client.getInstructions()).toBe(SERVER_INSTRUCTIONS);
   });
 
+  it('opens with the where-I-am orientation line', () => {
+    expect(SERVER_INSTRUCTIONS.split('\n')[0]).toBe('You are working in a Starquix project. Starquix is a desktop editor for Astro + Tailwind websites; the user sees the site live on a canvas. Read AGENTS.md in the project folder (About this site, When to ask). The user keeps editing everything you write in it, so only formats it reads work.');
+  });
+
   it('notifies tools/list_changed when the tab pairs or unpairs (the client listed before the tab connected)', async () => {
     // Regression 2026-09-20: Claude Code lists tools at startup, BEFORE the tab
     // re-pairs; without this notification the catalogue stays at starquix_status only.

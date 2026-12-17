@@ -5,6 +5,8 @@ import { tool, zodSchema } from 'ai';
 import { z } from 'zod';
 import type { ToolExecutionContext } from '@/ai/tools/commandTools';
 import { CONFIRM_RULE } from '@/ai/tools/commandRegistry';
+import { ASKING_RULE } from '@/ai/agentFiles/agentFiles';
+import { readSiteAbout } from '@/ai/prompts/composeSystemPrompt';
 import { selectCurrentBreakpoint, selectCurrentPageId } from '@/store/selectors';
 import { loadCustomPrompts, DEFAULT_SYSTEM_PROMPT, EDITABLE_COMPONENTS_RULE } from '@/ai/prompts/userPrompts';
 import { getActiveStyleName, getActiveStyleSection, loadBundledThemes } from '@/ai/styles/styleLibrary';
@@ -34,7 +36,8 @@ export function extraTools(ctx: ToolExecutionContext, meta: ExtraToolMeta) {
         // (custom override or default) + AGENT_GUIDE + the active style section. Read per
         // call so a style switch in the editor reaches the agent at once.
         await loadBundledThemes(); // themes.json is lazy — a bundled active style must resolve
-        const designGuide = [loadCustomPrompts().systemPrompt ?? DEFAULT_SYSTEM_PROMPT, EDITABLE_COMPONENTS_RULE, AGENT_GUIDE, getActiveStyleSection(meta.projectId)].filter(Boolean).join('\n\n');
+        const designGuide = [loadCustomPrompts().systemPrompt ?? DEFAULT_SYSTEM_PROMPT, EDITABLE_COMPONENTS_RULE, ASKING_RULE, AGENT_GUIDE, getActiveStyleSection(meta.projectId)].filter(Boolean).join('\n\n');
+        const about = await readSiteAbout(meta.projectId);
         return {
         projectId: meta.projectId,
         projectName: meta.projectName ?? '',
@@ -43,6 +46,7 @@ export function extraTools(ctx: ToolExecutionContext, meta: ExtraToolMeta) {
         breakpoint: selectCurrentBreakpoint(ctx.doc),
         style: getActiveStyleName(meta.projectId),
         designGuide,
+        about,
         };
       },
     }),

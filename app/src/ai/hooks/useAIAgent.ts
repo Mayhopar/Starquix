@@ -25,6 +25,8 @@ import { buildAutoContext, formatAutoContext, buildPageStructureContext, buildVa
 import { loadCustomPrompts, DEFAULT_SYSTEM_PROMPT, EDITABLE_COMPONENTS_RULE } from '../prompts/userPrompts';
 import { getActiveStyleSection, loadBundledThemes } from '../styles/styleLibrary';
 import { CONFIRM_RULE } from '../tools/commandRegistry';
+import { ASKING_RULE } from '../agentFiles/agentFiles';
+import { composeSystemPrompt, readSiteAbout } from '../prompts/composeSystemPrompt';
 import type { AIMessage, AIContextElement, AIActivity, AIThought, AIFailureCode } from '../types';
 import { hasChatKey } from '../types';
 import { extractAffectedKey, extractTouchedKey } from '../utils/activityKeys';
@@ -229,10 +231,15 @@ export function useAIAgent(
       // CONFIRM_RULE rides outside the user-editable base prompt: a custom prompt must never unlock a public deploy.
       // The part that is the same on every request comes first and is measured (stableChars below), so the
       // provider's prompt cache keeps it across a run's tool steps. Nothing per-request may go into it or ahead of it.
-      const stablePrompt = [basePrompt, EDITABLE_COMPONENTS_RULE, CONFIRM_RULE, getActiveStyleSection(projectId)].filter(Boolean).join('\n\n');
-      const systemPrompt = [stablePrompt, formatAutoContext(autoContext), variablesContext, blogContext, pageStructure]
-        .filter(Boolean)
-        .join('\n\n');
+      // About this site comes from the project's AGENTS.md (desktop files-truth projects only), after the stable part.
+      const about = await readSiteAbout(projectId);
+      const { prompt: systemPrompt, stableChars } = composeSystemPrompt({
+        base: basePrompt,
+        rules: [EDITABLE_COMPONENTS_RULE, CONFIRM_RULE, ASKING_RULE],
+        style: getActiveStyleSection(projectId) ?? null,
+        about,
+        changing: [formatAutoContext(autoContext), variablesContext, blogContext, pageStructure],
+      });
 
       const augmentedPrompt = withContextElements(prompt, attachedElements);
 
@@ -375,7 +382,7 @@ export function useAIAgent(
         }
 
         const messages: AgentMessage[] = [
-          { role: 'system', content: systemPrompt, stableChars: stablePrompt.length },
+          { role: 'system', content: systemPrompt, stableChars },
           ...historyMsgs.slice(0, -1),
           { role: 'user', content: augmentedPrompt },
         ];
@@ -421,6 +428,7 @@ export function useAIAgent(
               }
               dispatchHighlights(true);
 
+              if (toolName === 'ask_user') updateMessage(assistantMsgId, { asks: argsRecord.about === 'task' ? 'task' : 'site' });
               pushActivity(toolName, formatToolCallAction(toolName, args), affectedKey ?? undefined);
             },
             // One feed line per 429 the SDK is retrying. toolName 'rate_limit'
@@ -713,6 +721,10 @@ export function formatToolCallAction(toolName: string, args: Record<string, unkn
       return `Searching stock photos: "${args.query}"`;
     case 'update_image_attribute':
       return `Setting image ${args.attribute} on ${args.elementId}`;
+    case 'ask_user':
+      return 'Asking you a question';
+    case 'save_site_about':
+      return 'Saving what the site is about';
     case 'update_page_seo':
       return `Updating SEO ${args.field}`;
     // Pages / project

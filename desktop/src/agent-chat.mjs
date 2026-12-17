@@ -5,6 +5,8 @@ import { projectLifetime } from './terminal.mjs';
 
 export const AGENTS = ['claude', 'codex', 'opencode'];
 export const ADAPTERS = { claude: '@agentclientprotocol/claude-agent-acp', codex: '@agentclientprotocol/codex-acp' };
+/** Variables that make Claude Code use an API key instead of the user's subscription login. */
+const CLAUDE_API_AUTH = ['ANTHROPIC_API_KEY', 'ANTHROPIC_AUTH_TOKEN'];
 export const ID = /^[\w-]{1,100}$/; // tab, terminal and session ids (UUIDs, ses_…); also what keeps resumeCommand shell-safe
 
 /**
@@ -21,7 +23,11 @@ export function agentSpec(agent, { programs, adapters, execPath, env, path: PATH
   if (agent === 'opencode') return { command: program, args: ['acp'], env: base };
   // The adapters are Node scripts: the app's own runtime runs them (runAsNode fuse), as it runs the MCP relay.
   const vendor = agent === 'claude' ? { CLAUDE_CODE_EXECUTABLE: program } : { CODEX_PATH: program };
-  return { command: execPath, args: [adapters[agent]], env: { ...base, ELECTRON_RUN_AS_NODE: '1', ...vendor } };
+  // Claude runs on the user's own subscription login (owner 2026-12-17): an API key or token in the environment would
+  // switch Claude Code to API-key auth (billed per token, no Remote Control).
+  const auth = agent === 'claude' ? CLAUDE_API_AUTH : [];
+  const adapterEnv = Object.fromEntries(Object.entries(base).filter(([k]) => !auth.includes(k)));
+  return { command: execPath, args: [adapters[agent]], env: { ...adapterEnv, ELECTRON_RUN_AS_NODE: '1', ...vendor } };
 }
 
 /** The Chat → Terminal toggle's command: the same session in the vendor's own CLI. Null for a malformed id. */
@@ -32,6 +38,7 @@ export function resumeCommand(agent, sessionId) {
 
 const PROTOCOL_VERSION = 1;
 const AUTH_REQUIRED = -32000; // ACP's "Authentication required"
+const SESSION_NOT_FOUND = -32002; // ACP's "Resource not found": session/load of an id the agent has no transcript for
 // Updates that mean the agent answered. A turn without one ended silently: codex and opencode do that when their model
 // is not on the user's plan (spike, plan log Task 3), and only stderr says why.
 const REPLIES = new Set(['agent_message_chunk', 'agent_thought_chunk', 'tool_call', 'plan']);
@@ -106,8 +113,13 @@ export function createAgentChats({ spawn, specFor, emit, mcpServers, clientInfo,
     try {
       const init = await tab.rpc.request('initialize', { protocolVersion: PROTOCOL_VERSION,
         clientCapabilities: { fs: { readTextFile: false, writeTextFile: false }, terminal: false }, clientInfo });
-      if (sessionId && init?.agentCapabilities?.loadSession) await tab.rpc.request('session/load', { sessionId, cwd, mcpServers });
-      else sessionId = (await tab.rpc.request('session/new', { cwd, mcpServers })).sessionId;
+      const fresh = async () => (await tab.rpc.request('session/new', { cwd, mcpServers })).sessionId;
+      if (sessionId && init?.agentCapabilities?.loadSession) {
+        // Claude Code writes a session's transcript at its first prompt: a tab reopened before that has a saved id the
+        // agent cannot find (-32002). Start a new session then; any other load failure still fails the start.
+        try { await tab.rpc.request('session/load', { sessionId, cwd, mcpServers }); }
+        catch (error) { if (error?.code !== SESSION_NOT_FOUND) throw error; sessionId = await fresh(); }
+      } else sessionId = await fresh();
       tab.sessionId = sessionId;
       return { sessionId };
     } catch (error) {
