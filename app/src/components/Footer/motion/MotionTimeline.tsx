@@ -115,9 +115,11 @@ export function MotionTimeline() {
       e.preventDefault();
       const cur = live.current;
       const box = track.current?.getBoundingClientRect();
-      const anchorX = Math.max(NAMES_WIDTH, e.clientX - el.getBoundingClientRect().left);
+      // Over the sticky names, anchor both coordinates to the first visible point on the track.
+      const left = el.getBoundingClientRect().left;
+      const anchorX = Math.max(NAMES_WIDTH, e.clientX - left);
       const anchorAt = box && box.width > 0
-        ? Math.max(0, Math.min(cur.total, ((e.clientX - box.left) / box.width) * cur.total))
+        ? Math.max(0, Math.min(cur.total, ((left + anchorX - box.left) / box.width) * cur.total))
         : cur.at;
       pendingWheel.current = {
         zoom: wheelZoom(pendingWheel.current?.zoom ?? cur.zoom, e.deltaY),
