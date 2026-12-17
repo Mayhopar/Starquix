@@ -53,6 +53,8 @@ import { resolveMediaUnit, isComponentUnitPath } from './mediaUnit';
 import { docPostPageTarget, importedPostTargetFor } from './postTarget';
 import { resolveComponentUnit } from './componentUnit';
 import { SystemComponentBlock } from './blocks/SystemComponentBlock';
+import { InstanceSettingsBlock } from './blocks/InstanceSettingsBlock';
+import { componentSettingsTarget } from './componentSettingsTarget';
 import { MEDIA_SYSTEM_COMPONENT } from '@/utils/systemComponents';
 import { SlotBlock } from './blocks/SlotBlock';
 import { PageLayoutBlock } from './blocks/PageLayoutBlock';
@@ -652,6 +654,11 @@ export const DesignBar: React.FC<DesignBarProps> = ({ onClassesChange }) => {
     const a = cardAssignmentOf(parsedKey.file);
     return collections ? { file: parsedKey.file, collections, conflict: a?.conflict ?? [], typedFor: a?.typed ?? undefined } : null;
   })() : null;
+
+  const settingsTarget = useMemo(() => {
+    const target = isLocalProject ? componentSettingsTarget(key, scannedByKey, getLocalPageFile()) : null;
+    return target && basenameFromAstroSource(target.component) !== 'BlogSlot' && !cardCollectionsOf(target.component) ? target : null;
+  }, [isLocalProject, key, scannedByKey, cardCollectionsOf]);
 
   // task-149: the instance lifecycle for that element. In local mode a page
   // renders its components inline, so an edit here is an INSTANCE edit that
@@ -1743,6 +1750,12 @@ export const DesignBar: React.FC<DesignBarProps> = ({ onClassesChange }) => {
           {isPostLayoutFile(localComponentSource) && (
             <BlockErrorBoundary blockName="Post layout" resetKey={key}>
               <PostLayoutBlock />
+            </BlockErrorBoundary>
+          )}
+
+          {!mediaSelection && !componentUnit && settingsTarget && (
+            <BlockErrorBoundary blockName="Component settings" resetKey={key}>
+              <InstanceSettingsBlock key={settingsTarget.rootKey} target={settingsTarget} scan={scannedByKey} />
             </BlockErrorBoundary>
           )}
 

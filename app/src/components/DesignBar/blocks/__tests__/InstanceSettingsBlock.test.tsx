@@ -1,0 +1,153 @@
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import * as Y from 'yjs';
+
+const h = vi.hoisted(() => ({ files: {} as Record<string, string>, read: vi.fn(), accept: vi.fn(), take: vi.fn(), claim: { commit: vi.fn(), stage: vi.fn() }, error: vi.fn() }));
+vi.mock('react-hot-toast', () => ({ default: { error: h.error } }));
+vi.mock('@/store/hooks', async () => { const { Doc } = await import('yjs'); const doc = new Doc(); return { useEditorDoc: () => doc }; });
+vi.mock('@/context/UndoContext', () => ({ useUndoContext: () => ({ takeSnapshot: h.take, claimSnapshot: () => h.claim }) }));
+vi.mock('@/utils/localElementSource', () => ({ readLocalFile: (f: string) => h.read(f) }));
+vi.mock('@/utils/acceptedSource', () => ({ currentSourceLocation: async (l: unknown) => l, settleAcceptedWrites: async () => {} }));
+vi.mock('@/services/durableEdits/propOverrideCommands', () => ({ acceptComponentProp: (...a: unknown[]) => h.accept(...a) }));
+vi.mock('@/components/Canvas/reloadPreview', () => ({ requestPreviewReload: vi.fn() }));
+
+import { InstanceSettingsBlock } from '../InstanceSettingsBlock';
+import { _resetStructuralWriteInFlightForTests, acquireStructuralWrite, releaseStructuralWrite } from '@/store/structuralWriteGuard';
+import type { SettingsTarget } from '../../componentSettingsTarget';
+
+const BTN = 'src/components/Button.astro', PAGE = 'src/pages/index.astro';
+const target = (readOnly: SettingsTarget['readOnly'] = null): SettingsTarget =>
+  ({ rootKey: `${BTN}:9:1~p00000000000000aa`, component: BTN, usage: { file: PAGE, line: 1, column: 1 }, readOnly });
+const show = (readOnly?: SettingsTarget['readOnly']) => render(<InstanceSettingsBlock target={target(readOnly)} scan={1} />);
+
+beforeEach(() => {
+  h.files[BTN] = `---\ninterface Props {\n  type?: 'main' | 'stroke';\n  wide?: boolean;\n  label?: string;\n}\nconst { type = 'main', wide = false } = Astro.props;\n---\n<button>{Astro.props.label ?? "Button"}</button>\n`;
+  h.files[PAGE] = '<Button type="stroke" />\n';
+  for (const f of [h.accept, h.take, h.error]) f.mockReset();
+  h.accept.mockResolvedValue(undefined);
+  h.read.mockReset().mockImplementation(async (file: string) => h.files[file]);
+  _resetStructuralWriteInFlightForTests();
+});
+
+describe('InstanceSettingsBlock', () => {
+  it('captions each setting and shows the default label', async () => {
+    show();
+    expect(await screen.findByText('Type')).toBeTruthy();
+    expect(screen.getByText('Wide')).toBeTruthy();
+    expect((screen.getByLabelText('Label') as HTMLInputElement).value).toBe('Button');
+  });
+  it('picking the default removes the prop, with one undo step', async () => {
+    show();
+    fireEvent.click(await screen.findByText('main'));
+    await waitFor(() => expect(h.accept).toHaveBeenCalledTimes(1));
+    expect(h.accept.mock.calls[0][0]).toBeInstanceOf(Y.Doc);
+    expect(h.accept.mock.calls[0][1]).toMatchObject({ component: BTN, prop: 'type', value: null });
+    expect(h.accept.mock.calls[0][2]).toBe(h.claim);
+    expect(h.take).toHaveBeenCalledTimes(1);
+  });
+  it('picking the value already set writes nothing', async () => {
+    show();
+    fireEvent.click(await screen.findByText('stroke'));
+    await new Promise(r => setTimeout(r, 0));
+    expect(h.take).not.toHaveBeenCalled();
+    expect(h.accept).not.toHaveBeenCalled();
+  });
+  it('a prop set by code is a note, not a control', async () => {
+    h.files[PAGE] = '<Button type={kind} />\n';
+    show();
+    expect(await screen.findByText('Type is set in code')).toBeTruthy();
+    expect(screen.queryByText('stroke')).toBeNull();
+  });
+  it('an option the component lost is named', async () => {
+    h.files[PAGE] = '<Button type="ghost" />\n';
+    show();
+    expect(await screen.findByText('Type “ghost” is missing from Button. Pick another.')).toBeTruthy();
+  });
+  it('a button placed by a layout does not write', async () => {
+    show('placed-elsewhere');
+    fireEvent.click(await screen.findByText('main'));
+    await new Promise(r => setTimeout(r, 0));
+    expect(h.accept).not.toHaveBeenCalled();
+  });
+  it('a component without typed Props shows nothing', async () => {
+    h.files[BTN] = '---\nconst { title } = Astro.props;\n---\n<h2>{title}</h2>\n';
+    const { container } = show();
+    await new Promise(r => setTimeout(r, 0));
+    expect(container.textContent).toBe('');
+  });
+  it('a refused write says why', async () => {
+    h.accept.mockRejectedValue(new Error('Source changed before acceptance: x'));
+    show();
+    fireEvent.click(await screen.findByText('main'));
+    await waitFor(() => expect(h.error).toHaveBeenCalledWith('Could not change Button — Source changed before acceptance: x'));
+  });
+});
+
+// These catch writes prepared from different source than the controls displayed,
+// and old async reads restoring a selection or values that the user has left.
+describe('settings source freshness', () => {
+  it('passes the exact sources displayed to the acceptance check', async () => {
+    show();
+    fireEvent.click(await screen.findByText('main'));
+    await waitFor(() => expect(h.accept).toHaveBeenCalledTimes(1));
+    expect(h.accept.mock.calls[0][1].expectedSources).toEqual({ component: h.files[BTN], page: h.files[PAGE] });
+  });
+
+  it('does not display the previous target while the next target loads', async () => {
+    const view = show();
+    await screen.findByText('Type');
+    h.read.mockImplementation(() => new Promise(() => {}));
+    view.rerender(<InstanceSettingsBlock target={{ ...target(), component: 'src/components/Next.astro' }} scan={2} />);
+    expect(screen.queryByText('Type')).toBeNull();
+  });
+
+  it('does not let a scan started before a write restore old values', async () => {
+    const view = show();
+    await screen.findByText('Type');
+    let resolvePage!: (source: string) => void;
+    h.read.mockImplementationOnce(async () => h.files[BTN])
+      .mockImplementationOnce(() => new Promise<string>(resolve => { resolvePage = resolve; }));
+    view.rerender(<InstanceSettingsBlock target={target()} scan={2} />);
+    h.accept.mockImplementation(async () => { h.files[PAGE] = '<Button />\n'; });
+    fireEvent.click(screen.getByText('main'));
+    await waitFor(() => expect(screen.getByRole('button', { name: 'main' }).getAttribute('aria-pressed')).toBe('true'));
+    await act(async () => resolvePage('<Button type="stroke" />\n'));
+    expect(screen.getByRole('button', { name: 'main' }).getAttribute('aria-pressed')).toBe('true');
+  });
+
+  it('locks every setting when the tag has a spread', async () => {
+    h.files[PAGE] = '<Button {...props} />\n';
+    show();
+    expect(await screen.findByText('Type is set in code')).toBeTruthy();
+    expect(screen.getByText('Wide is set in code')).toBeTruthy();
+    expect(screen.queryByLabelText('Label')).toBeNull();
+  });
+
+  it('does not queue a second edit while the first is saving', async () => {
+    h.accept.mockImplementation(() => new Promise(() => {}));
+    show();
+    fireEvent.click(await screen.findByText('main'));
+    fireEvent.click(screen.getByText('On'));
+    await waitFor(() => expect(h.accept).toHaveBeenCalledTimes(1));
+    expect(h.take).toHaveBeenCalledTimes(1);
+  });
+});
+
+
+describe('unavailable settings', () => {
+  it('disables read-only choices for keyboard as well as clicks', async () => {
+    show('loop');
+    const choice = await screen.findByRole('button', { name: 'main' });
+    expect(choice.matches(':disabled')).toBe(true);
+  });
+
+  it('abandons a waiting write when the selection is unmounted', async () => {
+    await acquireStructuralWrite();
+    const view = show();
+    fireEvent.click(await screen.findByText('main'));
+    view.unmount();
+    await act(async () => releaseStructuralWrite());
+    expect(h.accept).not.toHaveBeenCalled();
+    expect(h.take).not.toHaveBeenCalled();
+  });
+});
