@@ -22,7 +22,9 @@ import { acceptStructuralReplay } from '@/services/durableEdits/structuralReplay
 import { invertIdentityMaps } from '@/services/durableEdits/sourceIdentity';
 import {
   isStructuralUndoEntry,
+  replayRawFiles,
   type PushStructuralUndo,
+  type StructuralOp,
   type StructuralUndoRecord,
 } from '@/store/structuralUndo';
 import {
@@ -170,7 +172,9 @@ interface UndoContextValue {
   redo: () => void | Promise<void>;
   /** With defer=true, return a commit callback; rejected edits leave both stacks untouched. */
   takeSnapshot: (assetSideEffect?: AssetSideEffect, commandType?: string, defer?: boolean) => (() => void) | void;
-  claimSnapshot: () => import('@/store/documentMutation').MutationSnapshot | undefined;
+  claimSnapshot: () => (import('@/store/documentMutation').MutationSnapshot & {
+    rawFile?(change: { file: string; before: string | null; after: string }): void;
+  }) | undefined;
   createSnapshot: (scope?: SnapshotScopeField[]) => UndoSnapshot;
   isUndoingRef: React.MutableRefObject<boolean>;  // Flag for observers to check
   /** Attach file undo records to the most recent snapshot (for AI batch file operations) */
@@ -1057,6 +1061,18 @@ export function UndoProvider({ children }: { children: ReactNode }) {
     pendingSnapshot.current = { snapshot, commit };
   }, [createSnapshot]);
 
+  /**
+   * task-133 Task 8: push a structural file-write entry onto the SAME past
+   * stack (mirrors takeSnapshot semantics: caps depth, clears redo).
+   */
+  const pushStructuralUndo = useCallback<PushStructuralUndo>((record) => {
+    stackGenerationRef.current++;
+    // The page it was made on: its undo replays there from any page.
+    const stamped = { ...record, origin: record.origin ?? captureLocalWriteOrigin(), selection: getSelectedKey() };
+    setPast(prev => [...prev.slice(-(MAX_UNDO_STEPS - 1)), stamped]);
+    setFuture([]);
+  }, []);
+
   const claimSnapshot = useCallback(() => {
     const pending = pendingSnapshot.current;
     pendingSnapshot.current = undefined;
@@ -1071,8 +1087,18 @@ export function UndoProvider({ children }: { children: ReactNode }) {
       },
       stage: (staged: Y.Doc) => { captured = { ...createSnapshot(pending.snapshot.scope, staged), assetSideEffect: pending.snapshot.assetSideEffect, fileChanges }; },
       commit: () => pending.commit(captured),
+      rawFile: ({ file, before, after }: { file: string; before: string | null; after: string }) => {
+        // A created file has nothing to put back on undo (the tools that make files own their removal).
+        if (before === null) return;
+        pushStructuralUndo({
+          structuralOp: {
+            forward: [{ kind: 'raw-file', file, expect: before, content: after }],
+            inverse: [{ kind: 'raw-file', file, expect: after, content: before }],
+          },
+        });
+      },
     };
-  }, [createSnapshot]);
+  }, [createSnapshot, pushStructuralUndo]);
 
   React.useEffect(() => {
     // Legacy direct owners are migrated independently; their explicit user
@@ -1100,18 +1126,6 @@ export function UndoProvider({ children }: { children: ReactNode }) {
   }, []);
 
   /**
-   * task-133 Task 8: push a structural file-write entry onto the SAME past
-   * stack (mirrors takeSnapshot semantics: caps depth, clears redo).
-   */
-  const pushStructuralUndo = useCallback<PushStructuralUndo>((record) => {
-    stackGenerationRef.current++;
-    // The page it was made on: its undo replays there from any page.
-    const stamped = { ...record, origin: record.origin ?? captureLocalWriteOrigin(), selection: getSelectedKey() };
-    setPast(prev => [...prev.slice(-(MAX_UNDO_STEPS - 1)), stamped]);
-    setFuture([]);
-  }, []);
-
-  /**
    * Accept existing-file replay as one revision before transferring its stack
    * entry. Keep the shared structural guard through source materialization;
    * busy/rejected replay leaves the entry untouched. Page/content operations
@@ -1136,10 +1150,14 @@ export function UndoProvider({ children }: { children: ReactNode }) {
     // Owner 2026-11-10: behind a write in flight it waits its turn — never "busy".
     await acquireStructuralWrite();
     const ops = dir === 'undo' ? entry.structuralOp.inverse : entry.structuralOp.forward;
+    const allRaw = ops.length > 0 && ops.every((op): op is Extract<StructuralOp, { kind: 'raw-file' }> => op.kind === 'raw-file');
     // task-148: the doc is only needed by the page-delete/page-restore ops
     // (they mirror the file result into Yjs); every other op ignores it.
     try {
-      const accepted = await acceptStructuralReplay(doc, ops, entry.structuralOp.sourceFiles, dir === 'undo' ? 'before' : 'after', entry.structuralOp.sourceSteps, entry.structuralOp.masterWrite, entry.origin);
+      // Files outside src/ never enter the durable journal — replay them on the raw route.
+      const accepted = allRaw
+        ? (await replayRawFiles(ops as Extract<StructuralOp, { kind: 'raw-file' }>[]), undefined)
+        : await acceptStructuralReplay(doc, ops, entry.structuralOp.sourceFiles, dir === 'undo' ? 'before' : 'after', entry.structuralOp.sourceSteps, entry.structuralOp.masterWrite, entry.origin);
       if (dir === 'undo') setPast(prev => prev.filter(item => item !== entry));
       else setFuture(prev => prev.filter(item => item !== entry));
       // Keys are positions: select what the step started with, and let the reverse replay select what this press left.
@@ -1148,8 +1166,8 @@ export function UndoProvider({ children }: { children: ReactNode }) {
           if (dir === 'undo') setFuture(prev => [moved, ...prev]);
           else setPast(prev => [...prev, moved]);
       }
-      if (accepted.files?.[0]) setLocalPendingRestore(accepted.files[0].file, entry.selection ?? null, selectionEpoch);
-      {
+      if (accepted?.files?.[0]) setLocalPendingRestore(accepted.files[0].file, entry.selection ?? null, selectionEpoch);
+      if (accepted) {
         const projectId = doc.getMap('meta').get('projectId') as string;
         void import('@/services/durableEdits/sourceMaterialization').then(async ({ flushDurableSourceWritesThrough }) => {
           await flushDurableSourceWritesThrough(projectId, accepted.revision);

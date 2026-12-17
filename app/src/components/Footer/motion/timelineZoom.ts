@@ -1,7 +1,7 @@
 // Pure zoom helpers for the Motion tab's Time timeline. No React, no DOM.
 // Zoom only widens the track; positions stay percentages of it.
 
-import { ZOOM_LEVELS } from '@/components/Canvas/zoomMath';
+import { ZOOM_LEVELS, wheelZoomFactor } from '@/components/Canvas/zoomMath';
 import type { MotionAxis } from './motionKeyframes';
 
 /** Canvas zoom ladder from Fit (1) up — timeline zoom never goes below 1. */
@@ -21,6 +21,11 @@ export function stepZoom(zoom: number, dir: 1 | -1): number {
     if (TIMELINE_ZOOMS[i] < zoom - STEP_EPS) return TIMELINE_ZOOMS[i];
   }
   return TIMELINE_ZOOMS[0];
+}
+
+/** Continuous zoom for one ⌘/Ctrl+wheel event, like the canvas, clamped to the timeline range. */
+export function wheelZoom(zoom: number, deltaY: number): number {
+  return Math.min(Math.max(zoom * wheelZoomFactor(deltaY), TIMELINE_ZOOMS[0]), TIMELINE_ZOOMS[TIMELINE_ZOOMS.length - 1]);
 }
 
 /** Minor/major tick pairs in ms (Time) or % (Scroll), coarsest last. */

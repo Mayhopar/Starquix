@@ -31,6 +31,7 @@ import {
   applyLocalPageRestoreToDoc,
 } from './localPages';
 import { moveLocalPageFile } from '@/utils/localPageSync';
+import { readLocalFileOrNull, writeLocalFile } from '@/utils/localElementSource';
 import type {
   StructuralInsertPosition,
   StructuralInsertResult,
@@ -96,7 +97,10 @@ export type StructuralOp =
    * empty frontmatter key-by-key, so every original frontmatter line survives
    * byte-for-byte and only the body is replaced.
    */
-  | { kind: 'content-body'; collection: string; slug: string; body: string };
+  | { kind: 'content-body'; collection: string; slug: string; body: string }
+  /** Whole-file write outside src/ (Tailwind config and parts): byte-exact before/after,
+   *  replayed on the raw route because the durable journal only admits src/**. */
+  | { kind: 'raw-file'; file: string; expect: string; content: string };
 
 /** One undoable structural gesture: forward = redo ops, inverse = undo ops (in replay order). */
 export interface StructuralUndoStep {
@@ -271,8 +275,23 @@ async function execOp(
       // writer — same reason the page ops don't (see above).
       await contentOps.updatePost(op.collection, op.slug, {}, op.body);
       return true;
+    case 'raw-file':
+      await replayRawFiles([op]);
+      return true;
   }
   return !!res && res.success === true;
+}
+
+/** Replay whole-file writes outside src/: the file must still hold `expect`, then gets
+ *  `content`. A mismatch throws the stale-source error so refuseReplay removes the step.
+ *  Notifies the Motion timeline once every file is written. */
+export async function replayRawFiles(ops: Extract<StructuralOp, { kind: 'raw-file' }>[]): Promise<void> {
+  for (const op of ops) {
+    if (await readLocalFileOrNull(op.file) !== op.expect) throw new Error(`Source changed before acceptance: ${op.file}`);
+    await writeLocalFile(op.file, op.content);
+  }
+  const files = [...new Set(ops.map(op => op.file))];
+  window.dispatchEvent(new CustomEvent('sq:raw-file-changed', { detail: { files } }));
 }
 
 /** Replay ops sequentially; stops at the first failure (throw / false / !success). */

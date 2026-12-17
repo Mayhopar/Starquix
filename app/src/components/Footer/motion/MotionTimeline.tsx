@@ -16,9 +16,11 @@ import { ends, formatAt, movePoint, pointIndexAt, poseAt, previewTime, round, sp
 import {
   autoKey, playMotion, postPreview, seekMotion, setMotionUi, setRecordTarget, useMotionItems, useMotionUi, useMotionWriter, type MotionItem,
 } from './useMotion';
-import { TIMELINE_ZOOMS, scrollToKeep, stepZoom, tickSpacing, timeTicks } from './timelineZoom';
+import { TIMELINE_ZOOMS, scrollToKeep, stepZoom, tickSpacing, timeTicks, wheelZoom } from './timelineZoom';
 
 const AXES = [{ value: 'time', label: 'Time' }, { value: 'scroll', label: 'Scroll' }];
+/** The names column's width; the track's visible width is the rest of the scroll box. */
+const NAMES_WIDTH = 112;
 /** Snap steps: 50 ms, or 1% of the trip. */
 const STEP: Record<MotionAxis, number> = { time: 50, scroll: 1 };
 export const snapTo = (axis: MotionAxis, v: number) => round(v, STEP[axis]);
@@ -43,7 +45,8 @@ export function MotionTimeline() {
   const track = useRef<HTMLDivElement>(null);
   const scroller = useRef<HTMLDivElement>(null);
   const pendingAnchor = useRef<{ at: number; x: number } | null>(null);
-  const wheelAcc = useRef(0);
+  const pendingWheel = useRef<{ zoom: number; anchor: { at: number; x: number } } | null>(null);
+  const wheelFrame = useRef(0);
   const held = useRef(new Set<string>());
 
   const selected = items.find(i => i.element.key === selectedKey);
@@ -62,6 +65,13 @@ export function MotionTimeline() {
   const live = useRef({ zoom, axis: ui.axis, total, at });
   live.current = { zoom, axis: ui.axis, total, at };
 
+  // A pending wheel frame would otherwise re-zoom after Fit, −/+ or an axis switch.
+  const dropWheel = () => {
+    cancelAnimationFrame(wheelFrame.current);
+    wheelFrame.current = 0;
+    pendingWheel.current = null;
+  };
+
   // Zoom controls and the wheel listener read the current zoom/axis/total through `live`.
   const zoomTo = (next: number, anchor?: { at: number; x: number }) => {
     const cur = live.current;
@@ -69,12 +79,14 @@ export function MotionTimeline() {
     let target = anchor;
     if (!target) {
       const el = scroller.current;
-      const w = el?.clientWidth ?? 0;
+      const w = Math.max(0, (el?.clientWidth ?? 0) - NAMES_WIDTH);
       const left = el?.scrollLeft ?? 0;
       const playX = cur.total > 0 ? (cur.at / cur.total) * w * cur.zoom - left : 0;
-      target = { at: cur.at, x: playX >= 0 && playX <= w ? playX : w / 2 };
+      const visible = playX >= 0 && playX <= w;
+      target = { at: cur.at, x: NAMES_WIDTH + (visible ? playX : w / 2) };
     }
     pendingAnchor.current = target;
+    live.current = { ...live.current, zoom: next };
     setZoom(next);
   };
 
@@ -83,14 +95,15 @@ export function MotionTimeline() {
     const anchor = pendingAnchor.current;
     if (!el || !anchor) return;
     pendingAnchor.current = null;
-    const w = el.clientWidth;
-    el.scrollLeft = scrollToKeep(anchor.at, live.current.total, w * live.current.zoom, anchor.x, w);
+    const w = Math.max(0, el.clientWidth - NAMES_WIDTH);
+    el.scrollLeft = scrollToKeep(anchor.at, live.current.total, w * live.current.zoom, anchor.x - NAMES_WIDTH, w);
   }, [zoom]);
 
   const lastAxis = useRef(ui.axis);
   useEffect(() => {
     if (lastAxis.current === ui.axis) return;
     lastAxis.current = ui.axis;
+    dropWheel();
     setZoom(1);
   }, [ui.axis]);
 
@@ -98,25 +111,33 @@ export function MotionTimeline() {
     const el = scroller.current;
     if (!el) return;
     const onWheel = (e: WheelEvent) => {
-      const cur = live.current;
       if (!(e.ctrlKey || e.metaKey)) return;
       e.preventDefault();
-      if (e.deltaY !== 0 && wheelAcc.current !== 0 && Math.sign(wheelAcc.current) !== Math.sign(e.deltaY)) wheelAcc.current = 0;
-      wheelAcc.current += e.deltaY;
-      if (Math.abs(wheelAcc.current) < 50) return;
-      const dir = wheelAcc.current < 0 ? 1 : -1;
-      wheelAcc.current = 0;
-      const next = stepZoom(cur.zoom, dir);
-      if (next === cur.zoom) return;
+      const cur = live.current;
       const box = track.current?.getBoundingClientRect();
-      const anchorX = e.clientX - el.getBoundingClientRect().left;
+      const anchorX = Math.max(NAMES_WIDTH, e.clientX - el.getBoundingClientRect().left);
       const anchorAt = box && box.width > 0
         ? Math.max(0, Math.min(cur.total, ((e.clientX - box.left) / box.width) * cur.total))
         : cur.at;
-      zoomTo(next, { at: anchorAt, x: anchorX });
+      pendingWheel.current = {
+        zoom: wheelZoom(pendingWheel.current?.zoom ?? cur.zoom, e.deltaY),
+        anchor: { at: anchorAt, x: anchorX },
+      };
+      if (wheelFrame.current) return;
+      wheelFrame.current = requestAnimationFrame(() => {
+        wheelFrame.current = 0;
+        const pending = pendingWheel.current;
+        pendingWheel.current = null;
+        if (pending) zoomTo(pending.zoom, pending.anchor);
+      });
     };
     el.addEventListener('wheel', onWheel, { passive: false });
-    return () => el.removeEventListener('wheel', onWheel);
+    return () => {
+      el.removeEventListener('wheel', onWheel);
+      cancelAnimationFrame(wheelFrame.current);
+      wheelFrame.current = 0;
+      pendingWheel.current = null;
+    };
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
@@ -240,26 +261,27 @@ export function MotionTimeline() {
 
   const recordingIndex = recordItem ? pointIndexAt(recordItem.read.motion!, ui.at) : -1;
   const scrollerWidth = scroller.current?.clientWidth ?? 0;
-  const { minor, major } = tickSpacing(total, scrollerWidth * z, ui.axis);
+  const trackWidth = Math.max(0, scrollerWidth - NAMES_WIDTH);
+  const { minor, major } = tickSpacing(total, trackWidth * z, ui.axis);
   const ticks = timeTicks(total, minor, major);
   return (
     <div data-testid="motion-timeline" className="flex flex-col gap-1 w-[640px] max-w-[calc(100vw-48px)] p-1 select-none">
       <div className="flex items-center gap-2">
-        <SegmentedControl options={AXES} className="w-32 shrink-0" value={ui.axis} onChange={v => { stop(); setZoom(1); pendingAnchor.current = null; setMotionUi({ axis: v as MotionAxis, at: 0 }); }} />
+        <SegmentedControl options={AXES} className="w-32 shrink-0" value={ui.axis} onChange={v => { stop(); dropWheel(); setZoom(1); pendingAnchor.current = null; setMotionUi({ axis: v as MotionAxis, at: 0 }); }} />
         <Button variant="ghost" size="sm" iconOnly aria-label={playhead !== null ? 'Stop' : 'Play all'} title={playhead !== null ? 'Stop' : 'Play all'}
           disabled={!rows.some(i => i.read.motion)} onClick={playhead !== null ? stop : play}>
           {playhead !== null ? <StopIcon className="w-4 h-4" /> : <PlayIcon className="w-4 h-4" />}
         </Button>
         <Button variant="ghost" size="sm" iconOnly aria-label="Zoom out" data-testid="motion-zoom-out"
-          disabled={zoom <= TIMELINE_ZOOMS[0]} onClick={() => zoomTo(stepZoom(zoom, -1))}>
+          disabled={zoom <= TIMELINE_ZOOMS[0]} onClick={() => { dropWheel(); zoomTo(stepZoom(zoom, -1)); }}>
           <MinusIcon className="w-4 h-4" />
         </Button>
         <Button variant="ghost" size="sm" iconOnly aria-label="Zoom in" data-testid="motion-zoom-in"
-          disabled={zoom >= TIMELINE_ZOOMS[TIMELINE_ZOOMS.length - 1]} onClick={() => zoomTo(stepZoom(zoom, 1))}>
+          disabled={zoom >= TIMELINE_ZOOMS[TIMELINE_ZOOMS.length - 1]} onClick={() => { dropWheel(); zoomTo(stepZoom(zoom, 1)); }}>
           <PlusIcon className="w-4 h-4" />
         </Button>
         <Button variant="ghost" size="sm" label="Fit" aria-label="Zoom to fit" data-testid="motion-zoom-fit"
-          disabled={zoom <= TIMELINE_ZOOMS[0]} onClick={() => zoomTo(TIMELINE_ZOOMS[0])} />
+          disabled={zoom <= TIMELINE_ZOOMS[0]} onClick={() => { dropWheel(); zoomTo(TIMELINE_ZOOMS[0]); }} />
         <span className="text-xs tabular-nums text-text w-24">{formatAt(ui.axis, at)} / {formatAt(ui.axis, total)}</span>
         <span className={cx('text-xs truncate', problem ? 'text-error' : 'text-text-secondary')}>
           {problem ?? (recordingIndex >= 0 ? `Recording key point ${recordingIndex + 1}. Design bar edits go into it. Esc ends.`
@@ -267,10 +289,10 @@ export function MotionTimeline() {
         </span>
       </div>
 
-      <div className="max-h-56 overflow-y-auto">
-        <div className="flex">
-          {/* Names column: one button per row, aligned with the tracks beside it. */}
-          <div className="w-[112px] shrink-0">
+      <div ref={scroller} data-testid="motion-scroller" className="max-h-56 overflow-auto">
+        <div data-testid="motion-content" className="flex" style={{ width: `calc(${NAMES_WIDTH}px + (100% - ${NAMES_WIDTH}px) * ${z})` }}>
+          {/* Names column: one button per row, aligned with the tracks beside it; stays put sideways. */}
+          <div className="sticky left-0 z-30 bg-bg w-[112px] shrink-0">
             <div className="h-6" />
             {rows.map((item) => {
               const { key } = item.element;
@@ -283,8 +305,7 @@ export function MotionTimeline() {
             })}
           </div>
 
-          <div ref={scroller} data-testid="motion-scroller" className="flex-1 min-w-0 overflow-x-auto">
-            <div data-testid="motion-track" className="relative overflow-x-clip" style={{ width: `${z * 100}%` }}>
+          <div data-testid="motion-track" data-zoom={z} className="flex-1 min-w-0 relative overflow-x-clip">
               {/* Ruler: drag to scrub */}
               <div ref={track} data-testid="motion-ruler" className="relative h-6 border-b border-stroke cursor-ew-resize" onPointerDown={scrub} onPointerMove={scrub}>
                 {ticks.map(({ v, major }) => (
@@ -329,7 +350,6 @@ export function MotionTimeline() {
                   </div>
                 );
               })}
-            </div>
           </div>
         </div>
       </div>
