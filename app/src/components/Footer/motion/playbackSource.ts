@@ -4,7 +4,7 @@
  * (design: docs/plans/2026-12-17-motion-shared-triggers). A value it cannot model (a variable, a call, a spread, an
  * unresolved clock or token, or a multi-animation list) keeps its exact source text and comes back with `problem`.
  */
-import { readObject, type LitObject } from './objectLiteral';
+import { readObject, type LitEntry, type LitObject } from './objectLiteral';
 
 export type Mode = 'scroll' | 'once' | 'loop';
 export type Definition = {
@@ -70,9 +70,63 @@ const NAME = /^-?[A-Za-z_][\w-]*$/;
 const FUNCTION = /^-?[a-z_][\w-]*\([\s\S]*\)$/i;
 const TIMING_FN = /^(?:cubic-bezier|steps|linear)\([\s\S]*\)$/;
 const UNRESOLVED_FN = /^(?:calc|var|min|max|clamp|env)\([\s\S]*\)$/i;
-const ANIMATION_RE = /\banimation\s*[:=]\s*\{/g;
 
 type Parsed = Omit<Definition, 'file' | 'text'>;
+
+/** The index past spaces and comments at `i` (no code is evaluated). */
+function skipBlank(src: string, i: number): number {
+  while (i < src.length) {
+    if (/\s/.test(src[i])) { i++; continue; }
+    if (src.startsWith('//', i)) { const n = src.indexOf('\n', i); i = n < 0 ? src.length : n + 1; continue; }
+    if (src.startsWith('/*', i)) { const n = src.indexOf('*/', i + 2); i = n < 0 ? src.length : n + 2; continue; }
+    break;
+  }
+  return i;
+}
+
+/** The index past the quoted string at `i` (a backslash escapes the next character). */
+function stringEnd(src: string, i: number): number {
+  const quote = src[i];
+  let j = i + 1;
+  while (j < src.length && src[j] !== quote) j += src[j] === '\\' ? 2 : 1;
+  return Math.min(j + 1, src.length);
+}
+
+/** The `{` indices of literal `animation: {` / `animation = {` maps at code level; comments and strings are skipped. */
+function animationMaps(src: string): number[] {
+  const opens: number[] = [];
+  for (let i = 0; i < src.length;) {
+    const c = src[i];
+    if (c === '/' && (src[i + 1] === '/' || src[i + 1] === '*')) { i = skipBlank(src, i); continue; }
+    if (c === '"' || c === "'" || c === '`') {
+      const end = stringEnd(src, i);
+      if (c !== '`' && src.slice(i + 1, end - 1).replace(/\\(.)/g, '$1') === 'animation') {
+        const j = skipBlank(src, end);
+        if (src[j] === ':') {
+          const open = skipBlank(src, j + 1);
+          if (src[open] === '{') opens.push(open);
+        }
+      }
+      i = end;
+      continue;
+    }
+    if (/[A-Za-z_$]/.test(c)) {
+      let j = i + 1;
+      while (j < src.length && /[\w$]/.test(src[j])) j++;
+      if (src.slice(i, j) === 'animation') {
+        const sep = skipBlank(src, j);
+        if (src[sep] === ':' || (src[sep] === '=' && src[sep + 1] !== '=')) {
+          const open = skipBlank(src, sep + 1);
+          if (src[open] === '{') { opens.push(open); i = open + 1; continue; }
+        }
+      }
+      i = j;
+      continue;
+    }
+    i++;
+  }
+  return opens;
+}
 
 function base(name = ''): Parsed {
   return {
@@ -139,10 +193,10 @@ function parseShorthand(value: string): Parsed {
 }
 
 /** Reads one animation map entry into a definition; non-string values stay unsafe with their source text. */
-function readEntry(file: string, src: string, entry: { key: string; start: number; end: number; value: { kind: string; value?: string } }): Definition {
+function readEntry(file: string, src: string, entry: LitEntry): Definition {
   const text = src.slice(entry.start, entry.end);
   if (entry.value.kind === 'string') {
-    return { file, text, ...parseShorthand(entry.value.value ?? '') };
+    return { file, text, ...parseShorthand(entry.value.value) };
   }
   const what = entry.value.kind === 'code' ? 'code value' : entry.value.kind;
   return {
@@ -151,21 +205,30 @@ function readEntry(file: string, src: string, entry: { key: string; start: numbe
   };
 }
 
+/** Marks every definition merged so far that has no problem yet: a later unreadable map or spread may shadow it. */
+function poison(found: Map<string, Definition>, problem: (key: string) => string): void {
+  for (const [key, def] of found) {
+    if (!def.problem) found.set(key, { ...def, problem: problem(key) });
+  }
+}
+
 /** All playback definitions by utility suffix across files in merge order; a later file (or later map in a file) wins.
- *  A missing file is null. A spread/shorthand in an animation map marks every definition merged before it unsafe. */
+ *  A missing file is null. A spread/shorthand or a map `readObject` cannot parse marks every definition merged before it
+ *  unsafe, since it may shadow any of them. */
 export function definitions(files: [string, string | null][]): Map<string, Definition> {
   const found = new Map<string, Definition>();
   for (const [file, src] of files) {
     if (src == null) continue;
-    for (const m of src.matchAll(ANIMATION_RE)) {
+    for (const open of animationMaps(src)) {
       let obj: LitObject;
-      try { obj = readObject(src, m.index! + m[0].length - 1); } catch { continue; }
+      try { obj = readObject(src, open); } catch {
+        poison(found, key => `malformed animation map in ${file} may shadow ${key}`);
+        continue;
+      }
       for (const e of obj.entries) {
         if (!e.key) {
           // A spread or shorthand could override any name already merged, so nothing before it is provable.
-          for (const [key, def] of found) {
-            if (!def.problem) found.set(key, { ...def, problem: `ambiguous spread in ${file} may override ${key}` });
-          }
+          poison(found, key => `ambiguous spread in ${file} may override ${key}`);
           continue;
         }
         found.set(e.key, readEntry(file, src, e));

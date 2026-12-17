@@ -100,4 +100,33 @@ describe('definitions', () => {
     expect(d.get('a')).toMatchObject({ file: 'second.mjs', name: 'second', ms: 3000 })
     expect(d.get('b')).toMatchObject({ file: 'first.mjs', name: 'first', ms: 2000 })
   })
+
+  it('marks earlier definitions shadowed by a malformed map', () => {
+    const crossFile = definitions([
+      ['first.mjs', "const animation = { a: 'fade 1s', b: 'spin 2s' }"],
+      ['broken.mjs', "const animation = { c: 'fade 1s'"],
+    ])
+    expect(crossFile.get('a')!.problem).toMatch(/malformed animation map/i)
+    expect(crossFile.get('b')!.problem).toMatch(/malformed animation map/i)
+    expect(crossFile.get('c')).toBeUndefined()
+    const sameFile = definitions([
+      ['p.mjs', "const animation = { a: 'fade 1s' }\nconst animation = { b: "],
+    ])
+    expect(sameFile.get('a')!.problem).toMatch(/malformed animation map/i)
+  })
+
+  it('ignores candidate maps inside comments and strings and reads a quoted key map', () => {
+    const text = [
+      "// const animation = { c: 'fade 1s' }",
+      "/* animation: { d: 'spin 2s' } */",
+      'const note = "animation: { e: \'fade 1s\' }"',
+      "const template = `animation: { f: 'fade 1s' }`",
+      "export default { 'animation': { a: 'fade 1s' } }",
+      "const animation = { g: 'spin 2s' }",
+    ].join('\n')
+    const d = definitions([['p.mjs', text]])
+    expect([...d.keys()]).toEqual(['a', 'g'])
+    expect(d.get('a')).toMatchObject({ name: 'fade', ms: 1000, problem: null })
+    expect(d.get('g')).toMatchObject({ name: 'spin', ms: 2000, problem: null })
+  })
 })
