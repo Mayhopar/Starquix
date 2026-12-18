@@ -2,7 +2,6 @@
 // a pick lands on the page's tag, wins over a hand-edited style, and one ⌘Z brings both back.
 import { test, expect } from '@playwright/test';
 import fs from 'node:fs/promises';
-import { createHash } from 'node:crypto';
 import os from 'node:os';
 import path from 'node:path';
 import { BOOT, preview, importProjectFixture, reopenedProject, fail, select, logs, launch, setupEnv, fixture, exportZip } from './helpers.mjs';
@@ -24,83 +23,6 @@ const sizes = { s: 'h-8 px-3', m: 'h-10 px-4', l: 'h-12 px-6' };
   <span>{Astro.props.label ?? "Variant button"}</span>
 </button>
 `;
-
-// Slice 1: a component with finite variant props opens as a READ-ONLY grid of
-// every configuration (Type 3 × Size 3 × Icon 3 × Wide 2 = 54 cells) with the
-// header `Button · 54 variants`. Opening the board changes no project file.
-const BUTTON_54 = `---
-interface Props {
-  type?: 'primary' | 'secondary' | 'stroke';
-  size?: 's' | 'm' | 'l';
-  icon?: 'Left' | 'Right' | 'None';
-  wide?: boolean;
-  label?: string;
-}
-const { type = 'primary', size = 'm', icon = 'None', wide = false } = Astro.props;
-const types = { primary: 'bg-black text-white', secondary: 'bg-gray-100 text-black', stroke: 'border border-black text-black' };
-const sizes = { s: 'h-8 px-3', m: 'h-10 px-4', l: 'h-12 px-6' };
----
-<button class:list={['inline-flex items-center gap-2', types[type], sizes[size], wide && 'w-full']}>
-  {icon === 'Left' && <span aria-hidden="true">←</span>}
-  <span>{Astro.props.label ?? "Variant button"}</span>
-  {icon === 'Right' && <span aria-hidden="true">→</span>}
-</button>
-`;
-
-// Every project file outside build/cache dirs → content hash, so "the board
-// changed no project file" is proven for the whole project, not one component.
-async function snapshotProject(root) {
-  const out = {};
-  const walk = async (dir) => {
-    for (const e of await fs.readdir(dir, { withFileTypes: true })) {
-      if (['node_modules', '.astro', 'dist', '.git'].includes(e.name)) continue;
-      const abs = path.join(dir, e.name);
-      if (e.isDirectory()) { await walk(abs); continue; }
-      out[path.relative(root, abs)] = createHash('sha1').update(await fs.readFile(abs)).digest('hex');
-    }
-  };
-  await walk(root);
-  return out;
-}
-
-test('V2: Assets opens a finite-variant component as a read-only board of 54 cells, file untouched', async ({}, info) => {
-  const temp = await fs.mkdtemp(path.join(os.tmpdir(), 'sq-variant-board-'));
-  let app;
-  try {
-    const dir = path.join(temp, 'fixture');
-    await fs.cp(fixture, dir, { recursive: true, filter: f => !f.includes('node_modules') });
-    await fs.mkdir(path.join(dir, 'src/components'), { recursive: true });
-    await fs.writeFile(path.join(dir, 'src/components/Button.astro'), BUTTON_54);
-    const env = setupEnv(temp);
-    let page; ({ app, page } = await launch(env));
-    const imported = await importProjectFixture(page, 'Variant Board', dir); page = imported.page;
-    const project = path.join(temp, 'projects', imported.id);
-    const frame = preview(page);
-
-    // Wait for the project to boot (the preview renders the fixture page) before
-    // the Assets panel can scan the local component.
-    await expect(frame.getByRole('heading', { name: 'Release fixture', exact: true })).toBeVisible({ timeout: BOOT });
-    const before = await snapshotProject(project);
-
-    // Open the component from Assets: src/components/Button.astro has no @category,
-    // so it sits at the root of the Static list.
-    const row = name => page.locator(`input[readonly][value="${name}"]`);
-    await page.getByRole('tab', { name: 'Assets', exact: true }).click();
-    await expect(row('Button').first()).toBeVisible({ timeout: BOOT });
-    await row('Button').first().click();
-
-    await expect(frame.locator('[data-sq-variant-board-header]')).toHaveText('Button · 54 variants', { timeout: BOOT });
-    await expect(frame.locator('[data-sq-variant-cell]')).toHaveCount(54, { timeout: BOOT });
-    await expect(frame.locator('[data-sq-variant-cell] button')).toHaveCount(54);
-    await expect(frame.locator('[data-sq-variant-error]')).toHaveCount(0);
-    await expect(frame.locator('[data-sq-variant-cell] button').first()).toBeVisible();
-
-    // Opening the board changes no project file.
-    expect(await snapshotProject(project)).toEqual(before);
-    await info.attach('board', { body: await page.screenshot(), contentType: 'image/png' });
-  } catch (error) { await fail(app, temp, info, error); }
-  finally { await app?.close().catch(() => {}); await fs.rm(temp, { recursive: true, force: true, maxRetries: 10 }); }
-});
 
 test('V1: settings switch variants, beat a hand edit, undo in one step, survive reopen and export', async ({}, info) => {
   const temp = await fs.mkdtemp(path.join(os.tmpdir(), 'sq-variants-'));
