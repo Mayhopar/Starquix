@@ -291,7 +291,7 @@ describe('insertLocalDrawnElement — failures', () => {
   it('write {success:false}: toast.error, NO pending selection, false', async () => {
     writeInsert.mockResolvedValue({ success: false, insertedLine: 0, file: PAGE });
     const res = await insertLocalDrawnElement(args());
-    expect(res).toMatchObject({ ok: false, reason: expect.stringContaining("Couldn't add the shape") });
+    expect(res).toMatchObject({ ok: false, reason: expect.stringContaining("Not saved. Couldn't add the shape") });
     expect(toast.error).toHaveBeenCalled();
     expect(peekLocalPendingSelection()).toBeNull();
   });
@@ -308,7 +308,7 @@ describe('insertLocalDrawnElement — failures', () => {
     writeInsert.mockRejectedValue(new Error('unbalanced span'));
     const res = await insertLocalDrawnElement(args());
     expect(res).toMatchObject({ ok: false, reason: expect.stringContaining('unbalanced span') });
-    expect(toast.error).toHaveBeenCalledWith(expect.stringMatching(/^Couldn't add the shape/));
+    expect(toast.error).toHaveBeenCalledWith(expect.stringMatching(/^Not saved\. Couldn't add the shape/));
     expect(peekLocalPendingSelection()).toBeNull();
     // Guard must not stay stuck after the failure.
     writeInsert.mockResolvedValue({ success: true, insertedLine: 13, file: PAGE });

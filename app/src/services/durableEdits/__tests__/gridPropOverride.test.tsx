@@ -17,8 +17,8 @@ import { projectFsRuntime } from '@/test/projectFsRuntime';
 import { resetClassWriteBaselines } from '@/services/classWriteBaseline';
 
 const CARD = 'src/components/Cards.astro';
-const KEY = `${CARD}:3:1~s4db83f82b016cfb0`;
-const TARGET = { hops: [], element: { file: CARD, line: 3, column: 1 }, tagName: 'li', kind: 'class' };
+const KEY = `${CARD}:2:1~s4db83f82b016cfb0`;
+const TARGET = { hops: [], element: { file: CARD, line: 2, column: 1 }, tagName: 'li', kind: 'class' };
 const h = vi.hoisted(() => ({ planned: [] as Array<{ key?: string; value: string | null }>, stamped: [] as string[] }));
 vi.mock('@/services/durableEdits/propOverrideCommands', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/services/durableEdits/propOverrideCommands')>()),
@@ -44,7 +44,7 @@ it.each([
   ['SET_GRID_SPAN', 'lg:col-span-2', '', 'p-5 lg:col-span-2'],
 ] as const)('%s on a card inside a placed component is planned as a page prop', async (type, gridColumn, gridRow, classes) => {
   // Selecting the card registers it; the drag / resize comes later.
-  const register: EditorCommand = { type: 'REGISTER_SOURCE_ELEMENT', sourceKey: KEY, classes: 'p-5 lg:col-span-3', sourceLocation: { file: CARD, line: 3, column: 1 } };
+  const register: EditorCommand = { type: 'REGISTER_SOURCE_ELEMENT', sourceKey: KEY, classes: 'p-5 lg:col-span-3', sourceLocation: { file: CARD, line: 2, column: 1 } };
   await acceptEditorCommands(doc, [register]);
   h.planned.length = 0; h.stamped.length = 0;
   await acceptEditorCommands(doc, [{ type, key: KEY, gridColumn, gridRow }]);

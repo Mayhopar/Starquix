@@ -17,6 +17,7 @@ export type GuideFixture = {
   nodeOffset: number; baseline?: string; value: string; expectedSource: string | null;
   expectedReason?: import('./sq-editable-capabilities.js').ReasonCode;
   rendered: { selector: string; attribute?: string; value: string }[];
+  dependencies?: Record<string, string>;
 };
 export const editableFixtures: GuideFixture[];
 export function renderEditableGuide(): string;

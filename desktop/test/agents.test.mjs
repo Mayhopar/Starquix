@@ -72,6 +72,16 @@ it.skipIf(win)('claude shim: the real claude further down PATH, --mcp-config=<js
     { env: { PATH: `${hook.shims}:${path.join(h, 'bin')}:/usr/bin:/bin` } }).toString().split('\n');
   expect(out.slice(0, 5)).toEqual([`--mcp-config=${JSON.stringify({ mcpServers: { starquix: { command: m.launcher } } })}`, '--settings', path.join(h, '.starquix-mcp', 'claude-editability.json'), 'fix the header', '-p']);
 });
+it.skipIf(win)('claude shim keeps a user --settings as an additive load after the Starquix hook settings', async () => {
+  const h = await home(); const { m } = host(h); const hook = m.writeShellHook();
+  await fakeAgent(path.join(h, 'bin'), 'claude');
+  const userSettings = path.join(h, 'my-claude-settings.json');
+  const out = execFileSync(path.join(hook.shims, 'claude'), ['--settings', userSettings, 'prompt'],
+    { env: { PATH: `${hook.shims}:${path.join(h, 'bin')}:/usr/bin:/bin` } }).toString().split('\n');
+  // Claude's --settings loads MORE settings (additive), so both the injected
+  // hook file and the user's own file reach the binary, in that order.
+  expect(out.slice(0, 6)).toEqual([`--mcp-config=${JSON.stringify({ mcpServers: { starquix: { command: m.launcher } } })}`, '--settings', path.join(h, '.starquix-mcp', 'claude-editability.json'), '--settings', userSettings, 'prompt']);
+});
 it.skipIf(win)('codex shim: -c mcp_servers.starquix.command="<launcher>"', async () => {
   const h = await home(); const { m } = host(h); const hook = m.writeShellHook();
   await fakeAgent(path.join(h, 'bin'), 'codex');

@@ -15,7 +15,12 @@ for (const f of editableFixtures) test(f.id, async ({}, info) => {
     await fs.cp(fixture, dir, { recursive: true, filter: f => !f.includes('node_modules') });
     await fs.mkdir(path.join(dir, 'src/components'), { recursive: true });
     await fs.writeFile(path.join(dir, 'src/components/Fixture.astro'), f.source);
-    await fs.writeFile(path.join(dir, 'src/components/Button.astro'), '---\ninterface Props {\n  count?: 2 | 3;\n  wide?: boolean;\n}\nconst { count = 2 } = Astro.props;\n---\n<button>{Astro.props.count ?? 2}</button>');
+    // Single-source supporting files: the fixture carries every dependency it
+    // needs to execute (never a hand-rolled copy here).
+    for (const [rel, content] of Object.entries(f.dependencies ?? {})) {
+      await fs.mkdir(path.dirname(path.join(dir, rel)), { recursive: true });
+      await fs.writeFile(path.join(dir, rel), content);
+    }
     // Valid visible images, no external service dependency.
     for (const name of ['a.png', 'b.png']) await fs.copyFile(path.join(dir, 'public/original.png'), path.join(dir, 'public', name));
     ({ app, page } = await launch(setupEnv(temp)));
@@ -24,6 +29,15 @@ for (const f of editableFixtures) test(f.id, async ({}, info) => {
     const file = path.join(temp, 'projects', imported.id, 'src/components/Fixture.astro');
     const read = () => fs.readFile(file, 'utf8');
     const check = () => runChecker(process.execPath, checker, [file]);
+    // A refused field: the checker and the agent hook report the same reason,
+    // and the authored file is untouched (the editor never silently rewrites it).
+    const assertRefused = async () => {
+      const result = await check();
+      expect(result.diagnostics.some(d => d.code === f.expectedReason && d.field === f.field)).toBe(true);
+      const hook = await runPostWriteCheck({ hook_event_name: 'PostToolUse', tool_name: 'Edit', tool_input: { file_path: file } }, () => check());
+      expect(hook.message).toContain(f.expectedReason);
+      expect(await read()).toBe(f.source);
+    };
     await page.evaluate(() => window.dispatchEvent(new CustomEvent('sq:go-to-source-component', { detail: { path: 'src/components/Fixture.astro' } })));
     const frame = preview(page);
     // A component invocation renders its child tagged with the CHILD file
@@ -48,6 +62,7 @@ for (const f of editableFixtures) test(f.id, async ({}, info) => {
       await input.fill(f.value);
       await page.getByTestId('design-bar').getByRole('button', { name: 'Apply', exact: true }).click();
     } else if (f.field === 'text') {
+      if (f.expectedSource === null) { await assertRefused(); return; }
       // Enter edits a childless element; an inline-markup owner (<p>Hello
       // <strong>there</strong></p>) is childless for block purposes and is
       // edited by double-clicking it.
@@ -65,11 +80,13 @@ for (const f of editableFixtures) test(f.id, async ({}, info) => {
       await expect(page.getByTestId('instance-settings')).toBeVisible({ timeout: BOOT });
       await page.getByTestId('instance-settings').getByRole('button', { name: f.value, exact: true }).click();
     } else if (f.field === 'src' || f.field === 'alt') {
+      if (f.expectedSource === null) { await assertRefused(); return; }
       // The image Fill surface keeps src/alt behind its property popover.
       await page.getByRole('button', { name: 'Edit image Fill', exact: true }).click();
       const input = page.getByRole('textbox', { name: f.field === 'src' ? 'Image URL' : 'Image description', exact: true });
       await input.fill(f.value); await input.press('Enter');
     } else {
+      if (f.expectedSource === null) { await assertRefused(); return; }
       const input = page.getByLabel('Link URL or page', { exact: true });
       await input.fill(f.value); await input.press('Enter');
     }

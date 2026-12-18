@@ -103,7 +103,7 @@ describe('PagesContext.renamePage (local)', () => {
     await act(async () => {
       result.current.pages.renamePage(otherId, 'Team');
     });
-    expect(toast.error).toHaveBeenCalledWith(expect.stringMatching(/^Couldn't rename the page/));
+    expect(toast.error).toHaveBeenCalledWith(expect.stringMatching(/^Not saved\. Couldn't rename the page/));
   });
 
   it('non-local pin: renamePage still edits the doc', async () => {

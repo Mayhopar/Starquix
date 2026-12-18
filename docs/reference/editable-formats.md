@@ -211,6 +211,14 @@ import Button from './Button.astro';
 
 Editable field: prop:count. Example requested value: "3".
 
+### conditional-icon
+
+```astro
+{true && <svg class="w-4" />}
+```
+
+Editable field: classes. Example requested value: "w-6".
+
 ### class-refusal-0
 
 ```astro
@@ -278,3 +286,37 @@ const type = 'primary';
 ```
 
 Unsupported classes: ambiguous-source. Edit this field in source.
+
+### media-dynamic-src
+
+```astro
+---
+const user = {};
+const lookup = (u) => '/a.png';
+---
+<img src={lookup(user)} alt="A" />
+```
+
+Unsupported src: dynamic-expression. Edit this field in source.
+
+### link-dynamic
+
+```astro
+---
+const route = '/about';
+---
+<a href={route}>About</a>
+```
+
+Unsupported href: dynamic-expression. Edit this field in source.
+
+### text-dynamic
+
+```astro
+---
+const label = 'Hello';
+---
+<p>{label}</p>
+```
+
+Unsupported text: dynamic-expression. Edit this field in source.

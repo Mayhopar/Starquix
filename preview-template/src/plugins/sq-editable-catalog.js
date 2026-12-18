@@ -30,6 +30,23 @@ export const classRefusalFixtures = [
   baseline: undefined, requestedValue: 'p-8', expectedCapability: { writable: false, code, reason },
   expectedRefusal: reason, expectedRendered: { unchanged: true },
 }));
+/** Field-level negative fixtures: the field's own control locks, and the CLI/
+ *  agent checker reports the same reason, without evaluating any expression. */
+export const fieldRefusalFixtures = [
+  { id: 'media-dynamic-src', field: 'src', file: 'src/components/Fixture.astro',
+    source: "---\nconst user = {};\nconst lookup = (u) => '/a.png';\n---\n<img src={lookup(user)} alt=\"A\" />",
+    selectedNode: { start: 0, tagName: 'img' }, baseline: undefined, requestedValue: '/b.png',
+    expectedCapability: { writable: false, code: 'dynamic-expression' }, expectedRefusal: 'src is a dynamic expression — edit it in the Source tab.', expectedRendered: { unchanged: true } },
+  { id: 'link-dynamic', field: 'href', file: 'src/components/Fixture.astro',
+    source: "---\nconst route = '/about';\n---\n<a href={route}>About</a>",
+    selectedNode: { start: 0, tagName: 'a' }, baseline: undefined, requestedValue: '/team',
+    expectedCapability: { writable: false, code: 'dynamic-expression' }, expectedRefusal: 'href is a dynamic expression — edit it in the Source tab.', expectedRendered: { unchanged: true } },
+  { id: 'text-dynamic', field: 'text', file: 'src/components/Fixture.astro',
+    source: "---\nconst label = 'Hello';\n---\n<p>{label}</p>",
+    selectedNode: { start: 0, tagName: 'p' }, baseline: undefined, requestedValue: 'New',
+    expectedCapability: { writable: false, code: 'dynamic-expression' }, expectedRefusal: 'text is a dynamic expression ({…}) — edit it in the Source tab.', expectedRendered: { unchanged: true } },
+];
+
 /** Field fixtures exercise the existing source/prop writers, with no expression evaluation. */
 const fieldFixture = (id, field, source, requestedValue, output, writer = 'literal') => ({
   id, field, file: 'src/components/Fixture.astro', source,
@@ -47,10 +64,23 @@ export const fieldCatalog = [
   fieldFixture('media-instance-fallback', 'src', '<img src={Astro.props.src ?? "/a.png"} />', '/b.png', '<img src={Astro.props.src ?? "/b.png"} />', 'instance-fallback'),
   fieldFixture('link-literal', 'href', '<a href="/about">About</a>', '/team', '<a href="/team">About</a>'),
   fieldFixture('component-prop', 'prop:count', '<Button count={2} wide={false} />', 3, '<Button count={3} wide={false} />', 'component-prop'),
+  // Conditional presence is not itself a reason to lock styling an authored node.
+  { id: 'conditional-icon', field: 'classes', file: 'src/components/Fixture.astro', source: '{true && <svg class="w-4" />}',
+    selectedNode: { start: 8, tagName: 'svg' }, requestedValue: 'w-6',
+    expectedCapability: { writable: true, writer: 'literal', grammar: 'conditional-icon' },
+    expectedWrittenSource: '{true && <svg class="w-6" />}', expectedRendered: { classes: 'w-6' } },
 ];
 
+/** Supporting files a fixture needs to execute — the guide and Electron suite
+ *  import the same bytes, never a hand-rolled copy in the test. */
+const fixtureDependencies = {
+  'prop:count': {
+    'src/components/Button.astro': "---\ninterface Props {\n  count?: 2 | 3;\n  wide?: boolean;\n}\nconst { count = 2 } = Astro.props;\n---\n<button>{Astro.props.count ?? 2}</button>",
+  },
+};
+
 /** Public executable inputs: guide and Electron tests consume the same bytes. */
-export const editableFixtures = [...editableCatalog, ...fieldCatalog, ...classRefusalFixtures].map(f => {
+export const editableFixtures = [...editableCatalog, ...fieldCatalog, ...classRefusalFixtures, ...fieldRefusalFixtures].map(f => {
   const id = f.id === 'media-literal' ? `${f.id}-${f.field}` : f.id;
   let source = f.source, expectedSource = f.expectedWrittenSource ?? null;
   // Supply runtime dependencies without asking the analyzer to evaluate anything.
@@ -72,6 +102,7 @@ export const editableFixtures = [...editableCatalog, ...fieldCatalog, ...classRe
   return { id, source, field: f.field, nodeOffset, baseline: f.baseline, value, expectedSource,
     ...(f.expectedCapability.writable ? {} : { expectedReason: f.expectedCapability.code }),
     rendered: expectedSource === null ? [] : [{ selector, ...(attribute ? { attribute } : {}), value: f.id === 'text-inline' ? 'Hello friend' : value }],
+    ...(fixtureDependencies[f.field] ? { dependencies: fixtureDependencies[f.field] } : {}),
   };
 });
 export function renderEditableGuide() {

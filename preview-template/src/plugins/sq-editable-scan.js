@@ -103,23 +103,25 @@ export function byteToCodeUnitMap(source) {
 
 // The browser build of @astrojs/compiler must be initialized with its WASM
 // before parse; the Node build parses directly (no `initialize` export). Cache
-// the promise so every scan shares one initialization.
+// only on success so a failed WASM load can retry, and probe first so an
+// already-initialized caller (the browser-compiler unit test stubs fetch and
+// initializes through the app) is reused rather than re-initialized.
 let loadCompiler;
 function initializedParser() {
-  loadCompiler ??= (async () => {
-    const compiler = await import('@astrojs/compiler');
-    if (typeof compiler.initialize === 'function') {
+  if (!loadCompiler) {
+    loadCompiler = (async () => {
+      const compiler = await import('@astrojs/compiler');
       try {
+        await compiler.parse('<div />', { position: true });
+        return compiler.parse;
+      } catch (error) {
+        if (typeof compiler.initialize !== 'function' || !/initialize/i.test(String(error?.message ?? error))) throw error;
         const wasm = await import('@astrojs/compiler/astro.wasm?url');
         await compiler.initialize({ wasmURL: wasm.default });
-      } catch {
-        // Non-Vite contexts (the browser-compiler unit test, a caller that
-        // already initialized it) cannot resolve the `?url` asset; parse
-        // below then either works or surfaces the compiler's own error.
+        return compiler.parse;
       }
-    }
-    return compiler.parse;
-  })();
+    })().catch(error => { loadCompiler = undefined; throw error; });
+  }
   return loadCompiler;
 }
 

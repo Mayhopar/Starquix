@@ -37,6 +37,15 @@ export async function loadSelectionCapabilities(target: { file: string; start: n
 /** Called only inside existing durable preparation, after current source resolution. */
 export async function assertSourceCapability(source: string, loc: SourceLocation, field: Field | Operation, baseClasses?: string) {
   const result = await analyzeTag(sourceOffset(source, loc), { file: loc.file, source, baseClasses });
-  const capability = field in result.operations ? result.operations[field as Operation] : result.fields[field as Field];
-  if (!capability?.writable) throw new Error(`Not saved. ${capability && !capability.writable ? capability.reason : 'This field has no authored owner.'}`);
+  const isOperation = field in result.operations;
+  const capability = isOperation ? result.operations[field as Operation] : result.fields[field as Field];
+  if (capability?.writable) return;
+  // Structure operations are the structural writer's call: it widens a
+  // whole expression (a `{cond && <el/>}` guard or a `.map()` body) and
+  // throws for anything it cannot relocate. The analyzer's operation lock
+  // (`loop-structure`, `unowned-content`) is a UI-level hint, not an
+  // acceptance gate — refusing here regressed wrap/unwrap/move of guarded
+  // and loop-authored markup the writer has always handled.
+  if (isOperation && (capability?.code === 'loop-structure' || capability?.code === 'unowned-content')) return;
+  throw new Error(`Not saved. ${capability?.reason ?? 'This field has no authored owner.'}`);
 }
