@@ -9,7 +9,7 @@ import { prepareSourceGesture } from './sourceGesture';
 /** Source-only edits use the same project acceptance lane as document edits. */
 /** `origin`: the surface the gesture was made on, when it waited for its write
  *  turn while the user moved on (default: the current surface). */
-export async function acceptStructuralOperations(operations: StructuralOp[], options: { doc?: Y.Doc; masterWrite?: boolean; origin?: LocalWriteOrigin } = {}) {
+export async function acceptStructuralOperations(operations: StructuralOp[], options: { doc?: Y.Doc; masterWrite?: boolean; origin?: LocalWriteOrigin; validateFiles?: (files: readonly import('./types').DurableFileChange[]) => Promise<void> } = {}) {
   const projectId = options.doc?.getMap('meta').get('projectId') as string | undefined ?? getActiveSaveProjectId();
   if (!projectId) throw new Error('Project storage is not ready');
   const origin = options.origin ?? captureLocalWriteOrigin();
@@ -29,7 +29,7 @@ export async function acceptStructuralOperations(operations: StructuralOp[], opt
         results.push(await gesture.apply(op));
       }
       return [...gesture.files.values()];
-    }, options.doc);
+    }, options.doc, undefined, undefined, { validateFiles: options.validateFiles });
     for (const result of results) result.sourceFiles = accepted.files;
     void finishAcceptedFiles(accepted);
     return results;

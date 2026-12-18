@@ -269,7 +269,7 @@ const pageCommands = {
       replaceAll: z.boolean().optional().describe('Replace every occurrence'),
     }),
     description:
-      'Edit any project source file by exact string replacement (imports, frontmatter, expressions, markup the element tools cannot reach). Read it first with read_file. Prefer update_element_by_key for classes/text. Undoable with ⌘Z.',
+      'Edit any project source file by exact string replacement (imports, frontmatter, expressions, markup the element tools cannot reach). Read it first with read_file. Prefer update_element_by_key for classes/text. Undoable with ⌘Z. The complete resulting Astro file must use supported editable markup; existing unsupported regions are reported.',
     category: 'page' as const,
   },
 
@@ -279,7 +279,7 @@ const pageCommands = {
       content: z.string().describe('The whole new file content'),
     }),
     description:
-      'Create or overwrite a whole project file (new component, layout, page, style). A new file under src/pages is a page at once (the result names its page id). For small changes use edit_file. Undoable with ⌘Z.',
+      'Create or overwrite a whole project file (new component, layout, page, style). A new file under src/pages is a page at once (the result names its page id). For small changes use edit_file. Undoable with ⌘Z. The complete resulting Astro file must use supported editable markup; existing unsupported regions are reported.',
     category: 'page' as const,
   },
 

@@ -3,7 +3,7 @@ import { db } from '@/db';
 import { acceptStoredEdit, closeLaneReadScope, getDurableProjectState, openLaneReadScope } from './store';
 import { isLayoutNeutral } from './layoutNeutral';
 import { getDurableEditStatus, publishDurableEditStatus } from './status';
-import type { AcceptedEdit, MaterializationCommand } from './types';
+import type { AcceptedEdit, DurableFileChange, MaterializationCommand } from './types';
 import { noteLocalAcceptedSourceRevision } from '@/utils/localPageSync';
 import { prepareClassIdentities } from './prepareClassIdentity';
 import { getActiveSaveProjectId } from '@/services/pendingProjectMutations';
@@ -23,6 +23,8 @@ export interface AcceptProjectEditInput {
   /** Read-only preparation runs in this same lane, after earlier acceptance.
    * May materialize through precedingRevision; must not await this lane's tail. */
   prepare?(precedingRevision: number): Promise<void>;
+  /** Optional caller policy over final prepared bytes, before journal/live-doc effects. */
+  validateFiles?(files: readonly DurableFileChange[]): Promise<void>;
   /** A system edit (e.g. a fresh doc's default seed), not a user gesture:
    * leaving the project never waits for it. */
   background?: boolean;
@@ -111,6 +113,18 @@ export function acceptProjectEdit(doc: Y.Doc, input: AcceptProjectEditInput): Pr
         || (command.kind === 'file-batch' && isLocalProjectId(projectId)))) {
         const active = getActiveSaveProjectId();
         if (active !== null && active !== projectId) throw new Error('Another project is active');
+      }
+      if (input.validateFiles) {
+        const files = new Map<string, DurableFileChange>();
+        for (const command of input.commands) {
+          const changes = command.kind === 'file-batch' ? command.payload.files
+            : 'preparedFiles' in command.payload ? command.payload.preparedFiles ?? [] : [];
+          for (const change of changes) {
+            const previous = files.get(change.file);
+            files.set(change.file, previous ? { ...change, beforeSource: previous.beforeSource } : change);
+          }
+        }
+        await input.validateFiles([...files.values()]);
       }
       pm('acc:identities');
       closeLaneReadScope(projectId);

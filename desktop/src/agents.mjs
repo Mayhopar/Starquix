@@ -114,6 +114,8 @@ PATH="$SQ_SHIMS:$PATH"
 export function createMcpHost({ relayHome, execPath, script, platform = process.platform }) {
   const win = platform === 'win32';
   const identityFile = path.join(relayHome, 'daemon.json');
+  const checkLauncher = path.join(relayHome, 'bin', win ? 'starquix.cmd' : 'starquix');
+  const checkScript = path.join(path.dirname(script), 'starquix.mjs');
   const launcher = path.join(relayHome, 'bin', win ? 'starquix-mcp.cmd' : 'starquix-mcp');
   /** Windows: what an agent's MCP config runs (an .exe + env); elsewhere the launcher itself, so null. */
   const server = win ? { command: execPath, args: [script], env: { ELECTRON_RUN_AS_NODE: '1' } } : null;
@@ -124,7 +126,7 @@ export function createMcpHost({ relayHome, execPath, script, platform = process.
 
 
   return {
-    launcher, server,
+    launcher, checkLauncher, server,
     /** The editor's pairing code; creates the identity (or its port) only when missing. */
     code() {
       const id = readIdentity() ?? {};
@@ -152,7 +154,10 @@ export function createMcpHost({ relayHome, execPath, script, platform = process.
       return () => fs.unwatchFile(identityFile, onChange);
     },
     /** App launch: point the launcher at this app (moved / updated); no write when it already does. */
-    refreshLauncher() { writeIfChanged(launcher, win ? launcherCmd(execPath, script) : launcherText(execPath, script), 0o755); },
+    refreshLauncher() {
+      writeIfChanged(launcher, win ? launcherCmd(execPath, script) : launcherText(execPath, script), 0o755);
+      writeIfChanged(checkLauncher, win ? launcherCmd(execPath, checkScript) : launcherText(execPath, checkScript), 0o755);
+    },
     /** The MCP terminal's "already connected" files (terminal design §4); rewritten only when they differ, like the launcher. */
     writeShellHook() {
       const shims = path.join(relayHome, 'shims'); const zdotdir = path.join(relayHome, 'zsh'); const bashrc = path.join(relayHome, 'bashrc');

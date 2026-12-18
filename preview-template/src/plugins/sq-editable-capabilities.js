@@ -10,8 +10,10 @@ export function unavailableCapabilities(code, reason) {
   return { fields: Object.fromEntries(['classes', 'text', 'src', 'alt', 'href'].map(f => [f, lock])), operations: Object.fromEntries(operations.map(op => [op, lock])) };
 }
 export async function analyzeTag(start, context) {
+  return analyzeScannedTag(start, context, await scanEditableSource(context.source));
+}
+function analyzeScannedTag(start, context, scan) {
   const { source } = context;
-  const scan = await scanEditableSource(source);
   if (scan.diagnostics.length) return unavailableCapabilities('parse-error', scan.diagnostics[0].reason);
   const tag = scan.tags.find(t => t.start === start);
   if (!tag) return unavailableCapabilities('missing-node', 'The authored element could not be found.');
@@ -63,10 +65,10 @@ export async function analyzeTag(start, context) {
   }
   return result;
 }
-export async function checkEditableFiles(files) {
+export async function checkEditableFiles(files, options = {}) {
   const diagnostics = [];
   for (const { file, source } of files) {
-    const scan = await scanEditableSource(source);
+    const scan = await scanEditableSource(source, options.parse);
     const add = (offset, field, code, reason) => {
       const preceding = source.slice(0, offset).split('\n');
       diagnostics.push({ file, line: preceding.length, column: preceding.at(-1).length + 1, field, code, reason });
@@ -75,6 +77,24 @@ export async function checkEditableFiles(files) {
     for (const tag of scan.tags) {
       const capability = classCapability(source.slice(tag.start, tag.end), undefined, { shapeOnly: true });
       if (!capability.writable) add(tag.start, 'classes', capability.code, capability.reason);
+      if (scan.diagnostics.length) continue;
+      const opening = source.slice(tag.start, tag.end);
+      const attrs = openingTagAttributes(opening);
+      const analyzed = analyzeScannedTag(tag.start, { file, source }, scan);
+      const fields = new Set(attrs.attributes.flatMap(a =>
+        tag.component ? (['class', 'className', 'class:list'].includes(a.name) ? [] : [`prop:${a.name}`])
+          : ['src', 'alt', 'href'].includes(a.name) ? [a.name] : []));
+      // Check authored text owners, not containers whose descendants own text
+      // independently. Conditional icon presence remains structurally authored.
+      if (!tag.component && !['script', 'style'].includes(tag.name) && tag.textExpression) fields.add('text');
+      for (const field of fields) {
+        const owned = analyzed.fields[field];
+        if (owned && !owned.writable) add(tag.start, field, owned.code, owned.reason);
+      }
+      if (!analyzed.operations.insert.writable && analyzed.operations.insert.code === 'loop-structure') {
+        const owned = analyzed.operations.insert;
+        add(tag.start, 'insert', owned.code, owned.reason);
+      }
     }
   }
   return diagnostics;

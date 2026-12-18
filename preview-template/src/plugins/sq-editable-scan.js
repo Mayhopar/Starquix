@@ -102,11 +102,11 @@ export function byteToCodeUnitMap(source) {
 }
 
 /** Only authored AST markup is visited; code text is never reparsed as markup. */
-export async function scanEditableSource(source) {
+export async function scanEditableSource(source, parser) {
   const tags = [], diagnostics = [];
   const map = byteToCodeUnitMap(source);
   try {
-    const { parse } = await import('@astrojs/compiler');
+    const parse = parser ?? (await import('@astrojs/compiler')).parse;
     const result = await parse(source, { position: true });
     for (const diagnostic of result.diagnostics || []) {
       const loc = diagnostic.location;
@@ -114,6 +114,14 @@ export async function scanEditableSource(source) {
       diagnostics.push({ offset: lineStart + Math.max(0, (loc?.column || 1) - 1), reason: diagnostic.text || String(diagnostic) });
     }
     function walk(node, expressions = []) {
+      // The compiler recovers an unfinished expression without reporting an
+      // error. It has no end position; never accept that recovered source.
+      if (node.type === 'expression' && !node.position?.end) {
+        diagnostics.push({ offset: map[node.position?.start?.offset] ?? 0, reason: 'Unterminated Astro expression' });
+      }
+      if (node.type === 'text' && !expressions.length && /<[A-Za-z][\w:-]*(?:\s|$)/.test(node.value || '')) {
+        diagnostics.push({ offset: map[node.position?.start?.offset] ?? 0, reason: 'Malformed authored opening tag' });
+      }
       if (node.type === 'expression') expressions = [...expressions, (node.children || []).filter(c => c.type === 'text').map(c => c.value).join('')];
       if (['element', 'component', 'custom-element'].includes(node.type)) {
         let start = map[node.position?.start?.offset];
@@ -138,6 +146,7 @@ export async function scanEditableSource(source) {
           const closeStart = typeof elementEnd === 'number' ? source.lastIndexOf('</' + node.name, elementEnd) : -1;
           tags.push({ start, end: start + parsed.endOffset, name: node.name,
             contentEnd: closeStart >= start + parsed.endOffset ? closeStart : null,
+            textExpression: (node.children || []).some(child => child.type === 'expression' && !(child.children || []).some(c => ['element', 'component', 'custom-element'].includes(c.type))),
             expressions, component: node.type === 'component' });
         } catch (error) { diagnostics.push({ offset: start, reason: error.message }); }
         if (['script', 'style'].includes(node.name.toLowerCase())) return;

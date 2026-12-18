@@ -50,11 +50,12 @@ export interface FileWriteSnapshot extends RawFileSnapshot {
  * ones (null = the file does not exist) inside the gesture; throw to refuse.
  * Resolves only once the bytes are on disk.
  */
-export async function rewriteLocalFile(file: string, compute: (before: string | null) => string, snapshot?: FileWriteSnapshot): Promise<FileWriteResult> {
+export async function rewriteLocalFile(file: string, compute: (before: string | null) => string, snapshot?: FileWriteSnapshot, validateFiles?: (files: readonly import('@/services/durableEdits/types').DurableFileChange[]) => Promise<void>): Promise<FileWriteResult> {
   const writeRaw = async (): Promise<FileWriteResult> => {
     // Only a missing file is null. A read error must never overwrite an existing file.
     const before = await readLocalFileOrNull(file);
     const after = compute(before);
+    await validateFiles?.([{ file, beforeSource: before, afterSource: after }]);
     if (after === before) return { created: false, changed: false };
     await rawWriteLocalFile(file, after);
     if (!file.startsWith('src/')) snapshot?.rawFile?.({ file, before, after });
@@ -73,7 +74,7 @@ export async function rewriteLocalFile(file: string, compute: (before: string | 
     const after = compute(before);
     created = before === null; changed = after !== before;
     return changed ? [{ file, beforeSource: before, afterSource: after }] : [];
-  }, undefined, undefined, snapshot && { stage: () => {}, commit: () => snapshot.commit(), attachFiles: (f) => snapshot.attachFiles?.(f) });
+  }, undefined, undefined, snapshot && { stage: () => {}, commit: () => snapshot.commit(), attachFiles: (f) => snapshot.attachFiles?.(f) }, { validateFiles });
   if (changed) {
     const done = await finishAcceptedFiles(accepted);
     if (done.status !== 'materialized') throw new Error(`Could not write ${file}: ${done.error instanceof Error ? done.error.message : 'not written yet'}`);

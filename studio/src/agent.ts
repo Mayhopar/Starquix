@@ -1,5 +1,6 @@
 // The edit loop: Workers AI with tool calling over the in-memory repo (plan task 3). It only edits files; committing,
 // pushing and publishing belong to the Site state machine.
+import { checkEditableFiles } from '#editable-checker';
 import { isBinary, safePath, type Repo } from './repo';
 
 export interface Ai { run(model: string, input: unknown): Promise<any> }
@@ -82,6 +83,12 @@ function part(text: string, from: number) {
   return `${out}[Lines ${from}–${i} of ${lines.length}.${i < lines.length ? ` Read on with start_line: ${i + 1}.` : ''}]`;
 }
 
+async function validateSource(file: string, source: string) {
+  if (!file.endsWith('.astro')) return;
+  const diagnostics = await checkEditableFiles([{ file, source }]);
+  if (diagnostics.length) throw new Error(diagnostics.map(d => `${d.file}:${d.line}:${d.column} ${d.code}: ${d.reason}`).join('\n'));
+}
+
 type ToolCtx = { ai: Ai; repo: Repo; spend: (tokens: number) => Promise<boolean> };
 async function tool({ ai, repo, spend }: ToolCtx, name: string, a: Record<string, unknown>): Promise<string> {
   const raw = String(a.path ?? '');
@@ -106,7 +113,9 @@ async function tool({ ai, repo, spend }: ToolCtx, name: string, a: Record<string
       const old = String(a.old ?? ''); const parts = old ? new TextDecoder().decode(b).split(old) : [];
       if (parts.length < 2) return `Refused: that text is not in ${path}. Copy it exactly from read_file.`;
       if (parts.length > 2) return `Refused: that text is in ${path} ${parts.length - 1} times. Include more around it so it is unique.`;
-      await repo.write(path, parts.join(String(a.new ?? '')));
+      const proposed = parts.join(String(a.new ?? ''));
+      await validateSource(path, proposed);
+      await repo.write(path, proposed);
       return `Edited ${path}.`;
     }
     case 'write_file':
@@ -114,6 +123,7 @@ async function tool({ ai, repo, spend }: ToolCtx, name: string, a: Record<string
       if (typeof a.content !== 'string') return 'Refused: content must be text.';
       // Whole-file rewrites through the model drop what it can't reproduce (icon-font glyphs: spike J-S1).
       if (await repo.read(path)) return `Refused: ${path} already exists. Change it with edit_file.`;
+      await validateSource(path, a.content);
       await repo.write(path, a.content);
       return `Wrote ${path}.`;
     case 'generate_image': {

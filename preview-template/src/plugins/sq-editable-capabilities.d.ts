@@ -20,6 +20,6 @@ export type TagCapabilities = { fields: Partial<Record<Field, Capability>>;
   operations: Record<Operation, Capability> };
 export function analyzeTag(start: number, context: AnalyzeContext): Promise<TagCapabilities>;
 export function fieldReason(capability: Capability): string | null;
-export function checkEditableFiles(files: readonly { file: string; source: string }[]): Promise<Diagnostic[]>;
+export function checkEditableFiles(files: readonly { file: string; source: string }[], options?: { parse?: import('./sq-editable-scan.js').EditableParser }): Promise<Diagnostic[]>;
 
 export function unavailableCapabilities(code: ReasonCode, reason: string): TagCapabilities;

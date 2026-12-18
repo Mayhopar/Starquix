@@ -152,3 +152,24 @@ it.runIf(win)('Windows launcher (cmd.exe) under a non-ASCII user folder still fi
   expect(await read(m.launcher)).toContain('"%USERPROFILE%\\relay.mjs"');
   expect(execFileSync('cmd.exe', ['/d', '/c', m.launcher], { env: { ...process.env, USERPROFILE: profile } }).toString().trim()).toBe('relay ok');
 });
+
+it.each(['darwin', 'win32'])('refreshLauncher also installs the standalone checker on %s', async platform => {
+  const h = await home(); const { m } = host(h, { platform });
+  m.refreshLauncher();
+  const launcher = path.join(h, '.starquix-mcp/bin', platform === 'win32' ? 'starquix.cmd' : 'starquix');
+  expect(await read(launcher)).toContain('starquix.mjs');
+  expect(m.checkLauncher).toBe(launcher);
+});
+
+it('bundled checker carries compiler WASM and runs outside the checkout', async () => {
+  const desktop = path.resolve(import.meta.dirname, '..');
+  execFileSync(process.execPath, ['scripts/build-mcp.mjs'], { cwd: desktop, stdio: 'pipe' });
+  const h = await home();
+  await fs.copyFile(path.join(desktop, 'mcp/starquix.mjs'), path.join(h, 'starquix.mjs'));
+  await fs.cp(path.join(desktop, 'mcp/node_modules'), path.join(h, 'node_modules'), { recursive: true });
+  await fs.writeFile(path.join(h, 'X.astro'), '<img src={lookup()} />');
+  const run = spawnSync(process.execPath, [path.join(h, 'starquix.mjs'), 'check', '--json', 'X.astro'], { cwd: h, encoding: 'utf8', env: { ...process.env, NODE_PATH: '' } });
+  expect(run.status, run.stderr).toBe(1);
+  expect(JSON.parse(run.stdout)[0]).toMatchObject({ file: 'X.astro', field: 'src', code: 'dynamic-expression' });
+  expect(await read(path.join(h, 'X.astro'))).toBe('<img src={lookup()} />');
+}, 60_000);
