@@ -64,3 +64,15 @@ it('returns full-source UTF-16 attribute spans and diagnostics', async () => {
   if (capability.writable) expect(capability.spans.map(s => source.slice(s.start, s.end))).toEqual(['class="p-4"']);
   expect(await checkEditableFiles([{ file: 'X.astro', source: '🙂\r\n<div class={calculate(user)} />' }])).toMatchObject([{ file: 'X.astro', line: 2, column: 1, field: 'classes', code: 'dynamic-expression' }]);
 });
+it.each(['class=p-4', 'class', 'className=p-4', 'className', 'class:list=p-4', 'class:list'])('refuses a present unsupported owner instead of treating %s as absent', async attribute => {
+  const source = `<div ${attribute} />`;
+  expect((await analyzeTag(0, { file: 'X.astro', source })).fields.classes).toMatchObject({ writable: false, code: 'dynamic-expression' });
+  expect(await checkEditableFiles([{ file: 'X.astro', source }])).toMatchObject([{ field: 'classes', code: 'dynamic-expression' }]);
+  expect(() => replaceOrAddClassAttribute(source, 'X.astro', 'p-8')).toThrow('unsupported class attribute');
+});
+it.each(['/* comment */ ', '// comment\n', '/* first */ /* second */ '])('preserves a supported class with a regex after comments: %s', async comment => {
+  const source = `<div title={${comment}/}/.test(value)} class="p-4" />`;
+  expect((await analyzeTag(0, { file: 'X.astro', source })).fields.classes).toMatchObject({ writable: true, writer: 'literal' });
+  expect(await checkEditableFiles([{ file: 'X.astro', source }])).toEqual([]);
+  expect(replaceOrAddClassAttribute(source, 'X.astro', 'p-8')).toBe(source.replace('class="p-4"', 'class="p-8"'));
+});

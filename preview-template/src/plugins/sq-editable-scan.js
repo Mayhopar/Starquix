@@ -15,11 +15,12 @@ export function openingTagAttributes(tagContent) {
   };
   const braced = () => {
     pos++;
+    let previousToken = '{';
     while (pos < tagContent.length) {
       const ch = tagContent[pos];
       if (ch === '}') { pos++; return; }
-      if (ch === '{') braced();
-      else if (ch === '"' || ch === "'" || ch === '`') quoted(ch, true);
+      if (ch === '{') { braced(); previousToken = '}'; }
+      else if (ch === '"' || ch === "'" || ch === '`') { quoted(ch, true); previousToken = 'literal'; }
       else if (tagContent.startsWith('/*', pos)) {
         const end = tagContent.indexOf('*/', pos + 2);
         if (end < 0) fail();
@@ -28,7 +29,7 @@ export function openingTagAttributes(tagContent) {
         const end = tagContent.indexOf('\n', pos + 2);
         if (end < 0) fail();
         pos = end + 1;
-      } else if (ch === '/' && /(?:[({[=,:!&|?;+*%~<>-]|\b(?:return|case|typeof|yield))\s*$/.test(tagContent.slice(0, pos))) {
+      } else if (ch === '/' && /^(?:[({[=,:!&|?;+*%~<>-]|return|case|typeof|yield)$/.test(previousToken)) {
         // A regular-expression literal is opaque, including braces in character classes.
         pos++;
         let inClass = false, closed = false;
@@ -41,7 +42,16 @@ export function openingTagAttributes(tagContent) {
           else if (token === '\n' || token === '\r') fail();
         }
         if (!closed) fail();
-      } else pos++;
+        previousToken = 'literal';
+      } else if (/[A-Za-z_$]/.test(ch)) {
+        const start = pos++;
+        while (/[\w$]/.test(tagContent[pos] || '')) pos++;
+        previousToken = tagContent.slice(start, pos);
+      } else {
+        // Comments and whitespace do not change the preceding significant token.
+        if (!/\s/.test(ch)) previousToken = ch;
+        pos++;
+      }
     }
     fail();
   };

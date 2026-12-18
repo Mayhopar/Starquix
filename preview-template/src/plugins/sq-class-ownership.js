@@ -334,6 +334,8 @@ export function classCapability(tagContent, baseClasses, { shapeOnly = false } =
     const attrs = parsed.attributes.filter(a => ['class', 'className', 'class:list'].includes(a.name));
     if (attrs.filter(a => a.name !== 'class:list').length > 1 || attrs.filter(a => a.name === 'class:list').length > 1)
       return { writable: false, code: 'ambiguous-source', reason: 'Duplicate class attributes — edit it in the source file' };
+    if (attrs.some(a => a.valueStart === null || !['{', '"', "'"].includes(tagContent[a.valueStart])))
+      return { writable: false, code: 'dynamic-expression', reason: 'An unsupported class attribute is already present — edit it in the source file' };
     const hit = propValueAttr(tagContent, ['class', 'className', 'class:list']);
     let result;
     if (hit && (hit.a.name === 'class:list' ? hit.p.fallback !== undefined : hit.p.literal !== null)) {

@@ -28,3 +28,13 @@ it('keeps comments, strings and balanced braces opaque in attribute bounds', () 
   expect(parsed.endOffset).toBe(source.length);
   expect(parsed.attributes.map(a => source.slice(a.start,a.end))).toEqual(['title={fn({ text: ">" /* } > */ })}', 'class="p-4"']);
 });
+it.each([
+  '/* comment */ /}/.test(value)',
+  'value /* comment */ / 2',
+  'value ? /* comment */ /}/.test(value) : false',
+])('uses significant tokens across comments to distinguish regex and division: %s', expression => {
+  const source = `<div title={${expression}} class="p-4" />`;
+  const parsed = openingTagAttributes(source);
+  expect(parsed.endOffset).toBe(source.length);
+  expect(parsed.attributes.map(a => source.slice(a.start, a.end))).toEqual([`title={${expression}}`, 'class="p-4"']);
+});
