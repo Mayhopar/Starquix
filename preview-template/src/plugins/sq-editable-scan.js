@@ -1,0 +1,124 @@
+export function openingTagAttributes(tagContent) {
+  const tagName = tagContent.match(/^<[a-zA-Z][a-zA-Z0-9.:-]*/);
+  if (!tagName) throw new Error('Could not parse element tag');
+  let pos = tagName[0].length;
+  const fail = () => { throw new Error('Could not safely parse attributes; edit this element in code'); };
+  const quoted = (quote, expression) => {
+    pos++;
+    while (pos < tagContent.length) {
+      const ch = tagContent[pos++];
+      if (expression && ch === '\\') pos++;
+      else if (ch === quote) return;
+      else if (expression && quote === '`' && ch === '$' && tagContent[pos] === '{') braced();
+    }
+    fail();
+  };
+  const braced = () => {
+    pos++;
+    while (pos < tagContent.length) {
+      const ch = tagContent[pos];
+      if (ch === '}') { pos++; return; }
+      if (ch === '{') braced();
+      else if (ch === '"' || ch === "'" || ch === '`') quoted(ch, true);
+      else if (tagContent.startsWith('/*', pos)) {
+        const end = tagContent.indexOf('*/', pos + 2);
+        if (end < 0) fail();
+        pos = end + 2;
+      } else if (tagContent.startsWith('//', pos)) {
+        const end = tagContent.indexOf('\n', pos + 2);
+        if (end < 0) fail();
+        pos = end + 1;
+      } else if (ch === '/' && /(?:[({[=,:!&|?;+*%~<>-]|\b(?:return|case|typeof|yield))\s*$/.test(tagContent.slice(0, pos))) {
+        // A regular-expression literal is opaque, including braces in character classes.
+        pos++;
+        let inClass = false, closed = false;
+        while (pos < tagContent.length) {
+          const token = tagContent[pos++];
+          if (token === '\\') pos++;
+          else if (token === '[') inClass = true;
+          else if (token === ']') inClass = false;
+          else if (token === '/' && !inClass) { closed = true; break; }
+          else if (token === '\n' || token === '\r') fail();
+        }
+        if (!closed) fail();
+      } else pos++;
+    }
+    fail();
+  };
+  const attributes = [];
+  const spreads = [];
+  while (pos < tagContent.length) {
+    while (/\s/.test(tagContent[pos] || '')) pos++;
+    if (tagContent[pos] === '>' || tagContent.startsWith('/>', pos)) break;
+    if (tagContent[pos] === '{') { const start = pos; braced(); spreads.push({ start, end: pos }); continue; }
+    const start = pos;
+    const name = /^[^\s=/>{}"']+/.exec(tagContent.slice(pos))?.[0];
+    if (!name) fail();
+    pos += name.length;
+    const nameEnd = pos;
+    while (/\s/.test(tagContent[pos] || '')) pos++;
+    let valueStart = null;
+    if (tagContent[pos] === '=') {
+      pos++;
+      while (/\s/.test(tagContent[pos] || '')) pos++;
+      valueStart = pos;
+      const ch = tagContent[pos];
+      if (ch === '"' || ch === "'") quoted(ch, false);
+      else if (ch === '{') braced();
+      else {
+        while (pos < tagContent.length && !/[\s>]/.test(tagContent[pos]) && !tagContent.startsWith('/>', pos)) pos++;
+        if (pos === valueStart) fail();
+      }
+    } else pos = nameEnd;
+    attributes.push({ name, start, end: pos, valueStart });
+  }
+  if (tagContent[pos] !== '>' && !tagContent.startsWith('/>', pos)) fail();
+  const endOffset = pos + (tagContent.startsWith('/>', pos) ? 2 : 1);
+  return { insertPos: tagName[0].length, attributes, spreads, endOffset };
+}
+
+/** Explicit one-pass UTF-8 byte → UTF-16 code-unit map. */
+export function byteToCodeUnitMap(source) {
+  const map = [];
+  let byte = 0, unit = 0;
+  const encoder = new TextEncoder();
+  for (const point of source) {
+    const width = encoder.encode(point).length;
+    for (let i = 0; i < width; i++) map[byte++] = unit;
+    unit += point.length;
+  }
+  map[byte] = unit;
+  return map;
+}
+
+/** Only authored AST markup is visited; code text is never reparsed as markup. */
+export async function scanEditableSource(source) {
+  const tags = [], diagnostics = [];
+  const map = byteToCodeUnitMap(source);
+  try {
+    const { parse } = await import('@astrojs/compiler');
+    const result = await parse(source, { position: true });
+    for (const diagnostic of result.diagnostics || []) {
+      const loc = diagnostic.location;
+      const lineStart = loc ? source.split('\n').slice(0, loc.line - 1).reduce((n, line) => n + line.length + 1, 0) : 0;
+      diagnostics.push({ offset: lineStart + Math.max(0, (loc?.column || 1) - 1), reason: diagnostic.text || String(diagnostic) });
+    }
+    function walk(node) {
+      if (['element', 'component', 'custom-element'].includes(node.type)) {
+        const start = map[node.position?.start?.offset];
+        if (typeof start !== 'number') { diagnostics.push({ offset: 0, reason: 'Missing authored node position' }); return; }
+        try {
+          const parsed = openingTagAttributes(source.slice(start));
+          const scenery = parsed.attributes.some(a => ['data-sq-editor', 'data-sq-scenery', 'data-sq-variant-board'].includes(a.name));
+          if (scenery) return;
+          tags.push({ start, end: start + parsed.endOffset, name: node.name });
+        } catch (error) { diagnostics.push({ offset: start, reason: error.message }); }
+        if (['script', 'style'].includes(node.name.toLowerCase())) return;
+      }
+      if (node.type === 'frontmatter' || node.type === 'comment') return;
+      for (const child of node.children || []) walk(child);
+    }
+    walk(result.ast);
+  } catch (error) { diagnostics.push({ offset: 0, reason: error.message || String(error) }); }
+  return { tags, diagnostics };
+}
