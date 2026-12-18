@@ -103,7 +103,7 @@ export function byteToCodeUnitMap(source) {
 
 /** Only authored AST markup is visited; code text is never reparsed as markup. */
 export async function scanEditableSource(source, parser) {
-  const tags = [], diagnostics = [];
+  const tags = [], diagnostics = [], outputs = [];
   const map = byteToCodeUnitMap(source);
   try {
     const parse = parser ?? (await import('@astrojs/compiler')).parse;
@@ -121,6 +121,15 @@ export async function scanEditableSource(source, parser) {
       }
       if (node.type === 'text' && !expressions.length && /<[A-Za-z][\w:-]*(?:\s|$)/.test(node.value || '')) {
         diagnostics.push({ offset: map[node.position?.start?.offset] ?? 0, reason: 'Malformed authored opening tag' });
+      }
+      if (node.type === 'expression') {
+        // Compiler end offsets for expressions are recovered/synthetic. Keep
+        // direct AST text and opaque authored-node tokens instead of slicing
+        // an expression through its parent or hiding its non-markup branches.
+        const parts = (node.children || []).map(child => child.type === 'text'
+          ? child.value.replaceAll('\0', '\ufffd') : '\0');
+        const start = map[node.position?.start?.offset] ?? 0;
+        outputs.push({ start: source.indexOf('{', start), expression: parts.join('') });
       }
       if (node.type === 'expression') expressions = [...expressions, (node.children || []).filter(c => c.type === 'text').map(c => c.value).join('')];
       if (['element', 'component', 'custom-element'].includes(node.type)) {
@@ -146,7 +155,6 @@ export async function scanEditableSource(source, parser) {
           const closeStart = typeof elementEnd === 'number' ? source.lastIndexOf('</' + node.name, elementEnd) : -1;
           tags.push({ start, end: start + parsed.endOffset, name: node.name,
             contentEnd: closeStart >= start + parsed.endOffset ? closeStart : null,
-            textExpression: (node.children || []).some(child => child.type === 'expression' && !(child.children || []).some(c => ['element', 'component', 'custom-element'].includes(c.type))),
             expressions, component: node.type === 'component' });
         } catch (error) { diagnostics.push({ offset: start, reason: error.message }); }
         if (['script', 'style'].includes(node.name.toLowerCase())) return;
@@ -156,5 +164,5 @@ export async function scanEditableSource(source, parser) {
     }
     walk(result.ast);
   } catch (error) { diagnostics.push({ offset: 0, reason: error.message || String(error) }); }
-  return { tags, diagnostics };
+  return { tags, diagnostics, outputs };
 }

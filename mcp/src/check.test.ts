@@ -37,7 +37,7 @@ it('packed CLI is standalone outside checkout, byte fresh, and never writes inpu
       expect(await readFile(join(installed, 'dist/shared', `${name}.js`), 'utf8')).toBe(await readFile(join(root, '../preview-template/src/plugins', `${name}.js`), 'utf8'));
     }
     const cli = join(installed, 'dist/check-cli.js');
-    for (const [source, status] of [['<p>Hello</p>', 0], ['<div class={unknown()} />', 1]] as const) {
+    for (const [source, status] of [['<p>Hello</p>', 0], ['<div class={unknown()} />', 1], ['{runtime()}', 1], ['<Layout>{runtime()}</Layout>', 1], ['<p>{show ? <span>Hi</span> : runtime()}</p>', 1], ['{show && <svg/>}', 0]] as const) {
       await writeFile(join(temp, 'X.astro'), source);
       const run = spawnSync(process.execPath, [cli, 'check', '--json', 'X.astro'], { cwd: temp, encoding: 'utf8', env: { ...process.env, NODE_PATH: '' } });
       expect(run.status, run.stderr).toBe(status);

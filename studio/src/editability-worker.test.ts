@@ -35,6 +35,8 @@ it('precompiled compiler runs real agent writes in Workers, accepting supported 
     expect(result.writes).toEqual(['src/good.astro']);
     expect(result.files['src/old.astro']).toBe('<div class={unknown()} /><p>Old</p>');
     expect(result.files['src/bad.astro']).toBeUndefined();
+    expect(result.files['src/branch.astro']).toBeUndefined();
+    expect(result.results.join('\n')).toMatch(/src\/branch.astro:1:\d+ dynamic-expression/);
     expect(result.results.join('\n')).toMatch(/src\/old.astro:1:1 dynamic-expression/);
     expect(result.results.join('\n')).toMatch(/src\/bad.astro:1:1 dynamic-expression/);
   } finally { await worker?.dispose(); await rm(temp, { recursive: true, force: true }); }

@@ -65,6 +65,59 @@ function analyzeScannedTag(start, context, scan) {
   }
   return result;
 }
+/** Recognize output ownership only; conditions are never evaluated. AST-authored
+ * nodes are NUL tokens unavailable to source text. Every possible output branch
+ * must be authored markup, an empty result, or the existing prop fallback. */
+function ownedExpressionOutput(expression) {
+  const fallback = parseValueForm(`{${expression}}`);
+  if (fallback && fallback.literal !== null) return true;
+  let value = expression.trim();
+  if (!value) return true; // An empty/comment-only expression emits nothing.
+  // Find only operators outside balanced groups, strings and comments. Unknown
+  // syntax is refused; this is a shape recognizer, not a JavaScript evaluator.
+  const top = [];
+  let depth = 0, quote = '', escaped = false;
+  for (let i = 0; i < value.length; i++) {
+    const ch = value[i];
+    if (quote) { if (escaped) escaped = false; else if (ch === '\\') escaped = true; else if (ch === quote) quote = ''; continue; }
+    if (ch === '"' || ch === "'" || ch === '`') { quote = ch; continue; }
+    if (value.startsWith('/*', i)) { const end = value.indexOf('*/', i + 2); if (end < 0) return false; return ownedExpressionOutput(value.slice(0, i) + ' ' + value.slice(end + 2)); }
+    if (value.startsWith('//', i)) { const end = value.indexOf('\n', i + 2); return ownedExpressionOutput(value.slice(0, i) + (end < 0 ? '' : value.slice(end))); }
+    if (ch === '/' && (!value.slice(0, i).trim() || /[([=,:!?&|]$/.test(value.slice(0, i).trim()))) {
+      let inClass = false, closed = false;
+      for (i++; i < value.length; i++) {
+        if (value[i] === '\\') i++;
+        else if (value[i] === '[') inClass = true;
+        else if (value[i] === ']') inClass = false;
+        else if (value[i] === '/' && !inClass) { closed = true; break; }
+      }
+      if (!closed) return false;
+      continue;
+    }
+    if ('([{'.includes(ch)) depth++;
+    if (')]}'.includes(ch)) { depth--; if (depth < 0) return false; }
+    if (!depth) top.push(i);
+  }
+  if (depth || quote || top.some(i => value.startsWith('=>', i))) return false;
+  if (value.startsWith('(') && top[0] === value.length - 1) return ownedExpressionOutput(value.slice(1, -1));
+  if (value === '\0' || /^(?:null|undefined|false|true|""|'')$/.test(value)) return true;
+  const question = top.find(i => value[i] === '?' && !['?', '.'].includes(value[i + 1]) && value[i - 1] !== '?');
+  if (question !== undefined) {
+    let nested = 0;
+    for (const i of top.filter(i => i > question)) {
+      if (value[i] === '?' && !['?', '.'].includes(value[i + 1]) && value[i - 1] !== '?') nested++;
+      if (value[i] === ':' && nested-- === 0) return !value.slice(0, question).includes('\0')
+        && ownedExpressionOutput(value.slice(question + 1, i)) && ownedExpressionOutput(value.slice(i + 1));
+    }
+    return false;
+  }
+  // && guards conditional presence; || and ?? can emit their left operand.
+  const or = top.find(i => value.startsWith('||', i) || value.startsWith('??', i));
+  if (or !== undefined) return ownedExpressionOutput(value.slice(0, or)) && ownedExpressionOutput(value.slice(or + 2));
+  const and = top.find(i => value.startsWith('&&', i));
+  if (and !== undefined) return !value.slice(0, and).includes('\0') && ownedExpressionOutput(value.slice(and + 2));
+  return false;
+}
 export async function checkEditableFiles(files, options = {}) {
   const diagnostics = [];
   for (const { file, source } of files) {
@@ -74,6 +127,9 @@ export async function checkEditableFiles(files, options = {}) {
       diagnostics.push({ file, line: preceding.length, column: preceding.at(-1).length + 1, field, code, reason });
     };
     for (const d of scan.diagnostics) add(d.offset, 'source', 'parse-error', d.reason);
+    for (const output of scan.outputs) if (!ownedExpressionOutput(output.expression)) {
+      add(Math.max(0, output.start), 'text', 'dynamic-expression', 'Expression output is not owned editable markup or a recognized prop fallback — edit it in the Source tab.');
+    }
     for (const tag of scan.tags) {
       const capability = classCapability(source.slice(tag.start, tag.end), undefined, { shapeOnly: true });
       if (!capability.writable) add(tag.start, 'classes', capability.code, capability.reason);
@@ -84,9 +140,6 @@ export async function checkEditableFiles(files, options = {}) {
       const fields = new Set(attrs.attributes.flatMap(a =>
         tag.component ? (['class', 'className', 'class:list'].includes(a.name) ? [] : [`prop:${a.name}`])
           : ['src', 'alt', 'href'].includes(a.name) ? [a.name] : []));
-      // Check authored text owners, not containers whose descendants own text
-      // independently. Conditional icon presence remains structurally authored.
-      if (!tag.component && !['script', 'style'].includes(tag.name) && tag.textExpression) fields.add('text');
       for (const field of fields) {
         const owned = analyzed.fields[field];
         if (owned && !owned.writable) add(tag.start, field, owned.code, owned.reason);

@@ -114,3 +114,30 @@ it('checks authored media, text, props and recovered syntax without rejecting co
   expect(new Set(diagnostics.map(d => d.field))).toEqual(new Set(['href', 'src', 'alt', 'text', 'prop:count', 'source']));
   expect(await checkEditableFiles([{ file: 'icon.astro', source: '---\nconst show = true;\n---\n<button class="p-2">{show && <svg class="w-4" />}</button>' }])).toEqual([]);
 });
+
+it.each([
+  '{runtime()}', '<Layout>{runtime()}</Layout>', '<p>{show ? <span>Hi</span> : runtime()}</p>',
+  '{show ? runtime() : <span/>}', '{show && (ready ? <svg/> : runtime())}',
+  '{() => show ? <span/> : <b/>}', '{runtime() || <span/>}', '{show ? <span/> : other ? <b/> : runtime()}',
+])('checks expression output independently of tag ownership: %s', async source => {
+  expect(await checkEditableFiles([{ file, source }])).toEqual(expect.arrayContaining([
+    expect.objectContaining({ file, field: 'text', code: 'dynamic-expression' }),
+  ]));
+  markFilesTruth(projectId);
+  const ctx = makeCtx(); ctx.doc.getMap('meta').set('projectId', projectId);
+  try {
+    const result = await (generateCommandTools(ctx).write_file as any).execute({ path: file, content: source });
+    expect(result.success).toBe(false); expect(result.message).toMatch(/dynamic-expression/);
+    expect(runtime.read(file)).toBe(before);
+    expect((await getDurableProjectState(projectId)).acceptedRevision).toBe(0);
+    expect(ctx.pushStructuralUndo).not.toHaveBeenCalled();
+  } finally { unmarkFilesTruth(projectId); ctx.doc.destroy(); }
+});
+it.each([
+  '{/* authored comment */}', '{show && /* icon */ <svg/>}', '{/a?:b/.test(name) && <svg/>}',
+  '{show && <svg class="w-4"/>}', '{show && (<svg/>)}', '{show ? <span>Hi</span> : null}',
+  '{show ? <span/> : other ? <b/> : false}', '<Layout>{show && <svg/>}</Layout>',
+  '{Astro.props.label ?? "Button"}', '{Astro.props.label ? <Fragment set:html={Astro.props.label} /> : <><b>Hello</b></>}',
+])('preserves supported conditional markup and prop fallback output: %s', async source => {
+  expect(await checkEditableFiles([{ file, source }])).toEqual([]);
+});

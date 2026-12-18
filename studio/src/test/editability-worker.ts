@@ -15,6 +15,7 @@ export default { async fetch() {
       ['write_file', { path: 'src/good.astro', content: '<p>Hello</p>' }],
       ['edit_file', { path: 'src/old.astro', old: 'Old', new: 'New' }],
       ['write_file', { path: 'src/bad.astro', content: '<img src={lookup()} />' }],
+      ['write_file', { path: 'src/branch.astro', content: '<p>{show ? <span>Hi</span> : runtime()}</p>' }],
       ['done', { summary: 'Finished' }],
     ];
     const [name, args] = calls[step++];
