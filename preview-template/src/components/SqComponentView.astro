@@ -24,6 +24,7 @@ import { readdirSync, existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import SqStubContent from './SqStubContent.astro';
 import { readBackdrop } from '../plugins/sq-backdrop.js';
+import { finiteAxesFromSource, enumerateConfigurations, formatValue, boardSkipReason } from '../plugins/sq-variant-board.js';
 
 export const prerender = false;
 
@@ -246,6 +247,15 @@ function buildStubProps(source: string, videoHint = false): Record<string, unkno
 let Component: unknown = null;
 let importError = '';
 let stubProps: Record<string, unknown> = {};
+// ── Slice 1: read-only variant board. Computed only when the component has
+// finite axes (typed literal unions / booleans); empty → today's single view.
+let componentName = '';
+let variantCount = 0;
+type BoardItem =
+  | { kind: 'corner' }
+  | { kind: 'header'; text: string }
+  | { kind: 'cell'; props: Record<string, unknown>; html?: string; error?: string };
+let boardSections: Array<{ label: string; gridTemplateColumns: string; gridItems: BoardItem[] }> = [];
 try {
   // Root-relative id — vite's SSR dynamic-import resolves it against the
   // user project root at runtime (dev only, which is the only mode we run).
@@ -258,6 +268,43 @@ try {
   // the fake entry belongs to no collection, so a card's field block showed
   // every hidden slot plus "Sample …" values). First collection of the type with posts.
   const source = readFileSync(file, 'utf-8');
+  // Slice 1: finite axes (declaration order) → columns, rows, sections, cells.
+  componentName = file.split('/').pop()!.replace(/\.astro$/, '');
+  // Layouts, blog cards, slot wrappers and system components keep today's view.
+  const variantAxes = boardSkipReason(source, file) ? [] : finiteAxesFromSource(source);
+  if (variantAxes.length > 0) {
+    variantCount = variantAxes.reduce((n, a) => n * (a.values.length || 1), 1);
+    const columns = variantAxes[0];
+    const rows = variantAxes[1] ?? null;
+    const sectionAxes = variantAxes.slice(2);
+    boardSections = enumerateConfigurations(sectionAxes).map((section) => {
+      const rowValues = rows ? rows.values : null;
+      const cellProps = (col: string | number | boolean, row: string | number | boolean | null): Record<string, unknown> => ({
+        ...stubProps,
+        ...section,
+        [columns.name]: col,
+        ...(rows && row !== null ? { [rows.name]: row } : {}),
+      });
+      const gridItems: BoardItem[] = [];
+      if (rowValues) gridItems.push({ kind: 'corner' });
+      for (const cv of columns.values) gridItems.push({ kind: 'header', text: formatValue(cv) });
+      if (rowValues) {
+        for (const rv of rowValues) {
+          gridItems.push({ kind: 'header', text: formatValue(rv) });
+          for (const cv of columns.values) gridItems.push({ kind: 'cell', props: cellProps(cv, rv) });
+        }
+      } else {
+        for (const cv of columns.values) gridItems.push({ kind: 'cell', props: cellProps(cv, null) });
+      }
+      return {
+        label: sectionAxes.map((a) => `${a.label}: ${formatValue(section[a.name])}`).join(' · '),
+        gridTemplateColumns: rowValues
+          ? `auto repeat(${columns.values.length}, minmax(140px, max-content))`
+          : `repeat(${columns.values.length}, minmax(140px, max-content))`,
+        gridItems,
+      };
+    });
+  }
   const entryProp = source.match(/(?:type\s+Props\s*=|interface\s+Props)\s*{[\s\S]*?\b(\w+)\??\s*:\s*((?:CollectionEntry<\s*["'][^"']+["']\s*>\s*\|?\s*)+)/);
   if (entryProp) {
     try {
@@ -276,6 +323,27 @@ try {
   importError = e instanceof Error ? e.message : String(e);
 }
 const C = Component as import('astro/runtime/server/index.js').AstroComponentFactory;
+
+// Slice 1: every cell renders in isolation — one failing configuration shows an
+// error state and never takes its neighbours (or the page) down.
+let isolatedCells = false;
+if (boardSections.length > 0) {
+  try {
+    const { experimental_AstroContainer } = await import('astro/container');
+    const container = await experimental_AstroContainer.create();
+    isolatedCells = true;
+    for (const section of boardSections) {
+      for (const item of section.gridItems) {
+        if (item.kind !== 'cell') continue;
+        try {
+          item.html = await container.renderToString(C, { props: item.props, request: Astro.request });
+        } catch (e) {
+          item.error = e instanceof Error ? e.message : String(e);
+        }
+      }
+    }
+  } catch { isolatedCells = false; } // no container → plain inline cells, no isolation
+}
 
 // Slot-only wrappers (a <main> with padding and nothing else) rendered a lone
 // bare div, which reads as "broken/empty" (owner report 2026-08-14). The slot
@@ -321,13 +389,43 @@ const C = Component as import('astro/runtime/server/index.js').AstroComponentFac
         </style>
       </head>
       <body data-sq-artboard>
-        <C {...stubProps}>
-          <div data-sq-view-slot style="display:grid;gap:16px;padding:8px 0;">
-            <img src={PLACEHOLDER_IMG} alt="Placeholder" style="width:100%;aspect-ratio:3/2;object-fit:cover;border-radius:8px;" />
-            <div style="font:600 28px/1.2 system-ui;">Slot content</div>
-            <div style="font:15px/1.6 system-ui;opacity:.7;max-width:60ch;">This placeholder stands in for whatever the page puts inside this component's slot. Edit the component's own elements around it — the placeholder itself is scenery.</div>
+        {boardSections.length > 0 ? (
+          <div data-sq-variant-board style="padding:24px;font:13px/1.5 system-ui,-apple-system,sans-serif;color:#475569;min-width:min-content;width:max-content;max-width:100%;">
+            <div data-sq-variant-board-header style="font-weight:600;font-size:14px;color:#0f172a;margin:0 0 20px;">{componentName} · {variantCount} variants</div>
+            {boardSections.map((section) => (
+              <section style="margin:0 0 28px;">
+                {section.label && <div style="font-size:12px;color:#94a3b8;margin:0 0 10px;">{section.label}</div>}
+                <div style={`display:grid;gap:10px;align-items:center;grid-template-columns:${section.gridTemplateColumns}`}>
+                  {section.gridItems.map((item) => (
+                    item.kind === 'corner' ? (
+                      <div></div>
+                    ) : item.kind === 'header' ? (
+                      <div style="text-align:center;font-size:12px;color:#94a3b8;">{item.text}</div>
+                    ) : (
+                      <div data-sq-variant-cell style="border:1px solid #e2e8f0;border-radius:10px;padding:14px;display:flex;align-items:center;justify-content:center;min-height:48px;background:#fff;">
+                        {item.error ? (
+                          <div data-sq-variant-error title={item.error} style="font:12px/1.4 system-ui;color:#b91c1c;text-align:center;">Render failed</div>
+                        ) : isolatedCells ? (
+                          <Fragment set:html={item.html ?? ''} />
+                        ) : (
+                          <C {...item.props} />
+                        )}
+                      </div>
+                    )
+                  ))}
+                </div>
+              </section>
+            ))}
           </div>
-        </C>
+        ) : (
+          <C {...stubProps}>
+            <div data-sq-view-slot style="display:grid;gap:16px;padding:8px 0;">
+              <img src={PLACEHOLDER_IMG} alt="Placeholder" style="width:100%;aspect-ratio:3/2;object-fit:cover;border-radius:8px;" />
+              <div style="font:600 28px/1.2 system-ui;">Slot content</div>
+              <div style="font:15px/1.6 system-ui;opacity:.7;max-width:60ch;">This placeholder stands in for whatever the page puts inside this component's slot. Edit the component's own elements around it — the placeholder itself is scenery.</div>
+            </div>
+          </C>
+        )}
       </body>
     </html>
   )
