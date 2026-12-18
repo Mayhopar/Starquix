@@ -142,3 +142,25 @@ it('loads read-only selection capabilities and rejects stale versions', async ()
     expect(await db.durableEdits.count()).toBe(0);
   } finally { setActiveSaveProjectId(null); }
 });
+
+it('prepares a supported legacy class command without a scan version before accepting it', async () => {
+  await accept('legacy-literal', classCommands({ file, line: 6, column: 1 }, 'p-8', 'p-2', origin));
+  const [row] = await db.durableEdits.toArray();
+  expect(row.commands[0].kind).toBe('class-write');
+  expect((row.commands[0].payload as { preparedFiles?: unknown[] }).preparedFiles).toHaveLength(1);
+  await flushDurableSourceWrites(projectId);
+  expect(runtime.read(file)).toBe(page.replace('p-2', 'p-8'));
+});
+
+it.each(['dynamic', 'missing', 'compound'] as const)('refuses %s legacy class ownership before any journal or document change', async kind => {
+  const changed = kind === 'missing' ? page : page.replace('class="p-2"', 'class={runtimeValue}');
+  outside(changed);
+  const baseline = Y.encodeStateAsUpdate(doc);
+  const command = classCommands({ file, line: kind === 'missing' ? 30 : 6, column: 1 }, 'p-8', 'p-2', origin);
+  const commands = kind === 'compound' ? [...classCommands({ file, line: 7, column: 1 }, 'p-4', 'x', origin), ...command] : command;
+  await expect(acceptProjectEdit(doc, { projectId, operationId: `legacy-${kind}`, commands,
+    mutate: staged => { staged.getMap('meta').set('draft', 'must not publish'); } })).rejects.toThrow(/Not saved\./);
+  expect(Y.encodeStateAsUpdate(doc)).toEqual(baseline);
+  expect(runtime.read(file)).toBe(changed);
+  expect(await db.durableEdits.count()).toBe(0);
+});

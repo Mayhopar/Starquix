@@ -194,19 +194,19 @@ export default function ElementDesignPanel({ design }: { design: ElementDesignBu
       </ExpandableRow></FieldBoundary>}
 
       {/* 2. Appearance */}
-      {show('appearance') && <FieldBoundary field="classes"><ExpandableRow title="Appearance" defaultExpanded={false} hasValues={sets(BLOCK_PATTERNS.appearance)} resetKey={key} tags={pills(BLOCK_PATTERNS.appearance)}>
+      {show('appearance') && <ExpandableRow title="Appearance" defaultExpanded={false} hasValues={sets(BLOCK_PATTERNS.appearance)} resetKey={key} tags={<FieldBoundary field="classes">{pills(BLOCK_PATTERNS.appearance)}</FieldBoundary>}>
         <BlockErrorBoundary blockName="Appearance" resetKey={key}>
-          {!multi && <ContentFieldPickerPair
+          {!multi && <FieldBoundary field="src"><ContentFieldPickerPair
             elementKey={key} filterTypes={['image']} autoFieldType="image" enabled={isImageElement}
             isInsideBlogSlot={isInsideBlogSlot} blogSlotKey={blogSlotKey}
             showPostPicker={showPostPicker} postPageSlotKey={postPageSlotKey}
-          />}
-          <AppearanceBlock
+          /></FieldBoundary>}
+          <FieldBoundary field="classes"><AppearanceBlock
             classes={currentClasses}
             onClassesChange={handleClassesChange}
-          />
+          /></FieldBoundary>
         </BlockErrorBoundary>
-      </ExpandableRow></FieldBoundary>}
+      </ExpandableRow>}
 
       {/* 3. Layout & Size (combined) - collapsed by default for text elements */}
       {(show('layout') || show('spacing')) && <FieldBoundary field="classes"><ExpandableRow title="Layout" defaultExpanded={!isTextElement}
@@ -255,21 +255,21 @@ export default function ElementDesignPanel({ design }: { design: ElementDesignBu
 
       {/* 5. Typography (only for text elements; in multi only when EVERY member is text — C3) */}
       {isTextElement && show('typography') && (
-        <FieldBoundary field="classes"><ExpandableRow title="Typography" tags={pills(BLOCK_PATTERNS.typography)}>
+        <ExpandableRow title="Typography" tags={<FieldBoundary field="classes">{pills(BLOCK_PATTERNS.typography)}</FieldBoundary>}>
           <BlockErrorBoundary blockName="Typography" resetKey={key}>
-            {!multi && <ContentFieldPickerPair
+            {!multi && <FieldBoundary field="text"><ContentFieldPickerPair
               elementKey={key} filterTypes={['text', 'date']} autoFieldType="text"
               isInsideBlogSlot={isInsideBlogSlot} blogSlotKey={blogSlotKey}
               showPostPicker={showPostPicker} postPageSlotKey={postPageSlotKey}
-            />}
-            <TypographyBlock
+            /></FieldBoundary>}
+            <FieldBoundary field="classes"><TypographyBlock
               elementKey={key}
               classes={currentClasses}
               computedStyles={computedStyles}
               onClassesChange={handleClassesChange}
-            />
+            /></FieldBoundary>
           </BlockErrorBoundary>
-        </ExpandableRow></FieldBoundary>
+        </ExpandableRow>
       )}
 
       {/* 6. (task-144) The legacy Image block is retired — Fill's Media tab
@@ -277,7 +277,7 @@ export default function ElementDesignPanel({ design }: { design: ElementDesignBu
 
       {/* 6a. Video (for <video> elements) */}
       {isVideoElement && (
-        <FieldBoundary field="src"><ExpandableRow title="Video">
+        <ExpandableRow title="Video">
           <BlockErrorBoundary blockName="Video" resetKey={key}>
             <VideoBlock
               elementKey={key}
@@ -286,7 +286,7 @@ export default function ElementDesignPanel({ design }: { design: ElementDesignBu
               onClassesChange={handleClassesChange}
             />
           </BlockErrorBoundary>
-        </ExpandableRow></FieldBoundary>
+        </ExpandableRow>
       )}
 
       {/* 6b. Path style (penPath elements: fill/stroke inherit into the inner SVG) */}

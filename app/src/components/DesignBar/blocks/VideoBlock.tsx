@@ -1,3 +1,4 @@
+import { FieldBoundary } from '../EditabilityBoundary';
 import { VideoIcon as SharedVideoIcon } from '@/assets/icons';
 /**
  * Video Block
@@ -188,6 +189,7 @@ export const VideoBlock: FC<VideoBlockProps> = ({
 
   return (
     <div data-testid="video-block" className="space-y-2 pr-8 pb-2">
+      <FieldBoundary field="src">
       {/* Upload zone */}
       <Dropzone
         onFiles={handleFiles}
@@ -235,6 +237,8 @@ export const VideoBlock: FC<VideoBlockProps> = ({
         />
       </div>
 
+      </FieldBoundary>
+
       {/* Playback toggles */}
       {BOOL_ATTRS.map((attr) => (
         <div key={attr}>
@@ -249,7 +253,7 @@ export const VideoBlock: FC<VideoBlockProps> = ({
       ))}
 
       {/* Fit */}
-      <div>
+      <FieldBoundary field="classes"><div>
         <Row title="Fit" size="sm" />
         <SegmentedControl
           options={OBJECT_FIT_OPTIONS}
@@ -257,7 +261,7 @@ export const VideoBlock: FC<VideoBlockProps> = ({
           onChange={(fit) => onClassesChange(setObjectFit(classes, fit))}
           showChevron={false}
         />
-      </div>
+      </div></FieldBoundary>
     </div>
   );
 };
