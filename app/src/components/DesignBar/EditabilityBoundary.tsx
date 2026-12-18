@@ -9,11 +9,12 @@ export function FieldBoundary({ field, children }: { field: Field; children: Rea
 export function EditabilityBoundary({ capability, children }: { capability: Capability; children: ReactNode }) {
   const id = useId();
   return <div>
-    <fieldset disabled={!capability.writable} aria-describedby={capability.writable ? undefined : id}
+    <fieldset disabled={!capability.writable} title={capability.writable ? undefined : capability.reason} aria-describedby={capability.writable ? undefined : id}
       onClickCapture={capability.writable ? undefined : e => { e.preventDefault(); e.stopPropagation(); }}
       onDropCapture={capability.writable ? undefined : e => { e.preventDefault(); e.stopPropagation(); }}
       onPointerDownCapture={capability.writable ? undefined : e => { e.preventDefault(); e.stopPropagation(); }}
       style={{ border: 0, margin: 0, padding: 0, minWidth: 0 }}>{children}</fieldset>
-    {!capability.writable && <p id={id} role="note" className="px-2 py-1 text-xs text-text-muted">{capability.reason}</p>}
+    {/* The reason is a tooltip and a screen-reader note: a visible caption under every section broke the bar's layout. */}
+    {!capability.writable && <p id={id} role="note" className="sr-only">{capability.reason}</p>}
   </div>;
 }

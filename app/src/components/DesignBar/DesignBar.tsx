@@ -1142,7 +1142,7 @@ export const DesignBar: React.FC<DesignBarProps> = ({ onClassesChange }) => {
   const getClassesFromYjs = useCallback((k: string) => (overlay !== undefined && k === key ? overlay : classStore.getClassesFromYjs(k)),
     [overlay, key, classStore.getClassesFromYjs]);
   const fullClasses = overlay ?? baseClasses;
-  const [capabilityState, setCapabilityState] = useState<{ target: string; value: TagCapabilities } | null>(null);
+  const [capabilityState, setCapabilityState] = useState<{ target: string; value: TagCapabilities | null } | null>(null);
   const capabilityBaseClasses = scannedByKey.get(key ?? '')?.classes ?? selectedClasses ?? baseClasses;
   const capabilityTarget = JSON.stringify([key, sourceLocation, capabilityBaseClasses, additionalSelections.map(e => [e.key, scannedByKey.get(e.key)?.sourceLocation])]);
   const currentCapabilities = sourceLocation ? (capabilityState?.target === capabilityTarget ? capabilityState.value : unavailableCapabilities('stale-source', 'Checking current source…')) : null;
@@ -1159,7 +1159,8 @@ export const DesignBar: React.FC<DesignBarProps> = ({ onClassesChange }) => {
         }
         if (!cancelled) setCapabilityState({ target: capabilityTarget, value });
       })
-      .catch(error => { if (!cancelled) setCapabilityState({ target: capabilityTarget, value: unavailableCapabilities('stale-source', error.message) }); });
+      // A failed check is our bug, never the user's: log it and leave the controls usable (acceptance still refuses an unsafe write).
+      .catch(error => { console.error('[editability] capability check failed', error); if (!cancelled) setCapabilityState({ target: capabilityTarget, value: null }); });
     return () => { cancelled = true; };
   }, [capabilityTarget, projectId]);
 
