@@ -113,20 +113,37 @@ export async function scanEditableSource(source) {
       const lineStart = loc ? source.split('\n').slice(0, loc.line - 1).reduce((n, line) => n + line.length + 1, 0) : 0;
       diagnostics.push({ offset: lineStart + Math.max(0, (loc?.column || 1) - 1), reason: diagnostic.text || String(diagnostic) });
     }
-    function walk(node) {
+    function walk(node, expressions = []) {
+      if (node.type === 'expression') expressions = [...expressions, (node.children || []).filter(c => c.type === 'text').map(c => c.value).join('')];
       if (['element', 'component', 'custom-element'].includes(node.type)) {
-        const start = map[node.position?.start?.offset];
-        if (typeof start !== 'number') { diagnostics.push({ offset: 0, reason: 'Missing authored node position' }); return; }
+        let start = map[node.position?.start?.offset];
+        // Astro reports component starts at the name, and omits the html wrapper's position.
+        if (node.type === 'component' && source[start - 1] === '<') start--;
+        if (typeof start !== 'number' && node.name === 'html') {
+          const frontmatter = (result.ast.children || []).find(child => child.type === 'frontmatter');
+          const templateStart = map[frontmatter?.position?.end?.offset] ?? 0;
+          const relative = source.slice(templateStart).search(/<html(?:\s|>)/);
+          start = relative < 0 ? -1 : templateStart + relative;
+        }
+        if (typeof start !== 'number' || start < 0) {
+          if (node.name !== 'html') diagnostics.push({ offset: 0, reason: 'Missing authored node position' });
+          for (const child of node.children || []) walk(child, expressions);
+          return;
+        }
         try {
           const parsed = openingTagAttributes(source.slice(start));
           const scenery = parsed.attributes.some(a => ['data-sq-editor', 'data-sq-scenery', 'data-sq-variant-board'].includes(a.name));
           if (scenery) return;
-          tags.push({ start, end: start + parsed.endOffset, name: node.name });
+          const elementEnd = map[node.position?.end?.offset];
+          const closeStart = typeof elementEnd === 'number' ? source.lastIndexOf('</' + node.name, elementEnd) : -1;
+          tags.push({ start, end: start + parsed.endOffset, name: node.name,
+            contentEnd: closeStart >= start + parsed.endOffset ? closeStart : null,
+            expressions, component: node.type === 'component' });
         } catch (error) { diagnostics.push({ offset: start, reason: error.message }); }
         if (['script', 'style'].includes(node.name.toLowerCase())) return;
       }
       if (node.type === 'frontmatter' || node.type === 'comment') return;
-      for (const child of node.children || []) walk(child);
+      for (const child of node.children || []) walk(child, expressions);
     }
     walk(result.ast);
   } catch (error) { diagnostics.push({ offset: 0, reason: error.message || String(error) }); }

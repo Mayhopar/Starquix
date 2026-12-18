@@ -21,3 +21,5 @@ export type TagCapabilities = { fields: Partial<Record<Field, Capability>>;
 export function analyzeTag(start: number, context: AnalyzeContext): Promise<TagCapabilities>;
 export function fieldReason(capability: Capability): string | null;
 export function checkEditableFiles(files: readonly { file: string; source: string }[]): Promise<Diagnostic[]>;
+
+export function unavailableCapabilities(code: ReasonCode, reason: string): TagCapabilities;

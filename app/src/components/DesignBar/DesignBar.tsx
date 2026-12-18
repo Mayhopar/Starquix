@@ -1,3 +1,7 @@
+import { capturePropOverride } from '@/services/durableEdits/propOverrideCommands';
+import { EditabilityContext, FieldBoundary } from './EditabilityBoundary';
+import { loadSelectionCapabilities } from '@/services/editability/selectionCapabilities';
+import { unavailableCapabilities, type TagCapabilities } from '../../../../preview-template/src/plugins/sq-editable-capabilities.js';
 /**
  * DesignBar Component
  *
@@ -211,6 +215,7 @@ export const DesignBar: React.FC<DesignBarProps> = ({ onClassesChange }) => {
   const classStore = useClassStore();
   const { abortClassesPreview } = classStore;
   const projectId = useYjsValue(selectProjectId);
+
   const { activeState, isEditingState } = useActiveState();
   const { activeBreakpoint, isEditingBreakpoint, viewportBreakpoint } = useActiveBreakpoint();
   const { activeTheme, isEditingDark } = useActiveTheme();
@@ -1137,13 +1142,33 @@ export const DesignBar: React.FC<DesignBarProps> = ({ onClassesChange }) => {
   const getClassesFromYjs = useCallback((k: string) => (overlay !== undefined && k === key ? overlay : classStore.getClassesFromYjs(k)),
     [overlay, key, classStore.getClassesFromYjs]);
   const fullClasses = overlay ?? baseClasses;
+  const [capabilityState, setCapabilityState] = useState<{ target: string; value: TagCapabilities } | null>(null);
+  const capabilityBaseClasses = scannedByKey.get(key ?? '')?.classes ?? selectedClasses ?? baseClasses;
+  const capabilityTarget = JSON.stringify([key, sourceLocation, capabilityBaseClasses, additionalSelections.map(e => [e.key, scannedByKey.get(e.key)?.sourceLocation])]);
+  const currentCapabilities = sourceLocation ? (capabilityState?.target === capabilityTarget ? capabilityState.value : unavailableCapabilities('stale-source', 'Checking current source…')) : null;
+  useEffect(() => {
+    let cancelled = false;
+    if (sourceLocation) void loadSelectionCapabilities({ ...sourceLocation, start: -1, baseClasses: capabilityBaseClasses, instanceOverride: key ? capturePropOverride(key, sourceLocation, captureLocalWriteOrigin()) : null, sourceVersion: sourceLocation.sourceVersion ?? '' })
+      .then(async value => {
+        for (const member of additionalSelections) {
+          const row = scannedByKey.get(member.key);
+          if (!row?.sourceLocation) continue;
+          const next = await loadSelectionCapabilities({ ...row.sourceLocation, start: -1, baseClasses: row.classes,
+            sourceVersion: row.sourceLocation.sourceVersion ?? '', instanceOverride: capturePropOverride(member.key, row.sourceLocation, captureLocalWriteOrigin()) });
+          if (!next.fields.classes?.writable) value.fields.classes = next.fields.classes;
+        }
+        if (!cancelled) setCapabilityState({ target: capabilityTarget, value });
+      })
+      .catch(error => { if (!cancelled) setCapabilityState({ target: capabilityTarget, value: unavailableCapabilities('stale-source', error.message) }); });
+    return () => { cancelled = true; };
+  }, [capabilityTarget, projectId]);
 
   // The Classes tab edits the element's own classes, also while a key point records.
   const handleClassesTabChange = useCallback((newClasses: string) => {
-    if (!key) return;
+    if (!key || currentCapabilities?.fields.classes?.writable === false) return;
     classStore.setClasses(key, newClasses);
     onClassesChange?.(newClasses);
-  }, [key, classStore.setClasses, onClassesChange]);
+  }, [key, classStore.setClasses, onClassesChange, currentCapabilities]);
 
   // Parse into unified storage structure
   const storage = useMemo(() => {
@@ -1253,7 +1278,7 @@ export const DesignBar: React.FC<DesignBarProps> = ({ onClassesChange }) => {
   // blocks see the fresh classes on the next render.
   // A value gesture in flight (instant-edit P2): 'stash' = a typed draft's keystroke, 'preview' = a stepper tick.
   const commitClasses = useCallback((finalClasses: string, newStorage: ClassStorage = parseClasses(finalClasses)) => {
-    if (!key) return;
+    if (!key || currentCapabilities?.fields.classes?.writable === false) return;
     const gestureScope = getGestureScope();
     if (gestureScope !== 'commit') {
       // The safety net first (synchronous), then — for a stepper tick — the paint and the panel echo. NEVER the lane, never
@@ -1268,7 +1293,7 @@ export const DesignBar: React.FC<DesignBarProps> = ({ onClassesChange }) => {
     setPendingStorage(newStorage);
     setClasses(key, finalClasses);
     onClassesChange?.(finalClasses);
-  }, [key, setClasses, previewClasses, onClassesChange, getClassesFromYjs, projectId, recorder]);
+  }, [key, setClasses, previewClasses, onClassesChange, getClassesFromYjs, projectId, recorder, currentCapabilities]);
 
   // Handle class changes from blocks
   const handleClassesChange = useCallback((newBlockClasses: string) => {
@@ -1581,6 +1606,7 @@ export const DesignBar: React.FC<DesignBarProps> = ({ onClassesChange }) => {
   return (
     <GestureHostContext.Provider value={gestureHost}>
     <DesignBarProvider value={designBarContextValue}>
+    <EditabilityContext.Provider value={currentCapabilities}>
     <div data-testid="design-bar" className="font-sans text-sm bg-bg">
       {/* Tabs Header — shown for any selection so the layout panel reads as the
           same Design Bar. A synthetic layout node has no classes/source, so it
@@ -1640,10 +1666,10 @@ export const DesignBar: React.FC<DesignBarProps> = ({ onClassesChange }) => {
         // 'stash' keystroke or a 'preview' tick would reach it as a real group edit and the settled commit would repeat it.
         // The number fields fall back to per-event commits, exactly as before the gesture kit.
         <GestureHostContext.Provider value={null}>
-          <MultiDesignPanel
+          <FieldBoundary field="classes"><MultiDesignPanel
             memberKeys={[key!, ...additionalSelections.map(e => e.key)]}
             slot={{ breakpoint: currentBreakpoint, theme: currentTheme, state: currentState }}
-          />
+          /></FieldBoundary>
         </GestureHostContext.Provider>
       ) : (
       <div className="p-2">
@@ -1696,7 +1722,7 @@ export const DesignBar: React.FC<DesignBarProps> = ({ onClassesChange }) => {
             heading={<>{keyElementInfo.hasPenPath ? 'Shape' : localComponentSource ? basenameFromAstroSource(localComponentSource) : headingLabel}<DivergenceMarker self={showAsterisk} contained={containedChangeCount} /><OrphanedOverridesBadge astroSource={astroSource ?? null} /><ComponentUsageBadge source={masterViewSource} onOpenPage={openUsagePage} /></>}
             tags={
               !isSlotElement && key
-                ? <HeaderTags classes={fullClasses} onDeleteCell={deleteVariantCell} />
+                ? <FieldBoundary field="classes"><HeaderTags classes={fullClasses} onDeleteCell={deleteVariantCell} /></FieldBoundary>
                 : undefined
             }
             actions={
@@ -1847,11 +1873,11 @@ export const DesignBar: React.FC<DesignBarProps> = ({ onClassesChange }) => {
           )}
         </>
       ) : activeTab === 'classes' ? (
-        <ClassesTab
+        <FieldBoundary field="classes"><ClassesTab
           key={key} // an unapplied draft belongs to the element it was typed for
           classes={fullClasses}
           onClassesChange={handleClassesTabChange}
-        />
+        /></FieldBoundary>
       ) : (
         <>
           {isDrawnElement && (
@@ -1868,6 +1894,7 @@ export const DesignBar: React.FC<DesignBarProps> = ({ onClassesChange }) => {
       </div>
       )}
     </div>
+    </EditabilityContext.Provider>
     </DesignBarProvider>
     </GestureHostContext.Provider>
   );

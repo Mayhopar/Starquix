@@ -115,3 +115,30 @@ it('records a verified disk write even when the Dexie mirror row went stale', as
   const row = await db.projectFiles.get(`${projectId}:${file}`);
   expect(new TextDecoder().decode(row!.content)).toBe(page.replace('Two', 'Два'));
 });
+
+it('refuses the whole class/text gesture when a literal class became runtime-owned before acceptance', async () => {
+  const changed = page.replace('class="p-2"', 'class={runtimeValue}');
+  outside(changed);
+  const rowsBefore = await db.durableEdits.count();
+  await expect(accept('runtime-refusal', [
+    ...classEdit(6, 'p-2', 'p-8'),
+    ...textCommands({ file, line: 7, column: 1, sourceVersion: sourceVersion(page) }, 'Changed', origin),
+  ])).rejects.toThrow(/Not saved\..*class is a dynamic expression/);
+  expect(runtime.read(file)).toBe(changed);
+  expect(await db.durableEdits.count()).toBe(rowsBefore);
+});
+
+it('loads read-only selection capabilities and rejects stale versions', async () => {
+  const { setActiveSaveProjectId } = await import('@/services/pendingProjectMutations');
+  const { loadSelectionCapabilities } = await import('@/services/editability/selectionCapabilities');
+  setActiveSaveProjectId(projectId);
+  try {
+    const target = { file, start: page.indexOf('<main'), sourceVersion: sourceVersion(page) };
+    expect((await loadSelectionCapabilities(target)).fields.classes).toMatchObject({ writable: true });
+    const changed = page.replace('class="p-2"', 'class={runtimeValue}');
+    outside(changed);
+    expect((await loadSelectionCapabilities(target)).fields.classes).toMatchObject({ writable: false, code: 'stale-source' });
+    expect(runtime.read(file)).toBe(changed);
+    expect(await db.durableEdits.count()).toBe(0);
+  } finally { setActiveSaveProjectId(null); }
+});

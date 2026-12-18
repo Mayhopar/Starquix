@@ -1,3 +1,4 @@
+import { assertSourceCapability } from '../editability/selectionCapabilities';
 import type { MaterializationCommand, DurableFileChange } from './types';
 import { acceptedIdentityMaps, assertSourceLocationVersion, attributeIdentityMap, projectCoordinate, resolveProjectedSourceLocation } from './sourceIdentity';
 import { hasProjectedSource, readProjectedSourceState, withProjectedSource } from './projectedSource';
@@ -41,6 +42,7 @@ export async function prepareClassIdentities(projectId: string, revision: number
           const accepted = await resolveProjectedSourceLocation(projectId, edit.sourceLocation, edit.sourceLocation.sourceRevision ?? 0, revision);
           const loc = projectCoordinate(accepted, files.get(file)?.identityMaps ?? []);
           if (!loc) throw new Error('Text source element has been deleted');
+          await assertSourceCapability(before, loc, 'text');
           assertSourceLocationVersion(loc, before);
           await validateTextContent(before, loc, edit.text);
           const identityMaps: NonNullable<DurableFileChange['identityMaps']> = [];
@@ -73,6 +75,7 @@ export async function prepareClassIdentities(projectId: string, revision: number
       pm('pci:resolved');
       const loc = projectCoordinate(accepted, files.get(file)?.identityMaps ?? []);
       if (!loc) throw new Error('Class source element has been deleted');
+      await assertSourceCapability(before, loc, 'classes', p.baseClasses ?? undefined);
       assertSourceLocationVersion(loc, before);
       const after = await updateClassAttribute(before, file, loc, p.newClasses, p.baseClasses ?? undefined);
       pm('pci:updated');

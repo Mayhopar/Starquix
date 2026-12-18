@@ -1,3 +1,4 @@
+import { FieldBoundary } from '../EditabilityBoundary';
 import { ImageIcon as SharedImageIcon } from '@/assets/icons';
 /**
  * Fill Block - Tailwind version
@@ -222,7 +223,7 @@ export const MediaSurface: React.FC<{
   children?: React.ReactNode;
 }> = ({ accept, busy, dropText, onFiles, onOpenPicker, previewUrl, onDelete, primaryLabel, error, children }) => (
   <div className="space-y-1">
-    <Dropzone onFiles={onFiles} accept={accept} disabled={busy} className="p-1">
+    <FieldBoundary field="src"><Dropzone onFiles={onFiles} accept={accept} disabled={busy} className="p-1">
       {previewUrl && (
         <div className="relative group w-full">
           <img
@@ -267,6 +268,7 @@ export const MediaSurface: React.FC<{
         />
       )}
     </div>
+    </FieldBoundary>
     {children}
     {error && <div className="text-xs text-error px-1">{error}</div>}
   </div>
@@ -278,7 +280,7 @@ const AltTextField: React.FC<{
   onChange: (v: string) => void;
   onBlur: () => void;
 }> = ({ value, onChange, onBlur }) => (
-  <div>
+  <FieldBoundary field="alt"><div>
     <Row title="Alt text" size="sm" />
     <input
       type="text"
@@ -289,7 +291,7 @@ const AltTextField: React.FC<{
       placeholder="Describe the image"
       className="w-full py-1 px-2 text-xs bg-input-fill text-text border border-input-stroke rounded-sm outline-none focus:border-accent-strong"
     />
-  </div>
+  </div></FieldBoundary>
 );
 
 /** Shared object-fit / object-position controls (class writes). */
@@ -297,7 +299,7 @@ const FitPositionFields: React.FC<{
   classes: string;
   onClassesChange: (classes: string) => void;
 }> = ({ classes, onClassesChange }) => (
-  <>
+  <FieldBoundary field="classes">
     <div>
       <Row title="Fit" size="sm" />
       <SegmentedControl
@@ -316,7 +318,7 @@ const FitPositionFields: React.FC<{
         options={OBJECT_POSITION_OPTIONS}
       />
     </div>
-  </>
+  </FieldBoundary>
 );
 
 // ============================================================================
@@ -1234,17 +1236,17 @@ const LegacyFillBlock: React.FC<FillBlockProps> = ({
 
       {/* Solid Tab */}
       {activeTab === 'solid' && (
-        <ColorPicker
+        <FieldBoundary field="classes"><ColorPicker
           value={bgColor.colorClass}
           onChange={handleColorChange}
           prefix="bg"
           placeholder="None"
-        />
+        /></FieldBoundary>
       )}
 
       {/* Gradient Tab */}
       {activeTab === 'gradient' && (
-        <div className="space-y-1">
+        <FieldBoundary field="classes"><div className="space-y-1">
           {/* Direction */}
           <div>
             <Row title="Direction" size="sm" />
@@ -1290,7 +1292,7 @@ const LegacyFillBlock: React.FC<FillBlockProps> = ({
             />
           </div>
 
-        </div>
+        </div></FieldBoundary>
       )}
 
       {/* Media Tab — task-144: overlay img/video (no project path) — the SAME

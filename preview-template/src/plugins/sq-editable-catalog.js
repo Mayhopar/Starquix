@@ -32,5 +32,24 @@ export const classRefusalFixtures = [
 }));
 /** Documentation is a projection of executable fixture sources. */
 export function generateEditableGuide() {
-  return [...editableCatalog, ...classRefusalFixtures].map(f => `### ${f.id}\n\n\`\`\`astro\n${f.source}\n\`\`\`\n\n${f.expectedCapability.writable ? `Writer: ${f.expectedCapability.writer}.` : f.expectedRefusal}\n`).join('\n');
+  return [...editableCatalog, ...fieldCatalog, ...classRefusalFixtures].map(f => `### ${f.id}\n\n\`\`\`astro\n${f.source}\n\`\`\`\n\n${f.expectedCapability.writable ? `Writer: ${f.expectedCapability.writer}.` : f.expectedRefusal}\n`).join('\n');
 }
+
+/** Field fixtures exercise the existing source/prop writers, with no expression evaluation. */
+const fieldFixture = (id, field, source, requestedValue, output, writer = 'literal') => ({
+  id, field, file: 'src/components/Fixture.astro', source,
+  selectedNode: { start: 0, tagName: /^<([\w]+)/.exec(source)[1] }, requestedValue,
+  expectedCapability: { writable: true, writer, grammar: id }, expectedWrittenSource: output,
+  expectedRendered: { [field]: requestedValue },
+});
+export const fieldCatalog = [
+  fieldFixture('variable-control', 'variable:--ink', '<p class="text-[var(--ink)]">Text</p>', 'text-[var(--accent)]', '<p class="text-[var(--accent)]">Text</p>', 'variable'),
+  fieldFixture('text-literal', 'text', '<p>Hello</p>', 'Welcome', '<p>Welcome</p>'),
+  fieldFixture('text-inline', 'text', '<p>Hello <strong>there</strong></p>', 'Hello <strong>friend</strong>', '<p>Hello <strong>friend</strong></p>'),
+  fieldFixture('text-instance-fallback', 'text', '<p>{Astro.props.label ?? "Button"}</p>', 'Next', '<p>{Astro.props.label ?? "Next"}</p>', 'instance-fallback'),
+  fieldFixture('media-literal', 'src', '<img src="/a.png" alt="A" />', '/b.png', '<img src="/b.png" alt="A" />'),
+  fieldFixture('media-literal', 'alt', '<img src={lookup(user)} alt="A" />', 'Portrait', '<img src={lookup(user)} alt="Portrait" />'),
+  fieldFixture('media-instance-fallback', 'src', '<img src={Astro.props.src ?? "/a.png"} />', '/b.png', '<img src={Astro.props.src ?? "/b.png"} />', 'instance-fallback'),
+  fieldFixture('link-literal', 'href', '<a href="/about">About</a>', '/team', '<a href="/team">About</a>'),
+  fieldFixture('component-prop', 'prop:count', '<Button count={2} wide={false} />', 3, '<Button count={3} wide={false} />', 'component-prop'),
+];

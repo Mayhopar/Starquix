@@ -377,3 +377,16 @@ export function stillSettling(key: string, kind: string, rendersOverride: boolea
   if (!rendersOverride) settling.delete(`${kind}|${key}`);
   return true;
 }
+
+/** Read-only mirror of ensureProp's existing instance owner grammar. Master
+ * editing and a page override are different writers; neither grants the other. */
+export function instanceOverrideCapability(source: string, loc: SourceLocation, kind: OverrideKind): import('../../../preview-template/src/plugins/sq-editable-capabilities.js').Capability {
+  try {
+    const own = readElement(source, loc, kind);
+    if (kind === 'class' || own.prop || (kind === 'text' ? own.master !== null : /^<img[\s/>]/.test(own.tag ?? '') && own.master !== null))
+      return { writable: true, writer: 'instance-fallback', spans: [], grammar: kind === 'class' ? 'class-instance-fallback' : kind === 'text' ? 'text-instance-fallback' : 'media-instance-fallback' };
+    return { writable: false, code: 'dynamic-expression', reason: kind === 'text' ? 'text with expressions — edit it in its component' : `${kind} is not a plain <img> literal — edit it in its component` };
+  } catch (error) {
+    return { writable: false, code: 'missing-node', reason: error instanceof Error ? error.message : String(error) };
+  }
+}

@@ -1,3 +1,4 @@
+import { analyzeTag, type Field } from '../../../preview-template/src/plugins/sq-editable-capabilities.js';
 /**
  * Pure core of /__sq/write-back-component: applies override categories to
  * .astro file content and reports exactly what was applied vs skipped.
@@ -104,11 +105,17 @@ export async function applyWriteBackOverrides(
     });
   };
   const resolveSelector = async (selector: string) => (await resolveSelectors([selector]))[0];
+  const requireField = async (pos: SourcePosition, field: Field) => {
+    const start = content.split('\n').slice(0, pos.line - 1).reduce((n, line) => n + line.length + 1, 0) + pos.column - 1;
+    const capability = (await analyzeTag(start, { file: filePath, source: content })).fields[field];
+    if (!capability?.writable) throw new Error(`Not saved. ${capability && !capability.writable ? capability.reason : 'This field has no authored owner.'}`);
+  };
 
   for (const [selector, classes] of Object.entries(overrides.classOverrides || {})) {
     const pos = await resolveSelector(selector);
     if (pos) {
       const loc = { file: filePath, ...pos };
+      await requireField(pos, 'classes');
       const existing = extractClassAtPosition(content, loc);
       content = await updateClassAttribute(content, filePath, loc, mergeClasses(existing, classes), undefined, onTransform);
       report.applied.classes++;
@@ -121,6 +128,7 @@ export async function applyWriteBackOverrides(
   for (const [selector, text] of Object.entries(overrides.textOverrides || {})) {
     const pos = await resolveSelector(selector);
     if (pos) {
+      await requireField(pos, 'text');
       content = await updateTextContent(content, filePath, { file: filePath, ...pos }, text, onTransform);
       report.applied.text++;
     } else {
@@ -133,6 +141,7 @@ export async function applyWriteBackOverrides(
     const pos = await resolveSelector(selector);
     if (pos) {
       for (const [attr, value] of Object.entries(attrs)) {
+        if (attr === 'src' || attr === 'alt') await requireField(pos, attr);
         content = await updateImageAttribute(content, filePath, { file: filePath, ...pos }, attr as 'src' | 'alt' | 'loading', value, onTransform);
       }
       report.applied.images++;
@@ -146,6 +155,7 @@ export async function applyWriteBackOverrides(
     const pos = await resolveSelector(selector);
     if (pos) {
       for (const [attr, value] of Object.entries(attrs)) {
+        if (attr === 'href') await requireField(pos, 'href');
         content = await updateLinkAttribute(content, filePath, { file: filePath, ...pos }, attr as 'href' | 'target' | 'aria-label', value, onTransform);
       }
       report.applied.links++;

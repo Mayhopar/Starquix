@@ -9,3 +9,5 @@ export type EditableFixture = {
 export const editableCatalog: EditableFixture[];
 export const classRefusalFixtures: EditableFixture[];
 export function generateEditableGuide(): string;
+
+export const fieldCatalog: (Omit<EditableFixture, 'requestedValue' | 'expectedRendered'> & { requestedValue: string | number | boolean; expectedRendered: Record<string, unknown> })[];

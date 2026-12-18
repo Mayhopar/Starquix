@@ -1,3 +1,4 @@
+import { assertSourceCapability } from '../editability/selectionCapabilities';
 import type * as Y from 'yjs';
 import type { MutationSnapshot } from '@/store/documentMutation';
 import type { ImageAttributes } from '@/store/types';
@@ -30,6 +31,7 @@ export function prepareSourceImageChanges(projectId: string, input: SourceImageC
       const loc = await gesture.resolve(location);
       const change = gesture.files.get(loc.file)!;
       if (change.afterSource === null) throw new Error('Image source does not exist');
+      if (attribute === 'src' || attribute === 'alt') await assertSourceCapability(change.afterSource, loc, attribute);
       change.afterSource = await updateImageAttribute(change.afterSource, loc.file, loc, attribute, value,
         (before, after, spans) => { (change.identityMaps ??= []).push(createSourceIdentityMap(before, after, spans)); });
     }
