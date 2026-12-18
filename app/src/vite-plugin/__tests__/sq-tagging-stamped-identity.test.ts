@@ -85,10 +85,10 @@ describe('a stamped invocation takes its identity from the user’s source', () 
       [
         stampSite(INDEX, ID_A),
         'src/pages/index.astro|../components/SiteNav.astro#0',
-        // column 2, not 1: the compiler reports the FIRST template node one
-        // position late (it points at the tag name). Long-standing, unchanged
-        // here, and the reason `findTagStart` in the stamper accepts both.
-        'src/pages/index.astro:4:2',
+        // column 1 (the '<'): the compiler reports a TOP-LEVEL component's
+        // position at its tag NAME (one late); collectElements normalizes it
+        // so the usage coordinate always names the '<'.
+        'src/pages/index.astro:4:1',
       ],
     ]);
   });

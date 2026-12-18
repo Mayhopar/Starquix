@@ -3,6 +3,7 @@
 // the editor's own AI follows (app/src/ai/prompts/userPrompts.ts) into plain file edits; the map is this site's own.
 import fsp from 'node:fs/promises';
 import path from 'node:path';
+import { renderEditableGuide } from '../../preview-template/src/plugins/sq-editable-catalog.js';
 
 /** Every file under `rel` (sorted, repo-relative), or none when the folder is missing. */
 async function files(dir, rel) {
@@ -42,26 +43,7 @@ Starquix is a free, open-source agentic harness for Astro websites, with a visua
 - Never touch \`.sq/\`, \`.starquix/\`, \`.astro/\`, \`dist/\`, \`node_modules/\`, \`package.json\`, \`astro.config.mjs\`,
   \`wrangler.jsonc\` or this file.
 
-## Components the owner can edit in Starquix
-- Write every text, link and image the owner may change as a literal in the markup, list items one by one. Starquix
-  cannot edit text from a frontmatter array, \`.map()\`, a variable or a \`{x && …}\` condition on its canvas; \`.map()\`
-  is for collection entries such as blog posts.
-- A block repeated on several pages with different text is one item component whose text reads a prop, its default as
-  the fallback: \`<h2 class="text-xl">{Astro.props.h2Text ?? "Question"}</h2>\`. Each page places one tag per item:
-  \`<Question h2Text="Is it free?" pText="Yes." />\`. Starquix writes the owner's canvas edits into these props.
-- A component with variants (type, size, icon position) is one file. Its options are typed props with defaults, its classes are one full class string per option, and Starquix shows the options as settings on every placed copy:
-  interface Props {
-    type?: 'main' | 'secondary' | 'stroke';
-    size?: 's' | 'm' | 'l';
-    icon?: 'none' | 'left' | 'right';
-    label?: string;
-  }
-  const { type = 'main', size = 'm', icon = 'none' } = Astro.props;
-  const types = { main: 'bg-black text-white', secondary: 'bg-gray-100 text-black', stroke: 'border border-black text-black' };
-  const sizes = { s: 'h-8 px-3 text-sm', m: 'h-10 px-4', l: 'h-12 px-6 text-lg' };
-  <button class:list={['inline-flex items-center gap-2', types[type], sizes[size]]}>
-  Write one prop per line and never build a class name from a prop (\`h-\${size}\`). Use boolean for on/off. Text stays {Astro.props.label ?? "Button"} in its own <span>. Only a part with no text, such as an icon, may sit in {icon === 'left' && …}. Place a copy with <Button type="stroke" size="l" label="Buy" />, leaving out props at their default. Never make one file per variant.
-- Text props hold plain text only, no markup. A picture that differs per item goes in a \`<slot />\`.
+${renderEditableGuide()}
 
 ## Animations
 - Key points, the format the Motion tab reads. On the element, one class: \`animate-[sq-<tag>-<4 hex>_<last minus first>ms_linear_<first>ms_both] motion-reduce:animate-none\`

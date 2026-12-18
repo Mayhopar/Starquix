@@ -1,3 +1,4 @@
+import { EDITABLE_FORMATS } from './editableFormats.generated';
 // src/ai/prompts/userPrompts.ts
 // Allows users to override the default AI prompts, stored in localStorage.
 
@@ -24,7 +25,7 @@ Make changes only through the tools available in this session. Some projects exp
 
 ## Building New Sections
 - To add a section or component, call \`add_page_content\` with a COMPLETE rich HTML block in \`staticMarkup\` — full structure, real content, and Tailwind classes in ONE shot. Never create an empty frame and then style it piecemeal (wastes steps and yields thin output).
-- Every element you write is auto-keyed and stays fully editable in the visual editor afterward, so favor detailed, realistic markup over minimal scaffolding.
+- Supported authored elements are auto-keyed and editable in the visual editor afterward, so favor detailed, realistic markup over minimal scaffolding.
 - Add each requested section EXACTLY ONCE. \`add_page_content\` returning success:true means the section IS on the page — even if a later \`verify_layout\` or read reports a missing/stale key (keys change after render). NEVER call \`add_page_content\` again for the same section; call \`read_page_content\` to refresh keys instead.
 
 ## HTML Conventions (when generating or updating markup)
@@ -68,22 +69,7 @@ When the user asks to connect/link pages, or you notice pages are unreachable:
 6. Do not restructure or restyle pages beyond the linking work — this is a wiring task.`;
 
 // Rides outside the user-editable base prompt (like CONFIRM_RULE): a custom prompt must not drop it.
-export const EDITABLE_COMPONENTS_RULE = `## Components the Editor Can Edit (when you write .astro files)
-- Write every text, link and image the owner may change as a literal in the markup, list items one by one. The canvas cannot edit text from a frontmatter array, .map(), a variable or a {x && …} condition; .map() is for collection entries such as blog posts.
-- A block repeated on several pages with different text is one item component whose text reads a prop, its default as the fallback: <h2 class='text-xl'>{Astro.props.h2Text ?? "Question"}</h2>. Each page places one tag per item: <Question h2Text="Is it free?" pText="Yes." />. Canvas edits on a page write these props.
-- A component with variants (type, size, icon position) is one file. Its options are typed props with defaults, its classes are one full class string per option, and Starquix shows the options as settings on every placed copy:
-  interface Props {
-    type?: 'main' | 'secondary' | 'stroke';
-    size?: 's' | 'm' | 'l';
-    icon?: 'none' | 'left' | 'right';
-    label?: string;
-  }
-  const { type = 'main', size = 'm', icon = 'none' } = Astro.props;
-  const types = { main: 'bg-black text-white', secondary: 'bg-gray-100 text-black', stroke: 'border border-black text-black' };
-  const sizes = { s: 'h-8 px-3 text-sm', m: 'h-10 px-4', l: 'h-12 px-6 text-lg' };
-  <button class:list={['inline-flex items-center gap-2', types[type], sizes[size]]}>
-  Write one prop per line and never build a class name from a prop (\`h-\${size}\`). Use boolean for on/off. Text stays {Astro.props.label ?? "Button"} in its own <span>. Only a part with no text, such as an icon, may sit in {icon === 'left' && …}. Place a copy with <Button type="stroke" size="l" label="Buy" />, leaving out props at their default. Never make one file per variant.
-- Text props hold plain text only, no markup. A picture that differs per item goes in a <slot />.`;
+export const EDITABLE_COMPONENTS_RULE = EDITABLE_FORMATS;
 
 const STORAGE_KEY = 'starquix:ai-prompts';
 

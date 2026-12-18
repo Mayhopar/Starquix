@@ -161,14 +161,20 @@ export function createMcpHost({ relayHome, execPath, script, platform = process.
     /** The MCP terminal's "already connected" files (terminal design §4); rewritten only when they differ, like the launcher. */
     writeShellHook() {
       const shims = path.join(relayHome, 'shims'); const zdotdir = path.join(relayHome, 'zsh'); const bashrc = path.join(relayHome, 'bashrc');
+      const settings = path.join(relayHome, 'claude-editability.json');
+      const hookScript = path.join(import.meta.dirname, 'editability-hook.mjs');
+      // Claude command hooks use a shell. Only trusted application paths enter this command;
+      // affected project paths arrive on stdin and are passed to execFile as arguments.
+      const hookCommand = `ELECTRON_RUN_AS_NODE=1 ${sq(execPath)} ${sq(hookScript)} ${sq(checkScript)}`;
+      writeIfChanged(settings, JSON.stringify({ hooks: { PostToolUse: [{ matcher: 'Write|Edit', hooks: [{ type: 'command', command: hookCommand }] }] } }), 0o600);
       if (win) { // PowerShell (terminal.mjs): .cmd shims first on PATH; claude reads its server from a file (no JSON on a cmd line)
         const claudeConfig = path.join(relayHome, 'claude-mcp.json');
         writeIfChanged(claudeConfig, JSON.stringify({ mcpServers: { starquix: server } }), 0o644);
-        writeIfChanged(path.join(shims, 'claude.cmd'), shimCmd('claude', `"--mcp-config=${cmdPath(claudeConfig)}"`), 0o755);
+        writeIfChanged(path.join(shims, 'claude.cmd'), shimCmd('claude', `"--mcp-config=${cmdPath(claudeConfig)}" "--settings=${cmdPath(settings)}"`), 0o755);
         writeIfChanged(path.join(shims, 'codex.cmd'), shimCmd('codex', codexHookCmd(server)), 0o755);
         return { shims, opencode: JSON.stringify({ mcp: { starquix: { type: 'local', command: [server.command, ...server.args], environment: server.env } } }) };
       }
-      writeIfChanged(path.join(shims, 'claude'), shimText('claude', claudeHook(launcher)), 0o755);
+      writeIfChanged(path.join(shims, 'claude'), shimText('claude', `${claudeHook(launcher)} --settings ${sq(settings)}`), 0o755);
       writeIfChanged(path.join(shims, 'codex'), shimText('codex', codexHook(launcher)), 0o755);
       for (const [name, text] of Object.entries(ZSH_FILES)) writeIfChanged(path.join(zdotdir, name), text, 0o644);
       writeIfChanged(bashrc, BASHRC, 0o644);

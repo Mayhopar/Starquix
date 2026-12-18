@@ -30,11 +30,6 @@ export const classRefusalFixtures = [
   baseline: undefined, requestedValue: 'p-8', expectedCapability: { writable: false, code, reason },
   expectedRefusal: reason, expectedRendered: { unchanged: true },
 }));
-/** Documentation is a projection of executable fixture sources. */
-export function generateEditableGuide() {
-  return [...editableCatalog, ...fieldCatalog, ...classRefusalFixtures].map(f => `### ${f.id}\n\n\`\`\`astro\n${f.source}\n\`\`\`\n\n${f.expectedCapability.writable ? `Writer: ${f.expectedCapability.writer}.` : f.expectedRefusal}\n`).join('\n');
-}
-
 /** Field fixtures exercise the existing source/prop writers, with no expression evaluation. */
 const fieldFixture = (id, field, source, requestedValue, output, writer = 'literal') => ({
   id, field, file: 'src/components/Fixture.astro', source,
@@ -53,3 +48,35 @@ export const fieldCatalog = [
   fieldFixture('link-literal', 'href', '<a href="/about">About</a>', '/team', '<a href="/team">About</a>'),
   fieldFixture('component-prop', 'prop:count', '<Button count={2} wide={false} />', 3, '<Button count={3} wide={false} />', 'component-prop'),
 ];
+
+/** Public executable inputs: guide and Electron tests consume the same bytes. */
+export const editableFixtures = [...editableCatalog, ...fieldCatalog, ...classRefusalFixtures].map(f => {
+  const id = f.id === 'media-literal' ? `${f.id}-${f.field}` : f.id;
+  let source = f.source, expectedSource = f.expectedWrittenSource ?? null;
+  // Supply runtime dependencies without asking the analyzer to evaluate anything.
+  const prefix = f.field === 'prop:count' ? "---\nimport Button from './Button.astro';\n---\n" : '';
+  if (f.field === 'alt') {
+    source = source.replace('src={lookup(user)}', 'src="/a.png"');
+    expectedSource = expectedSource.replace('src={lookup(user)}', 'src="/a.png"');
+  }
+  if (id.startsWith('class-refusal-')) {
+    const declarations = "const user = {};\nconst props = {};\nconst calculate = () => 'p-4';\n";
+    source = source.replace('---\n', '---\n' + declarations);
+  }
+  source = prefix + source;
+  expectedSource = expectedSource === null ? null : prefix + expectedSource;
+  const nodeOffset = source.indexOf('<', source.startsWith('---') ? source.indexOf('---', 3) + 3 : 0);
+  const selector = f.field === 'prop:count' ? 'button' : f.selectedNode.tagName;
+  const attribute = f.field === 'classes' || f.field.startsWith('variable:') ? 'class' : ['src', 'alt', 'href'].includes(f.field) ? f.field : undefined;
+  const value = String(f.requestedValue);
+  return { id, source, field: f.field, nodeOffset, baseline: f.baseline, value, expectedSource,
+    ...(f.expectedCapability.writable ? {} : { expectedReason: f.expectedCapability.code }),
+    rendered: expectedSource === null ? [] : [{ selector, ...(attribute ? { attribute } : {}), value: f.id === 'text-inline' ? 'Hello friend' : value }],
+  };
+});
+export function renderEditableGuide() {
+  return '# Editable Astro formats\n\nGenerated from executable editor fixtures. Never make one file per variant. Keep one component source and typed props with defaults.\n\nAfter writing Astro files, run `starquix check <changed .astro files>`. Fix reported unsupported authored markup in the same turn. The checker reports unsupported fields; it does not undo external writes. Partial class edits need the observed rendered baseline and must preserve every dynamic token.\n\n' + editableFixtures.map(f =>
+    `### ${f.id}\n\n\`\`\`astro\n${f.source}\n\`\`\`\n\n${f.expectedSource === null ? `Unsupported ${f.field}: ${f.expectedReason}. Edit this field in source.` : `Editable field: ${f.field}. Example requested value: ${JSON.stringify(f.value)}.`}\n`
+  ).join('\n');
+}
+export const generateEditableGuide = renderEditableGuide;

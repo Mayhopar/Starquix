@@ -101,12 +101,34 @@ export function byteToCodeUnitMap(source) {
   return map;
 }
 
+// The browser build of @astrojs/compiler must be initialized with its WASM
+// before parse; the Node build parses directly (no `initialize` export). Cache
+// the promise so every scan shares one initialization.
+let loadCompiler;
+function initializedParser() {
+  loadCompiler ??= (async () => {
+    const compiler = await import('@astrojs/compiler');
+    if (typeof compiler.initialize === 'function') {
+      try {
+        const wasm = await import('@astrojs/compiler/astro.wasm?url');
+        await compiler.initialize({ wasmURL: wasm.default });
+      } catch {
+        // Non-Vite contexts (the browser-compiler unit test, a caller that
+        // already initialized it) cannot resolve the `?url` asset; parse
+        // below then either works or surfaces the compiler's own error.
+      }
+    }
+    return compiler.parse;
+  })();
+  return loadCompiler;
+}
+
 /** Only authored AST markup is visited; code text is never reparsed as markup. */
 export async function scanEditableSource(source, parser) {
   const tags = [], diagnostics = [], outputs = [];
   const map = byteToCodeUnitMap(source);
   try {
-    const parse = parser ?? (await import('@astrojs/compiler')).parse;
+    const parse = parser ?? (await initializedParser());
     const result = await parse(source, { position: true });
     for (const diagnostic of result.diagnostics || []) {
       const loc = diagnostic.location;

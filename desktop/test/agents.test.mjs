@@ -70,7 +70,7 @@ it.skipIf(win)('claude shim: the real claude further down PATH, --mcp-config=<js
   await fakeAgent(path.join(h, 'bin'), 'claude');
   const out = execFileSync(path.join(hook.shims, 'claude'), ['fix the header', '-p'],
     { env: { PATH: `${hook.shims}:${path.join(h, 'bin')}:/usr/bin:/bin` } }).toString().split('\n');
-  expect(out.slice(0, 3)).toEqual([`--mcp-config=${JSON.stringify({ mcpServers: { starquix: { command: m.launcher } } })}`, 'fix the header', '-p']);
+  expect(out.slice(0, 5)).toEqual([`--mcp-config=${JSON.stringify({ mcpServers: { starquix: { command: m.launcher } } })}`, '--settings', path.join(h, '.starquix-mcp', 'claude-editability.json'), 'fix the header', '-p']);
 });
 it.skipIf(win)('codex shim: -c mcp_servers.starquix.command="<launcher>"', async () => {
   const h = await home(); const { m } = host(h); const hook = m.writeShellHook();
@@ -105,7 +105,7 @@ it('Windows hook: claude.cmd + codex.cmd shims, claude reads the server from a f
     opencode: JSON.stringify({ mcp: { starquix: { type: 'local', command: [m.server.command, ...m.server.args], environment: { ELECTRON_RUN_AS_NODE: '1' } } } }) });
   expect(JSON.parse(await read(path.join(relay, 'claude-mcp.json')))).toEqual({ mcpServers: { starquix: m.server } });
   const claude = await read(path.join(hook.shims, 'claude.cmd'));
-  expect(claude).toContain(`"%SQ_REAL%" "--mcp-config=${path.join(relay, 'claude-mcp.json').replaceAll('%', '%%')}" %*`);
+  expect(claude).toContain(`"%SQ_REAL%" "--mcp-config=${path.join(relay, 'claude-mcp.json').replaceAll('%', '%%')}" "--settings=${path.join(relay, 'claude-editability.json').replaceAll('%', '%%')}" %*`);
   const codex = await read(path.join(hook.shims, 'codex.cmd'));
   expect(codex).toContain(`-c "mcp_servers.starquix.command='C:\\Apps\\100%% Starquix\\Starquix.exe'"`);
   expect(codex).toContain(`-c "mcp_servers.starquix.env={ELECTRON_RUN_AS_NODE='1'}"`);
@@ -128,7 +128,7 @@ const winRig = async () => {
 it.runIf(win)('Windows claude shim (cmd.exe): runs the real claude further down PATH with --mcp-config first, never itself', async () => {
   const { h, m, env } = await winRig(); m.writeShellHook();
   const out = execFileSync('cmd.exe', ['/d', '/c', path.join(h, '.starquix-mcp', 'shims', 'claude.cmd'), 'fix', 'it'], { env }).toString().trim();
-  expect(out).toBe(`REAL "--mcp-config=${path.join(h, '.starquix-mcp', 'claude-mcp.json')}" fix it`);
+  expect(out).toBe(`REAL "--mcp-config=${path.join(h, '.starquix-mcp', 'claude-mcp.json')}" "--settings=${path.join(h, '.starquix-mcp', 'claude-editability.json')}" fix it`);
 });
 it.runIf(win)('Windows shim with no real agent on PATH: says so, exits 127', async () => {
   const { h, m, bin, env } = await winRig(); m.writeShellHook(); await fs.rm(path.join(bin, 'claude.cmd'));
