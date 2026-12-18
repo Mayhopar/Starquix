@@ -10,7 +10,11 @@ it('does not infer structural permission from a writable class', async () => {
   const source = '{items.map(item => <div class="p-4">{item.name}</div>)}';
   const result = await analyze(source, source.indexOf('<div'));
   expect(result.fields.classes).toMatchObject({ writable: true });
-  for (const op of Object.values(result.operations)) expect(op).toMatchObject({ writable: false, code: 'loop-structure' });
+  // Whole-expression wrap/move stay available (the writer widens the loop as
+  // one unit); per-instance delete/duplicate/replace stay locked.
+  expect(result.operations.insert).toMatchObject({ writable: true });
+  expect(result.operations.move).toMatchObject({ writable: true });
+  for (const op of ['delete', 'duplicate', 'replace'] as const) expect(result.operations[op]).toMatchObject({ writable: false, code: 'loop-structure' });
 });
 it('allows classes on conditional authored icons', async () => {
   const source = '{show && <svg class="w-4" />}';

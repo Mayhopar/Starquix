@@ -16,6 +16,7 @@ export type GuideFixture = {
   id: string; source: string; field: import('./sq-editable-capabilities.js').Field | import('./sq-editable-capabilities.js').Operation;
   nodeOffset: number; baseline?: string; value: string; expectedSource: string | null;
   expectedReason?: import('./sq-editable-capabilities.js').ReasonCode;
+  expectedRefusal?: string;
   rendered: { selector: string; attribute?: string; value: string }[];
   dependencies?: Record<string, string>;
 };

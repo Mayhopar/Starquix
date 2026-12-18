@@ -55,6 +55,21 @@ function writeIfChanged(file, text, mode) {
   if (current !== text) writeAtomic(file, text, mode);
 }
 
+/** Merge the terminal hook settings into a user's --settings. Claude Code's
+ *  --settings is a single value (the flag settings layer holds one path OR one
+ *  inline JSON — `replaceFlagSettingsPath`/`replaceFlagSettingsInline`), so a
+ *  repeated flag is last-wins. The shim folds ours into the user's instead of
+ *  letting the user's overwrite our PostToolUse observer. Unrelated hooks and
+ *  settings are preserved; our observer runs first. */
+export function mergeClaudeSettings(hookSettings, userSettings) {
+  const ours = hookSettings?.hooks?.PostToolUse ?? [];
+  const theirs = userSettings?.hooks?.PostToolUse ?? [];
+  const merged = { ...(userSettings ?? {}) };
+  merged.hooks = { ...(userSettings?.hooks ?? {}) };
+  if (ours.length || theirs.length) merged.hooks.PostToolUse = [...ours, ...theirs];
+  return merged;
+}
+
 /** A PATH shim (terminal design §4): the first real `name` further down PATH (never itself: -ef), with the Starquix hook args. */
 export function shimText(name, hookArgs) {
   return `#!/bin/sh
@@ -174,7 +189,15 @@ export function createMcpHost({ relayHome, execPath, script, platform = process.
         writeIfChanged(path.join(shims, 'codex.cmd'), shimCmd('codex', codexHookCmd(server)), 0o755);
         return { shims, opencode: JSON.stringify({ mcp: { starquix: { type: 'local', command: [server.command, ...server.args], environment: server.env } } }) };
       }
-      writeIfChanged(path.join(shims, 'claude'), shimText('claude', `${claudeHook(launcher)} --settings ${sq(settings)}`), 0o755);
+      // Claude's --settings is last-wins, so the shim folds the hook settings
+      // into a user's --settings via the shared merge instead of passing two flags.
+      const claudeShimScript = path.join(import.meta.dirname, 'claude-shim.mjs');
+      const claudeMcpArg = `--mcp-config=${JSON.stringify({ mcpServers: { starquix: { command: launcher } } })}`;
+      const claudeShim = `#!/bin/sh
+# Written by the Starquix app: in the Starquix terminal, claude starts with the Starquix tools. Nothing else changes.
+SQ_CLAUDE_SHIM=${sq(path.join(shims, 'claude'))} SQ_CLAUDE_MCP_CONFIG=${sq(claudeMcpArg)} SQ_CLAUDE_HOOK_SETTINGS=${sq(settings)} ELECTRON_RUN_AS_NODE=1 exec ${sq(execPath)} ${sq(claudeShimScript)} "$@"
+`;
+      writeIfChanged(path.join(shims, 'claude'), claudeShim, 0o755);
       writeIfChanged(path.join(shims, 'codex'), shimText('codex', codexHook(launcher)), 0o755);
       for (const [name, text] of Object.entries(ZSH_FILES)) writeIfChanged(path.join(zdotdir, name), text, 0o644);
       writeIfChanged(bashrc, BASHRC, 0o644);

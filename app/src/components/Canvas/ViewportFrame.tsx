@@ -654,7 +654,7 @@ export function ViewportFrame({ breakpoint, scale = 1, isDragging = false, isDra
   // the pre-edit state. Doing it inside the EDIT_MODE_EXITED handler (where it
   // used to live) snapshots the already-edited text, which means the first undo
   // is a no-op. See task-018 / text-editing knownIssues.
-  const sendEnterEditMode = useCallback((key: string, draftMarkup?: string) => {
+  const sendEnterEditMode = useCallback(async (key: string, draftMarkup?: string) => {
     // Post body text is edited in the writing view: the canvas text writer
     // rewrites tags and a markdown paragraph has none, so an in-canvas edit
     // repainted the canvas and never reached the .mdx.
@@ -663,6 +663,16 @@ export function ViewportFrame({ breakpoint, scale = 1, isDragging = false, isDra
     if (post) {
       openPost(post.collection, post.slug, scannedElementsRef.current.find(el => el.key === key)?.bodyLine);
       return;
+    }
+    // A dynamic/expression-owned text field cannot start canvas editing: the
+    // commit would be refused, so never put the canvas into a doomed edit mode.
+    const el = scannedElementsRef.current.find(e => e.key === key);
+    if (el?.sourceLocation) {
+      try {
+        const { loadSelectionCapabilities } = await import('@/services/editability/selectionCapabilities');
+        const caps = await loadSelectionCapabilities({ ...el.sourceLocation, start: -1, baseClasses: el.classes ?? '', sourceVersion: el.sourceLocation.sourceVersion ?? '' });
+        if (!caps.fields.text?.writable) return;
+      } catch { return; }
     }
     takeSnapshot();
     enterEditMode();

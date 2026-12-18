@@ -1,6 +1,7 @@
 import { scanEditableSource, openingTagAttributes } from './sq-editable-scan.js';
 import { classCapability } from './sq-class-ownership.js';
 import { literalValue, parseValueForm, parseMarkupForm } from './sq-prop-fallback.js';
+import { expressionOwnership } from './sq-expression-ownership.js';
 export function fieldReason(capability) { return capability.writable ? null : capability.reason; }
 const refused = (code, reason) => ({ writable: false, code, reason });
 const allowed = (writer, grammar, start, end) => ({ writable: true, writer, grammar, spans: [{ start, end }] });
@@ -54,11 +55,22 @@ function analyzeScannedTag(start, context, scan) {
     else if (/<(?:[A-Z]|[\w:-]+\.|slot\b)/.test(content)) fields.text = refused('unowned-content', 'Text contains non-inline element output — edit it in the Source tab.');
     else fields.text = allowed('literal', /<[a-z]/i.test(content) ? 'text-inline' : 'text-literal', tag.end, tag.contentEnd);
   }
-  const structure = tag.expressions.some(e => /\.(?:map|flatMap)\s*\(/.test(e))
-    ? refused('loop-structure', 'This element is repeated by code — edit its structure in the Source tab.')
-    : tag.expressions.length ? refused('unowned-content', 'This element is owned by an expression — edit its structure in the Source tab.')
-    : allowed('structure', 'authored-structure', start, tag.contentEnd ?? tag.end);
-  const result = { fields, operations: Object.fromEntries(operations.map(op => [op, structure])) };
+  // Structure capability is operation-specific. The writer widens a WHOLE
+  // guard/map expression as ONE unit for sibling splices (insert/move) and
+  // removal; a partial branch (ternary/block-bodied) is refused, and a
+  // repeated .map() instance keeps per-instance delete/duplicate/replace
+  // locked even though its whole-expression wrap/move remain available.
+  const elementEnd = tag.contentEnd === null ? tag.end : source.indexOf('>', tag.contentEnd) + 1;
+  const ownership = expressionOwnership(source, { start: tag.start, end: elementEnd, tag: tag.name });
+  const authoredStructure = allowed('structure', 'authored-structure', start, tag.contentEnd ?? tag.end);
+  const loopLock = refused('loop-structure', 'This element is repeated by code — edit its structure in the Source tab.');
+  const expressionLock = refused('unowned-content', 'This element is owned by an expression — edit its structure in the Source tab.');
+  const operationCaps = { insert: authoredStructure, delete: authoredStructure, move: authoredStructure, duplicate: authoredStructure, replace: authoredStructure };
+  if (ownership) {
+    if (!ownership.whole) Object.assign(operationCaps, { insert: expressionLock, delete: expressionLock, move: expressionLock, duplicate: expressionLock, replace: expressionLock });
+    else if (tag.expressions.some(e => /\.(?:map|flatMap)\s*\(/.test(e))) Object.assign(operationCaps, { delete: loopLock, duplicate: loopLock, replace: loopLock });
+  }
+  const result = { fields, operations: { ...operationCaps } };
   if (context.variant) {
     for (const field of Object.keys(fields)) fields[field] = refused(field === 'classes' ? 'invalid-variant-table' : 'variant-content', 'Independent variant editing is not enabled for this field.');
     result.operations = Object.fromEntries(operations.map(op => [op, refused('variant-structure', 'Variant previews do not own component structure.')]));

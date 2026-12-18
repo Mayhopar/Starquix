@@ -62,7 +62,12 @@ for (const f of editableFixtures) test(f.id, async ({}, info) => {
       await input.fill(f.value);
       await page.getByTestId('design-bar').getByRole('button', { name: 'Apply', exact: true }).click();
     } else if (f.field === 'text') {
-      if (f.expectedSource === null) { await assertRefused(); return; }
+      if (f.expectedSource === null) {
+        // The canvas shortcut must NOT start a doomed edit on a locked text.
+        await page.keyboard.press('Enter');
+        await expect(frame.locator('[contenteditable="plaintext-only"]')).toHaveCount(0);
+        await assertRefused(); return;
+      }
       // Enter edits a childless element; an inline-markup owner (<p>Hello
       // <strong>there</strong></p>) is childless for block purposes and is
       // edited by double-clicking it.

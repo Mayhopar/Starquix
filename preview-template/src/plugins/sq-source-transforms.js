@@ -2,6 +2,8 @@ import { replaceOrAddClassAttribute, propFallbackClass } from './sq-class-owners
 export { replaceOrAddClassAttribute, propFallbackClass, classTokens, resolvePartialLiteral, tailSuppliesSeparator } from './sq-class-ownership.js';
 import { asciiAttributeName, openingTagAttributes, normalizeImageFillSource } from './sq-image-fill.js';
 import { parseValueForm, parseMarkupForm, valueExpr, markupForm, hasMarkup, escapeAstroBraces, decodeInnerHtmlEntities } from './sq-prop-fallback.js';
+import { expressionOwnership, widenToExpression, templateStartOffset, findFrontmatterFences } from './sq-expression-ownership.js';
+export { expressionOwnership, widenToExpression, templateStartOffset, findFrontmatterFences } from './sq-expression-ownership.js';
 
 // Inlined AST Updater functions
 
@@ -318,17 +320,7 @@ export function resolveElementSpan(content, location) {
  * expression (a ternary branch, a block-bodied callback) can't leave it alone:
  * refused. A child inside the element never widens; inside-end is unaffected.
  */
-const EXPRESSION_OPEN = /\{(?:[^{}<]|\{[^{}<]*\})*$/; // an unclosed `{`, no markup after it
-const EXPRESSION_CLOSE = /^(?:[^{}<]|\{[^{}<]*\})*\}/; // a `}` before any markup
-export function widenToExpression(content, span) {
-  const head = content.slice(templateStartOffset(content), span.start).match(EXPRESSION_OPEN);
-  const tail = content.slice(span.end).match(EXPRESSION_CLOSE);
-  if (!head && !tail) return span;
-  if (head && tail && /(?:&&|=>)[\s(]*$/.test(head[0]) && /^[\s)]*\}$/.test(tail[0])) {
-    return { ...span, start: span.start - head[0].length, end: span.end + tail[0].length };
-  }
-  throw new Error(`structural op: <${span.tag}> is one part of a {…} expression — edit this one in code`);
-}
+
 
 export function lineNumberAt(content, offset) {
   return content.slice(0, offset).split('\n').length;
@@ -534,14 +526,7 @@ export function scanTopLevelElements(src, from = 0) {
  * Offset where the TEMPLATE region starts: right after the closing `---`
  * frontmatter fence, or 0 when the file has no frontmatter.
  */
-export function templateStartOffset(normalized) {
-  const lines = normalized.split('\n');
-  const fences = findFrontmatterFences(lines);
-  if (!fences) return 0;
-  let offset = 0;
-  for (let i = 0; i <= fences.closeIdx; i++) offset += lines[i].length + 1;
-  return Math.min(offset, normalized.length);
-}
+
 
 /**
  * Fix 1 (task-148): offset of the element an unanchored page-level append
@@ -997,13 +982,7 @@ export function restoreRegionAtLocation(content, location, lineCount, segment) {
  * Locate the frontmatter fence lines. Returns { openIdx, closeIdx } as line
  * indices into `lines`, or null when the file has no `---` frontmatter.
  */
-export function findFrontmatterFences(lines) {
-  if (lines.length === 0 || lines[0].trim() !== '---') return null;
-  for (let i = 1; i < lines.length; i++) {
-    if (lines[i].trim() === '---') return { openIdx: 0, closeIdx: i };
-  }
-  return null;
-}
+
 
 /**
  * Add `import Name from 'path';` to the frontmatter, after the LAST existing

@@ -3,7 +3,7 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { launcherText, launcherCmd, cmdPath, encodeCode, createMcpHost } from '../src/agents.mjs';
+import { launcherText, launcherCmd, cmdPath, encodeCode, createMcpHost, mergeClaudeSettings } from '../src/agents.mjs';
 import { encodePairingCode, decodePairingCode } from '../../mcp/src/protocol.ts';
 
 const roots = [];
@@ -11,6 +11,16 @@ async function home() { const p = await fs.mkdtemp(path.join(os.tmpdir(), 'sq-ag
 afterEach(async () => { await Promise.all(roots.splice(0).map(p => fs.rm(p, { recursive: true, force: true }))); });
 const read = async f => fs.readFile(f, 'utf8');
 const win = process.platform === 'win32';
+
+it('mergeClaudeSettings prepends the Starquix observer and preserves unrelated hooks/settings', () => {
+  const ours = { hooks: { PostToolUse: [{ matcher: 'Write|Edit', hooks: [{ type: 'command', command: 'sq hook' }] }] } };
+  const user = { model: 'sonnet', permissions: { allow: ['Bash(*)'] }, hooks: { Notification: [{ matcher: '*', hooks: [{ type: 'command', command: 'notify' }] }] } };
+  expect(mergeClaudeSettings(ours, user)).toEqual({
+    model: 'sonnet', permissions: { allow: ['Bash(*)'] },
+    hooks: { Notification: user.hooks.Notification, PostToolUse: [...ours.hooks.PostToolUse] },
+  });
+  expect(mergeClaudeSettings(ours, {})).toEqual({ hooks: { PostToolUse: ours.hooks.PostToolUse } });
+});
 
 it('launcher runs the bundled relay on the app runtime, shell-safe for odd paths', () => {
   const text = launcherText("/Apps/It's $X.app/bin", '/R/mcp/starquix-mcp.mjs');
@@ -25,6 +35,9 @@ it('the code mirrors mcp/src/protocol.ts', () => {
 function host(h, over = {}) {
   return { m: createMcpHost({ relayHome: path.join(h, '.starquix-mcp'), execPath: '/App/Starquix', script: '/App/mcp/starquix-mcp.mjs', platform: 'darwin', ...over }) };
 }
+// The claude shim is a Node script the shim execs through the app runtime; the
+// tests use the real runtime so its merge actually runs.
+const realHost = h => ({ m: createMcpHost({ relayHome: path.join(h, '.starquix-mcp'), execPath: process.execPath, script: '/App/mcp/starquix-mcp.mjs', platform: 'darwin' }) });
 
 it('code: creates daemon.json (0600, port 47821) once, keeps a relay-written identity, follows changes', async () => {
   const h = await home(); const { m } = host(h);
@@ -66,21 +79,27 @@ it('shell hook: shims 0755, zsh files, bashrc, opencode config; rewritten only w
   expect((await fs.stat(path.join(hook.shims, 'claude'))).mtimeMs).toBe(before);
 });
 it.skipIf(win)('claude shim: the real claude further down PATH, --mcp-config=<json> as ONE argument before the user\'s', async () => {
-  const h = await home(); const { m } = host(h); const hook = m.writeShellHook();
+  const h = await home(); const { m } = realHost(h); const hook = m.writeShellHook();
   await fakeAgent(path.join(h, 'bin'), 'claude');
   const out = execFileSync(path.join(hook.shims, 'claude'), ['fix the header', '-p'],
-    { env: { PATH: `${hook.shims}:${path.join(h, 'bin')}:/usr/bin:/bin` } }).toString().split('\n');
+    { env: { PATH: `${hook.shims}:${path.join(h, 'bin')}:/usr/bin:/bin` } }).toString().trim().split('\n');
   expect(out.slice(0, 5)).toEqual([`--mcp-config=${JSON.stringify({ mcpServers: { starquix: { command: m.launcher } } })}`, '--settings', path.join(h, '.starquix-mcp', 'claude-editability.json'), 'fix the header', '-p']);
 });
-it.skipIf(win)('claude shim keeps a user --settings as an additive load after the Starquix hook settings', async () => {
-  const h = await home(); const { m } = host(h); const hook = m.writeShellHook();
+it.skipIf(win)('claude shim folds the Starquix hook into a user --settings (last-wins) as ONE merged file', async () => {
+  const h = await home(); const { m } = realHost(h); const hook = m.writeShellHook();
   await fakeAgent(path.join(h, 'bin'), 'claude');
   const userSettings = path.join(h, 'my-claude-settings.json');
+  await fs.writeFile(userSettings, JSON.stringify({ model: 'sonnet', hooks: { Notification: [{ matcher: '*', hooks: [{ type: 'command', command: 'notify' }] }] } }));
   const out = execFileSync(path.join(hook.shims, 'claude'), ['--settings', userSettings, 'prompt'],
-    { env: { PATH: `${hook.shims}:${path.join(h, 'bin')}:/usr/bin:/bin` } }).toString().split('\n');
-  // Claude's --settings loads MORE settings (additive), so both the injected
-  // hook file and the user's own file reach the binary, in that order.
-  expect(out.slice(0, 6)).toEqual([`--mcp-config=${JSON.stringify({ mcpServers: { starquix: { command: m.launcher } } })}`, '--settings', path.join(h, '.starquix-mcp', 'claude-editability.json'), '--settings', userSettings, 'prompt']);
+    { env: { PATH: `${hook.shims}:${path.join(h, 'bin')}:/usr/bin:/bin` } }).toString().trim().split('\n');
+  expect(out[0]).toBe(`--mcp-config=${JSON.stringify({ mcpServers: { starquix: { command: m.launcher } } })}`);
+  expect(out[1]).toBe('--settings');
+  expect(out[2]).not.toBe(userSettings);
+  const merged = JSON.parse(await fs.readFile(out[2], 'utf8'));
+  expect(merged.model).toBe('sonnet');
+  expect(merged.hooks.Notification).toEqual([{ matcher: '*', hooks: [{ type: 'command', command: 'notify' }] }]);
+  expect(merged.hooks.PostToolUse[0]).toMatchObject({ matcher: 'Write|Edit' });
+  expect(out[3]).toBe('prompt');
 });
 it.skipIf(win)('codex shim: -c mcp_servers.starquix.command="<launcher>"', async () => {
   const h = await home(); const { m } = host(h); const hook = m.writeShellHook();
@@ -89,7 +108,7 @@ it.skipIf(win)('codex shim: -c mcp_servers.starquix.command="<launcher>"', async
   expect(out.slice(0, 3)).toEqual(['-c', `mcp_servers.starquix.command=${JSON.stringify(m.launcher)}`, 'exec']);
 });
 it.skipIf(win)('a shim with no real agent on PATH says so (127) and never runs itself', async () => {
-  const h = await home(); const { m } = host(h); const hook = m.writeShellHook();
+  const h = await home(); const { m } = realHost(h); const hook = m.writeShellHook();
   const r = spawnSync(path.join(hook.shims, 'claude'), [], { env: { PATH: `${hook.shims}:${hook.shims}/:/usr/bin:/bin` } });
   expect(r.status).toBe(127); expect(r.stderr.toString()).toContain('claude: not found on PATH');
 });

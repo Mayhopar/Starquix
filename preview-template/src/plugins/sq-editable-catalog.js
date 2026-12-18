@@ -37,6 +37,10 @@ export const fieldRefusalFixtures = [
     source: "---\nconst user = {};\nconst lookup = (u) => '/a.png';\n---\n<img src={lookup(user)} alt=\"A\" />",
     selectedNode: { start: 0, tagName: 'img' }, baseline: undefined, requestedValue: '/b.png',
     expectedCapability: { writable: false, code: 'dynamic-expression' }, expectedRefusal: 'src is a dynamic expression — edit it in the Source tab.', expectedRendered: { unchanged: true } },
+  { id: 'media-dynamic-alt', field: 'alt', file: 'src/components/Fixture.astro',
+    source: "---\nconst altText = 'A';\n---\n<img src='/a.png' alt={altText} />",
+    selectedNode: { start: 0, tagName: 'img' }, baseline: undefined, requestedValue: 'Portrait',
+    expectedCapability: { writable: false, code: 'dynamic-expression' }, expectedRefusal: 'alt is a dynamic expression — edit it in the Source tab.', expectedRendered: { unchanged: true } },
   { id: 'link-dynamic', field: 'href', file: 'src/components/Fixture.astro',
     source: "---\nconst route = '/about';\n---\n<a href={route}>About</a>",
     selectedNode: { start: 0, tagName: 'a' }, baseline: undefined, requestedValue: '/team',
@@ -44,7 +48,7 @@ export const fieldRefusalFixtures = [
   { id: 'text-dynamic', field: 'text', file: 'src/components/Fixture.astro',
     source: "---\nconst label = 'Hello';\n---\n<p>{label}</p>",
     selectedNode: { start: 0, tagName: 'p' }, baseline: undefined, requestedValue: 'New',
-    expectedCapability: { writable: false, code: 'dynamic-expression' }, expectedRefusal: 'text is a dynamic expression ({…}) — edit it in the Source tab.', expectedRendered: { unchanged: true } },
+    expectedCapability: { writable: false, code: 'dynamic-expression' }, expectedRefusal: 'text is a dynamic expression ({…}) — edit it in the Source tab', expectedRendered: { unchanged: true } },
 ];
 
 /** Field fixtures exercise the existing source/prop writers, with no expression evaluation. */
@@ -64,7 +68,11 @@ export const fieldCatalog = [
   fieldFixture('media-instance-fallback', 'src', '<img src={Astro.props.src ?? "/a.png"} />', '/b.png', '<img src={Astro.props.src ?? "/b.png"} />', 'instance-fallback'),
   fieldFixture('link-literal', 'href', '<a href="/about">About</a>', '/team', '<a href="/team">About</a>'),
   fieldFixture('component-prop', 'prop:count', '<Button count={2} wide={false} />', 3, '<Button count={3} wide={false} />', 'component-prop'),
-  // Conditional presence is not itself a reason to lock styling an authored node.
+];
+
+/** A conditional authored node: its presence is a guard, never a reason to lock
+ *  styling the existing node (the fieldCatalog sources all start with '<'). */
+export const conditionalFixtures = [
   { id: 'conditional-icon', field: 'classes', file: 'src/components/Fixture.astro', source: '{true && <svg class="w-4" />}',
     selectedNode: { start: 8, tagName: 'svg' }, requestedValue: 'w-6',
     expectedCapability: { writable: true, writer: 'literal', grammar: 'conditional-icon' },
@@ -80,14 +88,14 @@ const fixtureDependencies = {
 };
 
 /** Public executable inputs: guide and Electron tests consume the same bytes. */
-export const editableFixtures = [...editableCatalog, ...fieldCatalog, ...classRefusalFixtures, ...fieldRefusalFixtures].map(f => {
+export const editableFixtures = [...editableCatalog, ...fieldCatalog, ...conditionalFixtures, ...classRefusalFixtures, ...fieldRefusalFixtures].map(f => {
   const id = f.id === 'media-literal' ? `${f.id}-${f.field}` : f.id;
   let source = f.source, expectedSource = f.expectedWrittenSource ?? null;
   // Supply runtime dependencies without asking the analyzer to evaluate anything.
   const prefix = f.field === 'prop:count' ? "---\nimport Button from './Button.astro';\n---\n" : '';
   if (f.field === 'alt') {
     source = source.replace('src={lookup(user)}', 'src="/a.png"');
-    expectedSource = expectedSource.replace('src={lookup(user)}', 'src="/a.png"');
+    if (expectedSource !== null) expectedSource = expectedSource.replace('src={lookup(user)}', 'src="/a.png"');
   }
   if (id.startsWith('class-refusal-')) {
     const declarations = "const user = {};\nconst props = {};\nconst calculate = () => 'p-4';\n";
@@ -100,7 +108,7 @@ export const editableFixtures = [...editableCatalog, ...fieldCatalog, ...classRe
   const attribute = f.field === 'classes' || f.field.startsWith('variable:') ? 'class' : ['src', 'alt', 'href'].includes(f.field) ? f.field : undefined;
   const value = String(f.requestedValue);
   return { id, source, field: f.field, nodeOffset, baseline: f.baseline, value, expectedSource,
-    ...(f.expectedCapability.writable ? {} : { expectedReason: f.expectedCapability.code }),
+    ...(f.expectedCapability.writable ? {} : { expectedReason: f.expectedCapability.code, expectedRefusal: f.expectedRefusal }),
     rendered: expectedSource === null ? [] : [{ selector, ...(attribute ? { attribute } : {}), value: f.id === 'text-inline' ? 'Hello friend' : value }],
     ...(fixtureDependencies[f.field] ? { dependencies: fixtureDependencies[f.field] } : {}),
   };

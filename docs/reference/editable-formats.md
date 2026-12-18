@@ -299,6 +299,17 @@ const lookup = (u) => '/a.png';
 
 Unsupported src: dynamic-expression. Edit this field in source.
 
+### media-dynamic-alt
+
+```astro
+---
+const altText = 'A';
+---
+<img src='/a.png' alt={altText} />
+```
+
+Unsupported alt: dynamic-expression. Edit this field in source.
+
 ### link-dynamic
 
 ```astro

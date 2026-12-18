@@ -102,25 +102,27 @@ export function byteToCodeUnitMap(source) {
 }
 
 // The browser build of @astrojs/compiler must be initialized with its WASM
-// before parse; the Node build parses directly (no `initialize` export). Cache
-// only on success so a failed WASM load can retry, and probe first so an
-// already-initialized caller (the browser-compiler unit test stubs fetch and
-// initializes through the app) is reused rather than re-initialized.
+// before parse; the Node build parses directly (no `initialize` export). Probe
+// first so an already-initialized caller is reused rather than re-initialized.
+// Exported for the browser-initialization regression test; the production
+// callers use `initializedParser`, which caches only successful loads.
+export async function loadScanParser(importCompiler = () => import('@astrojs/compiler'), importWasm = () => import('@astrojs/compiler/astro.wasm?url')) {
+  const compiler = await importCompiler();
+  try {
+    await compiler.parse('<div />', { position: true });
+    return compiler.parse;
+  } catch (error) {
+    if (typeof compiler.initialize !== 'function' || !/initialize/i.test(String(error?.message ?? error))) throw error;
+    const wasm = await importWasm();
+    await compiler.initialize({ wasmURL: wasm.default });
+    return compiler.parse;
+  }
+}
+
 let loadCompiler;
 function initializedParser() {
   if (!loadCompiler) {
-    loadCompiler = (async () => {
-      const compiler = await import('@astrojs/compiler');
-      try {
-        await compiler.parse('<div />', { position: true });
-        return compiler.parse;
-      } catch (error) {
-        if (typeof compiler.initialize !== 'function' || !/initialize/i.test(String(error?.message ?? error))) throw error;
-        const wasm = await import('@astrojs/compiler/astro.wasm?url');
-        await compiler.initialize({ wasmURL: wasm.default });
-        return compiler.parse;
-      }
-    })().catch(error => { loadCompiler = undefined; throw error; });
+    loadCompiler = loadScanParser().catch(error => { loadCompiler = undefined; throw error; });
   }
   return loadCompiler;
 }
