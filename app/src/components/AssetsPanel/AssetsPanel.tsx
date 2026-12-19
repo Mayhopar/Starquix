@@ -450,7 +450,9 @@ function TreeNode({ id, depth, ctx }: { id: string; depth: number; ctx: TreeCtx 
   const path = item.component?.path;
   const isActive = ctx.activeComponentPath === path;
   const hasArtboard = isActive && isComponentArtboard(path);
-  const componentSelected = docRowSelected(isActive, ctx.selectedKey, ctx.editorRootId) || ctx.isMultiSelected(item.id);
+  // With an artboard the component's root has its own row inside it, so the
+  // helper row on top is selected only while nothing is: one selection, one row.
+  const componentSelected = hasArtboard ? !ctx.selectedKey : docRowSelected(isActive, ctx.selectedKey, ctx.editorRootId) || ctx.isMultiSelected(item.id);
   // A component page holds its components: the rows nest under it (the scan
   // lists only components no site page renders, so nothing is listed twice).
   const nested = item.component?.componentPage ? ctx.nestedByPage.get(path!) ?? [] : [];
