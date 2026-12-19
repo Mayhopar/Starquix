@@ -160,6 +160,43 @@ test('A: component page, make component, master edit, one undo, export without t
   finally { await app?.close().catch(() => {}); await fs.rm(temp, { recursive: true, force: true, maxRetries: 10 }); }
 });
 
+test('A5: a page has no Artboard row and its root div is a normal element', async ({}, info) => {
+  const temp = await fs.mkdtemp(path.join(os.tmpdir(), 'sq-component-pages-'));
+  let app;
+  try {
+    const dir = path.join(temp, 'fixture');
+    await fs.cp(fixture, dir, { recursive: true, filter: f => !f.includes('node_modules') });
+    let page; ({ app, page } = await launch(setupEnv(temp)));
+    const imported = await importProjectFixture(page, 'Component pages A5', dir); page = imported.page;
+    const pageFile = path.join(temp, 'projects', imported.id, 'src/component-pages/Page1.astro');
+    const readPage = () => fs.readFile(pageFile, 'utf8').catch(() => '');
+    const frame = preview(page);
+    await expect(frame.locator('body')).toBeVisible({ timeout: BOOT });
+    await page.getByRole('tab', { name: 'Assets', exact: true }).click();
+    await page.getByTitle('New component page', { exact: true }).click();
+    await expect(page.getByTestId('component-page-hint')).toBeVisible({ timeout: BOOT });
+    await page.keyboard.press('Escape');
+
+    // No "Artboard" row in Assets.
+    await expect(page.getByRole('button', { name: 'Artboard', exact: true })).toHaveCount(0);
+
+    // A click on the empty canvas selects the root div as a normal element.
+    const canvas = await page.locator('iframe[data-viewport]').first().boundingBox();
+    await page.mouse.click(canvas.x + canvas.width / 2, canvas.y + canvas.height / 2);
+    const heading = page.getByTestId('design-bar-heading');
+    await expect(heading).toBeVisible({ timeout: 30_000 });
+    await expect(heading).not.toHaveText('Artboard');
+    await expect(page.getByTestId('design-bar').getByText('Classes', { exact: true })).toBeVisible();
+    await expect(page.getByTestId('design-bar').getByText('Source', { exact: true })).toBeVisible();
+
+    // A fill from the Fill block is a class on the div's own tag, and nothing goes to localStorage.
+    await page.getByTestId('design-bar').getByText('Fill', { exact: true }).click();
+    await expect.poll(readPage, { timeout: 30_000 }).toMatch(/<div class="relative w-full min-h-screen bg-[^"]+">/);
+    expect(await page.evaluate(() => Object.keys(localStorage).filter(k => k.startsWith('sq:artboard-background:')))).toEqual([]);
+  } catch (error) { await fail(app, temp, info, error); }
+  finally { await app?.close().catch(() => {}); await fs.rm(temp, { recursive: true, force: true, maxRetries: 10 }); }
+});
+
 test('A2a: "+" with a hand-coded Button open adds a visible Page 1 and leaves Button.astro alone', async ({}, info) => {
   const { temp, dir } = await projectWithButton();
   let app;
@@ -253,9 +290,9 @@ test('A2bc: make component, undo, redo, detach, undo', async ({}, info) => {
     expect(await readPage()).toMatch(/<P(?: class="[^"]*")? \/>/);
 
     // The new component is visibly a component, the Figma way: the page and
-    // its artboard are neutral helper rows, and the purple component row sits
+    // its artboard div are neutral rows, and the purple component row sits
     // INSIDE the artboard. The canvas selection wears the component colour.
-    const artboardRow = page.getByRole('button', { name: 'Artboard', exact: true });
+    const artboardRow = page.getByTestId('layer-item').filter({ hasText: /^\s*div\s*$/ });
     const componentRow = page.locator('.text-stroke-component').filter({ hasText: /^P$/ }).first();
     await expect(componentRow).toBeVisible({ timeout: 30_000 });
     expect((await componentRow.boundingBox()).y).toBeGreaterThan((await artboardRow.boundingBox()).y);
@@ -323,6 +360,9 @@ test('D: a drawn layer lands where it was drawn, a drag moves it, one undo puts 
     const text = frame.getByText('Type here', { exact: true });
     await select(page, text);
     const box = await text.boundingBox();
+    // After a draw the selection box can sit at the layer's unstyled place (a strip at the artboard top) until the
+    // click's answer arrives. A press before that misses the box and drags nothing. Press once the box is on the layer.
+    await expect.poll(async () => (await page.locator('div.border.z-\\[1000\\]').first().boundingBox())?.y, { timeout: 30_000 }).toBeCloseTo(box.y, 0);
     await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2); await page.mouse.down();
     await page.mouse.move(box.x + box.width / 2 + 120, box.y + box.height / 2 + 90, { steps: 6 }); await page.mouse.up();
     await expect.poll(async () => { const m = (await readPage()).match(place); return m ? Number(m[1]) > x0 && Number(m[2]) > y0 : false; }, { timeout: 30_000 }).toBe(true);

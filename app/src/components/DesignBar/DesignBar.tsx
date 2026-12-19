@@ -1667,7 +1667,7 @@ export const DesignBar: React.FC<DesignBarProps> = ({ onClassesChange }) => {
   // the Layout panel (not the empty Styles/variables panel) so the right bar is
   // identical to selecting the layout node on the canvas.
   const artboardFile = artboardSelected && isLocalProject && isComponentArtboard(localComponentViewFile)
-    ? localComponentViewFile : null;
+    && !isComponentPageFile(localComponentViewFile) ? localComponentViewFile : null;
   const layoutEditorPanel = isLayoutEditor && !!editorLayoutName && !hasSelection;
 
   // Bundle for the extracted ElementDesignPanel (task-043). Recreated each

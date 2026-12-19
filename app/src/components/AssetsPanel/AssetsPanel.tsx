@@ -65,6 +65,7 @@ import { useVariables } from '@/context/VariablesContext';
 import { ElementsTree } from '@/components/LayersPanel/ElementsTree';
 import { viewRootKey } from '@/utils/treeUtils';
 import { isComponentArtboard } from '../Canvas/componentArtboard';
+import { isComponentPageFile } from '@/utils/componentPages';
 import { useSelectionContext, useScannedElementsRef } from '@/context/SelectionContext';
 import { createDefaultCollection } from '@/core/variables/types';
 import { requestLocalComponentView } from '@/services/localComponentView';
@@ -449,7 +450,8 @@ function TreeNode({ id, depth, ctx }: { id: string; depth: number; ctx: TreeCtx 
 
   const path = item.component?.path;
   const isActive = ctx.activeComponentPath === path;
-  const hasArtboard = isActive && isComponentArtboard(path);
+  // A component page's artboard is a plain div in its file, a normal layer row.
+  const hasArtboard = isActive && isComponentArtboard(path) && !isComponentPageFile(path);
   // With an artboard the component's root has its own row inside it, so the
   // helper row on top is selected only while nothing is: one selection, one row.
   const componentSelected = hasArtboard ? !ctx.selectedKey : docRowSelected(isActive, ctx.selectedKey, ctx.editorRootId) || ctx.isMultiSelected(item.id);
