@@ -180,7 +180,8 @@ export function Canvas({ activeDragId, isReorderPending, localInstance, runtimeF
     const file = componentPath?.replace(/^\/__sq_component_view\//, '');
     if (!file || !isComponentPageFile(file)) return false;
     const row = fullLibrary.find(c => c.path === file);
-    return !!row && row.html.trim() === '';
+    // No layers, or one root div with no children (the artboard a new page starts with).
+    return !!row && /^(?:<div[^>]*>\s*<\/div>)?$/.test(row.html.trim());
   }, [componentPath, fullLibrary]);
   const layoutBodies = useMemo(
     () => new Map(layouts.map((l) => [l.name, resolvedLayoutChrome(l.body ?? '', fullLibrary)])),
@@ -660,10 +661,12 @@ export function Canvas({ activeDragId, isReorderPending, localInstance, runtimeF
     if (localInstance) {
       // Filmstrip 2026-11-08: the box vanished on mouseup and the element came ~280 ms later.
       if (result.preview) setDrawLanding(result.preview);
-      // A component page is one free artboard: a layer drawn on the page itself
-      // is placed where it was drawn. A layer drawn inside another stays in flow.
-      const placed = isComponentPageFile(currentPageFile) && !result.parentKey && result.origin
-        ? { ...result, classes: withOffset(result.classes, result.origin.x, result.origin.y) } : result;
+      // On a component page a drawn layer is placed where it was drawn, measured
+      // from its parent (the origin is in page coordinates, as scanned rects are).
+      // Inside a flex or grid parent it gets no place and joins the layout.
+      const parent = result.parentKey ? scannedElementsRef.current.find(el => el.key === result.parentKey) : undefined;
+      const placed = isComponentPageFile(currentPageFile) && result.origin && !parent?.layout
+        ? { ...result, classes: withOffset(result.classes, result.origin.x - (parent?.rect.left ?? 0), result.origin.y - (parent?.rect.top ?? 0)) } : result;
       const inserted = await insertLocalDrawnElement({
         draw: placed,
         isSlotDraw: activeTool === 'slot' || activeTool === 'blog',

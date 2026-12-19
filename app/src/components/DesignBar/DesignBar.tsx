@@ -30,6 +30,7 @@ import { addDataKeysToHtml, stripDataKeys, extractClassByTagIndex } from '@/stor
 import { sanitizeUrl } from '@/utils/sanitizeUrl';
 import { resetInstanceToOriginal, makeComponentFromDrawn, pushInstanceToSource, selectInstanceDivergence, collectInstanceDivergence } from '@/store/instanceLifecycle';
 import { makeComponentOnComponentPage, detachComponentOnComponentPage } from '@/services/durableEdits/componentPage';
+import { getSelectionEpoch, setLocalPendingSelection } from '@/utils/localPendingSelection';
 import { isComponentFile, isComponentPageFile } from '@/utils/componentPages';
 import { addVariantOnComponentPage } from '@/services/durableEdits/componentSet';
 import { resolveLocalUsageTarget } from '@/utils/localUsageTarget';
@@ -607,6 +608,7 @@ export const DesignBar: React.FC<DesignBarProps> = ({ onClassesChange }) => {
     if (!canMakeComponentOnPage || !localComponentViewFile || !sourceLocation || !projectId || isMakingComponent) return;
     setIsMakingComponent(true);
     takeSnapshot();
+    const selectionEpoch = getSelectionEpoch();
     const result = await makeComponentOnComponentPage({
       projectId,
       pageFile: localComponentViewFile,
@@ -616,6 +618,8 @@ export const DesignBar: React.FC<DesignBarProps> = ({ onClassesChange }) => {
       snapshot: claimSnapshot(),
     });
     if (result.ok) {
+      // As in Figma, the new component stays selected (the next scan selects its usage tag).
+      setLocalPendingSelection(localComponentViewFile, result.usageLine, selectionEpoch);
       refreshComponents();
       toast.success(`Component '${result.componentName}' created`);
     } else {

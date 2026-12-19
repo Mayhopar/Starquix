@@ -15,8 +15,9 @@ describe('component page storage', () => {
 });
 
 describe('componentPageScaffold', () => {
-  it('is an empty page: no scaffold markup, no text — only its display name', () => {
-    expect(componentPageScaffold('Page 1')).toBe('---\n// @sq-page-name Page 1\n---\n');
+  it('starts with the page name and one artboard div', () => {
+    expect(componentPageScaffold('Page 1')).toBe(
+      '---\n// @sq-page-name Page 1\n---\n<div class="relative w-full min-h-screen"></div>\n');
   });
 });
 
@@ -98,6 +99,7 @@ describe('planMakeComponentFromSource', () => {
     });
     expect(plan.componentName).toBe('Section');
     expect(plan.componentPath).toBe('src/components/Section.astro');
+    expect(plan.usageLine).toBe(4);
     const created = plan.files.find(f => f.file === 'src/components/Section.astro')!;
     expect(created.beforeSource).toBeNull();
     expect(created.afterSource).toBe('---\nconst { class: className } = Astro.props;\n---\n<section class:list={["p-4", className]}>\n  <p>Card</p>\n</section>\n');

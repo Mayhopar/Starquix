@@ -47,7 +47,7 @@ it('creates an EMPTY component page file as one accepted change', async () => {
   const result = await createComponentPage(projectId, 'Page 2');
   expect(result).toEqual({ ok: true, path: 'src/component-pages/Page2.astro' });
   await flushDurableSourceWritesThrough(projectId, 1);
-  expect(runtime.read('src/component-pages/Page2.astro')).toBe('---\n// @sq-page-name Page 2\n---\n');
+  expect(runtime.read('src/component-pages/Page2.astro')).toBe('---\n// @sq-page-name Page 2\n---\n<div class="relative w-full min-h-screen"></div>\n');
   expect(await db.durableEdits.count()).toBe(1);
 });
 

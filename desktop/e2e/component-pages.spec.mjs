@@ -69,11 +69,11 @@ test('A: component page, make component, master edit, one undo, export without t
       .map(row => row.querySelector('input')?.value ?? row.textContent?.trim() ?? ''));
     const pagesBefore = await pageRows();
 
-    // Assets "+" → an EMPTY component page opens as an artboard; the Pages list is unchanged.
+    // Assets "+" → a component page opens with one empty artboard div; the Pages list is unchanged.
     await page.getByRole('tab', { name: 'Assets', exact: true }).click();
     await page.getByTitle('New component page', { exact: true }).click();
-    await expect.poll(readPageSoon, { timeout: 30_000 }).toBe('---\n// @sq-page-name Page 1\n---\n');
-    await expect.poll(() => frame.locator('body [data-sq-source]').count(), { timeout: 30_000 }).toBe(0);
+    await expect.poll(readPageSoon, { timeout: 30_000 }).toBe('---\n// @sq-page-name Page 1\n---\n<div class="relative w-full min-h-screen"></div>\n');
+    await expect.poll(() => frame.locator('body [data-sq-source]').count(), { timeout: 30_000 }).toBe(1);
     await expect(page.getByTestId('component-page-hint')).toBeVisible();
 
     // Two elements drawn with the normal canvas tools.
@@ -188,11 +188,11 @@ test('A2a: "+" with a hand-coded Button open adds a visible Page 1 and leaves Bu
     const buttonRow = page.locator('input[readonly][value="Button"]').first();
     expect((await pageRow.boundingBox()).y).toBeLessThan((await buttonRow.boundingBox()).y);
 
-    // The artboard is EMPTY at the desktop breakpoint, and nothing is selected.
+    // The page holds only its empty artboard div at the desktop breakpoint, and nothing is selected.
     await expect.poll(() => frame.locator('body').evaluate(() => innerWidth), { timeout: 30_000 }).toBe(1280);
-    await expect.poll(() => frame.locator('body [data-sq-source]').count(), { timeout: 30_000 }).toBe(0);
+    await expect.poll(() => frame.locator('body [data-sq-source]').count(), { timeout: 30_000 }).toBe(1);
     await expect(page.getByTestId('component-page-hint')).toBeVisible();
-    expect(await fs.readFile(path.join(project, 'src/component-pages/Page1.astro'), 'utf8')).toBe('---\n// @sq-page-name Page 1\n---\n');
+    expect(await fs.readFile(path.join(project, 'src/component-pages/Page1.astro'), 'utf8')).toBe('---\n// @sq-page-name Page 1\n---\n<div class="relative w-full min-h-screen"></div>\n');
 
     // The Button file is byte-identical.
     expect(await fs.readFile(buttonFile, 'utf8')).toBe(buttonBefore);
@@ -218,7 +218,11 @@ test('A2bc: make component, undo, redo, detach, undo', async ({}, info) => {
 
     await page.getByRole('tab', { name: 'Assets', exact: true }).click();
     await page.getByTitle('New component page', { exact: true }).click();
-    await expect.poll(readPageSoon, { timeout: 30_000 }).toBe('---\n// @sq-page-name Page 1\n---\n');
+    await expect.poll(readPageSoon, { timeout: 30_000 }).toBe('---\n// @sq-page-name Page 1\n---\n<div class="relative w-full min-h-screen"></div>\n');
+    // The new page's name takes the keyboard a moment after "+" (measured: by 4 s, at b2d5402 too), and then
+    // the tool keys below type into the name. Leave the name first, as tests D and E do.
+    await expect(page.getByTestId('component-page-hint')).toBeVisible({ timeout: BOOT });
+    await page.keyboard.press('Escape');
 
     // One element, then "Make component".
     const canvas = await page.locator('iframe[data-viewport]').first().boundingBox();
@@ -382,8 +386,8 @@ test('E: Add variant makes a set, a second variant, the tree names them, a varia
     await expect.poll(readComp, { timeout: 30_000 }).toMatch(/'Default' \| 'Variant2' \| 'Variant3'/);
     await expect(frame.getByText('Type here', { exact: true })).toHaveCount(3, { timeout: 30_000 });
 
-    // The tree: the set, then one row per variant, named by its variant.
-    await expect.poll(() => page.getByTestId('layer-item').allInnerTexts(), { timeout: 30_000 }).toEqual(['P', 'Default', 'Variant2', 'Variant3']);
+    // The tree: the artboard div, the set, then one row per variant, named by its variant.
+    await expect.poll(() => page.getByTestId('layer-item').allInnerTexts(), { timeout: 30_000 }).toEqual(['div', 'P', 'Default', 'Variant2', 'Variant3']);
     await expect(page.getByTitle('Detach component', { exact: true })).toHaveCount(0);
     await page.screenshot({ path: info.outputPath('set.png') });
 

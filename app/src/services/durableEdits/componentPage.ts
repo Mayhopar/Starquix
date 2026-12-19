@@ -43,6 +43,8 @@ export interface MakeComponentPlanInput {
 export interface MakeComponentPlan {
   componentName: string;
   componentPath: string;
+  /** The line of the new usage tag in the page file, for selecting it after the write. */
+  usageLine: number;
   files: DurableFileChange[];
 }
 
@@ -94,6 +96,7 @@ export function planMakeComponentFromSource(input: MakeComponentPlanInput): Make
   return {
     componentName,
     componentPath,
+    usageLine: pageAfter.slice(0, pageAfter.indexOf(`<${componentName}`)).split('\n').length,
     files: [
       { file: componentPath, beforeSource: null, afterSource: `---\n${made.frontmatter}---\n${made.markup}\n` },
       { file: pageFile, beforeSource: pageSource, afterSource: pageAfter },
@@ -116,7 +119,7 @@ export interface MakeComponentGesture {  projectId: string;
  * back as a plain reason for the toast.
  */
 export async function makeComponentOnComponentPage(  args: MakeComponentGesture,
-): Promise<{ ok: true; componentName: string; componentPath: string } | { ok: false; reason: string }> {
+): Promise<{ ok: true; componentName: string; componentPath: string; usageLine: number } | { ok: false; reason: string }> {
   try {
     const pageSource = await readProjectedSourceState(args.projectId, args.pageFile);
     if (pageSource === null) throw new Error('This component page has no file yet');
@@ -126,7 +129,7 @@ export async function makeComponentOnComponentPage(  args: MakeComponentGesture,
     });
     const accepted = await acceptFileChanges(`wc://${args.projectId}`, plan.files, undefined, () => {}, args.snapshot);
     void finishAcceptedFiles(accepted);
-    return { ok: true, componentName: plan.componentName, componentPath: plan.componentPath };
+    return { ok: true, componentName: plan.componentName, componentPath: plan.componentPath, usageLine: plan.usageLine };
   } catch (error) {
     return { ok: false, reason: error instanceof Error ? error.message : String(error) };
   }
@@ -295,11 +298,11 @@ export async function renameComponentPage(
   }
 }
 
-/** The scaffold a new component page starts from: an EMPTY artboard carrying
- *  only its display name. The hint the owner reads on it is editor scenery,
- *  never file bytes. */
+/** The scaffold a new component page starts from: its display name and one
+ *  empty artboard, a plain div. The hint the owner reads on it is editor
+ *  scenery, never file bytes. */
 export function componentPageScaffold(name: string): string {
-  return `---\n// ${PAGE_NAME_MARKER} ${name}\n---\n`;
+  return `---\n// ${PAGE_NAME_MARKER} ${name}\n---\n<div class="relative w-full min-h-screen"></div>\n`;
 }
 
 /** The same bytes under a new display name: the marker line is replaced, or
