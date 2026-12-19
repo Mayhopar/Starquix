@@ -466,6 +466,37 @@ describe('local pending selection (task-133)', () => {
     } finally { setActiveSaveProjectId(null); }
   });
 
+  // e2e D 2026-12-19 (log-proven): a drawn layer's first scan measures it before its classes
+  // style it (a strip at the parent's top). The styled rect arrives ~20 ms later, while the
+  // pending resolves, and skips the box (handleRectsUpdated). Nothing re-sends it.
+  it('selects with the rect that arrived while the selection resolved, not the scan-time one', async () => {
+    const { setActiveSaveProjectId } = await import('@/services/pendingProjectMutations');
+    const { setLocalPendingSelection } = await import('@/utils/localPendingSelection');
+    const { handleRectsUpdated } = await import('../hoverAndRects');
+    setActiveSaveProjectId('browser_fresh');
+    try {
+      setLocalPendingSelection(FILE, 12);
+      const doc = new Y.Doc(); doc.getMap('meta').set('projectId', 'browser_fresh');
+      const styled = { top: 336, left: 505, width: 269, height: 101 };
+      const scanned = { current: [el(`${FILE}:10:5`), el(`${FILE}:12:5`)] };
+      // As SelectionContext does: a rect update lands in the scanned list at once.
+      const updateScannedElementRects = (rects: Array<{ key: string; rect: typeof styled }>) => {
+        scanned.current = scanned.current.map(e => ({ ...e, rect: rects.find(r => r.key === e.key)?.rect ?? e.rect }));
+      };
+      const ctx = makeFakeCtx({ refs: { selectedKey: { current: `${FILE}:10:5` }, scannedElements: scanned as never }, actions: { updateScannedElementRects }, env: { doc } });
+      handleElementsScanned(ctx, { elements: scanned.current });
+      handleRectsUpdated(ctx, { rects: [{ key: `${FILE}:12:5`, rect: styled }] });
+      await new Promise(r => setTimeout(r, 0));
+      expect(ctx.refs.selectInContext.current).toHaveBeenCalledWith(`${FILE}:12:5`, expect.objectContaining({ rect: styled }));
+      // Nothing to select: the kept selection gets its newest rect the same way.
+      setLocalPendingSelection(FILE, 99);
+      handleElementsScanned(ctx, { elements: scanned.current });
+      handleRectsUpdated(ctx, { rects: [{ key: `${FILE}:10:5`, rect: styled }] });
+      await new Promise(r => setTimeout(r, 0));
+      expect(ctx.actions.updateSelectionRect).toHaveBeenLastCalledWith(styled);
+    } finally { setActiveSaveProjectId(null); }
+  });
+
   // #18 (address reuse): after ⌘D then ⌘Z the selected copy's address names the next element (a section).
   // The replay's restore selects exactly the key the step started with — or nothing.
   it('an undo/redo restore selects exactly its key, or clears, never the element now at the old address', async () => {

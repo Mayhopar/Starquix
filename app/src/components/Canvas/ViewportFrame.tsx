@@ -1846,9 +1846,9 @@ export function ViewportFrame({ breakpoint, scale = 1, isDragging = false, isDra
     if (!el) return null;
     const location = el.sourceLocation?.file === pageFile ? el.sourceLocation : resolveLocalUsageTarget(selectedKey, byKey, pageFile);
     const parent = el.parentKey ? byKey.get(el.parentKey) : undefined;
-    if (!location || (selectedPosition !== 'absolute' && parent)) return null;
+    if (!location || (!el.classes.split(/\s+/).includes('absolute') && parent)) return null;
     return { pageFile: pageFile!, location, rendered: { x: el.rect.left - (parent?.rect.left ?? 0), y: el.rect.top - (parent?.rect.top ?? 0) } };
-  }, [selectedKey, selectedPosition, scannedByKey]);
+  }, [selectedKey, scannedByKey]);
   const isSelectedMovable = !!pageLayer || (!!selectedKey && selectedKey.startsWith('drawn-') &&
     (selectedPosition === 'absolute' || selectedPosition === 'fixed'));
 

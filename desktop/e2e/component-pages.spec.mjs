@@ -361,9 +361,6 @@ test('D: a drawn layer lands where it was drawn, a drag moves it, one undo puts 
     const text = frame.getByText('Type here', { exact: true });
     await select(page, text);
     const box = await text.boundingBox();
-    // After a draw the selection box can sit at the layer's unstyled place (a strip at the artboard top) until the
-    // click's answer arrives. A press before that misses the box and drags nothing. Press once the box is on the layer.
-    await expect.poll(async () => (await page.locator('div.border.z-\\[1000\\]').first().boundingBox())?.y, { timeout: 30_000 }).toBeCloseTo(box.y, 0);
     await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2); await page.mouse.down();
     await page.mouse.move(box.x + box.width / 2 + 120, box.y + box.height / 2 + 90, { steps: 6 }); await page.mouse.up();
     await expect.poll(async () => { const m = (await readPage()).match(place); return m ? Number(m[1]) > x0 && Number(m[2]) > y0 : false; }, { timeout: 30_000 }).toBe(true);
