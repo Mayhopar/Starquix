@@ -47,14 +47,14 @@ export function getStaticPaths() {
     }
   };
   walk('src/components');
+  walk('src/component-pages');
   walk('src/layouts');
   walk('src/pages', true);
   return out;
 }
 
 const file = Astro.params.file ?? '';
-if (!getStaticPaths().some((p) => p.params.file === file)) return new Response(null, { status: 404 });
-// Layouts AND dynamic page routes bring their own <html> shell — render bare.
+if (!getStaticPaths().some((p) => p.params.file === file)) return new Response(null, { status: 404 });// Layouts AND dynamic page routes bring their own <html> shell — render bare.
 const isLayout = file.startsWith('src/layouts/') || file.startsWith('src/pages/');
 
 // ── Site CSS (owner report 2026-08-14: "assets version is completely

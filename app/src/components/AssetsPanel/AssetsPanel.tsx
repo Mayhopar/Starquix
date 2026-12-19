@@ -67,6 +67,8 @@ import { viewRootKey } from '@/utils/treeUtils';
 import { isComponentArtboard } from '../Canvas/componentArtboard';
 import { useSelectionContext, useScannedElementsRef } from '@/context/SelectionContext';
 import { createDefaultCollection } from '@/core/variables/types';
+import { requestLocalComponentView } from '@/services/localComponentView';
+import { createComponentPage } from '@/services/durableEdits/componentPage';
 
 // ── Shared class constants ─────────────────────────────────────────────
 
@@ -240,6 +242,8 @@ interface TreeCtx {
   /** Open editor doc's root id — computed once by AssetsPanel so each row
    *  doesn't open its own (identical) Yjs subscription. */
   editorRootId: string | null;
+  /** Components held by each component page, keyed by the page's path. */
+  nestedByPage: Map<string, ScannedComponent[]>;
   artboardSelected: boolean;
   selectArtboard: () => void;
   selectedKey: string | null;
@@ -444,6 +448,9 @@ function TreeNode({ id, depth, ctx }: { id: string; depth: number; ctx: TreeCtx 
   const isActive = ctx.activeComponentPath === path;
   const hasArtboard = isActive && isComponentArtboard(path);
   const componentSelected = docRowSelected(isActive, ctx.selectedKey, ctx.editorRootId) || ctx.isMultiSelected(item.id);
+  // A component page holds its components: the rows nest under it (the scan
+  // lists only components no site page renders, so nothing is listed twice).
+  const nested = item.component?.componentPage ? ctx.nestedByPage.get(path!) ?? [] : [];
   return (
     <>
       <ComponentNode
@@ -457,6 +464,24 @@ function TreeNode({ id, depth, ctx }: { id: string; depth: number; ctx: TreeCtx 
         onStartEditing={() => ctx.onStartEditing(item.id)}
         onFinishEditing={(newName) => ctx.onFinishEditing(item.id, newName)}
       />
+      {nested.map((child) => {
+        const childItem: AssetTreeItem = { id: componentItemId(child.path), kind: 'component', name: child.name, children: [], component: child };
+        const childActive = ctx.activeComponentPath === child.path;
+        return (
+          <ComponentNode
+            key={child.path}
+            item={childItem}
+            depth={depth + 1}
+            isActive={childActive}
+            isSelected={docRowSelected(childActive, ctx.selectedKey, ctx.editorRootId)}
+            isEditing={false}
+            ctx={ctx}
+            onSelect={ctx.onSelectComponent}
+            onStartEditing={() => {}}
+            onFinishEditing={() => {}}
+          />
+        );
+      })}
       {hasArtboard && (
         <Row
           title="Artboard"
@@ -869,6 +894,26 @@ export function AssetsPanel({ activeComponentPath, onSelectComponent, onClearCom
     () => mergeScannedComponents(builtIn, displayProject),
     [builtIn, displayProject],
   );
+  // A component page holds its components: those rows nest under the page and
+  // are not listed a second time at the root (the scan only nests components no
+  // site page renders, so every site component keeps its own row).
+  const nestedByPage = useMemo(() => {
+    const byPath = new Map(allComponents.map(c => [c.path, c]));
+    const map = new Map<string, ScannedComponent[]>();
+    for (const c of allComponents) {
+      if (!c.componentPage) continue;
+      map.set(c.path, (c.components ?? []).map(p => byPath.get(p)).filter((x): x is ScannedComponent => !!x));
+    }
+    return map;
+  }, [allComponents]);
+  const nestedPaths = useMemo(
+    () => new Set([...nestedByPage.values()].flat().map(c => c.path)),
+    [nestedByPage],
+  );
+  const treeComponents = useMemo(
+    () => allComponents.filter(c => !nestedPaths.has(c.path)),
+    [allComponents, nestedPaths],
+  );
 
   // ── The tree is DERIVED, never stored ──────────────────────────────
   // Folder structure lives in the manifest file; the tree is a pure function of
@@ -884,8 +929,8 @@ export function AssetsPanel({ activeComponentPath, onSelectComponent, onClearCom
   const canEditTree = !isLoading && !error && manifestLoaded && !foldersSaving && (!folderIssue || folderIssue.outcome === 'no-write');
   const canCreate = canEditTree && !layoutsLoading && !layoutsError;
   const { items: treeItems, rootIds: treeRootIds } = useMemo(
-    () => resolveFolderTree(allComponents, manifest),
-    [allComponents, manifest],
+    () => resolveFolderTree(treeComponents, manifest),
+    [treeComponents, manifest],
   );
   // The Blog section: a RENDER overlay (overlayBlogSection); manifest writes
   // below keep using treeItems/treeRootIds (the real tree).
@@ -964,50 +1009,36 @@ export function AssetsPanel({ activeComponentPath, onSelectComponent, onClearCom
     });
   }, [activeComponentPath, treeItems]);
 
-  // When a component is created via HTTP, we don't know its ID until HMR rebuilds the tree.
-  // Store the expected name so we can auto-edit and auto-select it when it appears.
-  const pendingEditNameRef = useRef<string | null>(null);
-  useEffect(() => {
-    const name = pendingEditNameRef.current;
-    if (!name || !canEditTree) return;
-    const newItem = treeItems.find(i => i.kind === 'component' && i.name === name);
-    if (!newItem) return;
-    pendingEditNameRef.current = null;
-    setEditingId(newItem.id);
-    if (newItem.component) onSelectComponent(newItem.component);
-  }, [canEditTree, treeItems, onSelectComponent]);
-
   // No auto-select on open (owner report 2026-09-16): opening the Assets tab
   // used to open the FIRST component's view — the frame navigated away from
   // the page the user was on, and that in-flight switch raced their own click
   // ("Source gesture owner changed" on the copy they actually asked for).
 
+  /**
+   * Assets "+" makes a COMPONENT PAGE (2026-12-18): an editor workspace under
+   * src/component-pages, which Astro never routes and never builds. It opens
+   * as an artboard; components are made on it with "Make component".
+   */
   const handleCreateComponent = useCallback(async () => {
     // Layouts count too. They left `allComponents` (see the merge above), but a
     // component sharing a layout's name is the documented drift incident — two
     // same-named .astro files — so the collision set spans both libraries.
     const existingNames = new Set([...allComponents.map(c => c.name), ...layouts.map(l => l.name)]);
     let index = 1;
-    let name = 'Component1';
+    let name = 'ComponentPage1';
     while (existingNames.has(name)) {
       index++;
-      name = `Component${index}`;
+      name = `ComponentPage${index}`;
     }
 
-    const astroContent = `---\n---\n<section>\n  <p>${name}</p>\n</section>\n`;
-
-    pendingEditNameRef.current = name;
-    const createdPath = await componentFiles.create(name, astroContent);
-    if (!createdPath) { pendingEditNameRef.current = null; return; }
-
-    takeSnapshot({
-      reverse: () => { componentFiles.remove(createdPath); },
-      forward: () => {
-        pendingEditNameRef.current = name;
-        componentFiles.create(name, astroContent);
-      },
-    });
-  }, [allComponents, layouts, takeSnapshot, componentFiles]);
+    const projectId = doc.getMap('meta').get('projectId');
+    if (typeof projectId !== 'string' || !projectId) { toast.error('Project storage is not ready'); return; }
+    takeSnapshot();
+    const created = await createComponentPage(projectId, name, claimSnapshot());
+    if (!created.ok) { toast.error('Could not create the component page'); return; }
+    refresh();
+    requestLocalComponentView(created.path);
+  }, [allComponents, layouts, takeSnapshot, claimSnapshot, doc, refresh]);
 
   /**
    * Scaffold a new layout. A FULL Astro document, not a fragment: codegen emits
@@ -1414,13 +1445,14 @@ export function AssetsPanel({ activeComponentPath, onSelectComponent, onClearCom
     onStartEditing: handleStartEditing,
     onFinishEditing: handleFinishEditing,
     editorRootId,
+    nestedByPage,
     selectedKey, artboardSelected, selectArtboard,
   }), [
     canEditTree, unavailablePaths, itemById, expandedFolders, handleToggle, handleRowClick, sel.isSelected, sel.selectedIds.length,
     handleArmContextMenu, handleNewFolderFromSelection, handleDeleteSelection, handleSetDynamic,
     forcedDynamicIds, dynamicIndex, handlePromoteComponent,
     activeComponentPath, onSelectComponent,
-    editingId, handleStartEditing, handleFinishEditing, editorRootId, selectedKey, artboardSelected, selectArtboard,
+    editingId, handleStartEditing, handleFinishEditing, editorRootId, nestedByPage, selectedKey, artboardSelected, selectArtboard,
   ]);
 
   return (

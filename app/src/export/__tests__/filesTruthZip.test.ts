@@ -59,3 +59,24 @@ describe('files-truth import to Dexie to ZIP', () => {
     expect(await zip.file('src/pages/products/detail.astro')!.async('string')).toBe(nestedPage);
   });
 });
+
+describe('a component page never ships', () => {
+  let projectId: string | null = null;
+  beforeEach(async () => { await db.delete(); await db.open(); localStorage.clear(); });
+  afterEach(() => { if (projectId) unmarkFilesTruth(projectId); });
+
+  it('leaves src/component-pages out of the export and keeps its components', async () => {
+    const imported = await importFilesTruthProject([
+      { path: 'site/package.json', content: enc('{"dependencies":{"astro":"^5"}}') },
+      { path: 'site/src/pages/index.astro', content: enc('<main />\n') },
+      { path: 'site/src/component-pages/ComponentPage1.astro', content: enc("---\nimport P from '../components/P.astro';\n---\n<P />\n") },
+      { path: 'site/src/components/P.astro', content: enc('---\n---\n<p>Type here</p>\n') },
+    ], 'Component page site');
+    projectId = imported.projectId;
+    const doc = new Y.Doc(); doc.getMap('meta').set('projectId', projectId);
+    const zip = await JSZip.loadAsync(await (await buildFilesTruthZip(projectId, doc)).arrayBuffer());
+    doc.destroy();
+    expect(Object.keys(zip.files).some(f => f.startsWith('src/component-pages/'))).toBe(false);
+    expect(await zip.file('src/components/P.astro')!.async('string')).toContain('Type here');
+  });
+});

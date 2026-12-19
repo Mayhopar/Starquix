@@ -3,8 +3,11 @@ import { HEX } from '../../../../preview-template/src/plugins/sq-backdrop.js';
 
 // Assets and Design use a file path. The iframe uses the component viewer route.
 // Layouts and page templates share that viewer but own their own document.
+// A component page (src/component-pages/) is editor workspace and opens as an
+// artboard through the same viewer.
 export function isComponentArtboard(path: string | null | undefined): boolean {
-  return !!path && (path.startsWith('src/components/') || path.startsWith('/__sq_component_view/src/components/'));
+  return !!path && (path.startsWith('src/components/') || path.startsWith('src/component-pages/')
+    || path.startsWith('/__sq_component_view/src/components/') || path.startsWith('/__sq_component_view/src/component-pages/'));
 }
 
 export const ARTBOARD_BACKGROUNDS = [

@@ -31,6 +31,7 @@
  */
 
 import { getLocalExpectedRoute, getLocalPageFile, getLocalScreenPageFile } from './localPageSync';
+import { isComponentFile, isComponentPageFile } from './componentPages';
 
 export type LocalWriteScope = 'same-file' | 'cross-file';
 
@@ -149,6 +150,28 @@ export function allowsCrossFileOverrideWrite(origin?: LocalWriteOrigin, targetFi
   // Both ends must be masters: a page file is never written from a master
   // surface (the rule is symmetric — BaseViteWriter.crossFileScope.test.ts).
   return isLocalMasterSurface(pageFile) && (targetFile === undefined || isLocalMasterSurface(targetFile));
+}
+
+/**
+ * A COMPONENT PAGE is an editor workspace: every component it holds is a
+ * master there, so a write from that surface into a component file is a master
+ * edit at every tier — structure included, no override prop, no instance
+ * overlay. The relaxation is narrow: component-page surface on one end,
+ * `src/components/**` on the other. A site page keeps the strict law.
+ *
+ * With an origin (deferred write), judged at gesture time; without one
+ * (immediate writers), judged on the current surface.
+ */
+export function allowsComponentPageMasterWrite(origin?: LocalWriteOrigin, targetFile?: string): boolean {
+  const pageFile = origin ? (origin.armed ? origin.pageFile : null) : getLocalPageFile();
+  return isComponentPageFile(pageFile) && isComponentFile(targetFile);
+}
+
+/** The same rule for the structural entry points that carry their own surface
+ *  file: same-file, or a component-page surface writing a component file. */
+export function allowsStructuralWrite(file: string | null | undefined, pageFile: string | null | undefined): boolean {
+  return classifyLocalWriteTarget(file, pageFile) === 'same-file'
+    || (isComponentPageFile(pageFile) && isComponentFile(file));
 }
 
 /** `src/components/Header.astro` → `Header.astro` (user-facing copy only). */

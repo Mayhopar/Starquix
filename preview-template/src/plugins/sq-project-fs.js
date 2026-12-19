@@ -1159,8 +1159,7 @@ export async function discoverLayouts(layoutsDir) {
 
 /** task-136: scan a project's own src/components + dynamic page routes as
  *  "Page designs" — the `/__sq/scan-components?source=local` payload. */
-export async function scanComponents(dir) {
-  const components = (await discoverComponents(path.join(dir, 'src', 'components')))
+export async function scanComponents(dir) {  const components = (await discoverComponents(path.join(dir, 'src', 'components')))
     .filter((comp) => !isHiddenScanPath(`src/components/${comp.path}`));
   const results = await Promise.all(components.map(async (comp) => {
     let html = '';
@@ -1218,7 +1217,51 @@ export async function scanComponents(dir) {
     }
   };
   await walkPages('');
-  return [...results, ...pageDesigns];
+  const { rows: componentPages } = scanComponentPages(dir);
+  // Components a page holds are nested under it by the panel; every component a
+  // site renders keeps its own root row (see scanComponentPages).
+  return [...componentPages, ...results, ...pageDesigns];
+}
+
+/** Component pages (2026-12-18): editor workspaces under src/component-pages.
+ *  Each row carries the component files it holds — an imported component counts
+ *  only when no site page and no content entry renders it, so every component a
+ *  site uses keeps its own Assets row. */
+function scanComponentPages(dir) {
+  const root = path.join(dir, 'src', 'component-pages');
+  const rows = [];
+  if (!existsSync(root)) return { rows };
+  for (const e of readdirSync(root, { withFileTypes: true })) {
+    if (!e.isFile() || !e.name.endsWith('.astro')) continue;
+    let raw = '';
+    try { raw = readFileSync(path.join(root, e.name), 'utf-8'); } catch { continue; }
+    const imported = [...raw.matchAll(/from\s+['"]([^'"]+\.astro)['"]/g)]
+      .map((m) => m[1])
+      .filter((spec) => spec.startsWith('.'))
+      .map((spec) => path.posix.normalize(path.posix.join('src/component-pages', spec)))
+      .filter((file) => file.startsWith('src/components/'));
+    const components = imported.filter((file) => {
+      const usage = findComponentUsages(dir, file);
+      return !usage.usages.length && !usage.contentUsages.length;
+    });
+    rows.push({
+      name: e.name.replace(/\.astro$/, ''),
+      path: `src/component-pages/${e.name}`,
+      source: 'user-project',
+      html: raw.replace(/^---[\s\S]*?---\s*/, '').trim(),
+      category: 'Component pages',
+      props: [],
+      slots: [],
+      dependencies: [],
+      frontmatter: '',
+      pageTemplate: null,
+      defaultChildren: [],
+      contentBound: false,
+      componentPage: true,
+      components,
+    });
+  }
+  return { rows };
 }
 
 /** task-137: a project's own src/layouts — the `/__sq/scan-layouts?source=local` payload. */

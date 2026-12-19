@@ -29,6 +29,8 @@ import { parseKey } from '@/store/types';
 import { addDataKeysToHtml, stripDataKeys, extractClassByTagIndex } from '@/store/constants';
 import { sanitizeUrl } from '@/utils/sanitizeUrl';
 import { resetInstanceToOriginal, makeComponentFromDrawn, pushInstanceToSource, selectInstanceDivergence, collectInstanceDivergence } from '@/store/instanceLifecycle';
+import { makeComponentOnComponentPage } from '@/services/durableEdits/componentPage';
+import { isComponentPageFile } from '@/utils/componentPages';
 import { useComponentLibrary } from '@/hooks/useComponentLibrary';
 import { useConvertSvgToShape } from '@/hooks/useConvertSvgToShape';
 import toast from 'react-hot-toast';
@@ -591,6 +593,34 @@ export const DesignBar: React.FC<DesignBarProps> = ({ onClassesChange }) => {
     }
     setIsMakingComponent(false);
   }, [doc, key, isMakingComponent, currentPageId, builtIn, takeSnapshot, refreshComponents, select]);
+
+  // Component page (2026-12-18): "Make component" on an element of the page's
+  // OWN markup turns it into a component file and leaves the page holding it.
+  // Elements inside a component are that component's masters — they are edited
+  // in place, so the action is offered only for the page's own elements.
+  const onComponentPage = isLocalProject && isComponentPageFile(localComponentViewFile);
+  const canMakeComponentOnPage = onComponentPage && !isDrawnElement && !!key && !!sourceLocation
+    && sourceLocation.file === localComponentViewFile;
+  const handleMakeComponentOnPage = useCallback(async () => {
+    if (!canMakeComponentOnPage || !localComponentViewFile || !sourceLocation || !projectId || isMakingComponent) return;
+    setIsMakingComponent(true);
+    takeSnapshot();
+    const result = await makeComponentOnComponentPage({
+      projectId,
+      pageFile: localComponentViewFile,
+      location: sourceLocation,
+      tag: tagName ?? 'div',
+      existingNames: userProject.map(c => c.name),
+      snapshot: claimSnapshot(),
+    });
+    if (result.ok) {
+      refreshComponents();
+      toast.success(`Component '${result.componentName}' created`);
+    } else {
+      toast.error(result.reason);
+    }
+    setIsMakingComponent(false);
+  }, [canMakeComponentOnPage, localComponentViewFile, sourceLocation, projectId, isMakingComponent, takeSnapshot, claimSnapshot, tagName, userProject, refreshComponents]);
 
   // headingLabel / elementDisplayName / effectiveTagName all come from the
   // selection descriptor above (deriveSelectionDescriptor).
@@ -1748,6 +1778,7 @@ export const DesignBar: React.FC<DesignBarProps> = ({ onClassesChange }) => {
                 canResetFromMenu={canResetFromMenu}
                 isDrawnElement={isDrawnElement}
                 onMakeComponent={handleMakeComponent}
+                onMakeComponentFromSource={canMakeComponentOnPage ? handleMakeComponentOnPage : undefined}
                 isMakingComponent={isMakingComponent}
                 localComponentSource={localComponentSource}
                 localMasterDiverged={localMasterDiverged}
