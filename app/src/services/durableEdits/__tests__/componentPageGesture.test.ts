@@ -28,7 +28,7 @@ it('writes the component file and rewrites the page in one accepted revision', a
   });
   expect(result).toMatchObject({ ok: true, componentName: 'Section', componentPath: 'src/components/Section.astro' });
   await flushDurableSourceWritesThrough(projectId, 1);
-  expect(runtime.read('src/components/Section.astro')).toBe('---\n---\n<section class="p-4">\n  <p>Card</p>\n</section>\n');
+  expect(runtime.read('src/components/Section.astro')).toBe('---\nconst { class: className } = Astro.props;\n---\n<section class:list={["p-4", className]}>\n  <p>Card</p>\n</section>\n');
   expect(runtime.read(PAGE)).toBe("---\nimport Section from '../components/Section.astro';\n---\n<Section />\n<p>Plain</p>\n");
   expect(await db.durableEdits.count()).toBe(1);
 });
@@ -101,5 +101,5 @@ it('detach keeps the component file when another file imports it', async () => {
   expect(result).toEqual({ ok: true, componentDeleted: false });
   await flushDurableSourceWritesThrough(projectId, 2);
   expect(runtime.read(PAGE)).toBe(SOURCE);
-  expect(runtime.read('src/components/Section.astro')).toContain('<section class="p-4">');
+  expect(runtime.read('src/components/Section.astro')).toContain('<section class:list={["p-4", className]}>');
 });

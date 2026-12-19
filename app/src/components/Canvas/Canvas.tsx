@@ -40,6 +40,7 @@ import { selectProjectId } from '@/store/selectors';
 import { fitView, wheelZoomFactor, zoomAroundPoint, type ViewTransform } from './zoomMath';
 import { isComponentArtboard } from './componentArtboard';
 import { COMPONENT_PAGE_HINT, isComponentPageFile } from '@/utils/componentPages';
+import { withOffset } from '@/services/durableEdits/componentPageLayout';
 import { DEVICE_OF, useScreenHeight } from './viewportHeightPreferences';
 import { executeZoomCommand, ZOOM_COMMAND_EVENT, type ZoomCommandAction } from './zoomCommands';
 import { ZoomChip } from './ZoomChip';
@@ -647,6 +648,7 @@ export function Canvas({ activeDragId, isReorderPending, localInstance, runtimeF
     insertIndex: number;
     staticMarkup?: string;
     penPath?: string;
+    origin?: { x: number; y: number };
     preview?: { left: number; top: number; width: number; height: number; className: string };
   }) => {
     if (!currentPageId) return;
@@ -658,8 +660,12 @@ export function Canvas({ activeDragId, isReorderPending, localInstance, runtimeF
     if (localInstance) {
       // Filmstrip 2026-11-08: the box vanished on mouseup and the element came ~280 ms later.
       if (result.preview) setDrawLanding(result.preview);
+      // A component page is one free artboard: a layer drawn on the page itself
+      // is placed where it was drawn. A layer drawn inside another stays in flow.
+      const placed = isComponentPageFile(currentPageFile) && !result.parentKey && result.origin
+        ? { ...result, classes: withOffset(result.classes, result.origin.x, result.origin.y) } : result;
       const inserted = await insertLocalDrawnElement({
-        draw: result,
+        draw: placed,
         isSlotDraw: activeTool === 'slot' || activeTool === 'blog',
         scannedElements: scannedElementsRef.current,
         pageFile: currentPageFile ?? null,

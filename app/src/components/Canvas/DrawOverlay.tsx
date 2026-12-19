@@ -25,6 +25,8 @@ interface DrawnElementResult {
   /** Vector shapes: PenPath JSON — same contract as pen commits (task-109). */
   penPath?: string;
   /** The box as drawn (screen px) + its look: held on screen until the page shows the element. */
+  /** Top-left of the drawn box in the page's own pixels. */
+  origin?: { x: number; y: number };
   preview?: { left: number; top: number; width: number; height: number; className: string };
 }
 
@@ -207,6 +209,7 @@ export const DrawOverlay = memo(function DrawOverlay({
         insertIndex: insertion.insertIndex,
         staticMarkup,
         penPath,
+        origin: { x: Math.round(topLeft.x), y: Math.round(topLeft.y) },
         preview: {
           left: Math.min(drawRect.startX, drawRect.currentX), top: Math.min(drawRect.startY, drawRect.currentY),
           width: Math.abs(drawRect.currentX - drawRect.startX), height: Math.abs(drawRect.currentY - drawRect.startY),

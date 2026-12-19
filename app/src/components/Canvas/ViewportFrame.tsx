@@ -87,6 +87,10 @@ import type {
   KeyedRect,
 } from '@/bridge';
 import toast from 'react-hot-toast';
+import { getLocalPageFile } from '@/utils/localPageSync';
+import { isComponentPageFile } from '@/utils/componentPages';
+import { resolveLocalUsageTarget } from '@/utils/localUsageTarget';
+import { moveLayerOnComponentPage } from '@/services/durableEdits/componentPageLayout';
 import { layerMenu } from '@/components/Editor/layerMenuStore';
 import { useSourceTextPersistence, restoreSourceText } from '@/hooks/useSourceTextPersistence';
 import {
@@ -1831,14 +1835,34 @@ export function ViewportFrame({ breakpoint, scale = 1, isDragging = false, isDra
 
   // Only absolute/fixed drawn elements are movable via overlay drag.
   // Static/flow elements can't be repositioned by dragging the overlay.
-  const isSelectedMovable = !!selectedKey && selectedKey.startsWith('drawn-') &&
-    (selectedPosition === 'absolute' || selectedPosition === 'fixed');
+  // On a component page every layer of the page moves freely (2026-12-19): a
+  // layer already placed, or one sitting on the artboard itself. Its tag in the
+  // page file is its own, or the usage tag of the component it is the root of.
+  const pageLayer = useMemo(() => {
+    const pageFile = getLocalPageFile();
+    if (!selectedKey || !isComponentPageFile(pageFile)) return null;
+    const byKey = scannedByKey;
+    const el = byKey.get(selectedKey);
+    if (!el) return null;
+    const location = el.sourceLocation?.file === pageFile ? el.sourceLocation : resolveLocalUsageTarget(selectedKey, byKey, pageFile);
+    const parent = el.parentKey ? byKey.get(el.parentKey) : undefined;
+    if (!location || (selectedPosition !== 'absolute' && parent)) return null;
+    return { pageFile: pageFile!, location, rendered: { x: el.rect.left - (parent?.rect.left ?? 0), y: el.rect.top - (parent?.rect.top ?? 0) } };
+  }, [selectedKey, selectedPosition, scannedByKey]);
+  const isSelectedMovable = !!pageLayer || (!!selectedKey && selectedKey.startsWith('drawn-') &&
+    (selectedPosition === 'absolute' || selectedPosition === 'fixed'));
 
   // Handle move — absolute/fixed elements change top/left (flow elements drag through handleFlowDrag*)
   const handleMove = useCallback((deltaX: number, deltaY: number) => {
     if (!selectedKey) return;
 
     takeSnapshot();
+
+    if (pageLayer && projectId) {
+      void moveLayerOnComponentPage({ projectId, ...pageLayer, dx: deltaX, dy: deltaY, snapshot: claimSnapshot() })
+        .then(result => { if (!result.ok) toast.error(`Not moved. ${result.reason}`); });
+      return;
+    }
 
     // Absolute/fixed positioned: change top/left (like drawn elements)
     if (selectedPosition === 'absolute' || selectedPosition === 'fixed') {
@@ -1861,7 +1885,7 @@ export function ViewportFrame({ breakpoint, scale = 1, isDragging = false, isDra
       }
       return;
     }
-  }, [selectedKey, selectedPosition, dispatch, takeSnapshot, doc]);
+  }, [selectedKey, selectedPosition, dispatch, takeSnapshot, doc, pageLayer, projectId, claimSnapshot]);
 
   // Flow drag: forward coordinates to iframe, process drop result
   const handleFlowDragStart = useCallback((iframeX: number, iframeY: number) => {

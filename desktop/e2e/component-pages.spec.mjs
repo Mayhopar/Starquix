@@ -103,7 +103,7 @@ test('A: component page, make component, master edit, one undo, export without t
     await expect.poll(async () => (await components()).includes('P.astro'), { timeout: 30_000 }).toBe(true);
     const afterMake = await readPage();
     expect(afterMake).toContain("import P from '../components/P.astro';");
-    expect(afterMake).toContain('<P />');
+    expect(afterMake).toMatch(/<P class="absolute left-\[\d+px\] top-\[\d+px\]" \/>/);
     expect(afterMake).toMatch(/<(?:div|section)[^>]*h-\[/);
     expect(await fs.readFile(path.join(project, 'src/components/P.astro'), 'utf8')).toContain('Type here');
     expect(afterMake).not.toBe(drawn);
@@ -246,7 +246,7 @@ test('A2bc: make component, undo, redo, detach, undo', async ({}, info) => {
     }
     expect(made, 'Make component never wrote the component file').toBe(true);
     await expect.poll(readComponent, { timeout: 30_000 }).toContain('Type here');
-    expect(await readPage()).toContain('<P />');
+    expect(await readPage()).toMatch(/<P(?: class="[^"]*")? \/>/);
 
     // The new component is visibly a component, the Figma way: the page and
     // its artboard are neutral helper rows, and the purple component row sits
@@ -268,7 +268,7 @@ test('A2bc: make component, undo, redo, detach, undo', async ({}, info) => {
     // Redo: both are back.
     await page.keyboard.press('ControlOrMeta+Shift+z');
     await expect.poll(readComponent, { timeout: 30_000 }).toContain('Type here');
-    await expect.poll(readPageSoon, { timeout: 30_000 }).toContain('<P />');
+    await expect.poll(readPageSoon, { timeout: 30_000 }).toMatch(/<P(?: class="[^"]*")? \/>/);
 
     // Detach: the page holds the plain markup again and the component file is gone.
     await select(page, frame.getByText('Type here', { exact: true }));
@@ -280,7 +280,54 @@ test('A2bc: make component, undo, redo, detach, undo', async ({}, info) => {
     await page.evaluate(() => document.activeElement?.blur?.());
     await page.keyboard.press('ControlOrMeta+z');
     await expect.poll(readComponent, { timeout: 30_000 }).toContain('Type here');
-    await expect.poll(readPageSoon, { timeout: 30_000 }).toContain('<P />');
+    await expect.poll(readPageSoon, { timeout: 30_000 }).toMatch(/<P(?: class="[^"]*")? \/>/);
   } catch (error) { await fail(app, temp, info, error); }
   finally { await app?.close().catch(() => {}); await fs.rm(temp, { recursive: true, force: true, maxRetries: 10 }); }
+});
+
+// 2026-12-19: a component page is ONE free artboard — a layer drawn on it is
+// placed where it was drawn, and a drag moves it by rewriting its own place.
+test('D: a drawn layer lands where it was drawn, a drag moves it, one undo puts it back', async () => {
+  const temp = await fs.mkdtemp(path.join(os.tmpdir(), 'sq-component-pages-'));
+  let app;
+  try {
+    const dir = path.join(temp, 'fixture');
+    await fs.cp(fixture, dir, { recursive: true, filter: f => !f.includes('node_modules') });
+    let page; ({ app, page } = await launch(setupEnv(temp)));
+    const imported = await importProjectFixture(page, 'Component pages D', dir); page = imported.page;
+    const pageFile = path.join(temp, 'projects', imported.id, 'src/component-pages/Page1.astro');
+    const readPage = () => fs.readFile(pageFile, 'utf8').catch(() => '');
+    const frame = preview(page);
+    await expect(frame.locator('body')).toBeVisible({ timeout: BOOT });
+    await page.getByRole('tab', { name: 'Assets', exact: true }).click();
+    await page.getByTitle('New component page', { exact: true }).click();
+    await expect(page.getByTestId('component-page-hint')).toBeVisible({ timeout: BOOT });
+    await page.keyboard.press('Escape');
+
+    const canvas = await page.locator('iframe[data-viewport]').first().boundingBox();
+    await page.evaluate(() => document.activeElement?.blur?.());
+    await page.keyboard.press('t');
+    await page.mouse.move(canvas.x + 300, canvas.y + 200); await page.mouse.down();
+    await page.mouse.move(canvas.x + 460, canvas.y + 260, { steps: 4 }); await page.mouse.up();
+    await page.keyboard.press('v');
+    const place = /<p class="[^"]*absolute left-\[(\d+)px\] top-\[(\d+)px\]">Type here<\/p>/;
+    await expect.poll(readPage, { timeout: 30_000 }).toMatch(place);
+    const drawn = await readPage();
+    const [, x0, y0] = drawn.match(place).map(Number);
+    expect(x0).toBeGreaterThan(0); expect(y0).toBeGreaterThan(0);
+
+    const text = frame.getByText('Type here', { exact: true });
+    await select(page, text);
+    const box = await text.boundingBox();
+    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2); await page.mouse.down();
+    await page.mouse.move(box.x + box.width / 2 + 120, box.y + box.height / 2 + 90, { steps: 6 }); await page.mouse.up();
+    await expect.poll(async () => { const m = (await readPage()).match(place); return m ? Number(m[1]) > x0 && Number(m[2]) > y0 : false; }, { timeout: 30_000 }).toBe(true);
+
+    await page.evaluate(() => document.activeElement?.blur?.());
+    await page.keyboard.press('ControlOrMeta+z');
+    await expect.poll(readPage, { timeout: 30_000 }).toBe(drawn);
+  } finally {
+    await app?.close().catch(() => {});
+    await fs.rm(temp, { recursive: true, force: true });
+  }
 });

@@ -14,7 +14,8 @@
  */
 import type { SourceLocation } from '@/bridge/types';
 import type { DurableFileChange } from './types';
-import { getElementSource } from '@/vite-plugin/ast-updater';
+import { getElementSource, readOpeningTag } from '@/vite-plugin/ast-updater';
+import { literalClass, splitPlace } from './componentPageLayout';
 import { generateComponentName } from '@/store/serializeDrawnTree';
 import { COMPONENT_PAGES_DIR, COMPONENTS_DIR, PAGE_NAME_MARKER, componentPageFileName, isComponentFile, isComponentPageFile } from '@/utils/componentPages';
 import { localFetch } from '@/utils/sqLocalBase';
@@ -83,7 +84,8 @@ export function planMakeComponentFromSource(input: MakeComponentPlanInput): Make
   const componentPath = `${COMPONENTS_DIR}/${componentName}.astro`;
   const importLine = `import ${componentName} from '../components/${componentName}.astro';`;
 
-  const body = `${pageSource.slice(0, span.startOffset)}<${componentName} />${pageSource.slice(span.endOffset)}`;
+  const made = forwardClass(span.source.trim());
+  const body = `${pageSource.slice(0, span.startOffset)}<${componentName}${made.place ? ` class="${made.place}"` : ''} />${pageSource.slice(span.endOffset)}`;
   const at = frontmatterInsertAt(body);
   const pageAfter = at === null
     ? `---\n${importLine}\n---\n${body}`
@@ -93,7 +95,7 @@ export function planMakeComponentFromSource(input: MakeComponentPlanInput): Make
     componentName,
     componentPath,
     files: [
-      { file: componentPath, beforeSource: null, afterSource: `---\n---\n${span.source.trim()}\n` },
+      { file: componentPath, beforeSource: null, afterSource: `---\n${made.frontmatter}---\n${made.markup}\n` },
       { file: pageFile, beforeSource: pageSource, afterSource: pageAfter },
     ],
   };
@@ -154,6 +156,35 @@ export interface DetachComponentPlan {
 }
 
 /** A component file's markup: everything after its frontmatter block. */
+const CLASS_PROP = 'const { class: className } = Astro.props;';
+const FORWARDED = /\sclass:list=\{\[("(?:[^"\\]|\\.)*"), className\]\}/;
+
+/**
+ * A new component's root forwards the `class` prop, so the page can place the
+ * component (`<Name class="absolute …" />`) without the place entering its
+ * markup. The element's own place classes move to that usage tag. A root whose
+ * classes are built in code is left as it is and takes no place.
+ */
+function forwardClass(markup: string): { markup: string; frontmatter: string; place: string } {
+  const tag = readOpeningTag(markup, { file: '', line: 1, column: 1 });
+  const classes = literalClass(tag);
+  if (classes === null || !markup.startsWith(tag)) return { markup, frontmatter: '', place: '' };
+  const { place, rest } = splitPlace(classes);
+  const forwarded = ` class:list={[${JSON.stringify(rest)}, className]}`;
+  const literal = /\sclass(?:Name)?\s*=\s*(["'])[\s\S]*?\1/;
+  const next = literal.test(tag) ? tag.replace(literal, () => forwarded) : tag.replace(/^<[\w-]+/, (open) => `${open}${forwarded}`);
+  return { markup: `${next}${markup.slice(tag.length)}`, frontmatter: `${CLASS_PROP}\n`, place };
+}
+
+/** The inverse, for detach: the root gets its literal classes back, plus the place its usage held. */
+function unforwardClass(body: string, usageTag: string): string {
+  const place = splitPlace(literalClass(usageTag) ?? '').place;
+  return body.replace(FORWARDED, (_, own: string) => {
+    const classes = [JSON.parse(own) as string, place].filter(Boolean).join(' ');
+    return classes ? ` class="${classes}"` : '';
+  });
+}
+
 function componentBody(source: string): string {
   return source.replace(/^---[\s\S]*?---\s*/, '').trim();
 }
@@ -178,7 +209,8 @@ export function planDetachComponent(input: DetachComponentPlanInput): DetachComp
     : firstLocationOf(pageSource, componentName, pageFile);
   const span = getElementSource(pageSource, location);
 
-  let pageAfter = `${pageSource.slice(0, span.startOffset)}${componentBody(componentSource)}${pageSource.slice(span.endOffset)}`;
+  const usageTag = readOpeningTag(span.source, { file: '', line: 1, column: 1 });
+  let pageAfter = `${pageSource.slice(0, span.startOffset)}${unforwardClass(componentBody(componentSource), usageTag)}${pageSource.slice(span.endOffset)}`;
   const stillUsed = new RegExp(`<${componentName}(?![\\w$])`).test(pageAfter);
   if (!stillUsed) {
     pageAfter = pageAfter.replace(new RegExp(`^import\\s+${componentName}\\s+from\\s+['"][^'"]+['"];\\n`, 'm'), '');

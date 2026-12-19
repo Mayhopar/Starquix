@@ -100,7 +100,7 @@ describe('planMakeComponentFromSource', () => {
     expect(plan.componentPath).toBe('src/components/Section.astro');
     const created = plan.files.find(f => f.file === 'src/components/Section.astro')!;
     expect(created.beforeSource).toBeNull();
-    expect(created.afterSource).toBe('---\n---\n<section class="p-4">\n  <p>Card</p>\n</section>\n');
+    expect(created.afterSource).toBe('---\nconst { class: className } = Astro.props;\n---\n<section class:list={["p-4", className]}>\n  <p>Card</p>\n</section>\n');
     const page = plan.files.find(f => f.file === PAGE)!;
     expect(page.beforeSource).toBe(source);
     expect(page.afterSource).toBe("---\nimport Section from '../components/Section.astro';\n---\n<Section />\n<p>Plain</p>\n");
