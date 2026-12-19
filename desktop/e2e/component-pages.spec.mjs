@@ -374,6 +374,49 @@ test('D: a drawn layer lands where it was drawn, a drag moves it, one undo puts 
   }
 });
 
+// F3/F4 (Q1): a layer with a parent drags freely unless that parent is flex or grid.
+test('F: a plain layer on the artboard drags freely, a child of a flex box does not', async () => {
+  const temp = await fs.mkdtemp(path.join(os.tmpdir(), 'sq-component-pages-'));
+  let app;
+  try {
+    const dir = path.join(temp, 'fixture');
+    await fs.cp(fixture, dir, { recursive: true, filter: f => !f.includes('node_modules') });
+    let page; ({ app, page } = await launch(setupEnv(temp)));
+    const imported = await importProjectFixture(page, 'Component pages F', dir); page = imported.page;
+    const pageFile = path.join(temp, 'projects', imported.id, 'src/component-pages/Page1.astro');
+    const readPage = () => fs.readFile(pageFile, 'utf8').catch(() => '');
+    const frame = preview(page);
+    await expect(frame.locator('body')).toBeVisible({ timeout: BOOT });
+    await page.getByRole('tab', { name: 'Assets', exact: true }).click();
+    await page.getByTitle('New component page', { exact: true }).click();
+    await expect(page.getByTestId('component-page-hint')).toBeVisible({ timeout: BOOT });
+    await page.keyboard.press('Escape');
+    const drag = async (text, dx, dy) => {
+      const el = frame.getByText(text, { exact: true });
+      // The file was written from outside: select again until the editor knows the new layer.
+      await expect.poll(async () => { await page.keyboard.press('Escape'); await select(page, el); await page.waitForTimeout(500); return page.getByTestId('design-bar-heading').textContent(); }, { timeout: 30_000 }).not.toBe('Div');
+      const box = await el.boundingBox();
+      await page.mouse.move(box.x + 10, box.y + box.height / 2); await page.mouse.down();
+      await page.mouse.move(box.x + 10 + dx, box.y + box.height / 2 + dy, { steps: 6 }); await page.mouse.up();
+    };
+
+    // A plain <p>, as a paste leaves it: no place of its own. Next to it a flex box with two children.
+    await expect.poll(readPage, { timeout: 30_000 }).toContain('<div class="relative w-full min-h-screen"></div>');
+    await fs.writeFile(pageFile, (await readPage()).replace('></div>', '>\n  <p>Plain layer</p>\n  <div class="flex">\n    <p>Flow one</p>\n    <p>Flow two</p>\n  </div>\n</div>'));
+    await expect(frame.getByText('Flow two', { exact: true })).toBeVisible({ timeout: 30_000 });
+    await drag('Plain layer', 50, 30);
+    await expect.poll(readPage, { timeout: 30_000 }).toMatch(/<p class="absolute left-\[\d+px\] top-\[\d+px\]">Plain layer<\/p>/);
+
+    // Inside the flex box a child stays in the flow.
+    await drag('Flow one', 50, 30);
+    await page.waitForTimeout(3000);
+    expect(await readPage()).not.toMatch(/<p class="[^"]*absolute[^"]*">Flow/);
+  } finally {
+    await app?.close().catch(() => {});
+    await fs.rm(temp, { recursive: true, force: true, maxRetries: 10 });
+  }
+});
+
 test('E: Add variant makes a set, a second variant, the tree names them, a variant drags, undo', async ({}, info) => {
   const temp = await fs.mkdtemp(path.join(os.tmpdir(), 'sq-component-pages-'));
   let app;

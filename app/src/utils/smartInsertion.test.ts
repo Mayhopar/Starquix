@@ -174,4 +174,14 @@ describe('literal <slot> placeholders never parent a draw (2026-08-26)', () => {
     );
     expect(result.parentKey).toBe('layoutchrome-p:slot-0');
   });
+
+  it('F10: a draw over a section goes to the section\'s parent, a draw over a variant goes into the variant', () => {
+    const elements: ScannedElement[] = [
+      makeScanned({ key: 'artboard', rect: { top: 0, left: 0, width: 1000, height: 800 } }),
+      makeScanned({ key: 'section', setName: 'Button', parentKey: 'artboard', rect: { top: 100, left: 100, width: 400, height: 300 } }),
+      makeScanned({ key: 'variant', parentKey: 'section', rect: { top: 120, left: 120, width: 200, height: 200 } }),
+    ];
+    expect(findInsertionTarget({ top: 350, left: 350, width: 20, height: 20 }, elements).parentKey).toBe('artboard');
+    expect(findInsertionTarget({ top: 150, left: 150, width: 20, height: 20 }, elements).parentKey).toBe('variant');
+  });
 });

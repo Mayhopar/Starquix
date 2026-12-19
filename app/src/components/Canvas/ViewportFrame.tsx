@@ -1836,7 +1836,7 @@ export function ViewportFrame({ breakpoint, scale = 1, isDragging = false, isDra
   // Only absolute/fixed drawn elements are movable via overlay drag.
   // Static/flow elements can't be repositioned by dragging the overlay.
   // On a component page every layer of the page moves freely (2026-12-19): a
-  // layer already placed, or one sitting on the artboard itself. Its tag in the
+  // layer already placed, or one whose parent is not flex or grid. Its tag in the
   // page file is its own, or the usage tag of the component it is the root of.
   const pageLayer = useMemo(() => {
     const pageFile = getLocalPageFile();
@@ -1846,7 +1846,8 @@ export function ViewportFrame({ breakpoint, scale = 1, isDragging = false, isDra
     if (!el) return null;
     const location = el.sourceLocation?.file === pageFile ? el.sourceLocation : resolveLocalUsageTarget(selectedKey, byKey, pageFile);
     const parent = el.parentKey ? byKey.get(el.parentKey) : undefined;
-    if (!location || (!el.classes.split(/\s+/).includes('absolute') && parent)) return null;
+    // Inside a flex or grid parent a layer keeps its place in the layout, unless it is set to Absolute (owner Q1).
+    if (!location || (!el.classes.split(/\s+/).includes('absolute') && parent?.layout)) return null;
     return { pageFile: pageFile!, location, rendered: { x: el.rect.left - (parent?.rect.left ?? 0), y: el.rect.top - (parent?.rect.top ?? 0) } };
   }, [selectedKey, scannedByKey]);
   const isSelectedMovable = !!pageLayer || (!!selectedKey && selectedKey.startsWith('drawn-') &&

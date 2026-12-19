@@ -38,6 +38,8 @@ export function findInsertionTarget(
 
   // Filter to elements that fully contain the drawn rect
   const containers = scannedElements.filter(el => {
+    // A section (component page) holds only a component's source: a draw over it goes to the section's parent (F10).
+    if (el.setName) return false;
     // The infra page-wrapper (#sq-components, [pageId].astro) is NEVER a content
     // parent on any page. Excluding it maps a blank-canvas draw to parentKey=null
     // (which bake + export already treat as top-level) instead of the wrapper key
