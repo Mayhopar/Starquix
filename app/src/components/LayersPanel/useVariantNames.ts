@@ -6,8 +6,9 @@ import { variantRootNames } from '@/services/durableEdits/componentSet';
 const KEY = /^(.+\.astro):(\d+):(\d+)/;
 
 /**
- * Layer key → variant name, for every layer that sits directly in a component
- * set's frame. The name is read from the set's file: a variant's root layer is
+ * Layer key → variant name, for every layer of a component with variants that
+ * sits directly in its section. A single component in a section has no entry.
+ * The name is read from the set's file: a variant's root layer is
  * the element its `{variant === 'Name' && …}` branch opens with.
  */
 export function useVariantNames(
@@ -38,7 +39,9 @@ export function useVariantNames(
       const m = key.match(KEY);
       if (!m) continue;
       if (!namesByFile.has(m[1])) namesByFile.set(m[1], variantRootNames(sources[m[1]] ?? ''));
-      out.set(key, namesByFile.get(m[1])!.get(`${m[2]}:${m[3]}`) ?? 'Variant');
+      // A file with no variants is a single component in its section: no entry, it shows its own name.
+      const names = namesByFile.get(m[1])!;
+      if (names.size) out.set(key, names.get(`${m[2]}:${m[3]}`) ?? 'Variant');
     }
     return out;
   }, [roots, sources]);

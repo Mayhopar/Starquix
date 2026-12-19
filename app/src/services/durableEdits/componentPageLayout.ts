@@ -16,6 +16,15 @@ import { acceptFileChanges, finishAcceptedFiles } from './fileAcceptance';
 import { readProjectedSourceState } from './projectedSource';
 import type { MutationSnapshot } from '@/store/documentMutation';
 
+/** Room between a section and its variants, and between two variants. */
+export const SET_GAP = 16;
+
+/** The line and column of an offset in a source. */
+export function locationAt(source: string, offset: number): SourceLocation {
+  const before = source.slice(0, offset);
+  return { file: '', line: before.split('\n').length, column: offset - (before.lastIndexOf('\n') + 1) + 1 };
+}
+
 const POSITION = /^(?:static|relative|absolute|fixed|sticky)$/;
 const OFFSET = /^(left|top)-\[(-?\d+)px\]$/;
 const isPlace = (token: string) => POSITION.test(token) || OFFSET.test(token);

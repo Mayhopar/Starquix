@@ -38,6 +38,18 @@ describe('planAddVariant', () => {
     ].join('\n'));
   });
 
+  it('adds the first variant inside the section the component already sits in', () => {
+    const inFrame = "---\nimport P from '../components/P.astro';\n---\n<div data-sq-set=\"P\" class=\"w-[132px] h-[72px] absolute left-[24px] top-[44px]\">\n  <P class=\"absolute left-[16px] top-[16px]\" />\n</div>\n";
+    const plan = planAddVariant({ pageFile: PAGE, pageSource: inFrame, componentName: 'P', componentPath: COMP, componentSource: plain, usage: { file: PAGE, line: 5, column: 3 }, rendered: { x: 16, y: 16, width: 100, height: 40 } });
+    expect(plan.files.find(f => f.file === PAGE)!.afterSource).toBe([
+      '---', "import P from '../components/P.astro';", '---',
+      '<div data-sq-set="P" class="w-[132px] h-[128px] absolute left-[24px] top-[44px]">',
+      '  <P variant="Default" class="absolute left-[16px] top-[16px]" />',
+      '  <P variant="Variant2" class="absolute left-[16px] top-[72px]" />',
+      '</div>', '',
+    ].join('\n'));
+  });
+
   it('adds a copy of the selected variant below it and grows the frame', () => {
     const set = first();
     const componentSource = set.files.find(f => f.file === COMP)!.afterSource!;

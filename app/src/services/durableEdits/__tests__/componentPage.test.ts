@@ -99,20 +99,20 @@ describe('planMakeComponentFromSource', () => {
     });
     expect(plan.componentName).toBe('Section');
     expect(plan.componentPath).toBe('src/components/Section.astro');
-    expect(plan.usageLine).toBe(4);
+    expect(plan.usageLine).toBe(5);
     const created = plan.files.find(f => f.file === 'src/components/Section.astro')!;
     expect(created.beforeSource).toBeNull();
     expect(created.afterSource).toBe('---\nconst { class: className } = Astro.props;\n---\n<section class:list={["p-4", className]}>\n  <p>Card</p>\n</section>\n');
     const page = plan.files.find(f => f.file === PAGE)!;
     expect(page.beforeSource).toBe(source);
-    expect(page.afterSource).toBe("---\nimport Section from '../components/Section.astro';\n---\n<Section />\n<p>Plain</p>\n");
+    expect(page.afterSource).toBe("---\nimport Section from '../components/Section.astro';\n---\n<div data-sq-set=\"Section\">\n  <Section />\n</div>\n<p>Plain</p>\n");
   });
 
   it('adds the import inside an existing frontmatter block', () => {
     const source = '---\nconst x = 1;\n---\n<div><span>Hi</span></div>\n';
     const plan = planMakeComponentFromSource({ pageFile: PAGE, pageSource: source, tag: 'div', existingNames: [] });
     const page = plan.files.find(f => f.file === PAGE)!;
-    expect(page.afterSource).toBe("---\nimport Div from '../components/Div.astro';\nconst x = 1;\n---\n<Div />\n");
+    expect(page.afterSource).toBe("---\nimport Div from '../components/Div.astro';\nconst x = 1;\n---\n<div data-sq-set=\"Div\">\n  <Div />\n</div>\n");
   });
 
   it('keeps siblings before and after the extracted element', () => {
@@ -121,7 +121,43 @@ describe('planMakeComponentFromSource', () => {
       pageFile: PAGE, pageSource: source, tag: 'div', existingNames: [], line: 2, column: 1,
     });
     const page = plan.files.find(f => f.file === PAGE)!;
-    expect(page.afterSource).toBe("---\nimport Div from '../components/Div.astro';\n---\n<p>Before</p>\n<Div />\n<p>After</p>\n");
+    expect(page.afterSource).toBe("---\nimport Div from '../components/Div.astro';\n---\n<p>Before</p>\n<div data-sq-set=\"Div\">\n  <Div />\n</div>\n<p>After</p>\n");
+  });
+
+  it('Make component wraps the usage in a section at the same place', () => {
+    const page = '---\n---\n<p class="w-[100px] absolute left-[40px] top-[60px]">Hi</p>\n';
+    const plan = planMakeComponentFromSource({ pageFile: PAGE, pageSource: page, tag: 'p', existingNames: [], rendered: { width: 100, height: 40 } });
+    const name = plan.componentName;
+    expect(plan.files.find(f => f.file === PAGE)!.afterSource).toBe([
+      '---', `import ${name} from '../components/${name}.astro';`, '---',
+      `<div data-sq-set="${name}" class="w-[132px] h-[72px] absolute left-[24px] top-[44px]">`,
+      `  <${name} class="absolute left-[16px] top-[16px]" />`,
+      '</div>', '',
+    ].join('\n'));
+  });
+
+  it('an element in the normal flow gets a section in the flow: no place on the section or on the tag inside', () => {
+    const page = '---\n---\n<div class="flex">\n  <p class="w-[100px]">Hi</p>\n</div>\n';
+    const plan = planMakeComponentFromSource({ pageFile: PAGE, pageSource: page, tag: 'p', existingNames: [], line: 4, column: 3, rendered: { width: 100, height: 40 } });
+    expect(plan.files.find(f => f.file === PAGE)!.afterSource).toBe(
+      "---\nimport P from '../components/P.astro';\n---\n<div class=\"flex\">\n  <div data-sq-set=\"P\">\n    <P />\n  </div>\n</div>\n");
+    const comp = plan.files.find(f => f.file !== PAGE)!;
+    const back = planDetachComponent({ pageFile: PAGE, pageSource: plan.files.find(f => f.file === PAGE)!.afterSource!, componentName: 'P', componentPath: comp.file, componentSource: comp.afterSource!, importedElsewhere: false });
+    expect(back.files.find(f => f.file === PAGE)!.afterSource).toBe(page);
+  });
+
+  it('Detach removes the section and puts the element back where it stood', () => {
+    const made = planMakeComponentFromSource({ pageFile: PAGE, pageSource: '---\n---\n<p class="w-[100px] absolute left-[40px] top-[60px]">Hi</p>\n', tag: 'p', existingNames: [], rendered: { width: 100, height: 40 } });
+    const page = made.files.find(f => f.file === PAGE)!.afterSource!;
+    const comp = made.files.find(f => f.file !== PAGE)!;
+    const plan = planDetachComponent({ pageFile: PAGE, pageSource: page, componentName: made.componentName, componentPath: comp.file, componentSource: comp.afterSource!, importedElsewhere: false });
+    expect(plan.files.find(f => f.file === PAGE)!.afterSource).toBe('---\n---\n<p class="w-[100px] absolute left-[40px] top-[60px]">Hi</p>\n');
+  });
+
+  it('Detach keeps a section that holds other layers and replaces only the usage', () => {
+    const page = "---\nimport P from '../components/P.astro';\n---\n<div data-sq-set=\"P\" class=\"absolute left-[24px] top-[44px]\">\n  <P class=\"absolute left-[16px] top-[16px]\" />\n  <span>Note</span>\n</div>\n";
+    const plan = planDetachComponent({ pageFile: PAGE, pageSource: page, componentName: 'P', componentPath: 'src/components/P.astro', componentSource: '---\nconst { class: className } = Astro.props;\n---\n<p class:list={["w-4", className]}>Hi</p>\n', importedElsewhere: false });
+    expect(plan.files.find(f => f.file === PAGE)!.afterSource).toBe("---\n---\n<div data-sq-set=\"P\" class=\"absolute left-[24px] top-[44px]\">\n  <p class=\"w-4 absolute left-[16px] top-[16px]\">Hi</p>\n  <span>Note</span>\n</div>\n");
   });
 
   it('names around existing components', () => {

@@ -29,7 +29,7 @@ it('writes the component file and rewrites the page in one accepted revision', a
   expect(result).toMatchObject({ ok: true, componentName: 'Section', componentPath: 'src/components/Section.astro' });
   await flushDurableSourceWritesThrough(projectId, 1);
   expect(runtime.read('src/components/Section.astro')).toBe('---\nconst { class: className } = Astro.props;\n---\n<section class:list={["p-4", className]}>\n  <p>Card</p>\n</section>\n');
-  expect(runtime.read(PAGE)).toBe("---\nimport Section from '../components/Section.astro';\n---\n<Section />\n<p>Plain</p>\n");
+  expect(runtime.read(PAGE)).toBe("---\nimport Section from '../components/Section.astro';\n---\n<div data-sq-set=\"Section\">\n  <Section />\n</div>\n<p>Plain</p>\n");
   expect(await db.durableEdits.count()).toBe(1);
 });
 

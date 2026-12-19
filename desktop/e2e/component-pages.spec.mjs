@@ -103,7 +103,8 @@ test('A: component page, make component, master edit, one undo, export without t
     await expect.poll(async () => (await components()).includes('P.astro'), { timeout: 30_000 }).toBe(true);
     const afterMake = await readPage();
     expect(afterMake).toContain("import P from '../components/P.astro';");
-    expect(afterMake).toMatch(/<P class="absolute left-\[\d+px\] top-\[\d+px\]" \/>/);
+    // The component sits in its section, and the section stands where the element stood.
+    expect(afterMake).toMatch(/<div data-sq-set="P" class="w-\[\d+px\] h-\[\d+px\] absolute left-\[\d+px\] top-\[\d+px\]">\s*<P class="absolute left-\[16px\] top-\[16px\]" \/>\s*<\/div>/);
     expect(afterMake).toMatch(/<(?:div|section)[^>]*h-\[/);
     expect(await fs.readFile(path.join(project, 'src/components/P.astro'), 'utf8')).toContain('Type here');
     expect(afterMake).not.toBe(drawn);

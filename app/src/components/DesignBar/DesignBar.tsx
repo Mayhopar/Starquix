@@ -31,6 +31,7 @@ import { sanitizeUrl } from '@/utils/sanitizeUrl';
 import { resetInstanceToOriginal, makeComponentFromDrawn, pushInstanceToSource, selectInstanceDivergence, collectInstanceDivergence } from '@/store/instanceLifecycle';
 import { makeComponentOnComponentPage, detachComponentOnComponentPage } from '@/services/durableEdits/componentPage';
 import { getSelectionEpoch, setLocalPendingSelection } from '@/utils/localPendingSelection';
+import { useVariantNames } from '../LayersPanel/useVariantNames';
 import { isComponentFile, isComponentPageFile } from '@/utils/componentPages';
 import { addVariantOnComponentPage } from '@/services/durableEdits/componentSet';
 import { resolveLocalUsageTarget } from '@/utils/localUsageTarget';
@@ -615,6 +616,7 @@ export const DesignBar: React.FC<DesignBarProps> = ({ onClassesChange }) => {
       location: sourceLocation,
       tag: tagName ?? 'div',
       existingNames: userProject.map(c => c.name),
+      rendered: scannedByKey.get(key!)?.rect,
       snapshot: claimSnapshot(),
     });
     if (result.ok) {
@@ -626,7 +628,7 @@ export const DesignBar: React.FC<DesignBarProps> = ({ onClassesChange }) => {
       toast.error(result.reason);
     }
     setIsMakingComponent(false);
-  }, [canMakeComponentOnPage, localComponentViewFile, sourceLocation, projectId, isMakingComponent, takeSnapshot, claimSnapshot, tagName, userProject, refreshComponents]);
+  }, [canMakeComponentOnPage, localComponentViewFile, sourceLocation, projectId, isMakingComponent, takeSnapshot, claimSnapshot, tagName, userProject, refreshComponents, scannedByKey, key]);
 
   // …and the same control DETACHES the main component the page holds: the
   // selected element belongs to a component file this page imports, so the
@@ -664,8 +666,12 @@ export const DesignBar: React.FC<DesignBarProps> = ({ onClassesChange }) => {
     const parent = el.parentKey ? scannedByKey.get(el.parentKey) : undefined;
     return { usage, rendered: { x: el.rect.left - (parent?.rect.left ?? 0), y: el.rect.top - (parent?.rect.top ?? 0), width: el.rect.width, height: el.rect.height } };
   }, [heldComponentPath, key, localComponentViewFile, scannedByKey]);
-  // A variant lives in its set's frame; detaching one would inline every branch.
+  // Inside a section is the source: the source actions need a section around the
+  // selected component. Outside one it is an instance and gets neither.
   const inSet = !!(key && scannedByKey.get(scannedByKey.get(key)?.parentKey ?? '')?.setName);
+  // A variant lives in its section; detaching one would inline every branch.
+  const scannedList = useMemo(() => [...scannedByKey.values()], [scannedByKey]);
+  const hasVariants = useVariantNames(projectId, scannedList, scannedByKey).has(key ?? '');
   const handleAddVariant = useCallback(async () => {
     if (!variantUsage || !heldComponentPath || !localComponentViewFile || !projectId || isMakingComponent) return;
     setIsMakingComponent(true);
@@ -1840,8 +1846,8 @@ export const DesignBar: React.FC<DesignBarProps> = ({ onClassesChange }) => {
                 isDrawnElement={isDrawnElement}
                 onMakeComponent={handleMakeComponent}
                 onMakeComponentFromSource={canMakeComponentOnPage ? handleMakeComponentOnPage : undefined}
-                onDetachComponentFromSource={heldComponentPath && !inSet ? handleDetachComponentOnPage : undefined}
-                onAddVariant={variantUsage ? handleAddVariant : undefined}
+                onDetachComponentFromSource={heldComponentPath && inSet && !hasVariants ? handleDetachComponentOnPage : undefined}
+                onAddVariant={variantUsage && inSet ? handleAddVariant : undefined}
                 isMakingComponent={isMakingComponent}
                 localComponentSource={localComponentSource}
                 localMasterDiverged={localMasterDiverged}

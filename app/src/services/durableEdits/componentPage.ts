@@ -15,7 +15,7 @@
 import type { SourceLocation } from '@/bridge/types';
 import type { DurableFileChange } from './types';
 import { getElementSource, readOpeningTag } from '@/vite-plugin/ast-updater';
-import { literalClass, splitPlace } from './componentPageLayout';
+import { SET_GAP, literalClass, locationAt, readOffset, splitPlace, withOffset } from './componentPageLayout';
 import { generateComponentName } from '@/store/serializeDrawnTree';
 import { COMPONENT_PAGES_DIR, COMPONENTS_DIR, PAGE_NAME_MARKER, componentPageFileName, isComponentFile, isComponentPageFile } from '@/utils/componentPages';
 import { localFetch } from '@/utils/sqLocalBase';
@@ -38,6 +38,8 @@ export interface MakeComponentPlanInput {
   file?: string;
   line?: number;
   column?: number;
+  /** The element's rendered size: a freely placed component's section is sized around it. */
+  rendered?: { width: number; height: number };
 }
 
 export interface MakeComponentPlan {
@@ -87,7 +89,22 @@ export function planMakeComponentFromSource(input: MakeComponentPlanInput): Make
   const importLine = `import ${componentName} from '../components/${componentName}.astro';`;
 
   const made = forwardClass(span.source.trim());
-  const body = `${pageSource.slice(0, span.startOffset)}<${componentName}${made.place ? ` class="${made.place}"` : ''} />${pageSource.slice(span.endOffset)}`;
+  // The component sits in a section: inside a section is the source. A freely
+  // placed element hands its place to the section and sits SET_GAP inside it.
+  // An element in the normal flow gets a section in the flow, with no place.
+  const free = made.place.split(' ').includes('absolute');
+  const offset = readOffset(made.place);
+  const size = free && input.rendered
+    ? `w-[${Math.round(input.rendered.width) + SET_GAP * 2}px] h-[${Math.round(input.rendered.height) + SET_GAP * 2}px]` : '';
+  const sectionClass = free ? withOffset(size, (offset.x ?? SET_GAP) - SET_GAP, (offset.y ?? SET_GAP) - SET_GAP) : '';
+  const usageClass = free ? withOffset('', SET_GAP, SET_GAP) : made.place;
+  const indent = pageSource.slice(pageSource.lastIndexOf('\n', span.startOffset - 1) + 1, span.startOffset).match(/^\s*/)![0];
+  const section = [
+    `<div data-sq-set="${componentName}"${sectionClass ? ` class="${sectionClass}"` : ''}>`,
+    `${indent}  <${componentName}${usageClass ? ` class="${usageClass}"` : ''} />`,
+    `${indent}</div>`,
+  ].join('\n');
+  const body = `${pageSource.slice(0, span.startOffset)}${section}${pageSource.slice(span.endOffset)}`;
   const at = frontmatterInsertAt(body);
   const pageAfter = at === null
     ? `---\n${importLine}\n---\n${body}`
@@ -109,6 +126,7 @@ export interface MakeComponentGesture {  projectId: string;
   location: SourceLocation;
   tag: string;
   existingNames: string[];
+  rendered?: { width: number; height: number };
   /** The claimed Undo snapshot — its file inverses make this ONE undo step. */
   snapshot?: MutationSnapshot;
 }
@@ -126,6 +144,7 @@ export async function makeComponentOnComponentPage(  args: MakeComponentGesture,
     const plan = planMakeComponentFromSource({
       pageFile: args.pageFile, pageSource, tag: args.tag,
       existingNames: args.existingNames, file: args.location.file, line: args.location.line, column: args.location.column,
+      rendered: args.rendered,
     });
     const accepted = await acceptFileChanges(`wc://${args.projectId}`, plan.files, undefined, () => {}, args.snapshot);
     void finishAcceptedFiles(accepted);
@@ -179,9 +198,8 @@ function forwardClass(markup: string): { markup: string; frontmatter: string; pl
   return { markup: `${next}${markup.slice(tag.length)}`, frontmatter: `${CLASS_PROP}\n`, place };
 }
 
-/** The inverse, for detach: the root gets its literal classes back, plus the place its usage held. */
-function unforwardClass(body: string, usageTag: string): string {
-  const place = splitPlace(literalClass(usageTag) ?? '').place;
+/** The inverse, for detach: the root gets its literal classes back, plus the place it stood at. */
+function unforwardClass(body: string, place: string): string {
   return body.replace(FORWARDED, (_, own: string) => {
     const classes = [JSON.parse(own) as string, place].filter(Boolean).join(' ');
     return classes ? ` class="${classes}"` : '';
@@ -213,7 +231,24 @@ export function planDetachComponent(input: DetachComponentPlanInput): DetachComp
   const span = getElementSource(pageSource, location);
 
   const usageTag = readOpeningTag(span.source, { file: '', line: 1, column: 1 });
-  let pageAfter = `${pageSource.slice(0, span.startOffset)}${unforwardClass(componentBody(componentSource), usageTag)}${pageSource.slice(span.endOffset)}`;
+  // A usage alone in its section: the whole section goes, and the element
+  // stands where the section's place plus its own put it. A section in the
+  // normal flow holds no place, so the element gets back only its own classes.
+  let target = span;
+  let place = splitPlace(literalClass(usageTag) ?? '').place;
+  const frameAt = pageSource.lastIndexOf(`<div data-sq-set="${componentName}"`, span.startOffset);
+  if (frameAt !== -1) {
+    const frame = getElementSource(pageSource, { ...locationAt(pageSource, frameAt), file: pageFile });
+    const frameTag = readOpeningTag(frame.source, { file: '', line: 1, column: 1 });
+    const alone = frame.source.slice(frameTag.length, frame.source.lastIndexOf('</')).trim() === span.source.trim();
+    if (frame.endOffset >= span.endOffset && alone) {
+      const f = readOffset(literalClass(frameTag) ?? '');
+      const u = readOffset(place);
+      if (f.x !== null || f.y !== null) place = withOffset('', (f.x ?? 0) + (u.x ?? 0), (f.y ?? 0) + (u.y ?? 0));
+      target = frame;
+    }
+  }
+  let pageAfter = `${pageSource.slice(0, target.startOffset)}${unforwardClass(componentBody(componentSource), place)}${pageSource.slice(target.endOffset)}`;
   const stillUsed = new RegExp(`<${componentName}(?![\\w$])`).test(pageAfter);
   if (!stillUsed) {
     pageAfter = pageAfter.replace(new RegExp(`^import\\s+${componentName}\\s+from\\s+['"][^'"]+['"];\\n`, 'm'), '');

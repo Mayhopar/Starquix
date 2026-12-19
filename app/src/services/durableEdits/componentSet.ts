@@ -16,13 +16,11 @@ import type { SourceLocation } from '@/bridge/types';
 import type { DurableFileChange } from './types';
 import { getElementSource, readOpeningTag } from '@/vite-plugin/ast-updater';
 import { isComponentFile, isComponentPageFile } from '@/utils/componentPages';
-import { literalClass, readOffset, rewriteOpeningTag, splitPlace, withOffset } from './componentPageLayout';
+import { SET_GAP, literalClass, locationAt, readOffset, rewriteOpeningTag, splitPlace, withOffset } from './componentPageLayout';
 import { acceptFileChanges, finishAcceptedFiles } from './fileAcceptance';
 import { readProjectedSourceState } from './projectedSource';
 import type { MutationSnapshot } from '@/store/documentMutation';
 
-/** Room between the frame and its variants, and between two variants. */
-export const SET_GAP = 16;
 const CLASS_PROP = 'const { class: className } = Astro.props;';
 const BRANCH = /\{variant === '([^']*)' && /g;
 const UNION = /(\n\s*variant\?: )([^;\n]+)(;)/;
@@ -54,11 +52,6 @@ function nextVariantName(taken: readonly string[]): string {
 function splitFile(source: string): { frontmatter: string; body: string } {
   const fence = source.match(/^---\n([\s\S]*?)\n?---\n?/);
   return fence ? { frontmatter: fence[1], body: source.slice(fence[0].length) } : { frontmatter: '', body: source };
-}
-
-function locationAt(source: string, offset: number): SourceLocation {
-  const before = source.slice(0, offset);
-  return { file: '', line: before.split('\n').length, column: offset - (before.lastIndexOf('\n') + 1) + 1 };
 }
 
 /** A plain component's source → a set with `Default` and one more variant. Pure. */
@@ -129,7 +122,27 @@ export function planAddVariant(input: AddVariantPlanInput): AddVariantPlan {
   const step = Math.round(rendered.height) + SET_GAP;
   const place = (x: number, y: number) => withOffset('', x, y);
   const indent = pageSource.slice(pageSource.lastIndexOf('\n', usageSpan.startOffset - 1) + 1, usageSpan.startOffset).match(/^\s*/)![0];
+  // The section that holds the usage, when it sits in one: it grows by one variant.
+  const frameAt = pageSource.lastIndexOf(`<div data-sq-set="${componentName}"`, usageSpan.startOffset);
+  const growFrame = (pageAfter: string) => frameAt === -1 ? pageAfter
+    : rewriteOpeningTag(pageAfter, { ...locationAt(pageAfter, frameAt), file: pageFile }, tag =>
+      tag.replace(/\bh-\[(\d+)px\]/, (_, h: string) => `h-[${Number(h) + step}px]`));
 
+  if (variantNames(componentSource).length === 0 && frameAt !== -1) {
+    const made = makeSetSource(componentSource);
+    const at = readOffset(literalClass(usageTag) ?? '');
+    const x = at.x ?? Math.round(rendered.x), y = at.y ?? Math.round(rendered.y);
+    const two = `<${componentName} variant="Default" class="${place(x, y)}" />\n${indent}<${componentName} variant="${made.added}" class="${place(x, y + step)}" />`;
+    return {
+      added: made.added,
+      files: [
+        { file: componentPath, beforeSource: componentSource, afterSource: made.source },
+        { file: pageFile, beforeSource: pageSource, afterSource: growFrame(`${pageSource.slice(0, usageSpan.startOffset)}${two}${pageSource.slice(usageSpan.endOffset)}`) },
+      ],
+    };
+  }
+
+  // A usage with no section around it (a page made before sections): build the section.
   if (variantNames(componentSource).length === 0) {
     const made = makeSetSource(componentSource);
     const at = readOffset(splitPlace(literalClass(usageTag) ?? '').place);
@@ -154,13 +167,7 @@ export function planAddVariant(input: AddVariantPlanInput): AddVariantPlan {
   const next = addVariantSource(componentSource, from);
   const at = readOffset(literalClass(usageTag) ?? '');
   const copy = `<${componentName} variant="${next.added}" class="${place(at.x ?? Math.round(rendered.x), (at.y ?? Math.round(rendered.y)) + step)}" />`;
-  let pageAfter = `${pageSource.slice(0, usageSpan.endOffset)}\n${indent}${copy}${pageSource.slice(usageSpan.endOffset)}`;
-  // Grow the frame that holds the variants, when the usage sits in one.
-  const frameAt = pageAfter.lastIndexOf(`<div data-sq-set="${componentName}"`, usageSpan.startOffset);
-  if (frameAt !== -1) {
-    pageAfter = rewriteOpeningTag(pageAfter, { ...locationAt(pageAfter, frameAt), file: pageFile }, tag =>
-      tag.replace(/\bh-\[(\d+)px\]/, (_, h: string) => `h-[${Number(h) + step}px]`));
-  }
+  const pageAfter = growFrame(`${pageSource.slice(0, usageSpan.endOffset)}\n${indent}${copy}${pageSource.slice(usageSpan.endOffset)}`);
   return {
     added: next.added,
     files: [
