@@ -346,7 +346,9 @@ export function registerProjectFsRoutes(server, opts) {
     const dir = resolveRoot(req);
     const file = query(req).get('file') ?? '';
     if (!dir || !existsSync(dir)) return json(res, 400, { error: 'unknown project folder' });
-    json(res, 200, findComponentUsages(dir, file));
+    // `importers`: the files that import it DIRECTLY (component-page detach keeps
+    // the component file when one other than the page does — 2026-12-19).
+    json(res, 200, { ...findComponentUsages(dir, file), importers: importGraph(dir).get(file) ?? [] });
   });
 
   use('component-default-image', (req, res, next) => {

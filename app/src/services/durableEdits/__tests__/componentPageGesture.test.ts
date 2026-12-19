@@ -4,7 +4,9 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { db } from '@/db';
 import { projectFsRuntime } from '@/test/projectFsRuntime';
 import { flushDurableSourceWritesThrough } from '../sourceMaterialization';
-import { makeComponentOnComponentPage } from '../componentPage';
+import { makeComponentOnComponentPage, detachComponentOnComponentPage, createComponentPage, renameComponentPage } from '../componentPage';
+import { mkdirSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
 
 const PAGE = 'src/component-pages/ComponentPage1.astro';
 const SOURCE = '---\n---\n<section class="p-4">\n  <p>Card</p>\n</section>\n<p>Plain</p>\n';
@@ -41,19 +43,63 @@ it('writes nothing when the element is not on the component page', async () => {
   expect(await db.durableEdits.count()).toBe(0);
 });
 
-it('creates a component page file as one accepted change', async () => {
-  const { createComponentPage } = await import('../componentPage');
-  const result = await createComponentPage(projectId, 'ComponentPage2');
-  expect(result).toEqual({ ok: true, path: 'src/component-pages/ComponentPage2.astro' });
+it('creates an EMPTY component page file as one accepted change', async () => {
+  const result = await createComponentPage(projectId, 'Page 2');
+  expect(result).toEqual({ ok: true, path: 'src/component-pages/Page2.astro' });
   await flushDurableSourceWritesThrough(projectId, 1);
-  expect(runtime.read('src/component-pages/ComponentPage2.astro')).toBe('---\n---\n<section>\n  <p>ComponentPage2</p>\n</section>\n');
+  expect(runtime.read('src/component-pages/Page2.astro')).toBe('---\n// @sq-page-name Page 2\n---\n');
   expect(await db.durableEdits.count()).toBe(1);
 });
 
 it('refuses to overwrite an existing component page', async () => {
-  const { createComponentPage } = await import('../componentPage');
   const result = await createComponentPage(projectId, 'ComponentPage1');
   expect(result.ok).toBe(false);
   expect(runtime.read(PAGE)).toBe(SOURCE);
   expect(await db.durableEdits.count()).toBe(0);
+});
+
+it('renames a component page as one accepted change', async () => {
+  const result = await renameComponentPage(projectId, PAGE, 'Page 1');
+  expect(result).toEqual({ ok: true, path: 'src/component-pages/Page1.astro' });
+  await flushDurableSourceWritesThrough(projectId, 1);
+  expect(runtime.read('src/component-pages/Page1.astro')).toBe('---\n// @sq-page-name Page 1\n---\n<section class="p-4">\n  <p>Card</p>\n</section>\n<p>Plain</p>\n');
+  expect(() => runtime.read(PAGE)).toThrow();
+  expect(await db.durableEdits.count()).toBe(1);
+});
+
+it('detach after make restores the page bytes and removes the component file', async () => {
+  const made = await makeComponentOnComponentPage({
+    projectId, pageFile: PAGE, tag: 'section', existingNames: [],
+    location: { file: PAGE, line: 3, column: 1 },
+  });
+  expect(made.ok).toBe(true);
+  await flushDurableSourceWritesThrough(projectId, 1);
+
+  const result = await detachComponentOnComponentPage({
+    projectId, projectPath: runtime.root, pageFile: PAGE, componentPath: 'src/components/Section.astro',
+  });
+  expect(result).toEqual({ ok: true, componentDeleted: true });
+  await flushDurableSourceWritesThrough(projectId, 2);
+  expect(runtime.read(PAGE)).toBe(SOURCE);
+  expect(() => runtime.read('src/components/Section.astro')).toThrow();
+  expect(await db.durableEdits.count()).toBe(2);
+});
+
+it('detach keeps the component file when another file imports it', async () => {
+  const made = await makeComponentOnComponentPage({
+    projectId, pageFile: PAGE, tag: 'section', existingNames: [],
+    location: { file: PAGE, line: 3, column: 1 },
+  });
+  expect(made.ok).toBe(true);
+  await flushDurableSourceWritesThrough(projectId, 1);
+  mkdirSync(join(runtime.root, 'src/pages'), { recursive: true });
+  writeFileSync(join(runtime.root, 'src/pages/index.astro'), "---\nimport Section from '../components/Section.astro';\n---\n<Section />\n");
+
+  const result = await detachComponentOnComponentPage({
+    projectId, projectPath: runtime.root, pageFile: PAGE, componentPath: 'src/components/Section.astro',
+  });
+  expect(result).toEqual({ ok: true, componentDeleted: false });
+  await flushDurableSourceWritesThrough(projectId, 2);
+  expect(runtime.read(PAGE)).toBe(SOURCE);
+  expect(runtime.read('src/components/Section.astro')).toContain('<section class="p-4">');
 });

@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { COMPONENT_PAGES_DIR, isComponentPageFile, planMakeComponentFromSource } from '../componentPage';
+import { COMPONENT_PAGES_DIR, componentPageScaffold, isComponentPageFile, planDetachComponent, planMakeComponentFromSource } from '../componentPage';
+import { componentPageDisplayName, componentPageFileName } from '@/utils/componentPages';
 
 const PAGE = 'src/component-pages/ComponentPage1.astro';
 
@@ -10,6 +11,82 @@ describe('component page storage', () => {
     expect(isComponentPageFile('src/components/Card.astro')).toBe(false);
     expect(isComponentPageFile('src/pages/index.astro')).toBe(false);
     expect(isComponentPageFile(null)).toBe(false);
+  });
+});
+
+describe('componentPageScaffold', () => {
+  it('is an empty page: no scaffold markup, no text — only its display name', () => {
+    expect(componentPageScaffold('Page 1')).toBe('---\n// @sq-page-name Page 1\n---\n');
+  });
+});
+
+describe('component page names', () => {
+  it('keeps the file name space-free and the display name as typed', () => {
+    expect(componentPageFileName('Page 1')).toBe('Page1');
+    expect(componentPageFileName('Hero Section')).toBe('HeroSection');
+    expect(componentPageDisplayName('---\n// @sq-page-name Page 1\n---\n', 'Page1')).toBe('Page 1');
+    expect(componentPageDisplayName('---\n---\n', 'Page1')).toBe('Page1');
+  });
+});
+
+describe('planDetachComponent', () => {
+  const source = '---\n---\n<section class="p-4">\n  <p>Card</p>\n</section>\n<p>Plain</p>\n';
+
+  const made = () => {
+    const plan = planMakeComponentFromSource({ pageFile: PAGE, pageSource: source, tag: 'section', existingNames: [] });
+    return {
+      pageSource: plan.files.find(f => f.file === PAGE)!.afterSource!,
+      componentSource: plan.files.find(f => f.file === plan.componentPath)!.afterSource!,
+    };
+  };
+
+  it('round trip: make then detach returns the page bytes and deletes the component', () => {
+    const { pageSource, componentSource } = made();
+    const plan = planDetachComponent({
+      pageFile: PAGE, pageSource, componentName: 'Section',
+      componentPath: 'src/components/Section.astro', componentSource, importedElsewhere: false,
+    });
+    expect(plan.componentDeleted).toBe(true);
+    expect(plan.files.find(f => f.file === PAGE)).toEqual({ file: PAGE, beforeSource: pageSource, afterSource: source });
+    expect(plan.files.find(f => f.file === 'src/components/Section.astro'))
+      .toEqual({ file: 'src/components/Section.astro', beforeSource: componentSource, afterSource: null });
+  });
+
+  it('keeps the component file when another file imports it', () => {
+    const { pageSource, componentSource } = made();
+    const plan = planDetachComponent({
+      pageFile: PAGE, pageSource, componentName: 'Section',
+      componentPath: 'src/components/Section.astro', componentSource, importedElsewhere: true,
+    });
+    expect(plan.componentDeleted).toBe(false);
+    expect(plan.files.map(f => f.file)).toEqual([PAGE]);
+    expect(plan.files[0].afterSource).toBe(source);
+  });
+
+  it('detaches one usage of several and keeps the import for the rest', () => {
+    const componentSource = '---\n---\n<span>Tag</span>\n';
+    const pageSource = "---\nimport Tag from '../components/Tag.astro';\n---\n<Tag />\n<p>Mid</p>\n<Tag />\n";
+    const plan = planDetachComponent({
+      pageFile: PAGE, pageSource, componentName: 'Tag',
+      componentPath: 'src/components/Tag.astro', componentSource, importedElsewhere: false,
+      line: 4, column: 1,
+    });
+    expect(plan.files[0].afterSource).toBe("---\nimport Tag from '../components/Tag.astro';\n---\n<span>Tag</span>\n<p>Mid</p>\n<Tag />\n");
+    expect(plan.componentDeleted).toBe(false);
+  });
+
+  it('refuses a page that does not use the component', () => {
+    expect(() => planDetachComponent({
+      pageFile: PAGE, pageSource: '<div />\n', componentName: 'Section',
+      componentPath: 'src/components/Section.astro', componentSource: '---\n---\n<div />\n', importedElsewhere: false,
+    })).toThrow(/not used/);
+  });
+
+  it('refuses a file that is not a component page', () => {
+    expect(() => planDetachComponent({
+      pageFile: 'src/pages/index.astro', pageSource: '<Section />\n', componentName: 'Section',
+      componentPath: 'src/components/Section.astro', componentSource: '---\n---\n<div />\n', importedElsewhere: false,
+    })).toThrow(/component page/);
   });
 });
 

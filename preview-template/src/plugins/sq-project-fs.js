@@ -1244,8 +1244,13 @@ function scanComponentPages(dir) {
       const usage = findComponentUsages(dir, file);
       return !usage.usages.length && !usage.contentUsages.length;
     });
+    const fileBaseName = e.name.replace(/\.astro$/, '');
+    // The DISPLAY name rides a frontmatter marker: the file name itself stays
+    // space-free (a space in the viewer route is percent-encoded and the
+    // editor's route sync never matches it).
+    const marker = raw.match(/^\s*\/\/\s*@sq-page-name\s+(.+?)\s*$/m);
     rows.push({
-      name: e.name.replace(/\.astro$/, ''),
+      name: marker ? marker[1] : fileBaseName,
       path: `src/component-pages/${e.name}`,
       source: 'user-project',
       html: raw.replace(/^---[\s\S]*?---\s*/, '').trim(),

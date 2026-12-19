@@ -68,7 +68,7 @@ import { isComponentArtboard } from '../Canvas/componentArtboard';
 import { useSelectionContext, useScannedElementsRef } from '@/context/SelectionContext';
 import { createDefaultCollection } from '@/core/variables/types';
 import { requestLocalComponentView } from '@/services/localComponentView';
-import { createComponentPage } from '@/services/durableEdits/componentPage';
+import { createComponentPage, renameComponentPage } from '@/services/durableEdits/componentPage';
 
 // ── Shared class constants ─────────────────────────────────────────────
 
@@ -374,8 +374,8 @@ function ComponentNode({ item, depth, isActive, isSelected, isEditing, ctx, onSe
           { type: 'chevron', expanded: false, visible: false },
           {
             type: 'icon',
-            icon: item.component?.pageTemplate
-              ? <PageIcon className={`w-4 h-4 ${identityClass}`} aria-label="Page template" />
+            icon: item.component?.pageTemplate || item.component?.componentPage
+              ? <PageIcon className={`w-4 h-4 ${identityClass}`} aria-label={item.component.componentPage ? 'Component page' : 'Page template'} />
               : <ComponentIcon className={`w-4 h-4 ${identityClass}`} />,
           },
         ]}
@@ -911,8 +911,15 @@ export function AssetsPanel({ activeComponentPath, onSelectComponent, onClearCom
     [nestedByPage],
   );
   const treeComponents = useMemo(
-    () => allComponents.filter(c => !nestedPaths.has(c.path)),
+    () => allComponents.filter(c => !nestedPaths.has(c.path) && !c.componentPage),
     [allComponents, nestedPaths],
+  );
+  // Component pages are never filed: they sit at the TOP of the Static list,
+  // outside every folder, so a new page is the first thing the owner sees.
+  const pageItems = useMemo<AssetItem[]>(
+    () => allComponents.filter(c => c.componentPage)
+      .map(c => ({ id: componentItemId(c.path), kind: 'component' as const, name: c.name, children: [], component: c })),
+    [allComponents],
   );
 
   // ── The tree is DERIVED, never stored ──────────────────────────────
@@ -936,13 +943,25 @@ export function AssetsPanel({ activeComponentPath, onSelectComponent, onClearCom
   // below keep using treeItems/treeRootIds (the real tree).
   const { collections: contentCollections } = useContentCollections();
   const cardsVersion = useCardTitleLockVersion();
-  const view = useMemo(
-    () => overlayBlogSection({ items: treeItems, rootIds: treeRootIds }, { assignments: allCardAssignments() }),
+  const view = useMemo(() => {
+    const base = overlayBlogSection({ items: treeItems, rootIds: treeRootIds }, { assignments: allCardAssignments() });
+    return { ...base, items: [...pageItems, ...base.items], rootIds: [...pageItems.map(i => i.id), ...base.rootIds] };
     // eslint-disable-next-line react-hooks/exhaustive-deps -- cardsVersion: the assignments changed
-    [treeItems, treeRootIds, cardsVersion],
-  );
+  }, [treeItems, treeRootIds, pageItems, cardsVersion]);
   const itemById = useMemo(() => new Map(view.items.map((i) => [i.id, i])), [view]);
   const [editingId, setEditingId] = useState<string | null>(null);
+  // The page just created: its row is selected and its name is ready to rename
+  // inline, the way every other new row is.
+  const pendingPageRef = useRef<string | null>(null);
+  useEffect(() => {
+    const path = pendingPageRef.current;
+    if (!path || !canEditTree) return;
+    const item = itemById.get(componentItemId(path));
+    if (!item?.component) return;
+    pendingPageRef.current = null;
+    setEditingId(item.id);
+    onSelectComponent(item.component);
+  }, [canEditTree, itemById, onSelectComponent]);
 
   // Static vs Dynamic is a PRESENTATION split over the same derived tree —
   // identical in every runtime, and the provider still gets the full rootIds
@@ -1017,28 +1036,25 @@ export function AssetsPanel({ activeComponentPath, onSelectComponent, onClearCom
   /**
    * Assets "+" makes a COMPONENT PAGE (2026-12-18): an editor workspace under
    * src/component-pages, which Astro never routes and never builds. It opens
-   * as an artboard; components are made on it with "Make component".
+   * as an EMPTY artboard at the desktop breakpoint; components are made on it
+   * with "Make component". It never touches an existing component file.
    */
   const handleCreateComponent = useCallback(async () => {
-    // Layouts count too. They left `allComponents` (see the merge above), but a
-    // component sharing a layout's name is the documented drift incident — two
-    // same-named .astro files — so the collision set spans both libraries.
-    const existingNames = new Set([...allComponents.map(c => c.name), ...layouts.map(l => l.name)]);
-    let index = 1;
-    let name = 'ComponentPage1';
-    while (existingNames.has(name)) {
-      index++;
-      name = `ComponentPage${index}`;
-    }
-
     const projectId = doc.getMap('meta').get('projectId');
     if (typeof projectId !== 'string' || !projectId) { toast.error('Project storage is not ready'); return; }
+    const taken = new Set(allComponents.filter(c => c.componentPage).map(c => c.name));
+    let index = 1;
+    let name = 'Page 1';
+    while (taken.has(name)) { index++; name = `Page ${index}`; }
+
     takeSnapshot();
     const created = await createComponentPage(projectId, name, claimSnapshot());
     if (!created.ok) { toast.error('Could not create the component page'); return; }
+    pendingPageRef.current = created.path;
     refresh();
+    dispatch({ type: 'SET_BREAKPOINT', breakpoint: 'xl' });
     requestLocalComponentView(created.path);
-  }, [allComponents, layouts, takeSnapshot, claimSnapshot, doc, refresh]);
+  }, [allComponents, takeSnapshot, claimSnapshot, doc, refresh, dispatch]);
 
   /**
    * Scaffold a new layout. A FULL Astro document, not a fragment: codegen emits
@@ -1208,9 +1224,20 @@ export function AssetsPanel({ activeComponentPath, onSelectComponent, onClearCom
     }
 
     if (item.component) {
+      if (item.component.componentPage) {
+        // A component page is renamed by its FILE, through the durable lane —
+        // the component-file endpoint only knows src/components.
+        const projectId = doc.getMap('meta').get('projectId');
+        if (typeof projectId !== 'string' || !projectId) return;
+        takeSnapshot();
+        void renameComponentPage(projectId, item.component.path, newName, claimSnapshot()).then(renamed => {
+          if (renamed.ok) refresh(); else toast.error(renamed.reason);
+        });
+        return;
+      }
       void renameComponent(item.component.path, item.name, newName);
     }
-  }, [canEditTree, itemById, treeItems, treeRootIds, manifest, commitManifest, rekeyUiState, renameComponent]);
+  }, [canEditTree, itemById, treeItems, treeRootIds, manifest, commitManifest, rekeyUiState, renameComponent, doc, takeSnapshot, claimSnapshot, refresh]);
 
   /**
    * Every move is one whole-manifest swap. Dropping onto a component row means
@@ -1514,7 +1541,7 @@ export function AssetsPanel({ activeComponentPath, onSelectComponent, onClearCom
                 title="Add folder" aria-label="Add folder" disabled={!canEditTree} onClick={handleCreateFolder}
                 icon={<FolderPlusIcon className="w-4 h-4" />} /> },
               { type: 'custom', unboxed: true, node: <Button variant="ghost" size="sm" iconOnly
-                title="Add component" aria-label="Add component" disabled={!canCreate} onClick={handleCreateComponent}
+                title="New component page" aria-label="New component page" disabled={!canCreate} onClick={handleCreateComponent}
                 icon={<PlusIcon className="w-4 h-4" />} /> },
             ]}
           />

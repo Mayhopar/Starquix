@@ -39,6 +39,7 @@ import { PIXEL_GRID_ID, applyPixelGridStyle } from './PixelGridOverlay';
 import { selectProjectId } from '@/store/selectors';
 import { fitView, wheelZoomFactor, zoomAroundPoint, type ViewTransform } from './zoomMath';
 import { isComponentArtboard } from './componentArtboard';
+import { COMPONENT_PAGE_HINT, isComponentPageFile } from '@/utils/componentPages';
 import { DEVICE_OF, useScreenHeight } from './viewportHeightPreferences';
 import { executeZoomCommand, ZOOM_COMMAND_EVENT, type ZoomCommandAction } from './zoomCommands';
 import { ZoomChip } from './ZoomChip';
@@ -171,6 +172,15 @@ export function Canvas({ activeDragId, isReorderPending, localInstance, runtimeF
   const { layouts } = useLayoutLibrary();
   const { builtIn, userProject } = useComponentLibrary();
   const fullLibrary = useMemo(() => [...builtIn, ...userProject], [builtIn, userProject]);
+  // An empty component page says what to do next — as canvas scenery, never in
+  // the file (the row's `html` is the page's own markup with no frontmatter).
+  const showComponentPageHint = useMemo(() => {
+    // The frame path is the viewer route; the library row is the file path.
+    const file = componentPath?.replace(/^\/__sq_component_view\//, '');
+    if (!file || !isComponentPageFile(file)) return false;
+    const row = fullLibrary.find(c => c.path === file);
+    return !!row && row.html.trim() === '';
+  }, [componentPath, fullLibrary]);
   const layoutBodies = useMemo(
     () => new Map(layouts.map((l) => [l.name, resolvedLayoutChrome(l.body ?? '', fullLibrary)])),
     [layouts, fullLibrary],
@@ -925,6 +935,12 @@ export function Canvas({ activeDragId, isReorderPending, localInstance, runtimeF
             {drawLanding && (
               <div className={`pointer-events-none ${drawLanding.className}`} data-testid="draw-landing"
                 style={{ position: 'fixed', left: drawLanding.left, top: drawLanding.top, width: drawLanding.width, height: drawLanding.height, zIndex: 9999 }} />
+            )}
+
+            {showComponentPageHint && (
+              <div className="pointer-events-none absolute inset-x-0 top-1/2 flex justify-center" data-testid="component-page-hint">
+                <p className="text-xs text-text-muted">{COMPONENT_PAGE_HINT}</p>
+              </div>
             )}
 
             {/* Draw overlay - captures mouse events when tool is active */}

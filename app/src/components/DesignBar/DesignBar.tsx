@@ -29,8 +29,8 @@ import { parseKey } from '@/store/types';
 import { addDataKeysToHtml, stripDataKeys, extractClassByTagIndex } from '@/store/constants';
 import { sanitizeUrl } from '@/utils/sanitizeUrl';
 import { resetInstanceToOriginal, makeComponentFromDrawn, pushInstanceToSource, selectInstanceDivergence, collectInstanceDivergence } from '@/store/instanceLifecycle';
-import { makeComponentOnComponentPage } from '@/services/durableEdits/componentPage';
-import { isComponentPageFile } from '@/utils/componentPages';
+import { makeComponentOnComponentPage, detachComponentOnComponentPage } from '@/services/durableEdits/componentPage';
+import { isComponentFile, isComponentPageFile } from '@/utils/componentPages';
 import { useComponentLibrary } from '@/hooks/useComponentLibrary';
 import { useConvertSvgToShape } from '@/hooks/useConvertSvgToShape';
 import toast from 'react-hot-toast';
@@ -621,6 +621,31 @@ export const DesignBar: React.FC<DesignBarProps> = ({ onClassesChange }) => {
     }
     setIsMakingComponent(false);
   }, [canMakeComponentOnPage, localComponentViewFile, sourceLocation, projectId, isMakingComponent, takeSnapshot, claimSnapshot, tagName, userProject, refreshComponents]);
+
+  // …and the same control DETACHES the main component the page holds: the
+  // selected element belongs to a component file this page imports, so the
+  // page gets the markup back and the file goes when nothing else imports it.
+  const heldComponentPath = onComponentPage && !isDrawnElement && sourceLocation && isComponentFile(sourceLocation.file)
+    ? sourceLocation.file : null;
+  const handleDetachComponentOnPage = useCallback(async () => {
+    if (!heldComponentPath || !localComponentViewFile || !projectId || !localProjectPathValue || isMakingComponent) return;
+    setIsMakingComponent(true);
+    takeSnapshot();
+    const result = await detachComponentOnComponentPage({
+      projectId,
+      projectPath: localProjectPathValue,
+      pageFile: localComponentViewFile,
+      componentPath: heldComponentPath,
+      snapshot: claimSnapshot(),
+    });
+    if (result.ok) {
+      refreshComponents();
+      toast.success(result.componentDeleted ? 'Component detached' : 'Component detached — its file is still used elsewhere');
+    } else {
+      toast.error(result.reason);
+    }
+    setIsMakingComponent(false);
+  }, [heldComponentPath, localComponentViewFile, projectId, localProjectPathValue, isMakingComponent, takeSnapshot, claimSnapshot, refreshComponents]);
 
   // headingLabel / elementDisplayName / effectiveTagName all come from the
   // selection descriptor above (deriveSelectionDescriptor).
@@ -1779,6 +1804,7 @@ export const DesignBar: React.FC<DesignBarProps> = ({ onClassesChange }) => {
                 isDrawnElement={isDrawnElement}
                 onMakeComponent={handleMakeComponent}
                 onMakeComponentFromSource={canMakeComponentOnPage ? handleMakeComponentOnPage : undefined}
+                onDetachComponentFromSource={heldComponentPath ? handleDetachComponentOnPage : undefined}
                 isMakingComponent={isMakingComponent}
                 localComponentSource={localComponentSource}
                 localMasterDiverged={localMasterDiverged}

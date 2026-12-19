@@ -1,6 +1,7 @@
-// Slice A (2026-12-18 component pages): Assets "+" makes a component page, an
-// element of it becomes a component file, the main component edits in place,
-// one undo returns the project bytes, and the page never ships.
+// Slice A/A2 (2026-12-18 component pages): Assets "+" makes a component page,
+// an element of it becomes a component file, the main component edits in
+// place, detach puts it back, one undo returns the project bytes, and the page
+// never ships.
 import { test, expect } from '@playwright/test';
 import fs from 'node:fs/promises';
 import os from 'node:os';
@@ -24,6 +25,24 @@ async function projectBytes(root) {
   return out;
 }
 
+const BUTTON = `---
+interface Props { label?: string }
+const { label = 'Click me' } = Astro.props;
+---
+<button class="rounded bg-blue-500 px-4 py-2 text-white">{label}</button>
+`;
+
+/** A temp project with the fixture plus one hand-coded Button component. */
+async function projectWithButton() {
+  const temp = await fs.mkdtemp(path.join(os.tmpdir(), 'sq-component-pages-'));
+  const dir = path.join(temp, 'fixture');
+  await fs.cp(fixture, dir, { recursive: true, filter: f => !f.includes('node_modules') });
+  const components = path.join(dir, 'src/components');
+  await fs.mkdir(components, { recursive: true });
+  await fs.writeFile(path.join(components, 'Button.astro'), BUTTON);
+  return { temp, dir };
+}
+
 test('A: component page, make component, master edit, one undo, export without the page', async ({}, info) => {
   const temp = await fs.mkdtemp(path.join(os.tmpdir(), 'sq-component-pages-'));
   let app;
@@ -34,8 +53,9 @@ test('A: component page, make component, master edit, one undo, export without t
     let page; ({ app, page } = await launch(setupEnv(temp)));
     const imported = await importProjectFixture(page, 'Component pages A', dir); page = imported.page; const id = imported.id;
     const project = path.join(temp, 'projects', id);
-    const pageFile = path.join(project, 'src/component-pages/ComponentPage1.astro');
+    const pageFile = path.join(project, 'src/component-pages/Page1.astro');
     const readPage = () => fs.readFile(pageFile, 'utf8');
+    const readPageSoon = () => fs.readFile(pageFile, 'utf8').catch(() => null);
     const components = async () => (await fs.readdir(path.join(project, 'src/components')).catch(() => [])).filter(f => f.endsWith('.astro')).sort();
     let frame = preview(page);
     await expect(frame.locator('body')).toBeVisible({ timeout: BOOT });
@@ -49,12 +69,12 @@ test('A: component page, make component, master edit, one undo, export without t
       .map(row => row.querySelector('input')?.value ?? row.textContent?.trim() ?? ''));
     const pagesBefore = await pageRows();
 
-    // Assets "+" → a component page opens as an artboard; the Pages list is unchanged.
+    // Assets "+" → an EMPTY component page opens as an artboard; the Pages list is unchanged.
     await page.getByRole('tab', { name: 'Assets', exact: true }).click();
-    await page.getByTitle('Add component', { exact: true }).click();
-    await expect(frame.getByText('ComponentPage1')).toBeVisible({ timeout: BOOT });
-    const created = await readPage();
-    expect(created).toContain('ComponentPage1');
+    await page.getByTitle('New component page', { exact: true }).click();
+    await expect.poll(readPageSoon, { timeout: 30_000 }).toBe('---\n// @sq-page-name Page 1\n---\n');
+    await expect.poll(() => frame.locator('body [data-sq-source]').count(), { timeout: 30_000 }).toBe(0);
+    await expect(page.getByTestId('component-page-hint')).toBeVisible();
 
     // Two elements drawn with the normal canvas tools.
     const canvas = await page.locator('iframe[data-viewport]').first().boundingBox();
@@ -66,7 +86,7 @@ test('A: component page, make component, master edit, one undo, export without t
       await page.keyboard.press('v');
     };
     await draw('t', 0);
-    await expect.poll(readPage, { timeout: 30_000 }).toContain('Type here');
+    await expect.poll(readPageSoon, { timeout: 30_000 }).toContain('Type here');
     const afterFirst = await readPage();
     await draw('a', 40);
     await expect.poll(async () => {
@@ -136,6 +156,129 @@ test('A: component page, make component, master edit, one undo, export without t
     // The Pages list never learned about the component page.
     await page.getByRole('tab', { name: 'File', exact: true }).click();
     await expect.poll(pageRows, { timeout: 30_000 }).toEqual(pagesBefore);
+  } catch (error) { await fail(app, temp, info, error); }
+  finally { await app?.close().catch(() => {}); await fs.rm(temp, { recursive: true, force: true, maxRetries: 10 }); }
+});
+
+test('A2a: "+" with a hand-coded Button open adds a visible Page 1 and leaves Button.astro alone', async ({}, info) => {
+  const { temp, dir } = await projectWithButton();
+  let app;
+  try {
+    let page; ({ app, page } = await launch(setupEnv(temp)));
+    const imported = await importProjectFixture(page, 'Component pages A2a', dir); page = imported.page; const id = imported.id;
+    const project = path.join(temp, 'projects', id);
+    const buttonFile = path.join(project, 'src/components/Button.astro');
+    const frame = preview(page);
+    await expect(frame.locator('body')).toBeVisible({ timeout: BOOT });
+    await page.waitForTimeout(5000);
+    const buttonBefore = await fs.readFile(buttonFile, 'utf8');
+
+    // The hand-coded Button is open when "+" is clicked.
+    await page.getByRole('tab', { name: 'Assets', exact: true }).click();
+    await page.locator('input[readonly][value="Button"]').first().click();
+    await expect(frame.locator('[data-sq-source^="src/components/Button.astro"]').first()).toBeVisible({ timeout: BOOT });
+
+    await page.getByTitle('New component page', { exact: true }).click();
+
+    // A `Page 1` row sits at the top of the Static list, in no folder, and its
+    // name is ready to rename inline (the input is editable, not readonly).
+    const pageRow = page.locator('input[value="Page 1"]').first();
+    await expect(pageRow).toBeVisible({ timeout: 30_000 });
+    await expect(page.locator('input[readonly][value="Component pages"]')).toHaveCount(0);
+    const buttonRow = page.locator('input[readonly][value="Button"]').first();
+    expect((await pageRow.boundingBox()).y).toBeLessThan((await buttonRow.boundingBox()).y);
+
+    // The artboard is EMPTY at the desktop breakpoint, and nothing is selected.
+    await expect.poll(() => frame.locator('body').evaluate(() => innerWidth), { timeout: 30_000 }).toBe(1280);
+    await expect.poll(() => frame.locator('body [data-sq-source]').count(), { timeout: 30_000 }).toBe(0);
+    await expect(page.getByTestId('component-page-hint')).toBeVisible();
+    expect(await fs.readFile(path.join(project, 'src/component-pages/Page1.astro'), 'utf8')).toBe('---\n// @sq-page-name Page 1\n---\n');
+
+    // The Button file is byte-identical.
+    expect(await fs.readFile(buttonFile, 'utf8')).toBe(buttonBefore);
+  } catch (error) { await fail(app, temp, info, error); }
+  finally { await app?.close().catch(() => {}); await fs.rm(temp, { recursive: true, force: true, maxRetries: 10 }); }
+});
+
+test('A2bc: make component, undo, redo, detach, undo', async ({}, info) => {
+  const { temp, dir } = await projectWithButton();
+  let app;
+  try {
+    let page; ({ app, page } = await launch(setupEnv(temp)));
+    const imported = await importProjectFixture(page, 'Component pages A2bc', dir); page = imported.page; const id = imported.id;
+    const project = path.join(temp, 'projects', id);
+    const pageFile = path.join(project, 'src/component-pages/Page1.astro');
+    const componentFile = path.join(project, 'src/components/P.astro');
+    const readPage = () => fs.readFile(pageFile, 'utf8');
+    const readPageSoon = () => fs.readFile(pageFile, 'utf8').catch(() => null);
+    const readComponent = () => fs.readFile(componentFile, 'utf8').catch(() => null);
+    const frame = preview(page);
+    await expect(frame.locator('body')).toBeVisible({ timeout: BOOT });
+    await page.waitForTimeout(5000);
+
+    await page.getByRole('tab', { name: 'Assets', exact: true }).click();
+    await page.getByTitle('New component page', { exact: true }).click();
+    await expect.poll(readPageSoon, { timeout: 30_000 }).toBe('---\n// @sq-page-name Page 1\n---\n');
+
+    // One element, then "Make component".
+    const canvas = await page.locator('iframe[data-viewport]').first().boundingBox();
+    await page.evaluate(() => document.activeElement?.blur?.());
+    await page.keyboard.press('t');
+    await page.mouse.move(canvas.x + 60, canvas.y + 300); await page.mouse.down();
+    await page.mouse.move(canvas.x + 260, canvas.y + 360, { steps: 4 }); await page.mouse.up();
+    await page.keyboard.press('v');
+    await expect.poll(readPageSoon, { timeout: 30_000 }).toContain('Type here');
+    const drawn = await readPage();
+
+    // Select and click, retrying until the file lands: the design bar answers
+    // only once the selection has settled on the drawn element.
+    let made = false;
+    for (let attempt = 0; attempt < 5 && !made; attempt++) {
+      await select(page, frame.getByText('Type here', { exact: true }));
+      await page.waitForTimeout(700);
+      const button = page.getByTitle('Make component', { exact: true });
+      if (await button.isVisible().catch(() => false)) await button.click();
+      await page.waitForTimeout(1200);
+      for (let i = 0; i < 10 && !made; i++) {
+        made = (await readComponent()) !== null;
+        if (!made) await page.waitForTimeout(700);
+      }
+    }
+    expect(made, 'Make component never wrote the component file').toBe(true);
+    await expect.poll(readComponent, { timeout: 30_000 }).toContain('Type here');
+    expect(await readPage()).toContain('<P />');
+
+    // The new component is visibly a component: its row nests under the page
+    // row, and the canvas selection wears the component colour.
+    const pageRow = page.locator('input[value="Page 1"]').first();
+    const componentRow = page.locator('input[readonly][value="P"]').first();
+    await expect(componentRow).toBeVisible({ timeout: 30_000 });
+    expect((await componentRow.boundingBox()).y).toBeGreaterThan((await pageRow.boundingBox()).y);
+    await select(page, frame.getByText('Type here', { exact: true }));
+    await expect(page.locator('.border-stroke-component').first()).toBeVisible({ timeout: 30_000 });
+
+    // ⌘Z: the page bytes are back and the component file is gone.
+    await page.evaluate(() => document.activeElement?.blur?.());
+    await page.keyboard.press('ControlOrMeta+z');
+    await expect.poll(readPageSoon, { timeout: 30_000 }).toBe(drawn);
+    expect(await readComponent()).toBeNull();
+
+    // Redo: both are back.
+    await page.keyboard.press('ControlOrMeta+Shift+z');
+    await expect.poll(readComponent, { timeout: 30_000 }).toContain('Type here');
+    await expect.poll(readPageSoon, { timeout: 30_000 }).toContain('<P />');
+
+    // Detach: the page holds the plain markup again and the component file is gone.
+    await select(page, frame.getByText('Type here', { exact: true }));
+    await page.getByTitle('Detach component', { exact: true }).click();
+    await expect.poll(readPageSoon, { timeout: 30_000 }).toBe(drawn);
+    expect(await readComponent()).toBeNull();
+
+    // ⌘Z restores both.
+    await page.evaluate(() => document.activeElement?.blur?.());
+    await page.keyboard.press('ControlOrMeta+z');
+    await expect.poll(readComponent, { timeout: 30_000 }).toContain('Type here');
+    await expect.poll(readPageSoon, { timeout: 30_000 }).toContain('<P />');
   } catch (error) { await fail(app, temp, info, error); }
   finally { await app?.close().catch(() => {}); await fs.rm(temp, { recursive: true, force: true, maxRetries: 10 }); }
 });

@@ -16,7 +16,8 @@ import type { SourceLocation } from '@/bridge/types';
 import type { DurableFileChange } from './types';
 import { getElementSource } from '@/vite-plugin/ast-updater';
 import { generateComponentName } from '@/store/serializeDrawnTree';
-import { COMPONENT_PAGES_DIR, COMPONENTS_DIR, isComponentPageFile } from '@/utils/componentPages';
+import { COMPONENT_PAGES_DIR, COMPONENTS_DIR, PAGE_NAME_MARKER, componentPageFileName, isComponentFile, isComponentPageFile } from '@/utils/componentPages';
+import { localFetch } from '@/utils/sqLocalBase';
 import { acceptFileChanges, finishAcceptedFiles } from './fileAcceptance';
 import { readProjectedSourceState } from './projectedSource';
 import type { MutationSnapshot } from '@/store/documentMutation';
@@ -129,20 +130,165 @@ export async function makeComponentOnComponentPage(  args: MakeComponentGesture,
   }
 }
 
-/** The scaffold a new component page starts from. */
-export function componentPageScaffold(name: string): string {
-  return `---\n---\n<section>\n  <p>${name}</p>\n</section>\n`;
+export interface DetachComponentPlanInput {
+  /** The component page file (project-relative). */
+  pageFile: string;
+  /** Its current bytes. */
+  pageSource: string;
+  /** The component's name as the page uses it (`<Name />`). */
+  componentName: string;
+  componentPath: string;
+  /** The component file's current bytes. */
+  componentSource: string;
+  /** True when a file OTHER than this page imports the component. */
+  importedElsewhere: boolean;
+  /** Where the usage sits; defaults to its first occurrence in the page. */
+  line?: number;
+  column?: number;
+}
+
+export interface DetachComponentPlan {
+  files: DurableFileChange[];
+  /** False when the file stays: another importer, or another usage on this page. */
+  componentDeleted: boolean;
+}
+
+/** A component file's markup: everything after its frontmatter block. */
+function componentBody(source: string): string {
+  return source.replace(/^---[\s\S]*?---\s*/, '').trim();
 }
 
 /**
- * Assets "+": create `src/component-pages/<name>.astro` as one accepted file
- * change, so undo removes it by its exact bytes. Returns the new path, or a
- * plain reason for the toast.
+ * Plan "Detach component": the inverse of `planMakeComponentFromSource`. The
+ * usage in the page becomes the component's own markup again and the import
+ * goes when nothing on the page uses it; the component file is deleted only
+ * when no other file imports it and no usage is left here. Pure.
+ */
+export function planDetachComponent(input: DetachComponentPlanInput): DetachComponentPlan {
+  const { pageFile, pageSource, componentName, componentPath, componentSource } = input;
+  if (!isComponentPageFile(pageFile)) throw new Error('Detach component is only available on a component page');
+  if (!isComponentFile(componentPath)) throw new Error('That file is not a component');
+  if (!/^[A-Z]/.test(componentName)) throw new Error('That element is not a component');
+  if (pageSource.includes('\r\n')) throw new Error('This component page uses Windows line endings — convert it to LF first');
+
+  const usage = new RegExp(`<${componentName}(?![\\w$])`).exec(pageSource);
+  if (!usage) throw new Error(`${componentName} is not used on this component page`);
+  const location = input.line
+    ? { file: pageFile, line: input.line, column: input.column ?? 1 }
+    : firstLocationOf(pageSource, componentName, pageFile);
+  const span = getElementSource(pageSource, location);
+
+  let pageAfter = `${pageSource.slice(0, span.startOffset)}${componentBody(componentSource)}${pageSource.slice(span.endOffset)}`;
+  const stillUsed = new RegExp(`<${componentName}(?![\\w$])`).test(pageAfter);
+  if (!stillUsed) {
+    pageAfter = pageAfter.replace(new RegExp(`^import\\s+${componentName}\\s+from\\s+['"][^'"]+['"];\\n`, 'm'), '');
+  }
+  const componentDeleted = !input.importedElsewhere && !stillUsed;
+
+  return {
+    componentDeleted,
+    files: [
+      { file: pageFile, beforeSource: pageSource, afterSource: pageAfter },
+      ...(componentDeleted ? [{ file: componentPath, beforeSource: componentSource, afterSource: null }] : []),
+    ],
+  };
+}
+
+/** Files that import `file` DIRECTLY, from the host's reverse import graph. */
+async function componentImporters(projectPath: string, file: string): Promise<string[]> {
+  const params = new URLSearchParams({ path: projectPath, file });
+  const response = await localFetch(`/__sq/local/component-usages?${params}`);
+  if (!response.ok) throw new Error('Could not read the project imports');
+  const body = (await response.json()) as { importers?: unknown };
+  return Array.isArray(body.importers) ? body.importers.filter((f): f is string => typeof f === 'string') : [];
+}
+
+export interface DetachComponentGesture {
+  projectId: string;
+  /** The project folder — the import graph lives on disk, not in the doc. */
+  projectPath: string;
+  pageFile: string;
+  componentPath: string;
+  snapshot?: MutationSnapshot;
+}
+
+/**
+ * The gesture: detach `componentPath`'s usage on the page as ONE accepted file
+ * batch, so one undo step restores both files' bytes.
+ */
+export async function detachComponentOnComponentPage(
+  args: DetachComponentGesture,
+): Promise<{ ok: true; componentDeleted: boolean } | { ok: false; reason: string }> {
+  try {
+    const pageSource = await readProjectedSourceState(args.projectId, args.pageFile);
+    if (pageSource === null) throw new Error('This component page has no file yet');
+    const componentSource = await readProjectedSourceState(args.projectId, args.componentPath);
+    if (componentSource === null) throw new Error('That component has no file');
+    const importers = await componentImporters(args.projectPath, args.componentPath);
+    const plan = planDetachComponent({
+      pageFile: args.pageFile, pageSource,
+      componentName: args.componentPath.split('/').pop()!.replace(/\.astro$/, ''),
+      componentPath: args.componentPath, componentSource,
+      importedElsewhere: importers.some(file => file !== args.pageFile),
+    });
+    const accepted = await acceptFileChanges(`wc://${args.projectId}`, plan.files, undefined, () => {}, args.snapshot);
+    void finishAcceptedFiles(accepted);
+    return { ok: true, componentDeleted: plan.componentDeleted };
+  } catch (error) {
+    return { ok: false, reason: error instanceof Error ? error.message : String(error) };
+  }
+}
+
+/**
+ * Rename a component page by its file: the old path goes, the new one arrives
+ * with the same bytes — ONE accepted change, so one undo step puts it back.
+ */
+export async function renameComponentPage(
+  projectId: string, fromFile: string, newName: string, snapshot?: MutationSnapshot,
+): Promise<{ ok: true; path: string } | { ok: false; reason: string }> {
+  const toFile = `${COMPONENT_PAGES_DIR}/${componentPageFileName(newName)}.astro`;
+  try {
+    if (!isComponentPageFile(fromFile)) throw new Error('Only a component page can be renamed this way');
+    const source = await readProjectedSourceState(projectId, fromFile);
+    if (source === null) throw new Error('This component page has no file yet');
+    if (await readProjectedSourceState(projectId, toFile) !== null) throw new Error(`A component page named "${newName}" already exists`);
+    const accepted = await acceptFileChanges(`wc://${projectId}`, [
+      { file: fromFile, beforeSource: source, afterSource: null },
+      { file: toFile, beforeSource: null, afterSource: withPageName(source, newName) },
+    ], undefined, () => {}, snapshot);
+    void finishAcceptedFiles(accepted);
+    return { ok: true, path: toFile };
+  } catch (error) {
+    return { ok: false, reason: error instanceof Error ? error.message : String(error) };
+  }
+}
+
+/** The scaffold a new component page starts from: an EMPTY artboard carrying
+ *  only its display name. The hint the owner reads on it is editor scenery,
+ *  never file bytes. */
+export function componentPageScaffold(name: string): string {
+  return `---\n// ${PAGE_NAME_MARKER} ${name}\n---\n`;
+}
+
+/** The same bytes under a new display name: the marker line is replaced, or
+ *  added to the frontmatter when the file has none. */
+function withPageName(source: string, name: string): string {
+  const marker = new RegExp(`^\\s*//\\s*${PAGE_NAME_MARKER}\\s+.+\\n`, 'm');
+  const line = `// ${PAGE_NAME_MARKER} ${name}\n`;
+  if (marker.test(source)) return source.replace(marker, line);
+  const at = frontmatterInsertAt(source);
+  return at === null ? `---\n${line}---\n${source}` : `${source.slice(0, at)}${line}${source.slice(at)}`;
+}
+
+/**
+ * Assets "+": create `src/component-pages/<file name>.astro` as one accepted
+ * file change, so undo removes it by its exact bytes. Returns the new path, or
+ * a plain reason for the toast.
  */
 export async function createComponentPage(
   projectId: string, name: string, snapshot?: MutationSnapshot,
 ): Promise<{ ok: true; path: string } | { ok: false; reason: string }> {
-  const file = `${COMPONENT_PAGES_DIR}/${name}.astro`;
+  const file = `${COMPONENT_PAGES_DIR}/${componentPageFileName(name)}.astro`;
   try {
     const accepted = await acceptFileChanges(`wc://${projectId}`,
       [{ file, beforeSource: null, afterSource: componentPageScaffold(name) }], undefined, () => {}, snapshot);
