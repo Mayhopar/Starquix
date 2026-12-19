@@ -317,6 +317,9 @@ interface ComponentNodeProps {
    *  open-doc row drops its highlight when an element inside its tree is selected. */
   isSelected: boolean;
   isEditing: boolean;
+  /** A helper row, as a Figma page is: neutral colour and the page icon. The
+   *  purple component is the row INSIDE its artboard, never this one. */
+  helper?: boolean;
   ctx: TreeCtx;
   onSelect: (component: ScannedComponent) => void;
   onStartEditing: () => void;
@@ -328,7 +331,7 @@ function rowMods(e: React.MouseEvent): RowClickModifiers {
   return { toggle: e.metaKey || e.ctrlKey, range: e.shiftKey };
 }
 
-function ComponentNode({ item, depth, isActive, isSelected, isEditing, ctx, onSelect, onStartEditing, onFinishEditing }: ComponentNodeProps) {
+function ComponentNode({ item, depth, isActive, isSelected, isEditing, helper = false, ctx, onSelect, onStartEditing, onFinishEditing }: ComponentNodeProps) {
   const { onRowClick, onArmContextMenu } = ctx;
   const unavailable = ctx.unavailablePaths.has(item.component?.path ?? '');
   const { setNodeRef, attributes, listeners, isDragging, dropZone } = useTreeNodeDnd(
@@ -357,7 +360,7 @@ function ComponentNode({ item, depth, isActive, isSelected, isEditing, ctx, onSe
   // Dynamic rows (derived OR user-forced) wear the yellow dynamic accent on
   // icon AND label — same treatment as Layers rows and the DesignBar caption.
   const isDynamic = isDynamicComponent(item.component) || ctx.forcedDynamicIds.has(item.id);
-  const identityClass = isDynamic ? 'text-dynamic' : 'text-stroke-component';
+  const identityClass = helper ? '' : isDynamic ? 'text-dynamic' : 'text-stroke-component';
 
   return (
     <div ref={setNodeRef} {...attributes} {...listeners} className="relative group/row" style={{ opacity: isDragging ? 0.5 : 1 }}>
@@ -374,8 +377,8 @@ function ComponentNode({ item, depth, isActive, isSelected, isEditing, ctx, onSe
           { type: 'chevron', expanded: false, visible: false },
           {
             type: 'icon',
-            icon: item.component?.pageTemplate || item.component?.componentPage
-              ? <PageIcon className={`w-4 h-4 ${identityClass}`} aria-label={item.component.componentPage ? 'Component page' : 'Page template'} />
+            icon: helper || item.component?.pageTemplate || item.component?.componentPage
+              ? <PageIcon className={`w-4 h-4 ${identityClass}`} aria-label={item.component?.pageTemplate ? 'Page template' : 'Component page'} />
               : <ComponentIcon className={`w-4 h-4 ${identityClass}`} />,
           },
         ]}
@@ -459,12 +462,14 @@ function TreeNode({ id, depth, ctx }: { id: string; depth: number; ctx: TreeCtx 
         isActive={isActive}
         isSelected={componentSelected && !(hasArtboard && ctx.artboardSelected)}
         isEditing={ctx.editingId === item.id}
+        helper={!!item.component?.componentPage || hasArtboard}
         ctx={ctx}
         onSelect={ctx.onSelectComponent}
         onStartEditing={() => ctx.onStartEditing(item.id)}
         onFinishEditing={(newName) => ctx.onFinishEditing(item.id, newName)}
       />
-      {nested.map((child) => {
+      {/* Open, the page shows its components where they are: inside the artboard. */}
+      {!isActive && nested.map((child) => {
         const childItem: AssetTreeItem = { id: componentItemId(child.path), kind: 'component', name: child.name, children: [], component: child };
         const childActive = ctx.activeComponentPath === child.path;
         return (

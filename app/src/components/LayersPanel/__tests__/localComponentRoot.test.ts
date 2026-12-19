@@ -38,3 +38,21 @@ describe('localComponentRootName', () => {
     expect(localComponentRootName('/Users/x/proj/node_modules/astro/components/Image.astro:38:2', null)).toBeNull();
   });
 });
+
+import { viewedComponentRootName } from '../resolveLabel';
+
+describe('viewedComponentRootName', () => {
+  const viewed = 'src/components/Button.astro';
+  it('names the top-level row of the viewed component file', () => {
+    expect(viewedComponentRootName(`${viewed}:6:1`, null, viewed)).toBe('Button');
+  });
+  it('leaves the rows inside that root plain', () => {
+    expect(viewedComponentRootName(`${viewed}:7:3`, `${viewed}:6:1`, viewed)).toBeNull();
+  });
+  it('never matches a component page, a layout or another file', () => {
+    expect(viewedComponentRootName('src/component-pages/Page1.astro:3:1', null, 'src/component-pages/Page1.astro')).toBeNull();
+    expect(viewedComponentRootName('src/layouts/Base.astro:3:1', null, 'src/layouts/Base.astro')).toBeNull();
+    expect(viewedComponentRootName('src/components/Card.astro:2:1', null, viewed)).toBeNull();
+    expect(viewedComponentRootName(`${viewed}:6:1`, null, null)).toBeNull();
+  });
+});

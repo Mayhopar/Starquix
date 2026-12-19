@@ -248,12 +248,14 @@ test('A2bc: make component, undo, redo, detach, undo', async ({}, info) => {
     await expect.poll(readComponent, { timeout: 30_000 }).toContain('Type here');
     expect(await readPage()).toContain('<P />');
 
-    // The new component is visibly a component: its row nests under the page
-    // row, and the canvas selection wears the component colour.
-    const pageRow = page.locator('input[value="Page 1"]').first();
-    const componentRow = page.locator('input[readonly][value="P"]').first();
+    // The new component is visibly a component, the Figma way: the page and
+    // its artboard are neutral helper rows, and the purple component row sits
+    // INSIDE the artboard. The canvas selection wears the component colour.
+    const artboardRow = page.getByRole('button', { name: 'Artboard', exact: true });
+    const componentRow = page.locator('.text-stroke-component').filter({ hasText: /^P$/ }).first();
     await expect(componentRow).toBeVisible({ timeout: 30_000 });
-    expect((await componentRow.boundingBox()).y).toBeGreaterThan((await pageRow.boundingBox()).y);
+    expect((await componentRow.boundingBox()).y).toBeGreaterThan((await artboardRow.boundingBox()).y);
+    await expect(page.locator('input[readonly][value="P"]')).toHaveCount(0);
     await select(page, frame.getByText('Type here', { exact: true }));
     await expect(page.locator('.border-stroke-component').first()).toBeVisible({ timeout: 30_000 });
 

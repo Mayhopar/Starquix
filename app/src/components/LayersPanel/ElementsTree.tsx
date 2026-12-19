@@ -52,7 +52,7 @@ import { CONTAINER_TAGS, type DropPosition } from '@/store/planLayersDrop';
 import { subscribeDropZone, getDropZoneSnapshot } from './dropZoneStore';
 import { Row } from '@/components/ui';
 import { Tooltip } from '@/components/ui';
-import { resolveLayerLabel, localComponentRootName, localComponentRootFile } from './resolveLabel';
+import { resolveLayerLabel, localComponentRootName, localComponentRootFile, viewedComponentRootName } from './resolveLabel';
 import type { DynamicComponentIndex } from '@/store/folderManifest';
 import { useLocalProjectPath } from '@/hooks/useLocalProjectPath';
 import { lockedKeyPredicate } from '@/components/DesignBar/lockTier';
@@ -324,7 +324,9 @@ const SortableNode = memo(function SortableNode({
   // whose parent row lives in a different file is that component's root —
   // purple + component name, like a WC instance root.
   const isLocalProjectTree = !!useLocalProjectPath();
-  const localComponentName = isLocalProjectTree ? localComponentRootName(node.key, parentKey, viewedComponentFile) : null;
+  const localComponentName = isLocalProjectTree
+    ? localComponentRootName(node.key, parentKey, viewedComponentFile) ?? viewedComponentRootName(node.key, parentKey, viewedComponentFile)
+    : null;
   // True when the row represents a component instance — Yjs componentType on
   // the instance root, a master entity, or the bridge marking it as the
   // first child of a filled drawn slot. Instance internals (tag children)
