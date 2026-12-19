@@ -318,6 +318,11 @@ const C = Component as import('astro/runtime/server/index.js').AstroComponentFac
             justify-items: safe center;
             align-content: safe center;
           }
+          /* A component set's frame, as in Figma. Editor scenery: never in the files. */
+          [data-sq-set] {
+            outline: 1px dashed #9747ff;
+            border-radius: 5px;
+          }
         </style>
       </head>
       <body data-sq-artboard>

@@ -404,6 +404,7 @@ export const BRIDGE_SCANNING = `
             } : undefined,
             componentName: slotComponentName || undefined,
             componentSrc: element.getAttribute('data-sq-component-src') || undefined,
+            setName: element.getAttribute('data-sq-set') || undefined,
             slotName: isLayoutSlot ? (element.getAttribute('name') || '') : undefined,
             // The src VALUE, not the old hasSrc boolean (task-186 FIX-2).
             // '' still answers "is this img empty?" for the canvas receiver

@@ -122,6 +122,8 @@ export interface ScannedElement {
    * `mapKeysToPositions` can resolve them in the parent .astro source.
    */
   componentSrc?: string;
+  /** `data-sq-set` value: this element is the frame of that component's set. */
+  setName?: string;
   /**
    * The layout slot's name when this element is a layout slot (the filled
    * `<div data-sq-slot>` or an empty chrome `<slot>`). '' = the default slot.
@@ -468,6 +470,7 @@ export function scannedElementsShallowEqual(
       !samePostLinkPaths(x.postLinkPaths, y.postLinkPaths) ||
       x.componentName !== y.componentName ||
       x.componentSrc !== y.componentSrc ||
+      x.setName !== y.setName ||
       x.slotName !== y.slotName ||
       x.imageSrc !== y.imageSrc ||
       x.imageAlt !== y.imageAlt ||

@@ -1,0 +1,195 @@
+/**
+ * Component sets (owner, 2026-12-19: as in Figma).
+ *
+ * A set is ONE component file whose variants are each their own markup, chosen
+ * by the typed `variant` prop:
+ *
+ *   {variant === 'Default' && <button class:list={["…", className]}>…</button>}
+ *   {variant === 'Variant2' && <button class:list={["…", className]}>…</button>}
+ *
+ * so every layer of every variant is an ordinary authored element the existing
+ * writers edit, and a variant may differ in structure as well as in classes.
+ * On its component page the set is a frame (`data-sq-set`) that holds only the
+ * variants, each placed by its own usage tag.
+ */
+import type { SourceLocation } from '@/bridge/types';
+import type { DurableFileChange } from './types';
+import { getElementSource, readOpeningTag } from '@/vite-plugin/ast-updater';
+import { isComponentFile, isComponentPageFile } from '@/utils/componentPages';
+import { literalClass, readOffset, rewriteOpeningTag, splitPlace, withOffset } from './componentPageLayout';
+import { acceptFileChanges, finishAcceptedFiles } from './fileAcceptance';
+import { readProjectedSourceState } from './projectedSource';
+import type { MutationSnapshot } from '@/store/documentMutation';
+
+/** Room between the frame and its variants, and between two variants. */
+export const SET_GAP = 16;
+const CLASS_PROP = 'const { class: className } = Astro.props;';
+const BRANCH = /\{variant === '([^']*)' && /g;
+const UNION = /(\n\s*variant\?: )([^;\n]+)(;)/;
+
+/** The variant names of a set's source, in file order; empty when it is not a set. */
+export function variantNames(componentSource: string): string[] {
+  return [...componentSource.matchAll(BRANCH)].map(m => m[1]);
+}
+
+/** The value of the `variant` attribute on a usage tag, or null. */
+export function variantOfUsage(tag: string): string | null {
+  return tag.match(/\svariant=(["'])([^"']*)\1/)?.[2] ?? null;
+}
+
+/** Each variant's root layer in a set's source, as `line:column` → variant name. */
+export function variantRootNames(componentSource: string): Map<string, string> {
+  const out = new Map<string, string>();
+  for (const m of componentSource.matchAll(BRANCH)) {
+    const at = locationAt(componentSource, m.index! + m[0].length);
+    out.set(`${at.line}:${at.column}`, m[1]);
+  }
+  return out;
+}
+
+function nextVariantName(taken: readonly string[]): string {
+  for (let n = 2; ; n++) if (!taken.includes(`Variant${n}`)) return `Variant${n}`;
+}
+
+function splitFile(source: string): { frontmatter: string; body: string } {
+  const fence = source.match(/^---\n([\s\S]*?)\n?---\n?/);
+  return fence ? { frontmatter: fence[1], body: source.slice(fence[0].length) } : { frontmatter: '', body: source };
+}
+
+function locationAt(source: string, offset: number): SourceLocation {
+  const before = source.slice(0, offset);
+  return { file: '', line: before.split('\n').length, column: offset - (before.lastIndexOf('\n') + 1) + 1 };
+}
+
+/** A plain component's source → a set with `Default` and one more variant. Pure. */
+function makeSetSource(componentSource: string): { source: string; added: string } {
+  const { frontmatter, body } = splitFile(componentSource);
+  const own = frontmatter.split('\n').filter(line => line.trim() && line.trim() !== CLASS_PROP);
+  if (/\b(?:interface|type)\s+Props\b|Astro\.props/.test(own.join('\n'))) {
+    throw new Error('This component already has its own properties in code. Add its variants in the Source tab for now');
+  }
+  const root = body.trim();
+  if (getElementSource(root, { file: '', line: 1, column: 1 }).endOffset !== root.length) {
+    throw new Error('A set needs a component with one top layer. Group its layers first');
+  }
+  const added = 'Variant2';
+  const head = [
+    ...own,
+    'interface Props {',
+    `  variant?: 'Default' | '${added}';`,
+    '  class?: string;',
+    '}',
+    "const { variant = 'Default', class: className } = Astro.props;",
+  ].join('\n');
+  return { source: `---\n${head}\n---\n{variant === 'Default' && ${root}}\n{variant === '${added}' && ${root}}\n`, added };
+}
+
+/** A set's source with a copy of variant `from` added under a new name. Pure. */
+function addVariantSource(componentSource: string, from: string): { source: string; added: string } {
+  const names = variantNames(componentSource);
+  const added = nextVariantName(names);
+  const open = `{variant === '${from}' && `;
+  const at = componentSource.indexOf(open);
+  if (at === -1) throw new Error(`This set has no variant named ${from}`);
+  const element = getElementSource(componentSource, locationAt(componentSource, at + open.length));
+  if (componentSource[element.endOffset] !== '}') throw new Error('This variant is written in a form the editor does not add to. Add the variant in the Source tab');
+  const end = element.endOffset + 1;
+  const withBranch = `${componentSource.slice(0, end)}\n{variant === '${added}' && ${element.source}}${componentSource.slice(end)}`;
+  if (!UNION.test(withBranch)) throw new Error('This set does not list its variants in its Props. Add the variant in the Source tab');
+  return { source: withBranch.replace(UNION, (_, lead: string, union: string, semi: string) => `${lead}${union.trim()} | '${added}'${semi}`), added };
+}
+
+export interface AddVariantPlanInput {
+  pageFile: string;
+  pageSource: string;
+  componentName: string;
+  componentPath: string;
+  componentSource: string;
+  /** The component's usage tag on the page: the variant being copied. */
+  usage: SourceLocation;
+  /** That usage as it renders: its place inside its parent, and its size. */
+  rendered: { x: number; y: number; width: number; height: number };
+}
+
+export interface AddVariantPlan { added: string; files: DurableFileChange[] }
+
+/**
+ * Plan "Add variant". On a plain main component it makes the set (frame plus
+ * `Default` and one copy), as Figma does; on a variant it adds a copy of that
+ * variant below it and grows the frame. Pure.
+ */
+export function planAddVariant(input: AddVariantPlanInput): AddVariantPlan {
+  const { pageFile, pageSource, componentName, componentPath, componentSource, usage, rendered } = input;
+  if (!isComponentPageFile(pageFile)) throw new Error('Variants are added on a component page');
+  if (!isComponentFile(componentPath)) throw new Error('That file is not a component');
+  if (usage.file !== pageFile) throw new Error('Select the component on its component page to add a variant');
+  const usageSpan = getElementSource(pageSource, usage);
+  const usageTag = readOpeningTag(usageSpan.source, { file: '', line: 1, column: 1 });
+  if (!usageTag.startsWith(`<${componentName}`)) throw new Error('Select the component itself to add a variant');
+  const step = Math.round(rendered.height) + SET_GAP;
+  const place = (x: number, y: number) => withOffset('', x, y);
+  const indent = pageSource.slice(pageSource.lastIndexOf('\n', usageSpan.startOffset - 1) + 1, usageSpan.startOffset).match(/^\s*/)![0];
+
+  if (variantNames(componentSource).length === 0) {
+    const made = makeSetSource(componentSource);
+    const at = readOffset(splitPlace(literalClass(usageTag) ?? '').place);
+    const frame = withOffset(`w-[${Math.round(rendered.width) + SET_GAP * 2}px] h-[${Math.round(rendered.height) * 2 + SET_GAP * 3}px]`,
+      (at.x ?? Math.round(rendered.x)) - SET_GAP, (at.y ?? Math.round(rendered.y)) - SET_GAP);
+    const set = [
+      `<div data-sq-set="${componentName}" class="${frame}">`,
+      `${indent}  <${componentName} variant="Default" class="${place(SET_GAP, SET_GAP)}" />`,
+      `${indent}  <${componentName} variant="${made.added}" class="${place(SET_GAP, SET_GAP + step)}" />`,
+      `${indent}</div>`,
+    ].join('\n');
+    return {
+      added: made.added,
+      files: [
+        { file: componentPath, beforeSource: componentSource, afterSource: made.source },
+        { file: pageFile, beforeSource: pageSource, afterSource: `${pageSource.slice(0, usageSpan.startOffset)}${set}${pageSource.slice(usageSpan.endOffset)}` },
+      ],
+    };
+  }
+
+  const from = variantOfUsage(usageTag) ?? 'Default';
+  const next = addVariantSource(componentSource, from);
+  const at = readOffset(literalClass(usageTag) ?? '');
+  const copy = `<${componentName} variant="${next.added}" class="${place(at.x ?? Math.round(rendered.x), (at.y ?? Math.round(rendered.y)) + step)}" />`;
+  let pageAfter = `${pageSource.slice(0, usageSpan.endOffset)}\n${indent}${copy}${pageSource.slice(usageSpan.endOffset)}`;
+  // Grow the frame that holds the variants, when the usage sits in one.
+  const frameAt = pageAfter.lastIndexOf(`<div data-sq-set="${componentName}"`, usageSpan.startOffset);
+  if (frameAt !== -1) {
+    pageAfter = rewriteOpeningTag(pageAfter, { ...locationAt(pageAfter, frameAt), file: pageFile }, tag =>
+      tag.replace(/\bh-\[(\d+)px\]/, (_, h: string) => `h-[${Number(h) + step}px]`));
+  }
+  return {
+    added: next.added,
+    files: [
+      { file: componentPath, beforeSource: componentSource, afterSource: next.source },
+      { file: pageFile, beforeSource: pageSource, afterSource: pageAfter },
+    ],
+  };
+}
+
+export interface AddVariantGesture extends Omit<AddVariantPlanInput, 'pageSource' | 'componentSource'> {
+  projectId: string;
+  snapshot?: MutationSnapshot;
+}
+
+/** The gesture: both files are ONE accepted revision, so one undo step. */
+export async function addVariantOnComponentPage(
+  args: AddVariantGesture,
+): Promise<{ ok: true; added: string } | { ok: false; reason: string }> {
+  try {
+    const [pageSource, componentSource] = await Promise.all([
+      readProjectedSourceState(args.projectId, args.pageFile),
+      readProjectedSourceState(args.projectId, args.componentPath),
+    ]);
+    if (pageSource === null || componentSource === null) throw new Error('That component has no file yet');
+    const plan = planAddVariant({ ...args, pageSource, componentSource });
+    const accepted = await acceptFileChanges(`wc://${args.projectId}`, plan.files, undefined, () => {}, args.snapshot);
+    void finishAcceptedFiles(accepted);
+    return { ok: true, added: plan.added };
+  } catch (error) {
+    return { ok: false, reason: error instanceof Error ? error.message : String(error) };
+  }
+}

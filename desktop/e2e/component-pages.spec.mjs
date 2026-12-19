@@ -331,3 +331,84 @@ test('D: a drawn layer lands where it was drawn, a drag moves it, one undo puts 
     await fs.rm(temp, { recursive: true, force: true });
   }
 });
+
+test('E: Add variant makes a set, a second variant, the tree names them, a variant drags, undo', async ({}, info) => {
+  const temp = await fs.mkdtemp(path.join(os.tmpdir(), 'sq-component-pages-'));
+  let app;
+  try {
+    const dir = path.join(temp, 'fixture');
+    await fs.cp(fixture, dir, { recursive: true, filter: f => !f.includes('node_modules') });
+    let page; ({ app, page } = await launch(setupEnv(temp)));
+    const imported = await importProjectFixture(page, 'Component pages E', dir); page = imported.page;
+    const root = path.join(temp, 'projects', imported.id);
+    const read = rel => fs.readFile(path.join(root, rel), 'utf8').catch(() => '');
+    const readPage = () => read('src/component-pages/Page1.astro');
+    const readComp = () => read('src/components/P.astro');
+    const frame = preview(page);
+    await expect(frame.locator('body')).toBeVisible({ timeout: BOOT });
+    await page.getByRole('tab', { name: 'Assets', exact: true }).click();
+    await page.getByTitle('New component page', { exact: true }).click();
+    await expect(page.getByTestId('component-page-hint')).toBeVisible({ timeout: BOOT });
+    await page.keyboard.press('Escape');
+
+    const canvas = await page.locator('iframe[data-viewport]').first().boundingBox();
+    await page.evaluate(() => document.activeElement?.blur?.());
+    await page.keyboard.press('t');
+    await page.mouse.move(canvas.x + 300, canvas.y + 200); await page.mouse.down();
+    await page.mouse.move(canvas.x + 460, canvas.y + 260, { steps: 4 }); await page.mouse.up();
+    await page.keyboard.press('v');
+    await expect.poll(readPage, { timeout: 30_000 }).toMatch(/Type here<\/p>/);
+
+    await select(page, frame.getByText('Type here', { exact: true }));
+    await page.getByTitle('Make component', { exact: true }).click();
+    await expect.poll(readComp, { timeout: 30_000 }).toMatch(/Type here/);
+    const plain = { page: await readPage(), comp: await readComp() };
+
+    // First "Add variant": the component becomes a set of two, in a frame that holds only variants.
+    // The preview re-renders after Make component; select again until the row is the component's.
+    await expect(async () => {
+      await select(page, frame.getByText('Type here', { exact: true }).first());
+      await expect(page.getByTitle('Add variant', { exact: true })).toBeVisible({ timeout: 3000 });
+    }).toPass({ timeout: 60_000 });
+    await page.getByTitle('Add variant', { exact: true }).click();
+    await expect.poll(readPage, { timeout: 30_000 }).toMatch(/<div data-sq-set="P" class="[^"]*">\s*<P variant="Default" class="absolute left-\[16px\] top-\[16px\]" \/>\s*<P variant="Variant2" class="[^"]*" \/>\s*<\/div>/);
+    expect(await readComp()).toMatch(/variant\?: 'Default' \| 'Variant2';/);
+    await expect(frame.getByText('Type here', { exact: true })).toHaveCount(2, { timeout: 30_000 });
+    const two = { page: await readPage(), comp: await readComp() };
+
+    // Second: a copy of the selected variant.
+    await select(page, frame.getByText('Type here', { exact: true }).nth(1));
+    await page.getByTitle('Add variant', { exact: true }).click();
+    await expect.poll(readComp, { timeout: 30_000 }).toMatch(/'Default' \| 'Variant2' \| 'Variant3'/);
+    await expect(frame.getByText('Type here', { exact: true })).toHaveCount(3, { timeout: 30_000 });
+
+    // The tree: the set, then one row per variant, named by its variant.
+    await expect.poll(() => page.getByTestId('layer-item').allInnerTexts(), { timeout: 30_000 }).toEqual(['P', 'Default', 'Variant2', 'Variant3']);
+    await expect(page.getByTitle('Detach component', { exact: true })).toHaveCount(0);
+    await page.screenshot({ path: info.outputPath('set.png') });
+
+    // A variant drags inside the frame: only its own usage tag changes.
+    const before = await readPage();
+    const third = frame.getByText('Type here', { exact: true }).nth(2);
+    await select(page, third);
+    await page.waitForTimeout(800); // past the double-click window, so the press starts a drag
+    const box = await third.boundingBox();
+    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2); await page.mouse.down();
+    await page.mouse.move(box.x + box.width / 2 + 140, box.y + box.height / 2, { steps: 6 }); await page.mouse.up();
+    await expect.poll(readPage, { timeout: 30_000 }).not.toBe(before);
+    const moved = await readPage();
+    expect(moved.match(/<P variant="Variant3" class="absolute left-\[(\d+)px\]/)?.[1]).not.toBe(before.match(/<P variant="Variant3" class="absolute left-\[(\d+)px\]/)?.[1]);
+    expect(moved.replace(/<P variant="Variant3"[^>]*>/, '')).toBe(before.replace(/<P variant="Variant3"[^>]*>/, ''));
+
+    // Undo: the drag, the third variant, then the set itself. One step each.
+    const undo = async () => { await page.evaluate(() => document.activeElement?.blur?.()); await page.keyboard.press('ControlOrMeta+z'); };
+    await undo(); await expect.poll(readPage, { timeout: 30_000 }).toBe(before);
+    await undo(); await expect.poll(readComp, { timeout: 30_000 }).toBe(two.comp);
+    await expect.poll(readPage, { timeout: 30_000 }).toBe(two.page);
+    await undo(); await expect.poll(readComp, { timeout: 30_000 }).toBe(plain.comp);
+    await expect.poll(readPage, { timeout: 30_000 }).toBe(plain.page);
+  } finally {
+    await app?.close().catch(() => {});
+    await fs.rm(temp, { recursive: true, force: true });
+  }
+});

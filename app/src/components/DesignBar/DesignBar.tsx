@@ -31,6 +31,8 @@ import { sanitizeUrl } from '@/utils/sanitizeUrl';
 import { resetInstanceToOriginal, makeComponentFromDrawn, pushInstanceToSource, selectInstanceDivergence, collectInstanceDivergence } from '@/store/instanceLifecycle';
 import { makeComponentOnComponentPage, detachComponentOnComponentPage } from '@/services/durableEdits/componentPage';
 import { isComponentFile, isComponentPageFile } from '@/utils/componentPages';
+import { addVariantOnComponentPage } from '@/services/durableEdits/componentSet';
+import { resolveLocalUsageTarget } from '@/utils/localUsageTarget';
 import { useComponentLibrary } from '@/hooks/useComponentLibrary';
 import { useConvertSvgToShape } from '@/hooks/useConvertSvgToShape';
 import toast from 'react-hot-toast';
@@ -600,7 +602,7 @@ export const DesignBar: React.FC<DesignBarProps> = ({ onClassesChange }) => {
   // in place, so the action is offered only for the page's own elements.
   const onComponentPage = isLocalProject && isComponentPageFile(localComponentViewFile);
   const canMakeComponentOnPage = onComponentPage && !isDrawnElement && !!key && !!sourceLocation
-    && sourceLocation.file === localComponentViewFile;
+    && sourceLocation.file === localComponentViewFile && !scannedByKey.get(key)?.setName;
   const handleMakeComponentOnPage = useCallback(async () => {
     if (!canMakeComponentOnPage || !localComponentViewFile || !sourceLocation || !projectId || isMakingComponent) return;
     setIsMakingComponent(true);
@@ -646,6 +648,36 @@ export const DesignBar: React.FC<DesignBarProps> = ({ onClassesChange }) => {
     }
     setIsMakingComponent(false);
   }, [heldComponentPath, localComponentViewFile, projectId, localProjectPathValue, isMakingComponent, takeSnapshot, claimSnapshot, refreshComponents]);
+
+  // "Add variant" on the main component a component page holds: the selected
+  // element is that component's own root, placed by a usage tag on this page.
+  // On a plain component it makes the set (frame + Default + one copy).
+  const variantUsage = useMemo(() => {
+    if (!heldComponentPath || !key || !localComponentViewFile) return null;
+    const usage = resolveLocalUsageTarget(key, scannedByKey, localComponentViewFile);
+    const el = scannedByKey.get(key);
+    if (!usage || !el) return null;
+    const parent = el.parentKey ? scannedByKey.get(el.parentKey) : undefined;
+    return { usage, rendered: { x: el.rect.left - (parent?.rect.left ?? 0), y: el.rect.top - (parent?.rect.top ?? 0), width: el.rect.width, height: el.rect.height } };
+  }, [heldComponentPath, key, localComponentViewFile, scannedByKey]);
+  // A variant lives in its set's frame; detaching one would inline every branch.
+  const inSet = !!(key && scannedByKey.get(scannedByKey.get(key)?.parentKey ?? '')?.setName);
+  const handleAddVariant = useCallback(async () => {
+    if (!variantUsage || !heldComponentPath || !localComponentViewFile || !projectId || isMakingComponent) return;
+    setIsMakingComponent(true);
+    takeSnapshot();
+    const result = await addVariantOnComponentPage({
+      projectId,
+      pageFile: localComponentViewFile,
+      componentPath: heldComponentPath,
+      componentName: heldComponentPath.split('/').pop()!.replace(/\.astro$/i, ''),
+      ...variantUsage,
+      snapshot: claimSnapshot(),
+    });
+    if (result.ok) refreshComponents();
+    else toast.error(`Variant not added. ${result.reason}`);
+    setIsMakingComponent(false);
+  }, [variantUsage, heldComponentPath, localComponentViewFile, projectId, isMakingComponent, takeSnapshot, claimSnapshot, refreshComponents]);
 
   // headingLabel / elementDisplayName / effectiveTagName all come from the
   // selection descriptor above (deriveSelectionDescriptor).
@@ -1804,7 +1836,8 @@ export const DesignBar: React.FC<DesignBarProps> = ({ onClassesChange }) => {
                 isDrawnElement={isDrawnElement}
                 onMakeComponent={handleMakeComponent}
                 onMakeComponentFromSource={canMakeComponentOnPage ? handleMakeComponentOnPage : undefined}
-                onDetachComponentFromSource={heldComponentPath ? handleDetachComponentOnPage : undefined}
+                onDetachComponentFromSource={heldComponentPath && !inSet ? handleDetachComponentOnPage : undefined}
+                onAddVariant={variantUsage ? handleAddVariant : undefined}
                 isMakingComponent={isMakingComponent}
                 localComponentSource={localComponentSource}
                 localMasterDiverged={localMasterDiverged}
