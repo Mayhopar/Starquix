@@ -233,7 +233,7 @@ export const setTagProp = (source: string, usage: SourceLocation, prop: string, 
     : updateAttributeExpression(source, usage, prop, String(value));
 
 /** Component tags in `file` whose import resolves to `component`. */
-function placementsIn(source: string, file: string, component: string): SourceLocation[] {
+export function placementsIn(source: string, file: string, component: string): SourceLocation[] {
   const fm = FRONTMATTER.exec(source);
   if (!fm) return [];
   const start = fm.index + fm[0].length;

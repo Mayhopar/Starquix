@@ -20,7 +20,7 @@ import { EMPTY_MANIFEST, type Control, type Manifest, type PropSpec } from './ty
 const HIDDEN = /^(class|className|customClass|style|id|key|slot)$/i;
 /** Props generated for hand edits on a placed copy. */
 const OVERRIDE_PROP = /[a-z0-9](Class|Html)\d*$/;
-const isHidden = (name: string) => HIDDEN.test(name) || OVERRIDE_PROP.test(name);
+export const isHidden = (name: string) => HIDDEN.test(name) || OVERRIDE_PROP.test(name);
 
 /** A prop whose NAME reads as an asset path. Anchored so `srcset` misses. */
 const MEDIA_NAME = /^(src|image|img|poster|thumb|thumbnail|avatar|logo|cover|photo|picture|video)\d*$/i;

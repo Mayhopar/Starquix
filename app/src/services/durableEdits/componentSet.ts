@@ -9,6 +9,8 @@
  *
  * so every layer of every variant is an ordinary authored element the existing
  * writers edit, and a variant may differ in structure as well as in classes.
+ * A set with several properties tests each one in each branch
+ * (componentSetProperties.ts); `variant` is then one property among them.
  * On its component page the set is a frame (`data-sq-set`) that holds only the
  * variants, each placed by its own usage tag.
  */
@@ -19,15 +21,15 @@ import { isComponentFile, isComponentPageFile } from '@/utils/componentPages';
 import { SET_GAP, literalClass, locationAt, readOffset, rewriteOpeningTag, splitPlace, withOffset } from './componentPageLayout';
 import { acceptFileChanges, finishAcceptedFiles } from './fileAcceptance';
 import { readProjectedSourceState } from './projectedSource';
+import { readSetProperties, readSetVariants, readUsageValues, testsText, withUnionValue } from './componentSetProperties';
 import type { MutationSnapshot } from '@/store/documentMutation';
 
 const CLASS_PROP = 'const { class: className } = Astro.props;';
-const BRANCH = /\{variant === '([^']*)' && /g;
-const UNION = /(\n\s*variant\?: )([^;\n]+)(;)/;
 
-/** The variant names of a set's source, in file order; empty when it is not a set. */
+/** The variant names of a set's source, in file order; empty when it is not a
+ *  set. With several properties a name is its values joined by ", ". */
 export function variantNames(componentSource: string): string[] {
-  return [...componentSource.matchAll(BRANCH)].map(m => m[1]);
+  return readSetVariants(componentSource).map(v => v.name);
 }
 
 /** The value of the `variant` attribute on a usage tag, or null. */
@@ -37,12 +39,7 @@ export function variantOfUsage(tag: string): string | null {
 
 /** Each variant's root layer in a set's source, as `line:column` → variant name. */
 export function variantRootNames(componentSource: string): Map<string, string> {
-  const out = new Map<string, string>();
-  for (const m of componentSource.matchAll(BRANCH)) {
-    const at = locationAt(componentSource, m.index! + m[0].length);
-    out.set(`${at.line}:${at.column}`, m[1]);
-  }
-  return out;
+  return new Map(readSetVariants(componentSource).map(v => [`${v.root.line}:${v.root.column}`, v.name]));
 }
 
 function nextVariantName(taken: readonly string[]): string {
@@ -77,19 +74,19 @@ function makeSetSource(componentSource: string): { source: string; added: string
   return { source: `---\n${head}\n---\n{variant === 'Default' && ${root}}\n{variant === '${added}' && ${root}}\n`, added };
 }
 
-/** A set's source with a copy of variant `from` added under a new name. Pure. */
-function addVariantSource(componentSource: string, from: string): { source: string; added: string } {
-  const names = variantNames(componentSource);
-  const added = nextVariantName(names);
-  const open = `{variant === '${from}' && `;
-  const at = componentSource.indexOf(open);
-  if (at === -1) throw new Error(`This set has no variant named ${from}`);
-  const element = getElementSource(componentSource, locationAt(componentSource, at + open.length));
+/** A set's source with a copy of the variant holding `from`, under a new value
+ *  of its first property (`Variant2`, `Variant3`, …). Pure. */
+function addVariantSource(componentSource: string, from: Record<string, string>): { source: string; added: string; values: Record<string, string> } {
+  const [first] = readSetProperties(componentSource);
+  const variant = readSetVariants(componentSource).find(v => Object.keys(v.values).every(name => v.values[name] === from[name]));
+  if (!variant) throw new Error(`This set has no variant named ${Object.values(from).join(', ')}`);
+  const added = nextVariantName(first.values);
+  const element = getElementSource(componentSource, variant.root);
   if (componentSource[element.endOffset] !== '}') throw new Error('This variant is written in a form the editor does not add to. Add the variant in the Source tab');
   const end = element.endOffset + 1;
-  const withBranch = `${componentSource.slice(0, end)}\n{variant === '${added}' && ${element.source}}${componentSource.slice(end)}`;
-  if (!UNION.test(withBranch)) throw new Error('This set does not list its variants in its Props. Add the variant in the Source tab');
-  return { source: withBranch.replace(UNION, (_, lead: string, union: string, semi: string) => `${lead}${union.trim()} | '${added}'${semi}`), added };
+  const values = { ...variant.values, [first.name]: added };
+  const withBranch = `${componentSource.slice(0, end)}\n{${testsText(Object.entries(values))}${element.source}}${componentSource.slice(end)}`;
+  return { source: withUnionValue(withBranch, first.name, added), added, values };
 }
 
 export interface AddVariantPlanInput {
@@ -163,10 +160,12 @@ export function planAddVariant(input: AddVariantPlanInput): AddVariantPlan {
     };
   }
 
-  const from = variantOfUsage(usageTag) ?? 'Default';
+  const from = readUsageValues(usageTag, readSetProperties(componentSource));
+  if (!from) throw new Error('This variant gets its values from code. Add the variant in the Source tab');
   const next = addVariantSource(componentSource, from);
   const at = readOffset(literalClass(usageTag) ?? '');
-  const copy = `<${componentName} variant="${next.added}" class="${place(at.x ?? Math.round(rendered.x), (at.y ?? Math.round(rendered.y)) + step)}" />`;
+  const values = Object.entries(next.values).map(([name, value]) => `${name}="${value}"`).join(' ');
+  const copy = `<${componentName} ${values} class="${place(at.x ?? Math.round(rendered.x), (at.y ?? Math.round(rendered.y)) + step)}" />`;
   const pageAfter = growFrame(`${pageSource.slice(0, usageSpan.endOffset)}\n${indent}${copy}${pageSource.slice(usageSpan.endOffset)}`);
   return {
     added: next.added,

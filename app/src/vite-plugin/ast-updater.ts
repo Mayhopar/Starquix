@@ -323,7 +323,7 @@ export async function updateAttribute(
  * Empty/whitespace value ⇒ remove (consuming the preceding space too, so the
  * tag stays tidy). Handles `attr="…"`, `attr='…'`, and JSX `attr={…}` forms.
  */
-function setOrRemoveAttribute(tagContent: string, attribute: string, value: string): string {
+export function setOrRemoveAttribute(tagContent: string, attribute: string, value: string): string {
   const trimmed = value.trim();
   if (trimmed) return replaceOrAddAttribute(tagContent, attribute, trimmed);
   const { match } = exactAttribute(tagContent, attribute);
