@@ -1703,6 +1703,9 @@ export const DesignBar: React.FC<DesignBarProps> = ({ onClassesChange }) => {
       const fresh = key ? getClassesFromYjs(key) : null;
       return getEffectiveClasses(pendingStorageRef.current ?? (fresh ? parseClasses(fresh) : storageRef.current), currentBreakpoint, currentTheme, currentState).join(' ');
     },
+    positionDisplayClasses: !recorder && resolveLocalUsageTarget(key, scannedByKey, getLocalPageFile())
+      ? getEffectiveClasses(parseClasses(scannedRow?.classes ?? currentClasses), currentBreakpoint, currentTheme, currentState).join(' ')
+      : undefined,
     key, currentClasses, fullClasses, handleClassesChange, deletePrefixClasses, computedStyles, motionRecorder: recorder,
     isTextElement, isImageElement, isVideoElement, hasPenPath: keyElementInfo.hasPenPath || /(^|\s)(fill|stroke)-/.test(fullClasses), isShape: scannedRow?.isShape === true, isEditingText, isGridChild, parentGridInfo: effectiveParentGrid, gridCell,
     placementClasses, handleGridPlacementChange, handleGridTemplateChange,

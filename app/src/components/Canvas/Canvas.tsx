@@ -659,6 +659,11 @@ export function Canvas({ activeDragId, isReorderPending, localInstance, runtimeF
     // and write the real file immediately; selection lands post-rescan via
     // the pending-selection singleton. No dispatch, no snapshot.
     if (localInstance) {
+      // The gesture now targets the new element. Retiring the old selection
+      // before acceptance also retires its actions (notably Make component).
+      // insertLocalDrawnElement captures the resulting selection epoch and the
+      // existing source rescan selects the inserted element when it is ready.
+      clearSelection();
       // Filmstrip 2026-11-08: the box vanished on mouseup and the element came ~280 ms later.
       if (result.preview) setDrawLanding(result.preview);
       // On a component page a drawn layer is placed where it was drawn, measured
@@ -719,7 +724,7 @@ export function Canvas({ activeDragId, isReorderPending, localInstance, runtimeF
     });
 
     // Yjs elements observer in ViewportFrame handles syncing to iframe
-  }, [currentPageId, dispatch, takeSnapshot, pushStructuralUndo, select, activeTool, localInstance, scannedElementsRef, currentPageFile]);
+  }, [currentPageId, dispatch, takeSnapshot, pushStructuralUndo, select, clearSelection, activeTool, localInstance, scannedElementsRef, currentPageFile]);
 
   // ---- Pen node-edit mode (task-107) ----
   // Entry: ViewportFrame's onPenEditRequest prop (double-click on a selected

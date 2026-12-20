@@ -140,7 +140,7 @@ interface SelectionOverlayProps {
 // so they never need to be recreated.
 type PropsSnapshot = Pick<
   SelectionOverlayProps,
-  | 'selectedRect' | 'containerOffset' | 'scale'
+  | 'selectedRect' | 'containerOffset' | 'scale' | 'isMovable'
   | 'onResize' | 'onResizeLive' | 'onMove' | 'onMoveLive'
   | 'onFlowDragStart' | 'onFlowDragMove' | 'onFlowDragEnd'
   | 'gridGeometry' | 'selectedGridCell' | 'onGridSpanChange'
@@ -185,12 +185,12 @@ export const SelectionOverlay = memo(function SelectionOverlay({
 
   // Single ref for all props that drag handlers need at event time
   const propsRef = useRef<PropsSnapshot>({
-    selectedRect, containerOffset, scale,
+    selectedRect, containerOffset, scale, isMovable,
     onResize, onResizeLive, onMove, onMoveLive, onFlowDragStart, onFlowDragMove, onFlowDragEnd,
     gridGeometry, selectedGridCell, onGridSpanChange,
   });
   propsRef.current = {
-    selectedRect, containerOffset, scale,
+    selectedRect, containerOffset, scale, isMovable,
     onResize, onResizeLive, onMove, onMoveLive, onFlowDragStart, onFlowDragMove, onFlowDragEnd,
     gridGeometry, selectedGridCell, onGridSpanChange,
   };
@@ -457,6 +457,9 @@ export const SelectionOverlay = memo(function SelectionOverlay({
 
           if (p.onMove && (Math.abs(deltaX) > 1 || Math.abs(deltaY) > 1)) {
             p.onMove(Math.round(deltaX), Math.round(deltaY));
+          } else if (p.isMovable && Math.abs(deltaX) <= 1 && Math.abs(deltaY) <= 1) {
+            // A selected positioned wrapper must still let clicks select its children.
+            forwardClick(upEvent, p.scale);
           }
         },
       });

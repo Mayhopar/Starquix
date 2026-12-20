@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { planMoveLayer, readOffset, splitPlace, withOffset } from '../componentPageLayout';
+import { planMoveLayer, moveOffsetClasses, readOffset, splitPlace, withOffset } from '../componentPageLayout';
 import { planMakeComponentFromSource, planDetachComponent } from '../componentPage';
 
 const PAGE = 'src/component-pages/Page1.astro';
@@ -63,4 +63,31 @@ describe('Make component keeps the place on the page', () => {
     const plan = planMakeComponentFromSource({ pageFile: PAGE, pageSource: '---\n---\n<p>Hi</p>\n', tag: 'p', existingNames: [], line: 3, column: 1 });
     expect(plan.files.find(f => f.file === plan.componentPath)!.afterSource).toContain('<p class:list={["", className]}>Hi</p>');
   });
+});
+
+
+describe('relative movement offsets', () => {
+  it.each([
+    ['relative', 'relative left-[5px] top-[-8px]'],
+    ['relative left-[0px]', 'relative left-[5px] top-[-8px]'],
+    ['relative left-[12px] top-[-4px]', 'relative left-[17px] top-[-12px]'],
+    ['fixed', 'fixed left-[105px] top-[32px]'],
+  ])('moves %s without converting its positioning', (classes, expected) => {
+    const pageSource = `<P class="${classes}" />`;
+    const [change] = planMoveLayer({ pageFile: PAGE, pageSource, location: { file: PAGE, line: 1, column: 1 }, dx: 5, dy: -8, rendered: { x: 100, y: 40 } });
+    expect(change.afterSource).toBe(`<P class="${expected}" />`);
+  });
+});
+
+it('uses effective component root defaults while writing only the usage', () => {
+  const pageSource = '<Card class="bg-red-500" />\n<Card />';
+  const [change] = planMoveLayer({ pageFile: PAGE, pageSource, location: { file: PAGE, line: 1, column: 1 }, dx: -10, dy: 8, rendered: { x: 200, y: 120 }, effectiveClasses: 'relative left-[12px] p-8' });
+  expect(change.afterSource).toBe('<Card class="bg-red-500 relative left-[2px] top-[8px]" />\n<Card />');
+});
+it('accumulates scale, decimal, opposite and non-pixel offsets without conflicting tokens', () => {
+  expect(moveOffsetClasses('relative left-4 top-[1.5px] bg-red-500', 5, -8, { x: 90, y: 90 })).toBe('bg-red-500 relative left-[21px] top-[-6px]');
+  expect(moveOffsetClasses('relative right-[12px] bottom-[8px]', 5, 10, { x: 90, y: 90 })).toContain('left-[-7px] top-[2px]');
+  const first = moveOffsetClasses('relative left-[2rem] top-[10%]', 5, -8, { x: 90, y: 90 });
+  expect(first).toBe('relative left-[calc(2rem_+_5px)] top-[calc(10%_+_-8px)]');
+  expect(moveOffsetClasses(first, -2, 4, { x: 90, y: 90 })).toBe('relative left-[calc(calc(2rem_+_5px)_+_-2px)] top-[calc(calc(10%_+_-8px)_+_4px)]');
 });

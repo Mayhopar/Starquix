@@ -51,6 +51,47 @@ export function withOffset(classes: string, x: number, y: number): string {
   return [...tokens(classes).filter(t => !isPlace(t)), 'absolute', `left-[${Math.round(x)}px]`, `top-[${Math.round(y)}px]`].join(' ');
 }
 
+/** Move offsets, never the natural flow position of a relative element.
+ * effectiveClasses supplies component-root defaults when a usage has no own offsets.
+ * Keep non-pixel authored lengths as CSS calc expressions instead of treating them as absent.
+ */
+export function moveOffsetClasses(classes: string, dx: number, dy: number, rendered: { x: number; y: number }, effectiveClasses = classes): string {
+  const own = tokens(classes);
+  const effective = tokens(effectiveClasses);
+  const position = own.find(t => POSITION.test(t)) ?? effective.find(t => POSITION.test(t)) ?? 'absolute';
+  const relative = position === 'relative';
+  const inset = (side: string) => {
+    const pattern = new RegExp(`^-?${side}-(.+)$`);
+    const token = [...own].reverse().find(t => pattern.test(t)) ?? [...effective].reverse().find(t => pattern.test(t));
+    if (!token) return null;
+    const value = token.match(pattern)![1];
+    const sign = token.startsWith('-') ? -1 : 1;
+    if (value === 'auto') return null;
+    if (/^\[.*\]$/.test(value)) {
+      const raw = value.slice(1, -1);
+      if (/^-?[\d.]+px$/.test(raw)) return Number.parseFloat(raw) * sign;
+      return sign < 0 ? `(${raw})_*_-1` : raw;
+    }
+    if (/^[\d.]+$/.test(value)) return Number(value) * 4 * sign;
+    if (value === 'px') return sign;
+    if (value === 'full') return `${sign * 100}%`;
+    const fraction = value.match(/^(\d+)\/(\d+)$/);
+    if (fraction) return `${sign * Number(fraction[1]) / Number(fraction[2]) * 100}%`;
+    throw new Error(`Cannot resolve authored inset ${token}`);
+  };
+  const axis = (side: string, opposite: string, delta: number, fallback: number) => {
+    let base = inset(side);
+    if (base === null && relative) {
+      const other = inset(opposite);
+      base = typeof other === 'number' ? -other : other === null ? 0 : `(${other})_*_-1`;
+    }
+    base ??= fallback;
+    return typeof base === 'number' ? `${side}-[${Math.round(base + delta)}px]` : `${side}-[calc(${base}_+_${Math.round(delta)}px)]`;
+  };
+  return [...own.filter(t => !POSITION.test(t) && !/^-?(?:left|top)-/.test(t)), position,
+    axis('left', 'right', dx, rendered.x), axis('top', 'bottom', dy, rendered.y)].join(' ');
+}
+
 /** The literal class value of an opening tag: '' when it has none, null when code builds it. */
 export function literalClass(tag: string): string | null {
   if (/\sclass:list\s*=|\sclass(?:Name)?\s*=\s*\{/.test(tag)) return null;
@@ -75,6 +116,7 @@ export interface MoveLayerPlanInput {
   pageSource: string;
   /** The layer's own tag in the page file (a component's usage tag). */
   location: SourceLocation;
+  effectiveClasses?: string;
   dx: number;
   dy: number;
   /** Where the layer renders now, used when its tag holds no offset yet. */
@@ -88,8 +130,7 @@ export function planMoveLayer(input: MoveLayerPlanInput): DurableFileChange[] {
   const afterSource = rewriteOpeningTag(pageSource, location, (tag) => {
     const classes = literalClass(tag);
     if (classes === null) throw new Error("This layer's classes are built in code, so it cannot be dragged");
-    const at = readOffset(classes);
-    return replaceOrAddClassAttribute(tag, pageFile, withOffset(classes, (at.x ?? rendered.x) + dx, (at.y ?? rendered.y) + dy), classes);
+    return replaceOrAddClassAttribute(tag, pageFile, moveOffsetClasses(classes, dx, dy, rendered, input.effectiveClasses), classes);
   });
   return afterSource === pageSource ? [] : [{ file: pageFile, beforeSource: pageSource, afterSource }];
 }

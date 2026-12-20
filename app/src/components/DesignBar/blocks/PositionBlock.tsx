@@ -53,7 +53,7 @@ const INSET_UNITS = ['px', '%', 'rem', 'vw', 'vh'];
 // The field reads, an edit replaces and a multi edit owns one token: utilityPattern(side), -top-2 included.
 const parseInset = (classes: string, side: Side): string => {
   const pattern = utilityPattern(side);
-  const token = findClass(classes, pattern);
+  const token = classes.split(/\s+/).reverse().find(token => pattern.test(token));
 
   if (!token) return '';
 
@@ -113,12 +113,15 @@ const OWNS = {
 
 interface PositionBlockProps {
   classes: string;
+  /** Usage-file moves can refresh the scan before the master class cache. Display only. */
+  displayClasses?: string;
   /** `owns` = the tokens this write owns (multi-select: only they change on each member). */
   onClassesChange: (classes: string, owns?: Owns) => void;
 }
 
 export const PositionBlock: React.FC<PositionBlockProps> = ({
   classes,
+  displayClasses = classes,
   onClassesChange
 }) => {
   const [position, setPosition] = useState<string>('static');
@@ -145,8 +148,14 @@ export const PositionBlock: React.FC<PositionBlockProps> = ({
   const live = useSyncExternalStore(dragOffsetStore.subscribe, dragOffsetStore.get);
   const liveOffset = live && live.key === selectedKey ? live : null;
   /** What a field shows: its own value plus the live offset, for a px length. */
-  const shown = (value: string, delta: number) => {
+  const shown = (value: string, opposite: string, delta: number) => {
     if (!liveOffset) return value;
+    if ((!value || value === 'auto') && position === 'relative') {
+      const other = splitLength(opposite);
+      if (!opposite || opposite === 'auto') return `${delta}px`;
+      if (other?.unit === 'px') return `${-Number(other.num) + delta}px`;
+      return value; // A non-pixel opposite cannot be displayed as a pixel offset.
+    }
     const length = splitLength(value);
     return length && length.unit === 'px' ? `${Number(length.num) + delta}px` : value;
   };
@@ -154,12 +163,12 @@ export const PositionBlock: React.FC<PositionBlockProps> = ({
   // Sync from classes
   useEffect(() => {
     setTyping(null);
-    setPosition(parsePosition(classes));
-    setTop(parseInset(classes, 'top'));
-    setRight(parseInset(classes, 'right'));
-    setBottom(parseInset(classes, 'bottom'));
-    setLeft(parseInset(classes, 'left'));
-  }, [classes]);
+    setPosition(parsePosition(displayClasses));
+    setTop(parseInset(displayClasses, 'top'));
+    setRight(parseInset(displayClasses, 'right'));
+    setBottom(parseInset(displayClasses, 'bottom'));
+    setLeft(parseInset(displayClasses, 'left'));
+  }, [displayClasses]);
 
   const handlePositionChange = useCallback((newPosition: string) => {
     setPosition(newPosition);
@@ -265,7 +274,7 @@ export const PositionBlock: React.FC<PositionBlockProps> = ({
               aria-label="Top inset"
               mixed={insetMixed('top')}
               icon={<InsetTopIcon className="w-4 h-4" />}
-              {...lengthProps(shown(top, liveOffset?.dy ?? 0), INSET_UNITS, (v) => handleInsetChange('top', v))}
+              {...lengthProps(shown(top, bottom, liveOffset?.dy ?? 0), INSET_UNITS, (v) => handleInsetChange('top', v))}
               type="number"
               placeholder="-"
             />
@@ -273,7 +282,7 @@ export const PositionBlock: React.FC<PositionBlockProps> = ({
               aria-label="Left inset"
               mixed={insetMixed('left')}
               icon={<InsetLeftIcon className="w-4 h-4" />}
-              {...lengthProps(shown(left, liveOffset?.dx ?? 0), INSET_UNITS, (v) => handleInsetChange('left', v))}
+              {...lengthProps(shown(left, right, liveOffset?.dx ?? 0), INSET_UNITS, (v) => handleInsetChange('left', v))}
               type="number"
               placeholder="-"
             />

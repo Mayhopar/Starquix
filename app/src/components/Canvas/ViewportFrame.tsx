@@ -90,7 +90,7 @@ import type {
 import toast from 'react-hot-toast';
 import { getLocalPageFile } from '@/utils/localPageSync';
 import { resolveLocalUsageTarget } from '@/utils/localUsageTarget';
-import { moveLayerOnComponentPage, readOffset } from '@/services/durableEdits/componentPageLayout';
+import { moveLayerOnComponentPage, moveOffsetClasses, readOffset } from '@/services/durableEdits/componentPageLayout';
 import { dragOffsetStore } from './dragOffsetStore';
 import { layerMenu } from '@/components/Editor/layerMenuStore';
 import { useSourceTextPersistence, restoreSourceText } from '@/hooks/useSourceTextPersistence';
@@ -1839,12 +1839,8 @@ export function ViewportFrame({ breakpoint, scale = 1, isDragging = false, isDra
   gridGeometryRef.current = gridGeometry;
   highlightedGridCellRef.current = highlightedGridCell;
 
-  // Only absolute/fixed elements are movable via overlay drag.
-  // Static/flow elements can't be repositioned by dragging the overlay.
-  // ONE rule for both page kinds (plan 2026-12-20 D2): the file the tag lives in
-  // does not matter. A layer moves when its own classes hold absolute or fixed,
-  // and only where its offset means what the drag means — inside a positioned
-  // parent, or once it carries an offset of its own.
+  // Relative offsets move within the existing flow slot. Absolute/fixed keep
+  // their existing positioned-parent eligibility. Both page kinds use this canvas.
   const pageLayer = useMemo(() => {
     // R3: the move rule itself needs no page file — only the usage tag lookup below does. Without one (boot before
     // discovery, a page id discovery does not list) an absolute element still moves by free drag.
@@ -1855,11 +1851,12 @@ export function ViewportFrame({ breakpoint, scale = 1, isDragging = false, isDra
     if (!el?.parentKey) return null;
     const parent = scannedByKey.get(el.parentKey);
     const tokens = el.classes.split(/\s+/);
-    const placed = tokens.includes('absolute') || tokens.includes('fixed');
+    const relative = tokens.includes('relative');
+    const placed = relative || tokens.includes('absolute') || tokens.includes('fixed');
     if (!placed) return null;
     const positionedParent = (parent?.classes ?? '').split(/\s+/).some(t => t === 'relative' || t === 'absolute' || t === 'fixed' || t === 'sticky');
     const { x: offsetX, y: offsetY } = readOffset(el.classes);
-    if (!positionedParent && offsetX === null && offsetY === null) return null;
+    if (!relative && !positionedParent && offsetX === null && offsetY === null) return null;
     // D3: only a component root placed by a usage tag on the open page keeps the file write — its offset lives on
     // that tag. Every other element writes through the class store (handleMove).
     const location = resolveLocalUsageTarget(selectedKey, scannedByKey, pageFile);
@@ -1874,9 +1871,19 @@ export function ViewportFrame({ breakpoint, scale = 1, isDragging = false, isDra
     sendToIframeBridge('SET_ELEMENT_STYLE', { key: selectedKey, styles, isLiveResize: true });
   }, [selectedKey, sendToIframeBridge]);
 
-  // Handle move — absolute/fixed elements change top/left (flow elements drag through handleFlowDrag*)
+  // Handle move — positioned elements change top/left; static flow uses handleFlowDrag*.
   const handleMove = useCallback((deltaX: number, deltaY: number) => {
     if (!selectedKey) return;
+    const current = getClassesFromYjs(selectedKey) ?? '';
+    let next: string;
+    try {
+      next = moveOffsetClasses(pageLayer?.location ? pageLayer.classes : current, deltaX, deltaY, pageLayer?.rendered ?? { x: 0, y: 0 });
+    } catch (error) {
+      dragOffsetStore.set(null);
+      previewElementStyles({ transform: '' });
+      toast.error(`Not moved. ${error instanceof Error ? error.message : String(error)}`);
+      return;
+    }
 
     takeSnapshot();
     // D5: the drop ends the live offset — the Position block shows the written classes again.
@@ -1887,32 +1894,23 @@ export function ViewportFrame({ breakpoint, scale = 1, isDragging = false, isDra
     const layerLocation = pageLayer?.location;
     if (layerLocation && projectId) {
       const key = selectedKey;
-      const at = readOffset(pageLayer.classes);
-      // Where planMoveLayer puts the tag: the same base it takes.
-      const written = { x: Math.round((at.x ?? pageLayer.rendered.x) + deltaX), y: Math.round((at.y ?? pageLayer.rendered.y) + deltaY) };
-      void moveLayerOnComponentPage({ projectId, ...pageLayer, pageFile: layerLocation.file, location: layerLocation, dx: deltaX, dy: deltaY, snapshot: claimSnapshot() })
+      const written = next.split(/\s+/).filter(token => /^(left|top)-/.test(token));
+      void moveLayerOnComponentPage({ projectId, ...pageLayer, effectiveClasses: pageLayer.classes, pageFile: layerLocation.file, location: layerLocation, dx: deltaX, dy: deltaY, snapshot: claimSnapshot() })
         .then(result => {
           if (!result.ok) { toast.error(`Not moved. ${result.reason}`); settle(); return; }
           // D4: the preview stays until the next scan shows the written offset in that element's classes, so the element
           // never goes back and jumps when the file lands. 10 seconds at the latest.
           const started = Date.now();
           const timer = setInterval(() => {
-            const now = readOffset(scannedElementsRef.current.find(el => el.key === key)?.classes ?? '');
-            if ((now.x === written.x && now.y === written.y) || Date.now() - started > 10_000) { clearInterval(timer); settle(); }
+            const now = (scannedElementsRef.current.find(el => el.key === key)?.classes ?? '').split(/\s+/);
+            if (written.every(token => now.includes(token)) || Date.now() - started > 10_000) { clearInterval(timer); settle(); }
           }, 50);
         });
       return;
     }
 
     // Every other element writes through the class store — the writer the Position inputs and handleResize use.
-    // An element that carries no offset of its own takes the place it renders at as its base.
-    const current = getClassesFromYjs(selectedKey) ?? '';
-    const at = readOffset(current);
-    const next = at.x !== null && at.y !== null
-      ? shiftOffsetClasses(current, deltaX, deltaY)
-      // R1: an offset that is missing is ADDED; the position token (absolute, fixed) is left alone — a fixed element stays fixed.
-      : setClass(setClass(current, /^left-\[/, `left-[${Math.round((at.x ?? pageLayer?.rendered.x ?? 0) + deltaX)}px]`),
-        /^top-\[/, `top-[${Math.round((at.y ?? pageLayer?.rendered.y ?? 0) + deltaY)}px]`);
+    // Relative offsets start at zero per missing axis; absolute/fixed retain rendered fallback.
     // D4: the class store shows the new classes on the canvas at once — the preview has to be gone before they land,
     // or the element renders at twice its offset for a frame.
     settle();

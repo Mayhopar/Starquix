@@ -48,6 +48,7 @@ export interface ElementDesignBundle {
   fillVariant?: string;
   getCurrentClasses?: () => string;
   currentClasses: string;
+  positionDisplayClasses?: string;
   fullClasses: string;
   /** `owns` = the tokens this write owns; only they change on each member while ≥2 are selected (multi/mixed.ts). */
   handleClassesChange: (newBlockClasses: string, owns?: Owns) => void;
@@ -189,6 +190,7 @@ export default function ElementDesignPanel({ design }: { design: ElementDesignBu
       {show('position') && <FieldBoundary field="classes"><ExpandableRow title="Position" className="mt-2" defaultExpanded={false} hasValues={sets(BLOCK_PATTERNS.position)} resetKey={key} tags={pills(BLOCK_PATTERNS.position)}>
         <BlockErrorBoundary blockName="Position" resetKey={key}>
           <PositionBlock
+            displayClasses={design.positionDisplayClasses}
             classes={currentClasses}
             onClassesChange={handleClassesChange}
           />

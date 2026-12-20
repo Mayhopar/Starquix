@@ -58,7 +58,8 @@ test('component artboard centers a flex button at its natural size and honors au
       const { x, y, width, height } = el.getBoundingClientRect();
       return { x, y, width, height, vw: innerWidth, vh: innerHeight, link: el.querySelector('a').getBoundingClientRect().width };
     });
-    await expect(page.getByTestId('layer-item').filter({ hasText: /^\s*div\s*$/ })).toHaveClass(/bg-bg-selected/);
+    // A viewed component root is named after its component; component-page roots remain div.
+    await expect(page.getByTestId('layer-item').filter({ hasText: /^\s*DownloadButton\s*$/ })).toHaveClass(/bg-bg-selected/);
     await expect.poll(displayedWidth).toBeCloseTo(rect.vw, 0);
     await page.screenshot({ scale: 'css', path: info.outputPath('button.png') });
     expect(rect.width).toBeCloseTo(rect.link, 0);

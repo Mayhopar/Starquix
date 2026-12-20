@@ -137,8 +137,12 @@ test('A: component page, make component, master edit, one undo, export without t
     let editing = false;
     for (let attempt = 0; attempt < 6 && !editing; attempt++) {
       const target = frame.getByText('Type here', { exact: true });
-      await expect(target).toBeVisible({ timeout: 30_000 });
-      await select(page, target);
+      // Make replaces the page node with a component; HMR can detach the
+      // visible old node between the visibility check and pointer selection.
+      await expect(async () => {
+        await expect(target).toBeVisible({ timeout: 3000 });
+        await select(page, target);
+      }).toPass({ timeout: 30_000 });
       await page.waitForTimeout(700);
       await page.keyboard.press('Enter');
       editing = await editable.isVisible().catch(() => false);
@@ -333,8 +337,14 @@ test('A2bc: make component, undo, redo, detach, undo', async ({}, info) => {
     await expect.poll(readComponent, { timeout: 30_000 }).toContain('Type here');
     await expect.poll(readPageSoon, { timeout: 30_000 }).toMatch(/<P(?: class="[^"]*")? \/>/);
 
+    // Disk redo finishes before the preview refresh. Select the restored component,
+    // not the old inline <p> left in the iframe from undo.
+    await expect(frame.locator('[data-sq-source^="src/components/P.astro:"]').filter({ hasText: 'Type here' }).first()).toBeVisible({ timeout: 30_000 });
+    await expect(async () => {
+      await select(page, frame.getByText('Type here', { exact: true }));
+      await expect(page.getByTitle('Detach component', { exact: true })).toBeVisible({ timeout: 3000 });
+    }).toPass({ timeout: 30_000 });
     // Detach: the page holds the plain markup again and the component file is gone.
-    await select(page, frame.getByText('Type here', { exact: true }));
     await page.getByTitle('Detach component', { exact: true }).click();
     await expect.poll(readPageSoon, { timeout: 30_000 }).toBe(drawn);
     expect(await readComponent()).toBeNull();

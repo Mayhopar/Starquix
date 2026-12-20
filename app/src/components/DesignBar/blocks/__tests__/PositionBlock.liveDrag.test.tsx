@@ -54,3 +54,28 @@ describe('PositionBlock during a drag', () => {
     expect(spy).not.toHaveBeenCalled();
   });
 });
+
+it('shows missing relative insets from zero during movement', () => {
+  render(<PositionBlock classes="relative top-[12px]" onClassesChange={vi.fn()} />);
+  act(() => { dragOffsetStore.set({ key: KEY, dx: -25, dy: 8 }); });
+  expect(input('Left inset').value).toBe('-25');
+  expect(input('Top inset').value).toBe('20');
+});
+
+it('shows accepted usage offsets from the scan while the master cache is unchanged', () => {
+  const write = vi.fn();
+  const view = render(<PositionBlock classes="relative top-[12px]" onClassesChange={write} />);
+  view.rerender(<PositionBlock classes="relative top-[12px]" displayClasses="relative top-[12px] left-[91px] top-[71px]" onClassesChange={write} />);
+  expect(input('Left inset').value).toBe('91');
+  expect(input('Top inset').value).toBe('71');
+  expect(write).not.toHaveBeenCalled();
+});
+
+it.each(['relative right-[24px] bottom-[-8px]', 'relative right-6 -bottom-2', 'relative left-auto top-auto right-[24px] bottom-[-8px]'])('uses opposite relative offsets during a drag: %s', classes => {
+  const write = vi.fn();
+  render(<PositionBlock classes={classes} onClassesChange={write} />);
+  act(() => { dragOffsetStore.set({ key: KEY, dx: 10, dy: -20 }); });
+  expect(input('Left inset').value).toBe('-14');
+  expect(input('Top inset').value).toBe('-12');
+  expect(write).not.toHaveBeenCalled();
+});
