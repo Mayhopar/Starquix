@@ -275,7 +275,7 @@ export function planDetachComponent(input: DetachComponentPlanInput): DetachComp
 }
 
 /** Files that import `file` DIRECTLY, from the host's reverse import graph. */
-async function componentImporters(projectPath: string, file: string): Promise<string[]> {
+export async function componentImporters(projectPath: string, file: string): Promise<string[]> {
   const params = new URLSearchParams({ path: projectPath, file });
   const response = await localFetch(`/__sq/local/component-usages?${params}`);
   if (!response.ok) throw new Error('Could not read the project imports');
