@@ -1008,22 +1008,15 @@ export const SelectionProvider: React.FC<SelectionProviderProps> = ({
     setScannedState(prev => {
       let newExpandedNodes = prev.expandedNodes;
 
-      // Auto-expand root nodes on initial load
-      if (!initialExpandDoneRef.current && elements.length > 0) {
+      // Auto-expand root nodes on initial load — and on a scan whose keys are ALL new (a renamed component page:
+      // every key carries the file path), where nothing the user had expanded survives.
+      const nothingExpandedSurvives = newExpandedNodes.size > 0 && !elements.some(el => newExpandedNodes.has(el.key));
+      if (elements.length > 0 && (!initialExpandDoneRef.current || nothingExpandedSurvives)) {
         initialExpandDoneRef.current = true;
-        const rootKeys = elements
-          .filter(el => el.parentKey === null)
-          .map(el => el.key);
-        newExpandedNodes = new Set(rootKeys);
-      }
-
-      // A scan whose keys are ALL new (a renamed component page: every key carries the file path) leaves nothing
-      // expanded, so the tree shows only its roots and the layers inside them vanish until each is opened by
-      // hand. Nothing the user had expanded survives, so fall back to the initial-load rule and expand the roots.
-      if (newExpandedNodes.size > 0 && !elements.some(el => newExpandedNodes.has(el.key))) {
-        const merged = new Set(newExpandedNodes);
-        for (const el of elements) if (el.parentKey === null) merged.add(el.key);
-        newExpandedNodes = merged;
+        newExpandedNodes = new Set([
+          ...newExpandedNodes,
+          ...elements.filter(el => el.parentKey === null).map(el => el.key),
+        ]);
       }
 
       // Auto-expand drawn parent elements so nested drawn children are visible.

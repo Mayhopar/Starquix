@@ -647,6 +647,13 @@ IFrameBridge.prototype.requireElement = function(key, warnMsg) {
       element.getAttribute('width') === '100%' && element.getAttribute('height') === '100%';
   };
 
+  // An svg the scan never reports as a row: nested inside another svg, a drawn
+  // shape's own svg, or one a drawn wrapper owns.
+  IFrameBridge.prototype.isInternalSvg = function(element) {
+    return element.ownerSVGElement || this.isShapeSvg(element) ||
+      (element.closest && element.closest('[data-drawn]'));
+  };
+
   IFrameBridge.prototype.isTrackedElement = function(element) {
     if (this.isBlogChrome(element)) return false;
     return element.hasAttribute('data-key') ||

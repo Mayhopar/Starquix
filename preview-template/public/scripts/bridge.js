@@ -717,6 +717,13 @@ IFrameBridge.prototype.requireElement = function(key, warnMsg) {
       element.getAttribute('width') === '100%' && element.getAttribute('height') === '100%';
   };
 
+  // An svg the scan never reports as a row: nested inside another svg, a drawn
+  // shape's own svg, or one a drawn wrapper owns.
+  IFrameBridge.prototype.isInternalSvg = function(element) {
+    return element.ownerSVGElement || this.isShapeSvg(element) ||
+      (element.closest && element.closest('[data-drawn]'));
+  };
+
   IFrameBridge.prototype.isTrackedElement = function(element) {
     if (this.isBlogChrome(element)) return false;
     return element.hasAttribute('data-key') ||
@@ -2023,8 +2030,7 @@ IFrameBridge.prototype.updateAttribute = function(element, attr, value) {
         // svg is scannable ONLY as a content root: nested <svg> (ownerSVGElement
         // set) stays internal, and drawn-shape wrappers (data-drawn) own their
         // inline svg — keying it would break pen/shape editing.
-        if (tagName === 'svg' && (el.ownerSVGElement || this.isShapeSvg(el) ||
-            (el.closest && el.closest('[data-drawn]')))) continue;
+        if (tagName === 'svg' && this.isInternalSvg(el)) continue;
         // View-slot scenery: the placeholder ROOT is reported (as a slot row);
         // its inline-styled children are scenery and never rows.
         if (el.closest && el.closest('[data-sq-view-slot]') && !el.hasAttribute('data-sq-view-slot')) continue;
@@ -2429,8 +2435,7 @@ IFrameBridge.prototype.updateAttribute = function(element, attr, value) {
     // not consume a repeat index here, or the `#N` keys drift apart.
     if (SKIP_TAGS.indexOf(tag) !== -1) return;
     if (el.hasAttribute('data-slot-placeholder')) return;
-    if (tag === 'svg' && (el.ownerSVGElement || self.isShapeSvg(el) ||
-        (el.closest && el.closest('[data-drawn]')))) return;
+    if (tag === 'svg' && self.isInternalSvg(el)) return;
     var src = el.getAttribute('data-sq-source');
     if (!src) return;
     // Same composition + repeat counting as scanElements/resolveSourceKey:

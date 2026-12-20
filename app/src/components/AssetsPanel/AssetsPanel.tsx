@@ -1061,9 +1061,8 @@ export function AssetsPanel({ activeComponentPath, onSelectComponent, onClearCom
     if (!created.ok) { toast.error('Could not create the component page'); return; }
     pendingPageRef.current = created.path;
     refresh();
-    dispatch({ type: 'SET_BREAKPOINT', breakpoint: 'xl' });
     requestLocalComponentView(created.path);
-  }, [allComponents, takeSnapshot, claimSnapshot, doc, refresh, dispatch]);
+  }, [allComponents, takeSnapshot, claimSnapshot, doc, refresh]);
 
   /**
    * Scaffold a new layout. A FULL Astro document, not a fragment: codegen emits

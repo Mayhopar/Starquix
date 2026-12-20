@@ -153,8 +153,7 @@ export const BRIDGE_SCANNING = `
         // svg is scannable ONLY as a content root: nested <svg> (ownerSVGElement
         // set) stays internal, and drawn-shape wrappers (data-drawn) own their
         // inline svg — keying it would break pen/shape editing.
-        if (tagName === 'svg' && (el.ownerSVGElement || this.isShapeSvg(el) ||
-            (el.closest && el.closest('[data-drawn]')))) continue;
+        if (tagName === 'svg' && this.isInternalSvg(el)) continue;
         // View-slot scenery: the placeholder ROOT is reported (as a slot row);
         // its inline-styled children are scenery and never rows.
         if (el.closest && el.closest('[data-sq-view-slot]') && !el.hasAttribute('data-sq-view-slot')) continue;
@@ -559,8 +558,7 @@ export const BRIDGE_SCANNING = `
     // not consume a repeat index here, or the \`#N\` keys drift apart.
     if (SKIP_TAGS.indexOf(tag) !== -1) return;
     if (el.hasAttribute('data-slot-placeholder')) return;
-    if (tag === 'svg' && (el.ownerSVGElement || self.isShapeSvg(el) ||
-        (el.closest && el.closest('[data-drawn]')))) return;
+    if (tag === 'svg' && self.isInternalSvg(el)) return;
     var src = el.getAttribute('data-sq-source');
     if (!src) return;
     // Same composition + repeat counting as scanElements/resolveSourceKey:

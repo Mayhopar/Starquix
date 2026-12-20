@@ -91,7 +91,7 @@ import toast from 'react-hot-toast';
 import { getLocalPageFile } from '@/utils/localPageSync';
 import { isComponentPageFile } from '@/utils/componentPages';
 import { resolveLocalUsageTarget } from '@/utils/localUsageTarget';
-import { moveLayerOnComponentPage } from '@/services/durableEdits/componentPageLayout';
+import { moveLayerOnComponentPage, readOffset } from '@/services/durableEdits/componentPageLayout';
 import { layerMenu } from '@/components/Editor/layerMenuStore';
 import { useSourceTextPersistence, restoreSourceText } from '@/hooks/useSourceTextPersistence';
 import {
@@ -108,6 +108,11 @@ const GRID_TOKEN_RE = /^(col|row)-(start|end|span)-(\d+)$/;
 const WEST_HANDLES = new Set(['w', 'nw', 'sw']);
 const NORTH_HANDLES = new Set(['n', 'nw', 'ne']);
 const ZERO_OFFSET = { x: 0, y: 0 } as const;
+const IS_ABSOLUTE_OR_FIXED = /(^|\s)(absolute|fixed)(\s|$)/;
+/** Shift an element's `left-[Npx]` / `top-[Npx]` classes by a pixel delta (drag, and west/north resize). */
+const shiftOffsetClasses = (classes: string, dx: number, dy: number) => classes
+  .replace(/left-\[(-?\d+)px\]/, (_, val: string) => `left-[${parseInt(val) + dx}px]`)
+  .replace(/top-\[(-?\d+)px\]/, (_, val: string) => `top-[${parseInt(val) + dy}px]`);
 
 /**
  * Parse grid placement values (col-start, col-span, etc.) from class tokens,
@@ -1842,12 +1847,11 @@ export function ViewportFrame({ breakpoint, scale = 1, isDragging = false, isDra
   const pageLayer = useMemo(() => {
     const pageFile = getLocalPageFile();
     if (!selectedKey || !pageFile) return null;
-    const byKey = scannedByKey;
-    const el = byKey.get(selectedKey);
+    const el = scannedByKey.get(selectedKey);
     // The artboard (the page's root) stays put: its move overlay covered every layer on it and took their clicks.
     if (!el?.parentKey) return null;
-    const location = el.sourceLocation?.file === pageFile ? el.sourceLocation : resolveLocalUsageTarget(selectedKey, byKey, pageFile);
-    const parent = el.parentKey ? byKey.get(el.parentKey) : undefined;
+    const location = el.sourceLocation?.file === pageFile ? el.sourceLocation : resolveLocalUsageTarget(selectedKey, scannedByKey, pageFile);
+    const parent = scannedByKey.get(el.parentKey);
     const tokens = el.classes.split(/\s+/);
     const placed = tokens.includes('absolute');
     if (!location) return null;
@@ -1858,7 +1862,8 @@ export function ViewportFrame({ breakpoint, scale = 1, isDragging = false, isDra
       // A site page keeps its flow: only a layer the user set to Absolute moves, and only where its
       // offset means what the drag means — inside a positioned parent, or once it carries an offset of its own.
       const positionedParent = (parent?.classes ?? '').split(/\s+/).some(t => t === 'relative' || t === 'absolute' || t === 'fixed' || t === 'sticky');
-      const hasOffset = tokens.some(t => /^(?:left|top)-\[-?\d+px\]$/.test(t));
+      const { x: offsetX, y: offsetY } = readOffset(el.classes);
+      const hasOffset = offsetX !== null || offsetY !== null;
       if (!placed || !(positionedParent || hasOffset)) return null;
     }
     return { pageFile, location, rendered: { x: el.rect.left - (parent?.rect.left ?? 0), y: el.rect.top - (parent?.rect.top ?? 0) } };
@@ -1870,11 +1875,8 @@ export function ViewportFrame({ breakpoint, scale = 1, isDragging = false, isDra
   // handle live; the committed class write then owns the size and the preview styles are dropped.
   const previewElementStyles = useCallback((styles: Record<string, string>) => {
     if (!selectedKey) return;
-    iframeRef.current?.contentWindow?.postMessage({
-      type: 'SET_ELEMENT_STYLE',
-      payload: { key: selectedKey, styles, isLiveResize: true },
-    }, '*');
-  }, [selectedKey]);
+    sendToIframeBridge('SET_ELEMENT_STYLE', { key: selectedKey, styles, isLiveResize: true });
+  }, [selectedKey, sendToIframeBridge]);
 
   // Handle move — absolute/fixed elements change top/left (flow elements drag through handleFlowDrag*)
   const handleMove = useCallback((deltaX: number, deltaY: number) => {
@@ -1898,9 +1900,7 @@ export function ViewportFrame({ breakpoint, scale = 1, isDragging = false, isDra
       const currentClasses = yEntry ? (yEntry.get('classes') as string || '') : '';
 
       if (currentClasses) {
-        const newClasses = currentClasses
-          .replace(/top-\[(-?\d+)px\]/, (_, val: string) => `top-[${parseInt(val) + deltaY}px]`)
-          .replace(/left-\[(-?\d+)px\]/, (_, val: string) => `left-[${parseInt(val) + deltaX}px]`);
+        const newClasses = shiftOffsetClasses(currentClasses, deltaX, deltaY);
 
         if (newClasses !== currentClasses) {
           void Promise.resolve(dispatch({
@@ -1924,7 +1924,7 @@ export function ViewportFrame({ breakpoint, scale = 1, isDragging = false, isDra
     if (!selectedKey) return;
     const styles: Record<string, string> = { width: `${width}px`, height: `${height}px` };
     // West/north on an absolutely placed element: the opposite edge stays put, so the element moves with the size.
-    if (offset && /(^|\s)(absolute|fixed)(\s|$)/.test(getClassesFromYjs(selectedKey) ?? '')) {
+    if (offset && IS_ABSOLUTE_OR_FIXED.test(getClassesFromYjs(selectedKey) ?? '')) {
       styles.transform = `translate(${offset.x}px, ${offset.y}px)`;
     }
     previewElementStyles(styles);
@@ -1936,10 +1936,8 @@ export function ViewportFrame({ breakpoint, scale = 1, isDragging = false, isDra
     const current = getClassesFromYjs(selectedKey) ?? '';
     let next = setClass(setClass(current, /^w-/, `w-[${width}px]`), /^h-/, `h-[${height}px]`);
     // West/north on an absolutely placed element: left/top move with the size so the opposite edge stays.
-    if (offset && /(^|\s)(absolute|fixed)(\s|$)/.test(current)) {
-      next = next
-        .replace(/left-\[(-?\d+)px\]/, (_, val: string) => `left-[${parseInt(val) + Math.round(offset.x)}px]`)
-        .replace(/top-\[(-?\d+)px\]/, (_, val: string) => `top-[${parseInt(val) + Math.round(offset.y)}px]`);
+    if (offset && IS_ABSOLUTE_OR_FIXED.test(current)) {
+      next = shiftOffsetClasses(next, Math.round(offset.x), Math.round(offset.y));
     }
     const settle = () => previewElementStyles({ width: '', height: '', transform: '' });
     if (next !== current) void setClasses(selectedKey, next).then(settle);

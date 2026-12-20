@@ -1240,10 +1240,13 @@ export const DesignBar: React.FC<DesignBarProps> = ({ onClassesChange }) => {
     [overlay, key, classStore.getClassesFromYjs]);
   const fullClasses = overlay ?? baseClasses;
   const [capabilityState, setCapabilityState] = useState<{ target: string; value: TagCapabilities | null } | null>(null);
-  const capabilityBaseClasses = scannedByKey.get(key ?? '')?.classes ?? selectedClasses ?? baseClasses;
+  const scannedRow = scannedByKey.get(key ?? '');
+  const capabilityBaseClasses = scannedRow?.classes ?? selectedClasses ?? baseClasses;
   // The selection keeps the location from the click. After its own write the scan holds the new source version of the same tag.
-  const scannedLocation = scannedByKey.get(key ?? '')?.sourceLocation;
-  const capabilityLocation = sourceLocation && scannedLocation && scannedLocation.file === sourceLocation.file && scannedLocation.line === sourceLocation.line && scannedLocation.column === sourceLocation.column ? scannedLocation : sourceLocation;
+  const scannedLocation = scannedRow?.sourceLocation;
+  const sameTag = !!sourceLocation && !!scannedLocation
+    && scannedLocation.file === sourceLocation.file && scannedLocation.line === sourceLocation.line && scannedLocation.column === sourceLocation.column;
+  const capabilityLocation = sameTag ? scannedLocation : sourceLocation;
   const capabilityTarget = JSON.stringify([key, capabilityLocation, capabilityBaseClasses, additionalSelections.map(e => [e.key, scannedByKey.get(e.key)?.sourceLocation])]);
   const currentCapabilities = sourceLocation ? (capabilityState?.target === capabilityTarget ? capabilityState.value : unavailableCapabilities('stale-source', 'Checking current source…')) : null;
   useEffect(() => {
@@ -1689,7 +1692,7 @@ export const DesignBar: React.FC<DesignBarProps> = ({ onClassesChange }) => {
       return getEffectiveClasses(pendingStorageRef.current ?? (fresh ? parseClasses(fresh) : storageRef.current), currentBreakpoint, currentTheme, currentState).join(' ');
     },
     key, currentClasses, fullClasses, handleClassesChange, deletePrefixClasses, computedStyles, motionRecorder: recorder,
-    isTextElement, isImageElement, isVideoElement, hasPenPath: keyElementInfo.hasPenPath || /(^|\s)(fill|stroke)-/.test(fullClasses), isShape: scannedByKey.get(key ?? '')?.isShape === true, isEditingText, isGridChild, parentGridInfo: effectiveParentGrid, gridCell,
+    isTextElement, isImageElement, isVideoElement, hasPenPath: keyElementInfo.hasPenPath || /(^|\s)(fill|stroke)-/.test(fullClasses), isShape: scannedRow?.isShape === true, isEditingText, isGridChild, parentGridInfo: effectiveParentGrid, gridCell,
     placementClasses, handleGridPlacementChange, handleGridTemplateChange,
     isInsideBlogSlot, blogSlotKey, showPostPicker, postPageSlotKey,
     hasFillClasses, handleAddFill, handleRemoveFill,
