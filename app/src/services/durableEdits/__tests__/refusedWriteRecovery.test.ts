@@ -115,3 +115,52 @@ it('records a verified disk write even when the Dexie mirror row went stale', as
   const row = await db.projectFiles.get(`${projectId}:${file}`);
   expect(new TextDecoder().decode(row!.content)).toBe(page.replace('Two', 'Два'));
 });
+
+it('refuses the whole class/text gesture when a literal class became runtime-owned before acceptance', async () => {
+  const changed = page.replace('class="p-2"', 'class={runtimeValue}');
+  outside(changed);
+  const rowsBefore = await db.durableEdits.count();
+  await expect(accept('runtime-refusal', [
+    ...classEdit(6, 'p-2', 'p-8'),
+    ...textCommands({ file, line: 7, column: 1, sourceVersion: sourceVersion(page) }, 'Changed', origin),
+  ])).rejects.toThrow(/Not saved\..*class is a dynamic expression/);
+  expect(runtime.read(file)).toBe(changed);
+  expect(await db.durableEdits.count()).toBe(rowsBefore);
+});
+
+it('loads read-only selection capabilities and rejects stale versions', async () => {
+  const { setActiveSaveProjectId } = await import('@/services/pendingProjectMutations');
+  const { loadSelectionCapabilities } = await import('@/services/editability/selectionCapabilities');
+  setActiveSaveProjectId(projectId);
+  try {
+    const target = { file, start: page.indexOf('<main'), sourceVersion: sourceVersion(page) };
+    expect((await loadSelectionCapabilities(target)).fields.classes).toMatchObject({ writable: true });
+    const changed = page.replace('class="p-2"', 'class={runtimeValue}');
+    outside(changed);
+    expect((await loadSelectionCapabilities(target)).fields.classes).toMatchObject({ writable: false, code: 'stale-source' });
+    expect(runtime.read(file)).toBe(changed);
+    expect(await db.durableEdits.count()).toBe(0);
+  } finally { setActiveSaveProjectId(null); }
+});
+
+it('prepares a supported legacy class command without a scan version before accepting it', async () => {
+  await accept('legacy-literal', classCommands({ file, line: 6, column: 1 }, 'p-8', 'p-2', origin));
+  const [row] = await db.durableEdits.toArray();
+  expect(row.commands[0].kind).toBe('class-write');
+  expect((row.commands[0].payload as { preparedFiles?: unknown[] }).preparedFiles).toHaveLength(1);
+  await flushDurableSourceWrites(projectId);
+  expect(runtime.read(file)).toBe(page.replace('p-2', 'p-8'));
+});
+
+it.each(['dynamic', 'missing', 'compound'] as const)('refuses %s legacy class ownership before any journal or document change', async kind => {
+  const changed = kind === 'missing' ? page : page.replace('class="p-2"', 'class={runtimeValue}');
+  outside(changed);
+  const baseline = Y.encodeStateAsUpdate(doc);
+  const command = classCommands({ file, line: kind === 'missing' ? 30 : 6, column: 1 }, 'p-8', 'p-2', origin);
+  const commands = kind === 'compound' ? [...classCommands({ file, line: 7, column: 1 }, 'p-4', 'x', origin), ...command] : command;
+  await expect(acceptProjectEdit(doc, { projectId, operationId: `legacy-${kind}`, commands,
+    mutate: staged => { staged.getMap('meta').set('draft', 'must not publish'); } })).rejects.toThrow(/Not saved\./);
+  expect(Y.encodeStateAsUpdate(doc)).toEqual(baseline);
+  expect(runtime.read(file)).toBe(changed);
+  expect(await db.durableEdits.count()).toBe(0);
+});

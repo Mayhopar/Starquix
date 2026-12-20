@@ -1,4 +1,4 @@
-import { ComponentIcon as SharedComponentIcon, EditPageIcon as SharedEditPageIcon, ShuffleIcon as SharedShuffleIcon } from '@/assets/icons';
+import { ComponentIcon as SharedComponentIcon, EditPageIcon as SharedEditPageIcon, PlusIcon as SharedPlusIcon, ShuffleIcon as SharedShuffleIcon } from '@/assets/icons';
 import { type FC } from 'react';
 import { Button } from '@/components/ui';
 import { PullFromSourceButton, GoToSourceButton, goToSource } from './HeaderActionButtons';
@@ -37,6 +37,15 @@ interface ElementHeaderActionsProps {
   isDrawnElement: boolean;
   onMakeComponent: () => void;
   isMakingComponent: boolean;
+  /** Component page (2026-12-18): the selected element is this page's own
+   *  markup — "Make component" turns it into a component file. */
+  onMakeComponentFromSource?: () => void;
+  /** Component page: the selected element belongs to a component this page
+   *  holds — the same control "Detaches" it back into plain markup. */
+  onDetachComponentFromSource?: () => void;
+  /** Component page: add a variant of the selected main component. On a plain
+   *  component this makes the set, as in Figma. */
+  onAddVariant?: () => void;
   /** task-136 local mode: the user component/layout file this element lives in
    *  (source keys only) — ↗ opens its lone-component view. */
   localComponentSource?: string | null;
@@ -58,7 +67,7 @@ export const ElementHeaderActions: FC<ElementHeaderActionsProps> = ({
   isComponentEditor, canResetInstance, showReload, onReset,
   isInstanceRoot, isBlogSlot, isPostRoot, astroSource, goToSourceComponentName,
   isDiverged, isPushingToSource, onPush, canResetFromMenu,
-  isDrawnElement, onMakeComponent, isMakingComponent,
+  isDrawnElement, onMakeComponent, isMakingComponent, onMakeComponentFromSource, onDetachComponentFromSource, onAddVariant,
   localComponentSource,
   localMasterDiverged = false, isPushingLocalMaster = false, onLocalPush, onLocalReset,
   systemMaster,
@@ -123,7 +132,35 @@ export const ElementHeaderActions: FC<ElementHeaderActionsProps> = ({
           <SharedShuffleIcon className="w-4 h-4" />
         </Button>
       )}
-      {noChrome || isComponentEditor ? null : canResetInstance ? (
+      {!noChrome && onAddVariant && (
+        <Button
+          variant="ghost" size="sm" iconOnly
+          onClick={onAddVariant}
+          disabled={isMakingComponent}
+          title="Add variant"
+        >
+          <SharedPlusIcon className="w-4 h-4" />
+        </Button>
+      )}
+      {noChrome ? null : onDetachComponentFromSource ? (
+        <Button
+          variant="ghost" size="sm" iconOnly
+          onClick={onDetachComponentFromSource}
+          disabled={isMakingComponent}
+          title="Detach component"
+        >
+          <SharedComponentIcon className="w-4 h-4" />
+        </Button>
+      ) : onMakeComponentFromSource ? (
+        <Button
+          variant="ghost" size="sm" iconOnly
+          onClick={onMakeComponentFromSource}
+          disabled={isMakingComponent}
+          title="Make component"
+        >
+          <SharedComponentIcon className="w-4 h-4" />
+        </Button>
+      ) : noChrome || isComponentEditor ? null : canResetInstance ? (
         <>
           {showReload && <PullFromSourceButton onClick={onReset} />}
           {isInstanceish && astroSource && (

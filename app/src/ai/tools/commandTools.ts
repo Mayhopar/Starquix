@@ -78,6 +78,7 @@ import { LOCAL_SEO_HANDLERS } from './localSeoTools';
 const LOCAL_HANDLERS = { ...LOCAL_BLOG_HANDLERS, ...LOCAL_SOURCE_HANDLERS, ...LOCAL_SEO_HANDLERS };
 /** Local write tools that never read the canvas (select_page waits on its own). */
 const PAGE_INDEPENDENT_LOCAL_WRITES = new Set<string>(['edit_file', 'write_file', 'select_page', 'set_breakpoint', 'update_page_seo', 'save_site_about', 'ask_user']);
+import { validateAgentFiles } from '@/services/editability/validateAgentFiles';
 import { rewriteLocalFile } from '@/utils/localElementSource';
 import { stampPostCards } from '@/utils/blogBinding';
 import { awaitProjectFiles, awaitJournaledFiles } from '@/services/durableEdits/sourceMaterialization';
@@ -637,8 +638,8 @@ async function executeLocalAddPageContent(
     let res: Awaited<ReturnType<typeof viteStructuralWriter.writeInsert>>;
     try {
       res = pageBody
-        ? await viteStructuralWriter.writeAppendPage(pageFile, markup)
-        : await viteStructuralWriter.writeInsert(resolved.loc, markup, resolved.position);
+        ? await viteStructuralWriter.writeAppendPage(pageFile, markup, undefined, validateAgentFiles)
+        : await viteStructuralWriter.writeInsert(resolved.loc, markup, resolved.position, undefined, validateAgentFiles);
     } catch (err) {
       return { success: false, message: `add_page_content failed: ${err instanceof Error ? err.message : 'the file was not changed'}` };
     }
@@ -799,7 +800,7 @@ async function executeCommand(
           originalText: scannedEl?.textContent, sourceLocation: scannedEl?.sourceLocation } as EditorCommand);
         messages.push('text updated');
       }
-      await acceptEditorCommands(ctx.doc, commands, ctx.claimSnapshot?.());
+      await acceptEditorCommands(ctx.doc, commands, ctx.claimSnapshot?.(), [], validateAgentFiles);
       if (hasText) {
         // sourceText.observeDeep only syncs to iframe during undo — for AI-initiated changes
         // we must manually trigger the SYNC_TEXT_TO_IFRAME → UPDATE_TEXT forwarding path.
@@ -1180,7 +1181,7 @@ async function executeCommand(
       };
       try {
         ctx.takeSnapshot();
-        const r = await rewriteLocalFile(path, stampedFrom, ctx.claimSnapshot?.());
+        const r = await rewriteLocalFile(path, stampedFrom, ctx.claimSnapshot?.(), validateAgentFiles);
         if (!r.changed) return { success: true, message: `${path} unchanged` };
         const note = stamped ? ' — each posts-loop card now sits in <div class="contents" data-sq-post-slug={…}> (the editor reads the card\'s post from it: keep it; read_file before editing that loop)' : '';
         // task-270: a new file under src/pages IS a page — the doc follows the files.
@@ -2173,6 +2174,7 @@ async function executeInstanceCommand(
         };
         const r = await insertLocalComponent({
           component: template,
+          validateFiles: validateAgentFiles,
           selection: null,
           scannedElements: scanned,
           pageFile: ctx.getCurrentPageFile(),

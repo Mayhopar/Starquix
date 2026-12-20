@@ -1,11 +1,11 @@
 /**
  * The component view's backdrop (owner 2026-10-10): a per-component EDITOR note
  * in the component file — `@sq-backdrop #hex` in its header comment — read by
- * SqComponentView.astro and written by the Design panel (the component root selected).
+ * SqComponentView.astro and written by the Design panel (the artboard selected).
  * It never changes how the site renders. Plain JS: it runs in the instance too.
  */
 const LINE = /^([ \t]*(?:\*|\/\/)[ \t]*)@sq-backdrop[ \t]+(\S+)[ \t]*\r?\n/m;
-export const HEX = /^#[0-9a-fA-F]{3,8}$/;
+export const HEX = /^#(?:[a-f0-9]{3,4}|[a-f0-9]{6}|[a-f0-9]{8})$/i;
 
 /** `src` with `tag` added to its header comment (after `* @name`), else a `//` line opening the frontmatter. */
 export function stampDocTag(src, tag) {

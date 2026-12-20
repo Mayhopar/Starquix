@@ -836,7 +836,9 @@ IFrameBridge.prototype.handleDrillDown = function(event, target, key) {
     if (!childTarget || childTarget === target) return false;
 
     var payload = this.buildElementPayload(childTarget, {
-      isDoubleClick: false,
+      // The element the double click landed on, one level deeper: the host
+      // starts text editing when it is a text element.
+      isDoubleClick: true,
       isDirectSelect: false,
       isOutsideContext: false,
       drillDownContext: key

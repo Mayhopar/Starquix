@@ -52,7 +52,8 @@ import { CONTAINER_TAGS, type DropPosition } from '@/store/planLayersDrop';
 import { subscribeDropZone, getDropZoneSnapshot } from './dropZoneStore';
 import { Row } from '@/components/ui';
 import { Tooltip } from '@/components/ui';
-import { resolveLayerLabel, localComponentRootName, localComponentRootFile } from './resolveLabel';
+import { useVariantNames } from './useVariantNames';
+import { resolveLayerLabel, localComponentRootName, localComponentRootFile, viewedComponentRootName } from './resolveLabel';
 import type { DynamicComponentIndex } from '@/store/folderManifest';
 import { useLocalProjectPath } from '@/hooks/useLocalProjectPath';
 import { lockedKeyPredicate } from '@/components/DesignBar/lockTier';
@@ -63,6 +64,7 @@ import { useTool } from '@/context';
 
 import {
   ComponentIcon,
+  InstanceIcon,
   LayerTextIcon as TextIcon,
   LayerImageIcon as ImageIcon,
   LayerLinkIcon as LinkIcon,
@@ -213,6 +215,8 @@ interface TreeContextValue {
   aiActiveKeys: Set<string>;
   aiTouchedKeys: Set<string>;
   motherEntityKeys: Set<string>;
+  /** Layer key → variant name, for the layers in a component set's frame. */
+  variantNameByKey: Map<string, string>;
   blogSlotKeys: Set<string>;
   postRootKeys: Set<string>;
   postRootLabels: Record<string, string>;
@@ -264,6 +268,7 @@ const SortableNode = memo(function SortableNode({
     aiActiveKeys,
     aiTouchedKeys,
     motherEntityKeys,
+    variantNameByKey,
     blogSlotKeys,
     postRootKeys,
     postRootLabels,
@@ -324,7 +329,11 @@ const SortableNode = memo(function SortableNode({
   // whose parent row lives in a different file is that component's root —
   // purple + component name, like a WC instance root.
   const isLocalProjectTree = !!useLocalProjectPath();
-  const localComponentName = isLocalProjectTree ? localComponentRootName(node.key, parentKey, viewedComponentFile) : null;
+  // A set's frame reads as the set, each layer in it as its variant (Figma).
+  const variantName = variantNameByKey.get(node.key);
+  const localComponentName = isLocalProjectTree
+    ? node.setName ?? variantName ?? localComponentRootName(node.key, parentKey, viewedComponentFile) ?? viewedComponentRootName(node.key, parentKey, viewedComponentFile)
+    : null;
   // True when the row represents a component instance — Yjs componentType on
   // the instance root, a master entity, or the bridge marking it as the
   // first child of a filled drawn slot. Instance internals (tag children)
@@ -451,7 +460,7 @@ const SortableNode = memo(function SortableNode({
             {
               type: 'icon',
               iconSize: 16,
-              icon: getElementIcon(isPenShape ? 'shape' : isSlotTag ? 'slot' : node.tagName, isSelected, isComponent, iconColorClass, node.layout),
+              icon: variantName ? <InstanceIcon className={`w-4 h-4 ${iconColorClass}`} /> : getElementIcon(isPenShape ? 'shape' : isSlotTag ? 'slot' : node.tagName, isSelected, isComponent, iconColorClass, node.layout),
             },
           ]}
           title={
@@ -752,6 +761,7 @@ export function ElementsTree({ baseDepth = 0, viewedComponentFile = null, dynami
   const doc = useEditorDoc();
   const currentPageId = useCurrentPageId();
   const projectId = useProjectId();
+  const variantNameByKey = useVariantNames(projectId, scannedElements, scannedByKey);
   const { activeKeys, recentlyTouchedKeys } = useAI();
   const { activeTool } = useTool();
   const aiActiveSet = useMemo(() => new Set(activeKeys), [activeKeys]);
@@ -1146,6 +1156,7 @@ export function ElementsTree({ baseDepth = 0, viewedComponentFile = null, dynami
       aiActiveKeys: aiActiveSet,
       aiTouchedKeys: aiTouchedSet,
       motherEntityKeys,
+      variantNameByKey,
       blogSlotKeys,
       postRootKeys,
       postRootLabels,
@@ -1164,7 +1175,7 @@ export function ElementsTree({ baseDepth = 0, viewedComponentFile = null, dynami
     }),
     [
       expandedNodes, selectedKey, multiSelectedKeys, groupKeys, isTreeHovered, aiActiveSet, aiTouchedSet,
-      motherEntityKeys, blogSlotKeys, postRootKeys, postRootLabels,
+      motherEntityKeys, variantNameByKey, blogSlotKeys, postRootKeys, postRootLabels,
       componentTypeById, penShapeIds, dynamicIndex, baseDepth, viewedComponentFile, localLayout,
       toggleExpand, handleSelect, handleDoubleClick, handleContextMenu,
     ],

@@ -5,7 +5,7 @@ import { test, expect } from '@playwright/test';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { BOOT, preview, importFixture, fail, select, logs, launch, setupEnv, fixture, exportZip } from './helpers.mjs';
+import { BOOT, preview, importProjectFixture, reopenedProject, fail, select, logs, launch, setupEnv, fixture, exportZip } from './helpers.mjs';
 
 test.afterEach(async ({}, info) => { await fs.writeFile(info.outputPath('console.log'), logs.splice(0).join('\n')); });
 
@@ -39,7 +39,7 @@ test('O1: class + text override on one page → files; survives reopen and expor
     const dir = path.join(temp, 'fixture'); await cardFixture(dir);
     const env = setupEnv(temp);
     let page; ({ app, page } = await launch(env));
-    const id = await importFixture(page, 'Overrides O1', dir); const editorUrl = page.url();
+    const imported = await importProjectFixture(page, 'Overrides O1', dir); page = imported.page; const id = imported.id; const editorUrl = page.url();
     const files = path.join(temp, 'projects', id);
     const read = f => fs.readFile(path.join(files, f), 'utf8');
     let frame = preview(page);
@@ -53,6 +53,9 @@ test('O1: class + text override on one page → files; survives reopen and expor
     expect(await read('src/components/Card.astro')).toContain('<h2 class={Astro.props.h2Class ?? "text-xl"}>');
     expect(await read('src/pages/nested/about.astro')).not.toContain('h2Class');
 
+    // The class write can replace the preview node; select the painted heading again.
+    await expect(title()).toHaveClass(/text-center/, { timeout: 30_000 });
+    await select(page, title());
     // Text override.
     await page.keyboard.press('Enter');
     const editable = frame.locator('[contenteditable="plaintext-only"]');
@@ -72,7 +75,7 @@ test('O1: class + text override on one page → files; survives reopen and expor
     // Close + reopen: the override is still an override (Reset reachable).
     await app.close(); app = null;
     ({ app, page } = await launch(env));
-    await page.goto(editorUrl);
+    page = await reopenedProject(app, page, editorUrl, 'Overrides O1');
     frame = preview(page);
     await expect(frame.getByRole('heading', { name: 'Override title' })).toBeVisible({ timeout: BOOT });
     await select(page, title());
@@ -90,7 +93,7 @@ test('O1: class + text override on one page → files; survives reopen and expor
     }
     const env2 = setupEnv(path.join(temp, 'second')); await fs.mkdir(path.join(temp, 'second'), { recursive: true });
     ({ app, page } = await launch(env2));
-    const id2 = await importFixture(page, 'Overrides O1 import', unzipped);
+    const importedAgain = await importProjectFixture(page, 'Overrides O1 import', unzipped); page = importedAgain.page; const id2 = importedAgain.id;
     const read2 = f => fs.readFile(path.join(temp, 'second', 'projects', id2, f), 'utf8');
     frame = preview(page);
     await expect(frame.getByRole('heading', { name: 'Override title' })).toBeVisible({ timeout: BOOT });
@@ -110,7 +113,7 @@ test('O2: Push bakes the override into the component fallback and drops the page
   try {
     const dir = path.join(temp, 'fixture'); await cardFixture(dir);
     let page; ({ app, page } = await launch(setupEnv(temp)));
-    const id = await importFixture(page, 'Overrides O2', dir);
+    const imported = await importProjectFixture(page, 'Overrides O2', dir); page = imported.page; const id = imported.id;
     const read = f => fs.readFile(path.join(temp, 'projects', id, f), 'utf8');
     const frame = preview(page);
     const title = frame.getByRole('heading', { name: 'Card title' });
@@ -136,7 +139,7 @@ test('O3: class:list + entity text override → files; reopen keeps the override
     const dir = path.join(temp, 'fixture'); await cardFixture(dir);
     const env = setupEnv(temp);
     let page; ({ app, page } = await launch(env));
-    const id = await importFixture(page, 'Overrides O3', dir); const editorUrl = page.url();
+    const imported = await importProjectFixture(page, 'Overrides O3', dir); page = imported.page; const id = imported.id; const editorUrl = page.url();
     const read = f => fs.readFile(path.join(temp, 'projects', id, f), 'utf8');
     let frame = preview(page);
     const note = () => frame.getByText(/Tom & Jerry|Cat and mouse/);
@@ -145,6 +148,8 @@ test('O3: class:list + entity text override → files; reopen keeps the override
     await page.getByTitle('Align center', { exact: true }).click();
     await expect.poll(() => read('src/pages/index.astro'), { timeout: 20_000 }).toMatch(/pClass="[^"]*text-center[^"]*"/);
     expect(await read('src/components/Card.astro')).toContain('class:list={Astro.props.pClass ?? (["text-sm", "card-note"])}');
+    await expect(note()).toHaveClass(/text-center/, { timeout: 30_000 });
+    await select(page, note());
     await page.keyboard.press('Enter');
     await expect(frame.locator('[contenteditable="plaintext-only"]')).toBeVisible();
     await page.keyboard.press('ControlOrMeta+a');
@@ -155,7 +160,7 @@ test('O3: class:list + entity text override → files; reopen keeps the override
     expect(await read('src/pages/nested/about.astro')).not.toMatch(/pClass|pText/);
     await app.close(); app = null;
     ({ app, page } = await launch(env));
-    await page.goto(editorUrl);
+    page = await reopenedProject(app, page, editorUrl, 'Overrides O3');
     frame = preview(page);
     await expect(frame.getByText('Cat and mouse')).toBeVisible({ timeout: BOOT });
     await select(page, note());

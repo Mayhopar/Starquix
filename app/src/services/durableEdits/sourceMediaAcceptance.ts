@@ -1,3 +1,4 @@
+import { assertSourceCapability, sourceOffset } from '../editability/selectionCapabilities';
 import type { SourceLocation } from '@/bridge';
 import { captureLocalWriteOrigin, isCrossFileAtOrigin, type LocalWriteOrigin } from '@/utils/localWriteScope';
 import { acceptFileChanges, finishAcceptedFiles } from './fileAcceptance';
@@ -23,6 +24,9 @@ export async function acceptSourceMedia(projectId: string, location: SourceLocat
     const change = gesture.files.get(loc.file)!;
     const before = change.afterSource;
     if (before === null) throw new Error('Media source does not exist');
+    await assertSourceCapability(before, loc, 'src');
+    const tag = /^<([\w:-]+)/.exec(before.slice(sourceOffset(before, loc)))?.[1];
+    if (tag !== (kind === 'image' ? 'img' : kind === 'video' ? 'video' : 'div')) await assertSourceCapability(before, loc, 'replace');
     const { updated, extra } = await swapElementTagWithUndo(before, loc, kind, src, imageFill,
       (old: string, next: string, spans: PreservedSourceSpan[]) => {
         (change.identityMaps ??= []).push(createSourceIdentityMap(old, next, spans));

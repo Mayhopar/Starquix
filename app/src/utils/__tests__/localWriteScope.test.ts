@@ -13,6 +13,8 @@ import {
   notifyLocalCrossFileWrite,
   LOCAL_CROSS_FILE_WRITE_EVENT,
   allowsCrossFileOverrideWrite,
+  allowsComponentPageMasterWrite,
+  allowsStructuralWrite,
 } from '../localWriteScope';
 import {
   setLocalExpectedRoute,
@@ -192,5 +194,45 @@ describe('allowsCrossFileOverrideWrite: both ends must be masters', () => {
     setLocalPageFile(COMPONENT);
     expect(allowsCrossFileOverrideWrite(undefined, PAGE)).toBe(false);
     expect(allowsCrossFileOverrideWrite(undefined, LAYOUT)).toBe(true);
+  });
+});
+
+describe('allowsComponentPageMasterWrite', () => {
+  const COMPONENT_PAGE = 'src/component-pages/ComponentPage1.astro';
+
+  it('a component-page surface may write a component file at every tier', () => {
+    setLocalExpectedRoute('/__sq_component_view/src/component-pages/ComponentPage1.astro');
+    setLocalPageFile(COMPONENT_PAGE);
+    expect(allowsComponentPageMasterWrite(undefined, COMPONENT)).toBe(true);
+    expect(allowsComponentPageMasterWrite({ armed: true, pageFile: COMPONENT_PAGE }, COMPONENT)).toBe(true);
+  });
+
+  it('a site page never gets the relaxation', () => {
+    setLocalExpectedRoute('/');
+    setLocalPageFile(PAGE);
+    expect(allowsComponentPageMasterWrite(undefined, COMPONENT)).toBe(false);
+    expect(allowsComponentPageMasterWrite({ armed: true, pageFile: PAGE }, COMPONENT)).toBe(false);
+  });
+
+  it('a component page may not write outside src/components', () => {
+    setLocalPageFile(COMPONENT_PAGE);
+    expect(allowsComponentPageMasterWrite(undefined, PAGE)).toBe(false);
+    expect(allowsComponentPageMasterWrite(undefined, COMPONENT_PAGE)).toBe(false);
+    expect(allowsComponentPageMasterWrite({ armed: false, pageFile: COMPONENT_PAGE }, COMPONENT)).toBe(false);
+  });
+});
+
+describe('allowsStructuralWrite', () => {
+  const COMPONENT_PAGE = 'src/component-pages/ComponentPage1.astro';
+
+  it('same file always passes', () => {
+    expect(allowsStructuralWrite(PAGE, PAGE)).toBe(true);
+  });
+
+  it('a component page may write a component file; a site page may not', () => {
+    expect(allowsStructuralWrite(COMPONENT, COMPONENT_PAGE)).toBe(true);
+    expect(allowsStructuralWrite(COMPONENT, PAGE)).toBe(false);
+    expect(allowsStructuralWrite(PAGE, COMPONENT_PAGE)).toBe(false);
+    expect(allowsStructuralWrite(COMPONENT, null)).toBe(false);
   });
 });

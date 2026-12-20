@@ -24,7 +24,7 @@ import { captureSourceClassTarget, prepareSourceClassTarget, applySourceClassTar
 
 /** One frozen gesture; reducer seeds and dependent commands share staging. */
 export async function acceptEditorCommands(doc: Y.Doc, input: EditorCommand[], snapshot?: MutationSnapshot,
-  sourceCommands: MaterializationCommand[] = []) {
+  sourceCommands: MaterializationCommand[] = [], validateFiles?: (files: readonly DurableFileChange[]) => Promise<void>) {
   const projectId = doc.getMap('meta').get('projectId');
   if (typeof projectId !== 'string' || !projectId) throw new Error('Project storage is not ready');
   const actions = input.map(action => {
@@ -139,7 +139,7 @@ export async function acceptEditorCommands(doc: Y.Doc, input: EditorCommand[], s
     retainedMarkup = carriers;
   };
   const holdKeys = new Set<string>();
-  const accepted = await acceptProjectEdit(doc, { projectId, operationId: crypto.randomUUID(), commands, holdKeys,
+  const accepted = await acceptProjectEdit(doc, { projectId, operationId: crypto.randomUUID(), commands, holdKeys, validateFiles,
     prepare: async revision => {
       await prepareClassTargets(revision); await prepareMarkupTargets(revision);
       if (imageTargets.size) await withProjectedSource(projectId, revision, async () => {

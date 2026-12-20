@@ -50,6 +50,7 @@ import { classCommands, writesSourceClasses } from '@/services/durableEdits/clas
 import { flushDurableSourceWrites } from '@/services/durableEdits/sourceMaterialization';
 import type { MaterializationCommand } from '@/services/durableEdits/types';
 import { captureLocalWriteOrigin } from '@/utils/localWriteScope';
+import { getLocalComponentViewFile, requestPageView } from '@/services/localComponentView';
 import { getSelectedKey, getSelectionEpoch, setLocalPendingRestore } from '@/utils/localPendingSelection';
 import { parseSourceLocationFromKey } from '@/utils/sourceLocationKey';
 import { SOURCE_OWNED_FIELD } from '@/store/sourceOverrideEntries';
@@ -1310,6 +1311,14 @@ export function UndoProvider({ children }: { children: ReactNode }) {
     const entry = press.dir === 'undo' ? p[p.length - 1] : f[0];
     if (!entry) { press.done(); for (const rest of pressesRef.current.splice(0)) rest.done(); return; }
     replayingRef.current = true;
+    // A step that deletes the OPEN component view file must take the canvas off
+    // it first: the same leave-the-view path the Assets panel uses when the open
+    // page goes (requestPageView), so no empty file is written back and the row
+    // stops being the active one.
+    if (!isStructuralUndoEntry(entry)) {
+      const open = getLocalComponentViewFile();
+      if (open && entry.fileChanges?.some(file => file.file === open && file.afterSource === null)) requestPageView();
+    }
     // task-133 Task 8: structural entries replay file writes — never applySnapshot.
     const run = isStructuralUndoEntry(entry) ? beginStructuralReplay(entry, press.dir) : replayClasses(entry, press.dir);
     void Promise.resolve(run).catch(() => {}).finally(() => {

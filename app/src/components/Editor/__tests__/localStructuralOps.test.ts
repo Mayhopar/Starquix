@@ -166,7 +166,7 @@ describe('deleteLocalElement', () => {
   it('write rejection: toast.error carries the reason, false', async () => {
     writeRemove.mockRejectedValue(new Error('unbalanced span'));
     const ok = await deleteLocalElement({ key: KEY, clearSelection: vi.fn() });
-    expect(toast.error).toHaveBeenCalledWith(expect.stringMatching(/^Couldn't delete the element/));
+    expect(toast.error).toHaveBeenCalledWith(expect.stringMatching(/^Not saved\. Couldn't delete the element/));
     expect(ok).toBe(false);
   });
 
@@ -236,7 +236,7 @@ describe('moveLocalElement', () => {
   it('write rejection (e.g. plugin cycle guard): toast.error with reason, no pending', async () => {
     writeMove.mockRejectedValue(new Error('cannot move into own subtree'));
     const ok = await moveLocalElement({ key: KEY, targetKey: TARGET, position: 'inside-end' });
-    expect(toast.error).toHaveBeenCalledWith(expect.stringMatching(/^Couldn't move the element/));
+    expect(toast.error).toHaveBeenCalledWith(expect.stringMatching(/^Not saved\. Couldn't move the element/));
     expect(peekLocalPendingSelection()).toBeNull();
     expect(ok).toBe(false);
   });

@@ -20,7 +20,9 @@ export const decodeComponents = (value: unknown): ScannedComponent[] => list(val
   && (c.theme == null || typeof c.theme === 'string')
   && (c.section == null || typeof c.section === 'string')
   && (c.defaultChildren === undefined || Array.isArray(c.defaultChildren) && c.defaultChildren.every(child =>
-    record(child) && typeof child.name === 'string' && (child.slotName === undefined || typeof child.slotName === 'string'))));
+    record(child) && typeof child.name === 'string' && (child.slotName === undefined || typeof child.slotName === 'string')))
+  && (c.componentPage === undefined || typeof c.componentPage === 'boolean')
+  && (c.components === undefined || strings(c.components)));
 export const decodeLayouts = (value: unknown): ScannedLayout[] => list(value, l =>
   ['name', 'path', 'absolutePath', 'frontmatter', 'body'].every(key => typeof l[key] === 'string')
   && props(l.props) && strings(l.slots)

@@ -38,25 +38,28 @@ vi.mock('@/assets/icons', async (orig) => {
 });
 
 vi.mock('../blocks/PositionBlock', () => ({ PositionBlock: () => <div data-testid="sec-position" /> }));
-vi.mock('../blocks/AppearanceBlock', () => ({ AppearanceBlock: () => <div data-testid="sec-appearance" /> }));
+vi.mock('../blocks/AppearanceBlock', () => ({ AppearanceBlock: () => <input data-testid="sec-appearance" /> }));
 vi.mock('../blocks/LayoutAppearanceBlock', () => ({
   LayoutAppearanceBlock: ({ onClassesChange }: { onClassesChange: (c: string) => void }) => (
     <button data-testid="sec-layout" onClick={() => onClassesChange('flex')} />
   ),
 }));
 vi.mock('../blocks/SpacingBlock', () => ({ SpacingBlock: () => <div data-testid="sec-spacing" /> }));
-vi.mock('../blocks/TypographyBlock', () => ({ TypographyBlock: () => <div data-testid="sec-typography" /> }));
+vi.mock('../blocks/TypographyBlock', () => ({ TypographyBlock: () => <input data-testid="sec-typography" /> }));
 vi.mock('../blocks/ImageBlock', () => ({ ImageBlock: () => <div data-testid="sec-image" /> }));
 vi.mock('../blocks/FillBlock', () => ({ FillBlock: () => <div data-testid="sec-fill" /> }));
 vi.mock('../blocks/StrokeBlock', () => ({ StrokeBlock: () => <div data-testid="sec-stroke" /> }));
 vi.mock('../blocks/EffectsBlock', () => ({ EffectsBlock: () => <div data-testid="sec-effects" /> }));
 vi.mock('../blocks/LinkBlock', () => ({ LinkBlock: () => <div data-testid="sec-link" /> }));
-vi.mock('../inputs/ContentFieldPickerPair', () => ({ ContentFieldPickerPair: () => null }));
+vi.mock('../inputs/ContentFieldPickerPair', () => ({ ContentFieldPickerPair: ({ autoFieldType }: { autoFieldType: string }) => <input data-testid={`content-${autoFieldType}`} /> }));
+vi.mock('../blocks/AnimationsBlock', () => ({ AnimationsSection: () => null }));
 vi.mock('../BlockOverridePills', async (orig) => {
   const actual = await orig<typeof import('../BlockOverridePills')>();
   return { ...actual, BlockOverridePills: () => null };
 });
 
+import { EditabilityContext } from '../EditabilityBoundary';
+import { unavailableCapabilities, type TagCapabilities } from '../../../../../preview-template/src/plugins/sq-editable-capabilities.js';
 import { DesignBarProvider } from '../DesignBarContext';
 import ElementDesignPanel, { type ElementDesignBundle } from '../ElementDesignPanel';
 
@@ -93,7 +96,7 @@ const baseDesign: ElementDesignBundle = {
   imagePreviewDataUrl: null,
 };
 
-function renderPanel(over: Partial<ElementDesignBundle> = {}, effectiveTagName = 'div') {
+function renderPanel(over: Partial<ElementDesignBundle> = {}, effectiveTagName = 'div', capabilities: TagCapabilities | null = null) {
   const ctx = {
     breakpointOverrides: {},
     activeBreakpoint: 'xs',
@@ -103,7 +106,7 @@ function renderPanel(over: Partial<ElementDesignBundle> = {}, effectiveTagName =
   };
   return render(
     <DesignBarProvider value={ctx as never}>
-      <ElementDesignPanel design={{ ...baseDesign, ...over }} />
+      <EditabilityContext.Provider value={capabilities}><ElementDesignPanel design={{ ...baseDesign, ...over }} /></EditabilityContext.Provider>
     </DesignBarProvider>,
   );
 }
@@ -247,4 +250,23 @@ describe('a section the element sets a value in opens', () => {
     rerender(<Live classes="relative" k="b" />);
     expect(open('sec-position')).toBe(true);
   });
+});
+
+
+it.each(['src', 'text'] as const)('keeps %s content controls independent from class styles', field => {
+  const caps = unavailableCapabilities('dynamic-expression', 'Code owns this field');
+  caps.fields[field] = { writable: true, writer: 'literal', spans: [], grammar: 'literal' };
+  const view = renderPanel({ isImageElement: field === 'src', isTextElement: field === 'text' }, field === 'src' ? 'img' : 'p', caps);
+  if (field === 'src') fireEvent.click(screen.getByText('Appearance'));
+  const content = screen.getByTestId(`content-${field === 'src' ? 'image' : 'text'}`);
+  const style = screen.getByTestId(`sec-${field === 'src' ? 'appearance' : 'typography'}`);
+  expect(content).not.toBeDisabled();
+  expect(style).toBeDisabled();
+  view.unmount();
+  const reverse = unavailableCapabilities('dynamic-expression', 'Code owns this field');
+  reverse.fields.classes = { writable: true, writer: 'literal', spans: [], grammar: 'literal' };
+  renderPanel({ isImageElement: field === 'src', isTextElement: field === 'text' }, field === 'src' ? 'img' : 'p', reverse);
+  if (field === 'src') fireEvent.click(screen.getByText('Appearance'));
+  expect(screen.getByTestId(`content-${field === 'src' ? 'image' : 'text'}`)).toBeDisabled();
+  expect(screen.getByTestId(`sec-${field === 'src' ? 'appearance' : 'typography'}`)).not.toBeDisabled();
 });

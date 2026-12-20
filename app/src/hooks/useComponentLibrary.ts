@@ -41,6 +41,10 @@ export interface ScannedComponent {
    * `@default-children` frontmatter marker (see component-discovery.ts).
    */
   defaultChildren?: Array<{ name: string; slotName?: string }>;
+  /** A component PAGE (src/component-pages/…): an editor workspace, never a
+   *  site page. `components` are the component files it imports. */
+  componentPage?: boolean;
+  components?: string[];
 }
 
 export interface ComponentLibrary {
@@ -57,7 +61,7 @@ const EMPTY_RESULTS: ScannedComponent[] = [];
 /** A disk change the project scan sees: a component or dynamic page written, or a listed
  *  one removed (a save's `*.sq-stamp-tmp` removal is not one — it comes with every edit). */
 export function affectsComponentScan(files: readonly string[], gone: readonly string[], listed: readonly { path: string }[] | null): boolean {
-  return files.some(p => /^src\/components\/.+\.astro$/.test(p) || /^src\/pages\/(.+\/)?[^/]*\[[^/]*\.astro$/.test(p))
+  return files.some(p => /^src\/components\/.+\.astro$/.test(p) || /^src\/component-pages\/.+\.astro$/.test(p) || /^src\/pages\/(.+\/)?[^/]*\[[^/]*\.astro$/.test(p))
     || gone.some(g => !!listed?.some(c => c.path === g || c.path.startsWith(`${g}/`)));
 }
 

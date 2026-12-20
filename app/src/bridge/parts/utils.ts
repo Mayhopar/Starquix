@@ -417,7 +417,8 @@ export const BRIDGE_UTILS = `
         allAncestors.push(current);
       }
 
-      if (this.isTrackedElement(current)) {
+      // The inside of an svg (path, g, a nested svg) is never a layer row, so a click on it selects the shape that holds it.
+      if (this.isTrackedElement(current) && SKIP_TAGS.indexOf(tagName) === -1 && !current.ownerSVGElement && !this.isShapeSvg(current)) {
         editableAncestors.push(current);
       }
       current = current.parentElement;
@@ -457,6 +458,8 @@ export const BRIDGE_UTILS = `
     // (the Astro page wrapper with [pageId].astro in its key)
     for (var j = editableAncestors.length - 1; j >= 0; j--) {
       var ancestorKey = this.getElementKey(editableAncestors[j]);
+      // A component page's artboard is its page: a click on a layer selects the layer, as on a Figma frame. Only a click on the bare artboard selects it.
+      if (j > 0 && j === editableAncestors.length - 1 && ancestorKey && ancestorKey.indexOf('src/component-pages/') === 0) continue;
       if (!ancestorKey || !ancestorKey.includes('[pageId].astro')) {
         return editableAncestors[j];
       }
@@ -638,6 +641,19 @@ IFrameBridge.prototype.requireElement = function(key, warnMsg) {
            element.getAttribute('data-blog-source') === 'pagination';
   };
 
+  // The svg a drawn shape's wrapper holds (written by the draw tools as width and height 100%). The wrapper is the layer.
+  IFrameBridge.prototype.isShapeSvg = function(element) {
+    return element.tagName.toLowerCase() === 'svg' && element.getAttribute('preserveAspectRatio') === 'none' &&
+      element.getAttribute('width') === '100%' && element.getAttribute('height') === '100%';
+  };
+
+  // An svg the scan never reports as a row: nested inside another svg, a drawn
+  // shape's own svg, or one a drawn wrapper owns.
+  IFrameBridge.prototype.isInternalSvg = function(element) {
+    return element.ownerSVGElement || this.isShapeSvg(element) ||
+      (element.closest && element.closest('[data-drawn]'));
+  };
+
   IFrameBridge.prototype.isTrackedElement = function(element) {
     if (this.isBlogChrome(element)) return false;
     return element.hasAttribute('data-key') ||
@@ -685,6 +701,9 @@ IFrameBridge.prototype.findAncestorWithInstanceChildKey = function(element) {
 
 IFrameBridge.prototype.getParentDisplay = function(element) {
     if (!element.parentElement) return null;
+    // The preview artboard's grid is editor scenery. Its placement controls
+    // would otherwise offer to write grid rows/columns onto the component.
+    if (element.parentElement === document.body && document.body.hasAttribute('data-sq-artboard')) return null;
     return window.getComputedStyle(element.parentElement).display;
   };
 

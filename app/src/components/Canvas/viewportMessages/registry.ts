@@ -35,6 +35,7 @@ import {
 } from './lifecycle';
 import { handleElementsScanned } from './scanning';
 import {
+  handleArtboardClick,
   handleElementClick,
   handleElementClicked,
   handleSlotPlaceholderClick,
@@ -75,6 +76,7 @@ export function buildMessageHandlers(): Record<string, MessageHandler> {
     CONTENT_HEIGHT: handleContentHeight as MessageHandler,
     PAGE_CHANGED: handlePageChanged as MessageHandler,
     ELEMENTS_SCANNED: handleElementsScanned as MessageHandler,
+    ARTBOARD_CLICK: handleArtboardClick,
     ELEMENT_CLICK: handleElementClick as MessageHandler,
     ELEMENT_CLICKED: handleElementClicked as MessageHandler,
     SLOT_PLACEHOLDER_CLICK: handleSlotPlaceholderClick as MessageHandler,

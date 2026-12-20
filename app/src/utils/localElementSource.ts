@@ -1,7 +1,7 @@
 // Source tab reads/writes for the local (files-truth) runtime: the element's
 // bytes come from the PROJECT (`/__sq/local/file`), never the host repo, and a
 // save is ONE durable file-batch (rewriteLocalFile → instance → Dexie + HMR).
-// ponytail: no structural-undo record for a Source-tab save (none existed).
+// A Source-tab save is undoable through the snapshot its caller passes (takeSnapshot + claimSnapshot).
 import { localFetch } from './sqLocalBase';
 import { getElementSource, updateElementSource } from '@/vite-plugin/ast-updater';
 import type { SourceLocation } from '@/core/state/types';
@@ -50,11 +50,12 @@ export interface FileWriteSnapshot extends RawFileSnapshot {
  * ones (null = the file does not exist) inside the gesture; throw to refuse.
  * Resolves only once the bytes are on disk.
  */
-export async function rewriteLocalFile(file: string, compute: (before: string | null) => string, snapshot?: FileWriteSnapshot): Promise<FileWriteResult> {
+export async function rewriteLocalFile(file: string, compute: (before: string | null) => string, snapshot?: FileWriteSnapshot, validateFiles?: (files: readonly import('@/services/durableEdits/types').DurableFileChange[]) => Promise<void>): Promise<FileWriteResult> {
   const writeRaw = async (): Promise<FileWriteResult> => {
     // Only a missing file is null. A read error must never overwrite an existing file.
     const before = await readLocalFileOrNull(file);
     const after = compute(before);
+    await validateFiles?.([{ file, beforeSource: before, afterSource: after }]);
     if (after === before) return { created: false, changed: false };
     await rawWriteLocalFile(file, after);
     if (!file.startsWith('src/')) snapshot?.rawFile?.({ file, before, after });
@@ -73,7 +74,7 @@ export async function rewriteLocalFile(file: string, compute: (before: string | 
     const after = compute(before);
     created = before === null; changed = after !== before;
     return changed ? [{ file, beforeSource: before, afterSource: after }] : [];
-  }, undefined, undefined, snapshot && { stage: () => {}, commit: () => snapshot.commit(), attachFiles: (f) => snapshot.attachFiles?.(f) });
+  }, undefined, undefined, snapshot && { stage: () => {}, commit: () => snapshot.commit(), attachFiles: (f) => snapshot.attachFiles?.(f) }, { validateFiles });
   if (changed) {
     const done = await finishAcceptedFiles(accepted);
     if (done.status !== 'materialized') throw new Error(`Could not write ${file}: ${done.error instanceof Error ? done.error.message : 'not written yet'}`);
@@ -131,9 +132,9 @@ export async function writeLocalFile(file: string, content: string): Promise<voi
   await rewriteLocalFile(file, () => content);
 }
 
-export async function writeLocalElementSource(file: string, startLine: number, endLine: number, newSource: string): Promise<void> {
+export async function writeLocalElementSource(file: string, startLine: number, endLine: number, newSource: string, snapshot?: FileWriteSnapshot): Promise<void> {
   await rewriteLocalFile(file, (before) => {
     if (before === null) throw new Error(`Could not write ${file}: it does not exist`);
     return updateElementSource(before, startLine, endLine, newSource);
-  });
+  }, snapshot);
 }

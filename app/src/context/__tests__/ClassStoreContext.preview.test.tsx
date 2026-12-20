@@ -180,3 +180,19 @@ describe('stash replay at the next open', () => {
     expect(docClass()).toBe('w-full rounded');
   });
 });
+
+it('restores optimistic classes and reports current ownership when source becomes dynamic during preview', async () => {
+  const { writeFileSync } = await import('node:fs');
+  const { join } = await import('node:path');
+  const { sourceVersion } = await import('@/services/durableEdits/sourceIdentity');
+  await mount();
+  act(() => { storeApi.registerElement(KEY, 'w-full rounded', { ...LOC, sourceVersion: sourceVersion(PAGE) }); });
+  act(() => { storeApi.previewClasses(KEY, 'w-full rounded p-8'); });
+  const changed = PAGE.replace('class="w-full rounded"', 'class={runtimeValue}');
+  writeFileSync(join(runtime!.root, LOC.file), changed);
+  act(() => { storeApi.setClasses(KEY, 'w-full rounded p-8'); });
+  await waitFor(() => expect(toastError).toHaveBeenCalledWith(expect.stringMatching(/Not saved\..*class is a dynamic expression/)));
+  expect(storeApi.getClassesFromYjs(KEY)).toBe('w-full rounded');
+  expect(runtime!.read(LOC.file)).toBe(changed);
+  expect(await db.durableEdits.count()).toBe(0);
+});

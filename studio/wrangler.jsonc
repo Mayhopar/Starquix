@@ -1,5 +1,7 @@
 // The studio agent: one Worker per builder, serving every client site (docs/plans/2026-11-22-telegram-studio-design.md).
 {
+  "build": { "command": "npm run compiler" },
+  "alias": { "#editable-checker": "./src/editability-worker.ts" },
   "name": "starquix-studio",
   "main": "src/worker.ts",
   "compatibility_date": "2026-09-01",

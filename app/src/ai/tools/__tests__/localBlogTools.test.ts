@@ -231,7 +231,7 @@ describe('edit_file / write_file (journaled files-truth source writes)', () => {
     const { r, changes } = await accepted("import '../styles/a.css';\n<body>\n", { path: 'src/layouts/Layout1.astro', oldString: "import '../styles/a.css';", newString: "import '../fonts.css';\nimport '../styles/a.css';" });
     expect(r.success).toBe(true);
     expect(changes).toEqual([{ file: 'src/layouts/Layout1.astro', beforeSource: "import '../styles/a.css';\n<body>\n", afterSource: "import '../fonts.css';\nimport '../styles/a.css';\n<body>\n" }]);
-    expect(acceptFileChanges).toHaveBeenCalledWith(`wc://${ID}`, expect.any(Function), undefined, undefined, undefined);
+    expect(acceptFileChanges).toHaveBeenCalledWith(`wc://${ID}`, expect.any(Function), undefined, undefined, undefined, { validateFiles: expect.any(Function) });
     expect(writeLocalFile).not.toHaveBeenCalled();
   });
 

@@ -14,6 +14,7 @@ import React from 'react';
 import * as Y from 'yjs';
 import { UndoProvider, useUndoContext, type SourceClassEntry } from '../UndoContext';
 import { EditorProvider, useEditorDoc } from '@/store/EditorContext';
+import { setLocalTransport } from '@/utils/sqLocalBase';
 import { applyCommand } from '@/store/commands';
 import type { PageData, ElementData } from '@/store/types';
 
@@ -375,6 +376,13 @@ const SOURCE_CLASS_FIXTURE: Required<SourceClassEntry> = {
 
 describe('UndoContext sourceClasses edited flag round-trip', () => {
   const KEY = 'src/A.astro:1:1';
+
+  beforeEach(() => {
+    // The durable class replay resolves the authored owner from disk truth;
+    // serve the literal source the fixture's coordinate points at.
+    setLocalTransport({ fetch: async () => new Response('<main class="p-4"></main>') });
+  });
+  afterEach(() => { setLocalTransport(null); });
 
   function seedSourceClass(doc: Y.Doc, classes: string, edited: boolean) {
     doc.transact(() => {

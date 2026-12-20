@@ -227,8 +227,13 @@ async function setUsageValue(source: string, file: string, usage: SourceLocation
   return updateAttributeExpression(source, usage, prop, JSON.stringify(value));
 }
 
+/** A setting on its usage tag: literals stay strings, numbers/booleans are expressions. */
+export const setTagProp = (source: string, usage: SourceLocation, prop: string, value: string | number | boolean | null): Promise<string> =>
+  value === null || typeof value === 'string' ? setUsageValue(source, usage.file, usage, prop, value)
+    : updateAttributeExpression(source, usage, prop, String(value));
+
 /** Component tags in `file` whose import resolves to `component`. */
-function placementsIn(source: string, file: string, component: string): SourceLocation[] {
+export function placementsIn(source: string, file: string, component: string): SourceLocation[] {
   const fm = FRONTMATTER.exec(source);
   if (!fm) return [];
   const start = fm.index + fm[0].length;
@@ -272,7 +277,7 @@ const sameValue = (kind: OverrideKind, a: string, b: string) =>
 export interface PropFileChange { file: string; beforeSource: string; afterSource: string; identityMaps?: SourceIdentityMap[] }
 
 /** One edit as a single splice (common prefix/suffix) → its identity map. */
-function identityMapOf(before: string, after: string): SourceIdentityMap {
+export function identityMapOf(before: string, after: string): SourceIdentityMap {
   let start = 0;
   while (start < before.length && start < after.length && before[start] === after[start]) start++;
   let tail = 0;
@@ -371,4 +376,17 @@ export function stillSettling(key: string, kind: string, rendersOverride: boolea
   if (!settling.has(`${kind}|${key}`)) return false;
   if (!rendersOverride) settling.delete(`${kind}|${key}`);
   return true;
+}
+
+/** Read-only mirror of ensureProp's existing instance owner grammar. Master
+ * editing and a page override are different writers; neither grants the other. */
+export function instanceOverrideCapability(source: string, loc: SourceLocation, kind: OverrideKind): import('../../../preview-template/src/plugins/sq-editable-capabilities.js').Capability {
+  try {
+    const own = readElement(source, loc, kind);
+    if (kind === 'class' || own.prop || (kind === 'text' ? own.master !== null : /^<img[\s/>]/.test(own.tag ?? '') && own.master !== null))
+      return { writable: true, writer: 'instance-fallback', spans: [], grammar: kind === 'class' ? 'class-instance-fallback' : kind === 'text' ? 'text-instance-fallback' : 'media-instance-fallback' };
+    return { writable: false, code: 'dynamic-expression', reason: kind === 'text' ? 'text with expressions — edit it in its component' : `${kind} is not a plain <img> literal — edit it in its component` };
+  } catch (error) {
+    return { writable: false, code: 'missing-node', reason: error instanceof Error ? error.message : String(error) };
+  }
 }

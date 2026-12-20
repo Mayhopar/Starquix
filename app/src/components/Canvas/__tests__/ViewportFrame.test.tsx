@@ -15,7 +15,8 @@ import React from 'react';
 import { ViewportFrame, type ElementRect } from '../ViewportFrame';
 import { setScreenHeight } from '../viewportHeightPreferences';
 import { _resetGridCacheForTests, setGrid } from '../gridPreferences';
-import { SelectionProvider, useScannedElements, useRectActions, useScannedElementsRef } from '@/context/SelectionContext';
+import { SelectionProvider, useScannedElements, useRectActions, useScannedElementsRef, useSelectionContext } from '@/context/SelectionContext';
+import { setLocalPageFile } from '@/utils/localPageSync';
 import { recordEditorMetric } from '@/performance/editorMetrics';
 import { layerMenu } from '@/components/Editor/layerMenuStore';
 
@@ -41,6 +42,7 @@ const mockExitEditMode = vi.fn();
 const mockSetScannedElements = vi.fn();
 const mockUpdateScannedElementRects = vi.fn();
 const mockRegisterElement = vi.fn();
+const mockSetClasses = vi.fn(() => Promise.resolve(true));
 const mockSetTextSelection = vi.fn();
 const mockClearTextSelection = vi.fn();
 const mockTakeSnapshot = vi.fn();
@@ -213,6 +215,9 @@ vi.mock('@/context/SelectionContext', async (importOriginal) => {
 vi.mock('@/context', () => ({
   useClassStore: () => ({
     registerElement: mockRegisterElement,
+    // The move gesture (handleMove) reads and writes through these; the R3 press ends in one.
+    getClassesFromYjs: () => '',
+    setClasses: mockSetClasses,
   }),
 }));
 
@@ -448,6 +453,44 @@ describe('ViewportFrame', () => {
     act(() => api.setScannedElements([{ ...el, imageSrc: '/filled.png' }]));
     expect(view.container.querySelector('.border-dashed.bg-bg-contrast')).toBeNull();
     expect(api!.treeNodes).not.toBe(tree);
+  });
+
+  // R3 (review of the D2–D4 work): the move rule needs no page file — only the usage tag lookup does. With
+  // getLocalPageFile() null (boot before discovery, a page id discovery does not list) an absolute element still moves by
+  // free drag, so a press on its overlay must not start a flow drag.
+  it('R3: an absolute element is movable while no local page file is published', () => {
+    realSelectionMode = true;
+    setLocalPageFile(null);
+    let api: ReturnType<typeof useScannedElements> & ReturnType<typeof useRectActions> & ReturnType<typeof useSelectionContext>;
+    function Driver() { api = { ...useScannedElements(), ...useRectActions(), ...useSelectionContext() }; return null; }
+    const view = render(<SelectionProvider><Driver /><ViewportFrame breakpoint="md" /></SelectionProvider>);
+    const parent = { key: 'p', parentKey: null, tagName: 'div', classes: 'relative', hasSourceTracking: true, rect: { top: 0, left: 0, width: 800, height: 600 } };
+    const child = { key: 'c', parentKey: 'p', tagName: 'div', classes: 'absolute left-[40px] top-[40px]', hasSourceTracking: true, rect: { top: 40, left: 40, width: 100, height: 50 } };
+    act(() => { api.setScannedElements([parent, child]); api.select('c'); api.updateSelectionRect(child.rect); });
+    const overlay = view.container.querySelector('div.z-\\[1000\\]') as HTMLElement;
+    expect(overlay, 'no selection overlay').toBeTruthy();
+    // A free-move press: 20 px of travel. A flow drag hides the overlay at its 8 px threshold; a free move never does.
+    fireEvent.mouseDown(overlay, { button: 0, clientX: 60, clientY: 60 });
+    fireEvent.mouseMove(document, { clientX: 80, clientY: 80 });
+    expect(overlay.style.opacity, 'the press started a flow drag: the element is not movable without a page file').toBe('');
+    fireEvent.mouseUp(document, { clientX: 80, clientY: 80 });
+  });
+  it.each(['relative', 'relative left-[0px]', 'relative left-[12px] top-[-4px]'])('freely moves %s within a static parent', (classes) => {
+    realSelectionMode = true;
+    setLocalPageFile(null);
+    let api: ReturnType<typeof useScannedElements> & ReturnType<typeof useRectActions> & ReturnType<typeof useSelectionContext>;
+    function Driver() { api = { ...useScannedElements(), ...useRectActions(), ...useSelectionContext() }; return null; }
+    const view = render(<SelectionProvider><Driver /><ViewportFrame breakpoint="md" /></SelectionProvider>);
+    const parent = { key: 'p', parentKey: null, tagName: 'div', classes: 'flex', hasSourceTracking: true, rect: { top: 0, left: 0, width: 800, height: 600 } };
+    const child = { key: 'c', parentKey: 'p', tagName: 'div', classes, hasSourceTracking: true, rect: { top: 40, left: 40, width: 100, height: 50 } };
+    act(() => { api.setScannedElements([parent, child]); api.select('c'); api.updateSelectionRect(child.rect); });
+    const overlay = view.container.querySelector('div.z-\\[1000\\]') as HTMLElement;
+    expect(overlay, 'no selection overlay').toBeTruthy();
+    // A free-move press: 20 px of travel. A flow drag hides the overlay at its 8 px threshold; a free move never does.
+    fireEvent.mouseDown(overlay, { button: 0, clientX: 60, clientY: 60 });
+    fireEvent.mouseMove(document, { clientX: 80, clientY: 80 });
+    expect(overlay.style.opacity, 'the press started a flow drag: the element is not movable without a page file').toBe('');
+    fireEvent.mouseUp(document, { clientX: 80, clientY: 80 });
   });
 
   // =====================================================

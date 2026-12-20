@@ -19,7 +19,7 @@ const copy = {
 export type SourceAction = keyof typeof copy;
 export function sourceActionFailure(action: SourceAction, cause?: unknown): string {
   const detail = cause instanceof Error ? cause.message : typeof cause === 'string' ? cause : '';
-  return detail ? `${copy[action]}: ${detail}` : copy[action];
+  return detail.startsWith('Not saved.') ? detail : detail ? `Not saved. ${copy[action]}: ${detail}` : `Not saved. ${copy[action]}`;
 }
 
 let saveConflictToastUp = false;

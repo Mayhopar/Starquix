@@ -25,6 +25,7 @@ import { LayerContextMenu } from './LayerContextMenu';
 import { EditorProvider, useEditorDoc, useDispatch, useScopedYjsValue, useCurrentPageId } from '@/store';
 import { applyCommand } from '@/store/commands';
 import { readComponentSource } from '@/utils/componentSourceReader';
+import { isComponentPageFile } from '@/utils/componentPages';
 import { useUndoContext } from '@/context/UndoContext';
 import { selectCurrentPageId, selectProjectId, selectPageRootElements, selectRootElementIds, selectPageLayout } from '@/store/selectors';
 import { useProjectSync, seedLocalDynamicPages, pruneLocalDynamicPages, ProjectNotFoundError } from '@/store/useProjectSync';
@@ -349,6 +350,11 @@ function EditorContent({ projectId, onProjectMissing }: EditorContentProps) {
       // selected; the DesignBar then headlines an element that is not on
       // screen (owner report 2026-09-16: 'Feature2' header back on the page).
       if (file !== getLocalComponentViewFile()) clearSelection();
+      // A component page is an editor workspace: it opens at the desktop
+      // breakpoint, the width Assets "+" gives a new page. Without this a page
+      // that was already in the project opened at whatever breakpoint the doc
+      // was left at (base = 375 on a fresh editor).
+      if (isComponentPageFile(file)) dispatch({ type: 'SET_BREAKPOINT', breakpoint: 'xl' });
       // task-143: mirror for deep panels — and the mirror is what flushes the
       // pending class write, so setLocalComponentFile (which moves the iframe's
       // src) only runs once that write is on disk. Setting both here made the
@@ -366,7 +372,7 @@ function EditorContent({ projectId, onProjectMissing }: EditorContentProps) {
     };
     window.addEventListener('sq:local-component-view', h);
     return () => window.removeEventListener('sq:local-component-view', h);
-  }, [clearSelection]);
+  }, [clearSelection, dispatch]);
   useEffect(() => { setLocalComponentFile(null); setLocalComponentViewFile(null); }, [currentPageId]);
 
   // Current page's real route for the iframe URL (page ids are derived from

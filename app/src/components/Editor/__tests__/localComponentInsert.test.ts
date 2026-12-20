@@ -347,10 +347,10 @@ describe('insertLocalComponent', () => {
     transformFault.kind = 'insert';
     const selection = el();
     const r = await insertLocalComponent({ component: heroComponent, selection, scannedElements: [selection], pageFile: PAGE });
-    expect(r).toMatchObject({ ok: false, reason: expect.stringMatching(/^Couldn't add the component/) });
+    expect(r).toMatchObject({ ok: false, reason: expect.stringMatching(/^Not saved\. Couldn't add the component/) });
     expect(await pageOnDisk()).toBe(PAGE_SRC); // no stray import: nothing was accepted
     expect(peekLocalPendingSelection()).toBeNull();
-    expect(toast.error).toHaveBeenCalledWith(expect.stringMatching(/^Couldn't add the component/));
+    expect(toast.error).toHaveBeenCalledWith(expect.stringMatching(/^Not saved\. Couldn't add the component/));
   });
 
   // (Deleted: "insert failure ({success:false})" — a {success:false} reply was

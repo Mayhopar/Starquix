@@ -104,3 +104,19 @@ export function localComponentRootFile(
   if (viewedFile && file === viewedFile) return null;
   return file;
 }
+
+/** Component editor: the top-level row of the VIEWED component file is the
+ *  component itself (owner, 2026-12-19: as in Figma, the purple component sits
+ *  INSIDE the artboard and the rows above it are neutral helpers). Returns the
+ *  component name for that row, or null. Layouts and component pages are not
+ *  components, so they never match. */
+export function viewedComponentRootName(
+  key: string | null | undefined,
+  parentKey: string | null | undefined,
+  viewedFile?: string | null,
+): string | null {
+  if (!viewedFile || !/^src\/components\/.+\.astro$/i.test(viewedFile)) return null;
+  const inViewed = (k: string | null | undefined) => !!k && k.startsWith(`${viewedFile}:`);
+  if (!inViewed(key) || inViewed(parentKey)) return null;
+  return viewedFile.split('/').pop()!.replace(/\.astro$/i, '');
+}

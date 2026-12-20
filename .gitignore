@@ -65,3 +65,9 @@ fixtures/local-astro-project/src/env.d.ts
 
 # Generated native-size icon review sheet
 /app/icon-review.html
+
+# Generated shared checker declarations
+/mcp/src/shared/
+
+# Generated pinned compiler Worker assets
+/studio/src/generated/compiler/

@@ -21,7 +21,14 @@ beforeEach(async () => {
   vi.stubGlobal('crypto', webcrypto); await db.delete(); await db.open();
   projectId = `browser_class_undo_${crypto.randomUUID()}`; resetClassWriteBaselines();
   h.doc = new Y.Doc(); h.doc.getMap('meta').set('projectId', projectId);
-  setLocalTransport({ projectPath: `wc://${projectId}`, fetch: async () => new Response('offline', { status: 503 }) });
+  setLocalTransport({ projectPath: `wc://${projectId}`, fetch: async (url, init) => {
+    // Writes are never flushed in these tests; reads serve a real file so the
+    // acceptance-time ownership check finds the authored element.
+    if (init?.method === 'POST') return new Response('offline', { status: 503 });
+    const file = new URL(String(url), 'http://local.invalid').searchParams.get('file');
+    if (file === 'src/pages/index.astro' || file === 'src/pages/unknown.astro') return new Response('<main class="p-2"></main>');
+    return new Response('offline', { status: 503 });
+  } });
 });
 afterEach(() => { cleanup(); h.doc.destroy(); vi.unstubAllGlobals(); });
 function mount() {
@@ -84,12 +91,18 @@ it('accepts first-edit class undo and redo before publishing, with immediate sou
   await act(async () => { await result.current.undo.undo(); });
   let rows = await listUnmaterialized(projectId);
   expect(rows).toHaveLength(2);
-  expect(rows[1].commands).toMatchObject([{ kind: 'class-write', payload: { newClasses: 'p-2', baseClasses: 'p-4' } }]);
+  // The first edit is prepared at acceptance, so its undo is the exact file
+  // inverse (a whole-file batch), not a re-derived class-write.
+  expect(rows[1].commands).toMatchObject([{ kind: 'file-batch', payload: { files: [expect.objectContaining({
+    file: 'src/pages/index.astro', beforeSource: '<main class="p-4"></main>', afterSource: '<main class="p-2"></main>',
+  })] } }]);
   expect(h.doc.getMap('sourceClasses').has(key)).toBe(false);
   await act(async () => { await result.current.undo.redo(); });
   rows = await listUnmaterialized(projectId);
   expect(rows).toHaveLength(3);
-  expect(rows[2].commands).toMatchObject([{ kind: 'class-write', payload: { newClasses: 'p-4', baseClasses: 'p-2' } }]);
+  expect(rows[2].commands).toMatchObject([{ kind: 'file-batch', payload: { files: [expect.objectContaining({
+    file: 'src/pages/index.astro', beforeSource: '<main class="p-2"></main>', afterSource: '<main class="p-4"></main>',
+  })] } }]);
 });
 it('rejected class undo leaves the live value and undo stack unchanged', async () => {
   const { result } = mount(); setClassWriteBaseline(key, 'p-2');
@@ -145,13 +158,17 @@ it('uses the accepted restoration as the next edit baseline and second undo anch
   await act(async () => { await result.current.classes.saveAll(); });
   expect(source).toBe('<main class="p-2"></main>');
 });
-it('still refuses first-edit undo when no original class baseline is known', async () => {
+it('a first edit with no scan baseline reads the disk original and undoes to it', async () => {
   const unknownKey = 'src/pages/unknown.astro:1:1';
   const { result } = mount();
   await act(async () => { await result.current.classes.setClasses(unknownKey, 'p-4'); });
-  await act(async () => { await result.current.undo.undo(); });
   expect(result.current.classes.getClassesFromYjs(unknownKey)).toBe('p-4');
-  expect(result.current.undo.canUndo).toBe(true);
-  expect(result.current.undo.canRedo).toBe(false);
-  expect(await db.durableEdits.count()).toBe(1);
+  await act(async () => { await result.current.undo.undo(); });
+  // The acceptance-time read of the disk original made the first edit
+  // prepared, so its undo is the exact file inverse (never an invented value).
+  const rows = await listUnmaterialized(projectId);
+  expect(rows.at(-1)?.commands).toMatchObject([{ kind: 'file-batch', payload: { files: [expect.objectContaining({
+    file: 'src/pages/unknown.astro', beforeSource: '<main class="p-4"></main>', afterSource: '<main class="p-2"></main>',
+  })] } }]);
+  expect(await db.durableEdits.count()).toBe(2);
 });

@@ -291,7 +291,7 @@ describe('insertLocalDrawnElement — failures', () => {
   it('write {success:false}: toast.error, NO pending selection, false', async () => {
     writeInsert.mockResolvedValue({ success: false, insertedLine: 0, file: PAGE });
     const res = await insertLocalDrawnElement(args());
-    expect(res).toMatchObject({ ok: false, reason: expect.stringContaining("Couldn't add the shape") });
+    expect(res).toMatchObject({ ok: false, reason: expect.stringContaining("Not saved. Couldn't add the shape") });
     expect(toast.error).toHaveBeenCalled();
     expect(peekLocalPendingSelection()).toBeNull();
   });
@@ -308,7 +308,7 @@ describe('insertLocalDrawnElement — failures', () => {
     writeInsert.mockRejectedValue(new Error('unbalanced span'));
     const res = await insertLocalDrawnElement(args());
     expect(res).toMatchObject({ ok: false, reason: expect.stringContaining('unbalanced span') });
-    expect(toast.error).toHaveBeenCalledWith(expect.stringMatching(/^Couldn't add the shape/));
+    expect(toast.error).toHaveBeenCalledWith(expect.stringMatching(/^Not saved\. Couldn't add the shape/));
     expect(peekLocalPendingSelection()).toBeNull();
     // Guard must not stay stuck after the failure.
     writeInsert.mockResolvedValue({ success: true, insertedLine: 13, file: PAGE });
@@ -531,5 +531,34 @@ describe('cross-file draw (instance edits never write the master)', () => {
     const res = await insertLocalDrawnElement(args());
     expect(res.ok).toBe(true);
     expect(refusals).toEqual([]);
+  });
+});
+
+// Bug 14: a free layer (`absolute left/top`) keeps its own place, so file
+// order only decides stacking — a rectangle drawn beside an earlier one must
+// not be written before it.
+describe('insertLocalDrawnElement — free layers append in draw order', () => {
+  const first = scanned({
+    key: `${PAGE}:13:5`, tagName: 'div', parentKey: sectionEl.key,
+    sourceLocation: { file: PAGE, line: 13, column: 5 },
+    rect: { top: 100, left: 0, width: 100, height: 100 },
+  });
+  const scan = [mainEl, sectionEl, first];
+  const free = {
+    tag: 'div',
+    classes: 'w-[100px] h-[100px] fill-gray-200 absolute left-[400px] top-[100px]',
+    textContent: '',
+    parentKey: sectionEl.key,
+    insertIndex: 0, // a sibling at the SAME top, drawn second
+  };
+
+  it('lands inside-end of the container, not before the earlier sibling', async () => {
+    await insertLocalDrawnElement(args({ draw: free, scannedElements: scan }));
+    expect(writeInsert).toHaveBeenLastCalledWith({ file: PAGE, line: 12, column: 3 }, expect.any(String), 'inside-end', expect.anything());
+  });
+
+  it('a flow draw still lands at the drawn slot', async () => {
+    await insertLocalDrawnElement(args({ draw: { ...free, classes: 'w-[100px] h-[100px]' }, scannedElements: scan }));
+    expect(writeInsert).toHaveBeenLastCalledWith({ file: PAGE, line: 13, column: 5 }, expect.any(String), 'before', expect.anything());
   });
 });

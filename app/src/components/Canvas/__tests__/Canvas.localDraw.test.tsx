@@ -19,6 +19,7 @@ const PAGE_FILE = 'src/pages/index.astro';
 const h = vi.hoisted(() => ({
   onElementCreated: null as null | ((r: unknown) => Promise<void> | void),
   dispatch: vi.fn(),
+  clearSelection: vi.fn(),
   takeSnapshot: vi.fn(),
   insertLocal: vi.fn(async () => ({ ok: true }) as { ok: boolean }),
 }));
@@ -66,7 +67,7 @@ vi.mock('@/store/hooks', async () => {
 import * as mockedSelectors from '@/store/selectors';
 vi.mock('@/context', () => ({
   useDropIndicator: () => ({ dropIndicator: { isVisible: false, top: 0 } }),
-  useSelectionContext: () => ({ clearSelection: vi.fn(), select: vi.fn() }),
+  useSelectionContext: () => ({ clearSelection: h.clearSelection, select: vi.fn() }),
   useTool: () => ({ activeTool: 'frame' }),
 }));
 vi.mock('@/context/SelectionContext', () => ({
@@ -150,6 +151,21 @@ describe('Canvas draw commit wiring', () => {
       expect.objectContaining({ type: 'ADD_DRAWN_ELEMENT' }),
     );
     expect(h.takeSnapshot).not.toHaveBeenCalled();
+  });
+
+  it('clears the previous selection before a pending local draw can expose its actions', async () => {
+    let finish!: (value: { ok: boolean }) => void;
+    h.insertLocal.mockImplementationOnce(() => {
+      // A stalled acceptance must never leave Make targeting the previous Div.
+      expect(h.clearSelection).toHaveBeenCalledTimes(1);
+      return new Promise(resolve => { finish = resolve; });
+    });
+    render(<Canvas activeDragId={null} localInstance={runningLocal} currentPageFile={PAGE_FILE} />);
+    let pending: Promise<void> | void;
+    act(() => { pending = h.onElementCreated!({ ...drawResult, tag: 'p', textContent: 'Type here' }); });
+    expect(h.clearSelection).toHaveBeenCalledTimes(1);
+    await act(async () => { finish({ ok: true }); await pending; });
+    expect(h.clearSelection).toHaveBeenCalledTimes(1);
   });
 
   // Filmstrip 2026-11-08: the box vanished on mouseup and the element showed

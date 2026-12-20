@@ -487,7 +487,8 @@
         allAncestors.push(current);
       }
 
-      if (this.isTrackedElement(current)) {
+      // The inside of an svg (path, g, a nested svg) is never a layer row, so a click on it selects the shape that holds it.
+      if (this.isTrackedElement(current) && SKIP_TAGS.indexOf(tagName) === -1 && !current.ownerSVGElement && !this.isShapeSvg(current)) {
         editableAncestors.push(current);
       }
       current = current.parentElement;
@@ -527,6 +528,8 @@
     // (the Astro page wrapper with [pageId].astro in its key)
     for (var j = editableAncestors.length - 1; j >= 0; j--) {
       var ancestorKey = this.getElementKey(editableAncestors[j]);
+      // A component page's artboard is its page: a click on a layer selects the layer, as on a Figma frame. Only a click on the bare artboard selects it.
+      if (j > 0 && j === editableAncestors.length - 1 && ancestorKey && ancestorKey.indexOf('src/component-pages/') === 0) continue;
       if (!ancestorKey || !ancestorKey.includes('[pageId].astro')) {
         return editableAncestors[j];
       }
@@ -708,6 +711,19 @@ IFrameBridge.prototype.requireElement = function(key, warnMsg) {
            element.getAttribute('data-blog-source') === 'pagination';
   };
 
+  // The svg a drawn shape's wrapper holds (written by the draw tools as width and height 100%). The wrapper is the layer.
+  IFrameBridge.prototype.isShapeSvg = function(element) {
+    return element.tagName.toLowerCase() === 'svg' && element.getAttribute('preserveAspectRatio') === 'none' &&
+      element.getAttribute('width') === '100%' && element.getAttribute('height') === '100%';
+  };
+
+  // An svg the scan never reports as a row: nested inside another svg, a drawn
+  // shape's own svg, or one a drawn wrapper owns.
+  IFrameBridge.prototype.isInternalSvg = function(element) {
+    return element.ownerSVGElement || this.isShapeSvg(element) ||
+      (element.closest && element.closest('[data-drawn]'));
+  };
+
   IFrameBridge.prototype.isTrackedElement = function(element) {
     if (this.isBlogChrome(element)) return false;
     return element.hasAttribute('data-key') ||
@@ -755,6 +771,9 @@ IFrameBridge.prototype.findAncestorWithInstanceChildKey = function(element) {
 
 IFrameBridge.prototype.getParentDisplay = function(element) {
     if (!element.parentElement) return null;
+    // The preview artboard's grid is editor scenery. Its placement controls
+    // would otherwise offer to write grid rows/columns onto the component.
+    if (element.parentElement === document.body && document.body.hasAttribute('data-sq-artboard')) return null;
     return window.getComputedStyle(element.parentElement).display;
   };
 
@@ -2011,8 +2030,7 @@ IFrameBridge.prototype.updateAttribute = function(element, attr, value) {
         // svg is scannable ONLY as a content root: nested <svg> (ownerSVGElement
         // set) stays internal, and drawn-shape wrappers (data-drawn) own their
         // inline svg — keying it would break pen/shape editing.
-        if (tagName === 'svg' && (el.ownerSVGElement ||
-            (el.closest && el.closest('[data-drawn]')))) continue;
+        if (tagName === 'svg' && this.isInternalSvg(el)) continue;
         // View-slot scenery: the placeholder ROOT is reported (as a slot row);
         // its inline-styled children are scenery and never rows.
         if (el.closest && el.closest('[data-sq-view-slot]') && !el.hasAttribute('data-sq-view-slot')) continue;
@@ -2237,6 +2255,8 @@ IFrameBridge.prototype.updateAttribute = function(element, attr, value) {
             })(),
             tagName: reportedTagName,
             classes: scannedClasses,
+            // A saved shape's wrapper: it holds the inline svg the draw tools write.
+            isShape: !!(element.firstElementChild && self.isShapeSvg(element.firstElementChild)) || undefined,
             layout: layout,
             sourceLocation: srcLoc,
             // task-148 item 7 — the invocation tag that placed this element's
@@ -2262,6 +2282,7 @@ IFrameBridge.prototype.updateAttribute = function(element, attr, value) {
             } : undefined,
             componentName: slotComponentName || undefined,
             componentSrc: element.getAttribute('data-sq-component-src') || undefined,
+            setName: element.getAttribute('data-sq-set') || undefined,
             slotName: isLayoutSlot ? (element.getAttribute('name') || '') : undefined,
             // The src VALUE, not the old hasSrc boolean (task-186 FIX-2).
             // '' still answers "is this img empty?" for the canvas receiver
@@ -2414,8 +2435,7 @@ IFrameBridge.prototype.updateAttribute = function(element, attr, value) {
     // not consume a repeat index here, or the `#N` keys drift apart.
     if (SKIP_TAGS.indexOf(tag) !== -1) return;
     if (el.hasAttribute('data-slot-placeholder')) return;
-    if (tag === 'svg' && (el.ownerSVGElement ||
-        (el.closest && el.closest('[data-drawn]')))) return;
+    if (tag === 'svg' && self.isInternalSvg(el)) return;
     var src = el.getAttribute('data-sq-source');
     if (!src) return;
     // Same composition + repeat counting as scanElements/resolveSourceKey:
@@ -4796,7 +4816,9 @@ IFrameBridge.prototype.handleDrillDown = function(event, target, key) {
     if (!childTarget || childTarget === target) return false;
 
     var payload = this.buildElementPayload(childTarget, {
-      isDoubleClick: false,
+      // The element the double click landed on, one level deeper: the host
+      // starts text editing when it is a text element.
+      isDoubleClick: true,
       isDirectSelect: false,
       isOutsideContext: false,
       drillDownContext: key
@@ -5581,6 +5603,13 @@ IFrameBridge.prototype.handleSetMediaDemo = function(payload) {
     // re-sends with the same mode and a new height.
     var height = payload && payload.designViewportHeight;
     var validHeight = typeof height === 'number' && isFinite(height) && height > 0;
+    // The viewer owns this style. A file's @sq-backdrop has higher specificity.
+    if (payload && payload.artboardBackground !== undefined && document.body.hasAttribute('data-sq-artboard')) {
+      var style = document.getElementById('sq-artboard-background');
+      var color = payload.artboardBackground;
+      if (style) style.textContent = typeof color === 'string' && /^#(?:[a-f0-9]{6}|[a-f0-9]{8})$/i.test(color)
+        ? ':where(html,body){background:' + color + ' !important}' : '';
+    }
     if (newMode !== this.mode) {
       this.mode = newMode;
       if (this.mode === 'design') {
@@ -5834,8 +5863,22 @@ IFrameBridge.prototype.handleSetMediaDemo = function(payload) {
         return;
       }
 
+      // Only the isolated component document has an editable artboard.
+      if ((event.target === document.body || event.target === document.documentElement)
+          && document.body.hasAttribute('data-sq-artboard')) {
+        this.lastClickKey = null;
+        this.lastClickTime = 0;
+        if (!event.shiftKey) this.sendToParent({ type: 'ARTBOARD_CLICK', payload: {} });
+        return;
+      }
+
       var isDirectSelect = event.metaKey || event.ctrlKey;
       var isShift = !!event.shiftKey; // multi-select toggle: the host decides, the bridge never drills
+      // The host forwards a double click it swallowed (selection overlay) as
+      // SIMULATE_CLICK isDoubleClick -> detail 2; a real click carries its own.
+      // It only flags the gesture — the target still resolves by context, so a
+      // double click goes one level deeper, never straight to the innermost tag.
+      var hintedDoubleClick = (event.detail || 0) >= 2;
       var blogCtx = this._resolveBlogClickContext(event.target);
 
       var target = this.findEditableElement(blogCtx.resolvedTarget, true, isDirectSelect);
@@ -5848,7 +5891,7 @@ IFrameBridge.prototype.handleSetMediaDemo = function(payload) {
       event.stopPropagation();
 
       var now = Date.now();
-      var isDoubleClick = (key === this.lastClickKey) && (now - this.lastClickTime < DOUBLE_CLICK_THRESHOLD_MS);
+      var isDoubleClick = hintedDoubleClick || ((key === this.lastClickKey) && (now - this.lastClickTime < DOUBLE_CLICK_THRESHOLD_MS));
       this.lastClickKey = key;
       this.lastClickTime = now;
 

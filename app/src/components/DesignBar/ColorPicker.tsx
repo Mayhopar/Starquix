@@ -36,6 +36,8 @@ interface ColorPickerProps {
    * values (task-094 B4/D6).
    */
   computedHex?: string;
+  /** Full-width fields can align the palette with both edges of the trigger. */
+  paletteWidth?: number | 'trigger';
   /** Additional class names for the container */
   className?: string;
   /** Several elements selected with different colours: the trigger reads "Mixed" (no swatch, no inherited hex). */
@@ -103,6 +105,7 @@ export const ColorPicker: React.FC<ColorPickerProps> = ({
   prefix = 'bg',
   placeholder = 'Select color',
   computedHex: computedHexProp,
+  paletteWidth = 280,
   className = '',
   mixed = false,
 }) => {
@@ -226,7 +229,7 @@ export const ColorPicker: React.FC<ColorPickerProps> = ({
         onClose={handleClose}
         triggerRef={triggerRef}
         placement="bottom-start"
-        width={280}
+        width={paletteWidth}
         maxHeight={360}
       >
         {/* padding lives INSIDE the scroll area — on the popover frame it gets

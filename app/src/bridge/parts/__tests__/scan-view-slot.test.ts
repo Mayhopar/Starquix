@@ -12,6 +12,7 @@ import { mountBridgeForTest, resetHarnessDom, type HarnessBridge } from './harne
 type ScannedEl = {
   key: string;
   parentKey: string | null;
+  parentDisplay: string | null;
   tagName: string;
   slotName?: string;
 };
@@ -27,8 +28,22 @@ function runScan(bridge: HarnessBridge): ScannedEl[] {
   return scanned?.payload?.elements ?? [];
 }
 
-describe('scan reports data-sq-view-slot as a slot row without its scenery', () => {
+describe('component view scan', () => {
   beforeEach(() => resetHarnessDom());
+
+  it('hides artboard grid placement controls but keeps the component’s own grid editable', () => {
+    document.body.setAttribute('data-sq-artboard', '');
+    document.body.style.display = 'grid';
+    try {
+      document.body.innerHTML = '<div data-key="src/components/Card.astro:1:1" style="display:grid">' +
+        '<span data-key="src/components/Card.astro:2:1">Text</span></div>';
+      const elements = runScan(mountBridgeForTest());
+      expect(elements.map(el => el.parentDisplay)).toEqual([null, 'grid']);
+    } finally {
+      document.body.removeAttribute('data-sq-artboard');
+      document.body.style.removeProperty('display');
+    }
+  });
 
   it('placeholder root is a slot row; children are excluded', () => {
     document.body.innerHTML =

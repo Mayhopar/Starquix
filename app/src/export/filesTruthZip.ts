@@ -9,6 +9,7 @@ import { inspectAcceptedProject } from '@/services/durableEdits/acceptance';
 import { selectProjectId } from '@/store/selectors';
 import { parseKey } from '@/store/types';
 import { assertNoUnpushedInstanceOverlays, InstanceOverlayExportError } from './instanceOverlayGuard';
+import { isComponentPageFile } from '@/utils/componentPages';
 
 /** The copy ids the site's pages render (hooks/useLocalInstance renderedCopyIds), armed by the Editor while its
  *  instance runs. */
@@ -47,7 +48,9 @@ export async function buildFilesTruthZip(projectId: string, doc: Y.Doc): Promise
   const zip = new JSZip();
   for (const r of rows) {
     const safe = r.path.replace(/\\/g, '/').split('/').filter((p) => p && p !== '..' && p !== '.').join('/');
-    if (!safe || safe.startsWith('node_modules/') || safe.startsWith('.sq/')) continue;
+    // A component page is editor workspace: it never ships (2026-12-18). The
+    // components made on it are ordinary files and ship as they are.
+    if (!safe || safe.startsWith('node_modules/') || safe.startsWith('.sq/') || isComponentPageFile(safe)) continue;
     zip.file(safe, r.content);
   }
   return zip.generateAsync({ type: 'blob' });
@@ -75,7 +78,7 @@ export async function projectFilesAsArtifacts(projectId: string, projectName: st
 }> {
   const rows = await readExportRows(projectId, doc);
   if (rows.length === 0) throw new Error('Project has no files');
-  const binaries = rows.filter((r) => !r.path.startsWith('node_modules/') && !r.path.startsWith('.sq/'))
+  const binaries = rows.filter((r) => !r.path.startsWith('node_modules/') && !r.path.startsWith('.sq/') && !isComponentPageFile(r.path))
     .map((r) => ({ path: r.path, data: r.content }));
   return { projectName, files: [], binaries };
 }

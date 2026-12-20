@@ -153,8 +153,7 @@ export const BRIDGE_SCANNING = `
         // svg is scannable ONLY as a content root: nested <svg> (ownerSVGElement
         // set) stays internal, and drawn-shape wrappers (data-drawn) own their
         // inline svg — keying it would break pen/shape editing.
-        if (tagName === 'svg' && (el.ownerSVGElement ||
-            (el.closest && el.closest('[data-drawn]')))) continue;
+        if (tagName === 'svg' && this.isInternalSvg(el)) continue;
         // View-slot scenery: the placeholder ROOT is reported (as a slot row);
         // its inline-styled children are scenery and never rows.
         if (el.closest && el.closest('[data-sq-view-slot]') && !el.hasAttribute('data-sq-view-slot')) continue;
@@ -379,6 +378,8 @@ export const BRIDGE_SCANNING = `
             })(),
             tagName: reportedTagName,
             classes: scannedClasses,
+            // A saved shape's wrapper: it holds the inline svg the draw tools write.
+            isShape: !!(element.firstElementChild && self.isShapeSvg(element.firstElementChild)) || undefined,
             layout: layout,
             sourceLocation: srcLoc,
             // task-148 item 7 — the invocation tag that placed this element's
@@ -404,6 +405,7 @@ export const BRIDGE_SCANNING = `
             } : undefined,
             componentName: slotComponentName || undefined,
             componentSrc: element.getAttribute('data-sq-component-src') || undefined,
+            setName: element.getAttribute('data-sq-set') || undefined,
             slotName: isLayoutSlot ? (element.getAttribute('name') || '') : undefined,
             // The src VALUE, not the old hasSrc boolean (task-186 FIX-2).
             // '' still answers "is this img empty?" for the canvas receiver
@@ -556,8 +558,7 @@ export const BRIDGE_SCANNING = `
     // not consume a repeat index here, or the \`#N\` keys drift apart.
     if (SKIP_TAGS.indexOf(tag) !== -1) return;
     if (el.hasAttribute('data-slot-placeholder')) return;
-    if (tag === 'svg' && (el.ownerSVGElement ||
-        (el.closest && el.closest('[data-drawn]')))) return;
+    if (tag === 'svg' && self.isInternalSvg(el)) return;
     var src = el.getAttribute('data-sq-source');
     if (!src) return;
     // Same composition + repeat counting as scanElements/resolveSourceKey:

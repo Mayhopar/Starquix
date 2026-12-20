@@ -64,3 +64,19 @@ describe('VideoBlock finite feedback and operation ownership', () => {
     expect(h.sync).toHaveBeenCalledWith('video-a', 'src', '/uploaded.mp4');
   });
 });
+
+
+import { EditabilityContext } from '../../EditabilityBoundary';
+import { unavailableCapabilities } from '../../../../../../preview-template/src/plugins/sq-editable-capabilities.js';
+it.each(['src', 'classes'] as const)('disables only video %s controls', field => {
+  const caps = unavailableCapabilities('dynamic-expression', 'Code owns this field');
+  caps.fields[field === 'src' ? 'classes' : 'src'] = { writable: true, writer: 'literal', spans: [], grammar: 'literal' };
+  const { container } = render(<EditabilityContext.Provider value={caps}><VideoBlock {...props} /></EditabilityContext.Provider>);
+  const source = screen.getByRole('textbox', { name: 'Source URL' });
+  const fit = screen.getByText('Cover').closest('button')!;
+  expect(source.closest('fieldset')!.disabled).toBe(field === 'src');
+  expect(container.querySelector('input[type="file"]')!.closest('fieldset')!.disabled).toBe(field === 'src');
+  expect(fit.closest('fieldset')!.disabled).toBe(field === 'classes');
+  fireEvent.click(fit);
+  expect(props.onClassesChange).toHaveBeenCalledTimes(field === 'classes' ? 0 : 1);
+});

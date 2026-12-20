@@ -74,6 +74,21 @@ const scaleShown = () => Number(screen.getByTestId('zoom-chip').dataset.scale);
 beforeEach(() => { ctxState.breakpoint = 'xl'; ctxState.currentPageId = 'page-1'; ctxState.isPreview = false; });
 
 describe('Canvas auto-fit', () => {
+  it('centers a component on its design screen and restores the page view on return', () => {
+    const canvas = (path: string) => <Canvas activeDragId={null} localInstance={runningLocal} iframeRef={iframeRef} currentPagePath={path} />;
+    const { container, rerender } = render(canvas('/'));
+    sizedCanvas(container);
+    ctxState.currentPageId = 'page-2';
+    rerender(canvas('/about'));
+    const content = container.querySelector<HTMLElement>('#canvas-content')!;
+    const pageView = content.style.transform;
+    rerender(canvas('/__sq_component_view/src/components/DownloadButton.astro'));
+    const fit = fitView({ canvasWidth: CANVAS.width, canvasHeight: CANVAS.height, viewportWidth: 1280, frameHeight: 900 });
+    expect(content.style.transform).toBe(`translate(${fit.x}px, ${fit.y}px) scale(${fit.scale})`);
+    rerender(canvas('/about'));
+    expect(content.style.transform).toBe(pageView);
+  });
+
   it('fits the whole artboard into the canvas on page switch (never above 100%)', () => {
     const { container, rerender } = render(<Canvas activeDragId={null} localInstance={runningLocal} iframeRef={iframeRef} />);
     sizedCanvas(container);

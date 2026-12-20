@@ -68,7 +68,7 @@ function unblockIframes(): void {
 }
 
 /** A press that never became a drag reaches the iframe as a click: it selects a child or enters a context. */
-function forwardClick(e: MouseEvent, scale: number): void {
+function forwardClick(e: MouseEvent, scale: number, isDoubleClick = false): void {
   const iframe = document.querySelector('iframe[data-viewport]') as HTMLIFrameElement | null;
   if (!iframe?.contentWindow) return;
   const box = iframe.getBoundingClientRect();
@@ -80,7 +80,7 @@ function forwardClick(e: MouseEvent, scale: number): void {
       metaKey: e.metaKey,
       ctrlKey: e.ctrlKey,
       shiftKey: e.shiftKey,
-      isDoubleClick: false,
+      isDoubleClick,
     },
   }, '*');
 }
@@ -95,14 +95,16 @@ interface SelectionOverlayProps {
   containerOffset: { x: number; y: number };
   /** Whether a drag operation is in progress (hides hover overlay) */
   isDragging?: boolean;
-  /** Callback when resize completes with new dimensions */
-  onResize?: (width: number, height: number) => void;
+  /** Callback when resize completes with new dimensions (offset: how far the west/north edges moved) */
+  onResize?: (width: number, height: number, offset?: { x: number; y: number }) => void;
   /** Callback during resize drag for live preview */
-  onResizeLive?: (width: number, height: number) => void;
+  onResizeLive?: (width: number, height: number, offset?: { x: number; y: number }) => void;
   /** Whether the selected element can be moved by dragging (drawn elements) */
   isMovable?: boolean;
   /** Callback when move completes with delta in iframe coordinates */
   onMove?: (deltaX: number, deltaY: number) => void;
+  /** Callback during a move drag — the element itself follows the pointer. */
+  onMoveLive?: (deltaX: number, deltaY: number) => void;
   /** Whether the selected element supports flow drag reorder */
   isFlowDraggable?: boolean;
   /** Callback to start a flow drag -- sends coordinates to iframe */
@@ -138,8 +140,8 @@ interface SelectionOverlayProps {
 // so they never need to be recreated.
 type PropsSnapshot = Pick<
   SelectionOverlayProps,
-  | 'selectedRect' | 'containerOffset' | 'scale'
-  | 'onResize' | 'onResizeLive' | 'onMove'
+  | 'selectedRect' | 'containerOffset' | 'scale' | 'isMovable'
+  | 'onResize' | 'onResizeLive' | 'onMove' | 'onMoveLive'
   | 'onFlowDragStart' | 'onFlowDragMove' | 'onFlowDragEnd'
   | 'gridGeometry' | 'selectedGridCell' | 'onGridSpanChange'
 >;
@@ -154,6 +156,7 @@ export const SelectionOverlay = memo(function SelectionOverlay({
   onResizeLive,
   isMovable = false,
   onMove,
+  onMoveLive,
   isFlowDraggable = false,
   onFlowDragStart,
   onFlowDragMove,
@@ -172,21 +175,23 @@ export const SelectionOverlay = memo(function SelectionOverlay({
   const [isResizing, setIsResizing] = useState(false);
 
   const isDraggingRef = useRef(false);
-  const currentSizeRef = useRef<{ width: number; height: number } | null>(null);
+  const currentSizeRef = useRef<{ width: number; height: number; offsetX: number; offsetY: number } | null>(null);
   const cleanupRef = useRef<(() => void) | null>(null);
   const rafIdRef = useRef<number>(0);
+  // rAF id for coalesced move-drag previews.
+  const moveRafRef = useRef<number>(0);
   // task-120 (5.1): rAF id for coalesced flow-drag move dispatches.
   const flowRafRef = useRef<number>(0);
 
   // Single ref for all props that drag handlers need at event time
   const propsRef = useRef<PropsSnapshot>({
-    selectedRect, containerOffset, scale,
-    onResize, onResizeLive, onMove, onFlowDragStart, onFlowDragMove, onFlowDragEnd,
+    selectedRect, containerOffset, scale, isMovable,
+    onResize, onResizeLive, onMove, onMoveLive, onFlowDragStart, onFlowDragMove, onFlowDragEnd,
     gridGeometry, selectedGridCell, onGridSpanChange,
   });
   propsRef.current = {
-    selectedRect, containerOffset, scale,
-    onResize, onResizeLive, onMove, onFlowDragStart, onFlowDragMove, onFlowDragEnd,
+    selectedRect, containerOffset, scale, isMovable,
+    onResize, onResizeLive, onMove, onMoveLive, onFlowDragStart, onFlowDragMove, onFlowDragEnd,
     gridGeometry, selectedGridCell, onGridSpanChange,
   };
 
@@ -268,7 +273,7 @@ export const SelectionOverlay = memo(function SelectionOverlay({
       const startWidth = Math.round(rect.width);
       const startHeight = Math.round(rect.height);
 
-      currentSizeRef.current = { width: startWidth, height: startHeight };
+      currentSizeRef.current = { width: startWidth, height: startHeight, offsetX: 0, offsetY: 0 };
       const dir = hasDirection(handle);
 
       startDragSession({
@@ -342,7 +347,7 @@ export const SelectionOverlay = memo(function SelectionOverlay({
 
           const w = Math.round(newWidth);
           const h = Math.round(newHeight);
-          currentSizeRef.current = { width: w, height: h };
+          currentSizeRef.current = { width: w, height: h, offsetX, offsetY };
 
           // Direct DOM update -- no React re-render
           if (overlayRef.current) {
@@ -359,7 +364,7 @@ export const SelectionOverlay = memo(function SelectionOverlay({
           if (rafIdRef.current) cancelAnimationFrame(rafIdRef.current);
           rafIdRef.current = requestAnimationFrame(() => {
             rafIdRef.current = 0;
-            p.onResizeLive?.(w, h);
+            p.onResizeLive?.(w, h, { x: offsetX, y: offsetY });
           });
         },
         onDragEnd() {
@@ -398,7 +403,7 @@ export const SelectionOverlay = memo(function SelectionOverlay({
 
             p.onGridSpanChange(`col-span-${colSpan}`, `row-span-${rowSpan}`, handle);
           } else if (finalSize && p.onResize) {
-            p.onResize(finalSize.width, finalSize.height);
+            p.onResize(finalSize.width, finalSize.height, { x: finalSize.offsetX, y: finalSize.offsetY });
           }
 
           setIsResizing(false);
@@ -437,14 +442,24 @@ export const SelectionOverlay = memo(function SelectionOverlay({
             overlayRef.current.style.left = `${rect.left + deltaX + p.containerOffset.x}px`;
             overlayRef.current.style.top = `${rect.top + deltaY + p.containerOffset.y}px`;
           }
+          // The element itself follows the pointer: one coalesced preview per frame.
+          if (moveRafRef.current) cancelAnimationFrame(moveRafRef.current);
+          moveRafRef.current = requestAnimationFrame(() => {
+            moveRafRef.current = 0;
+            propsRef.current.onMoveLive?.(deltaX, deltaY);
+          });
         },
         onDragEnd(upEvent) {
           const p = propsRef.current;
+          if (moveRafRef.current) { cancelAnimationFrame(moveRafRef.current); moveRafRef.current = 0; }
           const deltaX = (upEvent.clientX - startX) / p.scale;
           const deltaY = (upEvent.clientY - startY) / p.scale;
 
           if (p.onMove && (Math.abs(deltaX) > 1 || Math.abs(deltaY) > 1)) {
             p.onMove(Math.round(deltaX), Math.round(deltaY));
+          } else if (p.isMovable && Math.abs(deltaX) <= 1 && Math.abs(deltaY) <= 1) {
+            // A selected positioned wrapper must still let clicks select its children.
+            forwardClick(upEvent, p.scale);
           }
         },
       });
@@ -617,7 +632,13 @@ export const SelectionOverlay = memo(function SelectionOverlay({
             cursor: motionDrag ? 'move' : isFlowDraggable ? 'default' : undefined,
           }}
           onMouseDown={overlayMouseDown}
-          onDoubleClick={onDoubleClick}
+          onDoubleClick={(e) => {
+            // A pen element keeps its node-edit entry; every other selection
+            // body forwards the double click, so the bridge can start text
+            // editing on the element under the cursor.
+            if (onDoubleClick) { onDoubleClick(); return; }
+            forwardClick(e.nativeEvent, scale, true);
+          }}
         >
           {CORNER_HANDLES.map((handle) => (
             <div
