@@ -31,9 +31,12 @@ describe('planMoveLayer', () => {
     const [change] = planMoveLayer({ pageFile: PAGE, pageSource: page, location: { file: PAGE, line: 4, column: 1 }, dx: 1, dy: 2, rendered: { x: 10, y: 10 } });
     expect(change.afterSource).toBe("---\nimport P from '../components/P.astro';\n---\n<P class=\"absolute left-[11px] top-[12px]\" />\n");
   });
-  it('refuses another file and a site page', () => {
-    expect(() => planMoveLayer({ pageFile: 'src/pages/index.astro', pageSource: source, location: { file: 'src/pages/index.astro', line: 3, column: 1 }, dx: 1, dy: 1, rendered: { x: 0, y: 0 } })).toThrow();
+  it('refuses another file', () => {
     expect(() => planMoveLayer({ pageFile: PAGE, pageSource: source, location: { file: 'src/components/P.astro', line: 3, column: 1 }, dx: 1, dy: 1, rendered: { x: 0, y: 0 } })).toThrow();
+  });
+  it('places a layer of a site page from where it renders', () => {
+    const [change] = planMoveLayer({ pageFile: 'src/pages/index.astro', pageSource: source, location: { file: 'src/pages/index.astro', line: 3, column: 1 }, dx: 1, dy: 1, rendered: { x: 0, y: 0 } });
+    expect(change.afterSource).toContain('<p class="w-4 absolute left-[1px] top-[1px]">One</p>');
   });
 });
 

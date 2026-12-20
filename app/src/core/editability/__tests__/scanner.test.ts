@@ -38,3 +38,20 @@ it.each([
   expect(parsed.endOffset).toBe(source.length);
   expect(parsed.attributes.map(a => source.slice(a.start, a.end))).toEqual([`title={${expression}}`, 'class="p-4"']);
 });
+// Owner 2026-12-19: nothing could be added to a new page ("Not saved. Could not parse element tag").
+// The compiler reports a <meta> inside <head> two characters late; one unread tag locked the whole page.
+it('reads every tag of a new page, the <meta> tags in its <head> included', async () => {
+  const source = "---\nimport '../styles/sq-variables.css';\n---\n<html lang=\"en\">\n  <head>\n    <meta charset=\"utf-8\" />\n    <meta name=\"viewport\" content=\"width=device-width, initial-scale=1\" />\n    <title>New Page</title>\n  </head>\n  <body>\n    <main></main>\n  </body>\n</html>\n";
+  const scan = await scanEditableSource(source);
+  expect(scan.diagnostics).toEqual([]);
+  expect(scan.tags.map(t => source.slice(t.start, t.end))).toEqual(['<html lang="en">', '<head>', '<meta charset="utf-8" />',
+    '<meta name="viewport" content="width=device-width, initial-scale=1" />', '<title>', '<body>', '<main>']);
+});
+// Owner 2026-12-19: his own site opened with every control disabled. The compiler's hint about a
+// <script> with an attribute was read as a parse error and locked the whole page.
+it('keeps a page editable when the compiler only gives a hint', async () => {
+  const source = '<html><head><script type="application/ld+json" set:html={"{}"}></script></head><body><main class="p-4">Hi</main></body></html>\n';
+  const scan = await scanEditableSource(source);
+  expect(scan.diagnostics).toEqual([]);
+  expect(scan.tags.some(t => source.slice(t.start, t.end) === '<main class="p-4">')).toBe(true);
+});

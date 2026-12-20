@@ -66,6 +66,8 @@ export interface ScannedElement {
   legacyKeys?: readonly string[];
   tagName: string;
   classes: string;
+  /** This element is a saved shape's wrapper: it holds an inline shape svg (bridge isShapeSvg). */
+  isShape?: boolean;
   /** Computed flex/grid layout; absent for ordinary flow containers. */
   layout?: ContainerLayout;
   sourceLocation?: SourceLocation;
@@ -1013,6 +1015,15 @@ export const SelectionProvider: React.FC<SelectionProviderProps> = ({
           .filter(el => el.parentKey === null)
           .map(el => el.key);
         newExpandedNodes = new Set(rootKeys);
+      }
+
+      // A scan whose keys are ALL new (a renamed component page: every key carries the file path) leaves nothing
+      // expanded, so the tree shows only its roots and the layers inside them vanish until each is opened by
+      // hand. Nothing the user had expanded survives, so fall back to the initial-load rule and expand the roots.
+      if (newExpandedNodes.size > 0 && !elements.some(el => newExpandedNodes.has(el.key))) {
+        const merged = new Set(newExpandedNodes);
+        for (const el of elements) if (el.parentKey === null) merged.add(el.key);
+        newExpandedNodes = merged;
       }
 
       // Auto-expand drawn parent elements so nested drawn children are visible.

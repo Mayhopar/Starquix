@@ -389,6 +389,11 @@ export const BRIDGE_EVENTS = `
 
       var isDirectSelect = event.metaKey || event.ctrlKey;
       var isShift = !!event.shiftKey; // multi-select toggle: the host decides, the bridge never drills
+      // The host forwards a double click it swallowed (selection overlay) as
+      // SIMULATE_CLICK isDoubleClick -> detail 2; a real click carries its own.
+      // It only flags the gesture — the target still resolves by context, so a
+      // double click goes one level deeper, never straight to the innermost tag.
+      var hintedDoubleClick = (event.detail || 0) >= 2;
       var blogCtx = this._resolveBlogClickContext(event.target);
 
       var target = this.findEditableElement(blogCtx.resolvedTarget, true, isDirectSelect);
@@ -401,7 +406,7 @@ export const BRIDGE_EVENTS = `
       event.stopPropagation();
 
       var now = Date.now();
-      var isDoubleClick = (key === this.lastClickKey) && (now - this.lastClickTime < DOUBLE_CLICK_THRESHOLD_MS);
+      var isDoubleClick = hintedDoubleClick || ((key === this.lastClickKey) && (now - this.lastClickTime < DOUBLE_CLICK_THRESHOLD_MS));
       this.lastClickKey = key;
       this.lastClickTime = now;
 

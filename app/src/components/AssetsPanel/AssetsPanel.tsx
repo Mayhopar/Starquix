@@ -1238,15 +1238,22 @@ export function AssetsPanel({ activeComponentPath, onSelectComponent, onClearCom
         // the component-file endpoint only knows src/components.
         const projectId = doc.getMap('meta').get('projectId');
         if (typeof projectId !== 'string' || !projectId) return;
+        const component = item.component;
+        const pagePath = component.path;
         takeSnapshot();
-        void renameComponentPage(projectId, item.component.path, newName, claimSnapshot()).then(renamed => {
-          if (renamed.ok) refresh(); else toast.error(renamed.reason);
+        void renameComponentPage(projectId, pagePath, newName, claimSnapshot()).then(renamed => {
+          if (!renamed.ok) { toast.error(renamed.reason); return; }
+          refresh();
+          // The open view AND the open Assets row are keyed by FILE path: the old path is gone, so its route 404s
+          // and the row that holds the layer tree no longer matches. Follow the file to its new path — the same
+          // call a click on the row makes.
+          if (activeComponentPath === pagePath) onSelectComponent({ ...component, path: renamed.path });
         });
         return;
       }
       void renameComponent(item.component.path, item.name, newName);
     }
-  }, [canEditTree, itemById, treeItems, treeRootIds, manifest, commitManifest, rekeyUiState, renameComponent, doc, takeSnapshot, claimSnapshot, refresh]);
+  }, [canEditTree, itemById, treeItems, treeRootIds, manifest, commitManifest, rekeyUiState, renameComponent, doc, takeSnapshot, claimSnapshot, refresh, activeComponentPath, onSelectComponent]);
 
   /**
    * Every move is one whole-manifest swap. Dropping onto a component row means

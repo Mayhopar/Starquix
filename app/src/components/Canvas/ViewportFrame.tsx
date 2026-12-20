@@ -22,6 +22,7 @@ import { ImageUploadOverlay } from './ImageUploadOverlay';
 import { MultiSelectionRects } from './MultiSelectionRects';
 import { useScannedElements, useScannedElementsRef, useSelectionContext, useRectActions, useTextSelection, type ScannedElement } from '@/context/SelectionContext';
 import { useClassStore } from '@/context';
+import { setClass } from '@/components/DesignBar/utils';
 import { viteClassWriter } from '@/services/ViteClassWriter';
 import { useAgentCanvasKeys } from '@/services/agentCanvasActivity';
 import { getClassWriteBaseline, setClassWriteBaseline } from '@/services/classWriteBaseline';
@@ -348,7 +349,7 @@ export function ViewportFrame({ breakpoint, scale = 1, isDragging = false, isDra
   // High-frequency rect/hover from focused context (avoids re-rendering other consumers)
   const { updateSelectionRect } = useRectActions();
   // ClassStore for registering elements
-  const { registerElement, getClassesFromYjs } = useClassStore();
+  const { registerElement, getClassesFromYjs, setClasses } = useClassStore();
   // Text selection for link editing
   const { setTextSelection, clearTextSelection, isLinkInteractingRef } = useTextSelection();
   // Undo context for taking snapshots before edits and detecting undo/redo
@@ -1840,28 +1841,53 @@ export function ViewportFrame({ breakpoint, scale = 1, isDragging = false, isDra
   // page file is its own, or the usage tag of the component it is the root of.
   const pageLayer = useMemo(() => {
     const pageFile = getLocalPageFile();
-    if (!selectedKey || !isComponentPageFile(pageFile)) return null;
+    if (!selectedKey || !pageFile) return null;
     const byKey = scannedByKey;
     const el = byKey.get(selectedKey);
-    if (!el) return null;
+    // The artboard (the page's root) stays put: its move overlay covered every layer on it and took their clicks.
+    if (!el?.parentKey) return null;
     const location = el.sourceLocation?.file === pageFile ? el.sourceLocation : resolveLocalUsageTarget(selectedKey, byKey, pageFile);
     const parent = el.parentKey ? byKey.get(el.parentKey) : undefined;
-    // Inside a flex or grid parent a layer keeps its place in the layout, unless it is set to Absolute (owner Q1).
-    if (!location || (!el.classes.split(/\s+/).includes('absolute') && parent?.layout)) return null;
-    return { pageFile: pageFile!, location, rendered: { x: el.rect.left - (parent?.rect.left ?? 0), y: el.rect.top - (parent?.rect.top ?? 0) } };
+    const tokens = el.classes.split(/\s+/);
+    const placed = tokens.includes('absolute');
+    if (!location) return null;
+    if (isComponentPageFile(pageFile)) {
+      // Inside a flex or grid parent a layer keeps its place in the layout, unless it is set to Absolute (owner Q1).
+      if (!placed && parent?.layout) return null;
+    } else {
+      // A site page keeps its flow: only a layer the user set to Absolute moves, and only where its
+      // offset means what the drag means — inside a positioned parent, or once it carries an offset of its own.
+      const positionedParent = (parent?.classes ?? '').split(/\s+/).some(t => t === 'relative' || t === 'absolute' || t === 'fixed' || t === 'sticky');
+      const hasOffset = tokens.some(t => /^(?:left|top)-\[-?\d+px\]$/.test(t));
+      if (!placed || !(positionedParent || hasOffset)) return null;
+    }
+    return { pageFile, location, rendered: { x: el.rect.left - (parent?.rect.left ?? 0), y: el.rect.top - (parent?.rect.top ?? 0) } };
   }, [selectedKey, scannedByKey]);
   const isSelectedMovable = !!pageLayer || (!!selectedKey && selectedKey.startsWith('drawn-') &&
     (selectedPosition === 'absolute' || selectedPosition === 'fixed'));
+
+  // A handle drag previews on the ELEMENT itself (the bridge's SET_ELEMENT_STYLE), so it follows the
+  // handle live; the committed class write then owns the size and the preview styles are dropped.
+  const previewElementStyles = useCallback((styles: Record<string, string>) => {
+    if (!selectedKey) return;
+    iframeRef.current?.contentWindow?.postMessage({
+      type: 'SET_ELEMENT_STYLE',
+      payload: { key: selectedKey, styles, isLiveResize: true },
+    }, '*');
+  }, [selectedKey]);
 
   // Handle move — absolute/fixed elements change top/left (flow elements drag through handleFlowDrag*)
   const handleMove = useCallback((deltaX: number, deltaY: number) => {
     if (!selectedKey) return;
 
     takeSnapshot();
+    // The live preview ends when the committed write has landed (both page kinds).
+    const settle = () => previewElementStyles({ transform: '' });
 
     if (pageLayer && projectId) {
       void moveLayerOnComponentPage({ projectId, ...pageLayer, dx: deltaX, dy: deltaY, snapshot: claimSnapshot() })
-        .then(result => { if (!result.ok) toast.error(`Not moved. ${result.reason}`); });
+        .then(result => { if (!result.ok) toast.error(`Not moved. ${result.reason}`); })
+        .finally(settle);
       return;
     }
 
@@ -1877,16 +1903,48 @@ export function ViewportFrame({ breakpoint, scale = 1, isDragging = false, isDra
           .replace(/left-\[(-?\d+)px\]/, (_, val: string) => `left-[${parseInt(val) + deltaX}px]`);
 
         if (newClasses !== currentClasses) {
-          dispatch({
+          void Promise.resolve(dispatch({
             type: 'UPDATE_SOURCE_CLASSES',
             sourceKey: selectedKey,
             classes: newClasses,
-          });
+          })).then(settle);
+          return;
         }
       }
-      return;
     }
-  }, [selectedKey, selectedPosition, dispatch, takeSnapshot, doc, pageLayer, projectId, claimSnapshot]);
+    settle();
+  }, [selectedKey, selectedPosition, dispatch, takeSnapshot, doc, pageLayer, projectId, claimSnapshot, previewElementStyles]);
+
+  // The drag preview: ONE path for both page kinds — the element itself follows the pointer.
+  const handleMoveLive = useCallback((deltaX: number, deltaY: number) => {
+    previewElementStyles({ transform: `translate(${deltaX}px, ${deltaY}px)` });
+  }, [previewElementStyles]);
+
+  const handleResizeLive = useCallback((width: number, height: number, offset?: { x: number; y: number }) => {
+    if (!selectedKey) return;
+    const styles: Record<string, string> = { width: `${width}px`, height: `${height}px` };
+    // West/north on an absolutely placed element: the opposite edge stays put, so the element moves with the size.
+    if (offset && /(^|\s)(absolute|fixed)(\s|$)/.test(getClassesFromYjs(selectedKey) ?? '')) {
+      styles.transform = `translate(${offset.x}px, ${offset.y}px)`;
+    }
+    previewElementStyles(styles);
+  }, [previewElementStyles, selectedKey, getClassesFromYjs]);
+
+  // Handle resize — a handle drag reports the new size in px (SelectionOverlay onResize): write w-/h- classes.
+  const handleResize = useCallback((width: number, height: number, offset?: { x: number; y: number }) => {
+    if (!selectedKey) return;
+    const current = getClassesFromYjs(selectedKey) ?? '';
+    let next = setClass(setClass(current, /^w-/, `w-[${width}px]`), /^h-/, `h-[${height}px]`);
+    // West/north on an absolutely placed element: left/top move with the size so the opposite edge stays.
+    if (offset && /(^|\s)(absolute|fixed)(\s|$)/.test(current)) {
+      next = next
+        .replace(/left-\[(-?\d+)px\]/, (_, val: string) => `left-[${parseInt(val) + Math.round(offset.x)}px]`)
+        .replace(/top-\[(-?\d+)px\]/, (_, val: string) => `top-[${parseInt(val) + Math.round(offset.y)}px]`);
+    }
+    const settle = () => previewElementStyles({ width: '', height: '', transform: '' });
+    if (next !== current) void setClasses(selectedKey, next).then(settle);
+    else settle();
+  }, [selectedKey, getClassesFromYjs, setClasses, previewElementStyles]);
 
   // Flow drag: forward coordinates to iframe, process drop result
   const handleFlowDragStart = useCallback((iframeX: number, iframeY: number) => {
@@ -2526,6 +2584,7 @@ export function ViewportFrame({ breakpoint, scale = 1, isDragging = false, isDra
           isDragging={isDragging}
           isMovable={isSelectedMovable}
           onMove={handleMove}
+          onMoveLive={handleMoveLive}
           isFlowDraggable={isFlowDraggable}
           onFlowDragStart={handleFlowDragStart}
           onFlowDragMove={handleFlowDragMove}
@@ -2535,6 +2594,8 @@ export function ViewportFrame({ breakpoint, scale = 1, isDragging = false, isDra
           onGridSpanChange={handleGridSpanChange}
           onResizeStart={handleResizeStart}
           onResizeEnd={handleResizeEnd}
+          onResize={handleResize}
+          onResizeLive={handleResizeLive}
           variant={selectedVariant}
           onDoubleClick={handlePenEditDoubleClick}
           lock={selectedLock}

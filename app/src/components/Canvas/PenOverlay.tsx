@@ -37,6 +37,8 @@ export interface PenPathResult {
   staticMarkup: string;
   /** PenPath JSON (normalized, bbox origin at 0,0). */
   penPath: string;
+  /** Where the path was drawn (iframe coords) — the placement classes a shape tool gets. */
+  origin?: { x: number; y: number };
 }
 
 export interface PenEditResult {
@@ -170,6 +172,7 @@ export const PenOverlay = memo(function PenOverlay({
         penPath: JSON.stringify(n.path),
         parentKey: insertion.parentKey,
         insertIndex: insertion.insertIndex,
+        origin: { x: n.x, y: n.y },
       });
       setDrawState(initialDrawState());
       setActiveTool('select');

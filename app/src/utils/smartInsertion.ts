@@ -45,6 +45,12 @@ export function findInsertionTarget(
     // (which bake + export already treat as top-level) instead of the wrapper key
     // (which the editor bake silently drops). task-078.
     if (isWrapperKey(el.key)) return false;
+    // The page's own <body> spans the whole viewport, so on a page that uses a
+    // layout it is the ONLY container under a draw on empty canvas — and its
+    // source lives in the layout file, which a page view may never write
+    // (utils/localWriteScope.ts). Like the infra wrapper above it is never a
+    // content parent: a blank-canvas draw maps to parentKey=null (page root).
+    if (el.tagName?.toLowerCase() === 'body') return false;
     // Only a tag that can hold children parents a draw — the Layers drop rule.
     // A frame drawn over an <h1>, <a>, <img> nested INSIDE it (audit #28); a
     // literal <slot> spans the whole layout band and swallowed the chrome

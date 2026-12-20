@@ -11,7 +11,6 @@ import type { SourceLocation } from '@/bridge/types';
 import type { DurableFileChange } from './types';
 import { readOpeningTag } from '@/vite-plugin/ast-updater';
 import { replaceOrAddClassAttribute } from '../../../../preview-template/src/plugins/sq-class-ownership.js';
-import { isComponentPageFile } from '@/utils/componentPages';
 import { acceptFileChanges, finishAcceptedFiles } from './fileAcceptance';
 import { readProjectedSourceState } from './projectedSource';
 import type { MutationSnapshot } from '@/store/documentMutation';
@@ -84,7 +83,6 @@ export interface MoveLayerPlanInput {
 /** Plan one drag of a layer on a component page. Pure. */
 export function planMoveLayer(input: MoveLayerPlanInput): DurableFileChange[] {
   const { pageFile, pageSource, location, dx, dy, rendered } = input;
-  if (!isComponentPageFile(pageFile)) throw new Error('Layers move freely only on a component page');
   if (location.file !== pageFile) throw new Error('That layer belongs to another file');
   const afterSource = rewriteOpeningTag(pageSource, location, (tag) => {
     const classes = literalClass(tag);

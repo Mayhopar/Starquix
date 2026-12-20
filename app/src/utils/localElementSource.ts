@@ -1,7 +1,7 @@
 // Source tab reads/writes for the local (files-truth) runtime: the element's
 // bytes come from the PROJECT (`/__sq/local/file`), never the host repo, and a
 // save is ONE durable file-batch (rewriteLocalFile → instance → Dexie + HMR).
-// ponytail: no structural-undo record for a Source-tab save (none existed).
+// A Source-tab save is undoable through the snapshot its caller passes (takeSnapshot + claimSnapshot).
 import { localFetch } from './sqLocalBase';
 import { getElementSource, updateElementSource } from '@/vite-plugin/ast-updater';
 import type { SourceLocation } from '@/core/state/types';
@@ -132,9 +132,9 @@ export async function writeLocalFile(file: string, content: string): Promise<voi
   await rewriteLocalFile(file, () => content);
 }
 
-export async function writeLocalElementSource(file: string, startLine: number, endLine: number, newSource: string): Promise<void> {
+export async function writeLocalElementSource(file: string, startLine: number, endLine: number, newSource: string, snapshot?: FileWriteSnapshot): Promise<void> {
   await rewriteLocalFile(file, (before) => {
     if (before === null) throw new Error(`Could not write ${file}: it does not exist`);
     return updateElementSource(before, startLine, endLine, newSource);
-  });
+  }, snapshot);
 }

@@ -375,7 +375,7 @@ test('D: a drawn layer lands where it was drawn, a drag moves it, one undo puts 
 });
 
 // F3/F4 (Q1): a layer with a parent drags freely unless that parent is flex or grid.
-test('F: a plain layer on the artboard drags freely, a child of a flex box does not', async () => {
+test('F: a plain layer on the artboard drags freely, a child of a flex box does not', async ({}, info) => {
   const temp = await fs.mkdtemp(path.join(os.tmpdir(), 'sq-component-pages-'));
   let app;
   try {
@@ -411,10 +411,37 @@ test('F: a plain layer on the artboard drags freely, a child of a flex box does 
     await drag('Flow one', 50, 30);
     await page.waitForTimeout(3000);
     expect(await readPage()).not.toMatch(/<p class="[^"]*absolute[^"]*">Flow/);
-  } finally {
+  } catch (error) { await fail(app, temp, info, error); }
+  finally {
     await app?.close().catch(() => {});
     await fs.rm(temp, { recursive: true, force: true, maxRetries: 10 });
   }
+});
+
+test('G: a layer of a reopened page takes the click while the artboard is selected', async ({}, info) => {
+  const temp = await fs.mkdtemp(path.join(os.tmpdir(), 'sq-component-pages-'));
+  let app;
+  try {
+    const dir = path.join(temp, 'fixture');
+    await fs.cp(fixture, dir, { recursive: true, filter: f => !f.includes('node_modules') });
+    await fs.mkdir(path.join(dir, 'src/component-pages'), { recursive: true });
+    await fs.writeFile(path.join(dir, 'src/component-pages/Page1.astro'),
+      '---\n// @sq-page-name Page 1\n---\n<div class="relative w-full min-h-screen">\n  <div class="w-[200px] h-[200px] bg-white absolute left-[40px] top-[40px]"></div>\n</div>\n');
+    let page; ({ app, page } = await launch(setupEnv(temp)));
+    const imported = await importProjectFixture(page, 'Component pages G', dir); page = imported.page;
+    const frame = preview(page);
+    await expect(frame.locator('body')).toBeVisible({ timeout: BOOT });
+    await page.getByRole('tab', { name: 'Assets', exact: true }).click();
+    await page.getByText('Page 1', { exact: true }).or(page.locator('input[value="Page 1"]')).first().click();
+    const layer = frame.locator('div.absolute');
+    await expect(layer).toBeVisible({ timeout: BOOT });
+    // The artboard first, then the layer on it.
+    await select(page, frame.locator('div.relative'));
+    await select(page, layer);
+    await page.getByTestId('design-bar').getByText('Classes', { exact: true }).click();
+    await expect(page.getByTestId('design-bar').locator('textarea')).toHaveValue(/absolute left-\[40px\]/, { timeout: 30_000 });
+  } catch (error) { await fail(app, temp, info, error); }
+  finally { await app?.close().catch(() => {}); await fs.rm(temp, { recursive: true, force: true, maxRetries: 10 }); }
 });
 
 test('E: Add variant makes a set, a second variant, the tree names them, a variant drags, undo', async ({}, info) => {
@@ -496,4 +523,552 @@ test('E: Add variant makes a set, a second variant, the tree names them, a varia
     await app?.close().catch(() => {});
     await fs.rm(temp, { recursive: true, force: true });
   }
+});
+
+// Regression (bug 1): dragging a selection resize handle must write the new
+// w-/h- classes into the page file. The overlay drag commits through
+// SelectionOverlay's onResize; ViewportFrame used to pass no onResize at all.
+test('R: a resize handle drag resizes a drawn frame on a component page', async () => {
+  const temp = await fs.mkdtemp(path.join(os.tmpdir(), 'sq-component-pages-'));
+  let app;
+  try {
+    const dir = path.join(temp, 'fixture');
+    await fs.cp(fixture, dir, { recursive: true, filter: f => !f.includes('node_modules') });
+    let page; ({ app, page } = await launch(setupEnv(temp)));
+    const imported = await importProjectFixture(page, 'Component pages R', dir); page = imported.page;
+    const project = path.join(temp, 'projects', imported.id);
+    const pageFile = path.join(project, 'src/component-pages/Page1.astro');
+    const readPage = () => fs.readFile(pageFile, 'utf8');
+    const frame = preview(page);
+    await expect(frame.locator('body')).toBeVisible({ timeout: BOOT });
+    await page.waitForTimeout(5000);
+
+    // A component page with one empty artboard.
+    await page.getByRole('tab', { name: 'Assets', exact: true }).click();
+    await page.getByTitle('New component page', { exact: true }).click();
+    await expect.poll(() => fs.readFile(pageFile, 'utf8').catch(() => null), { timeout: 30_000 }).toContain('@sq-page-name Page 1');
+    await page.waitForTimeout(1500);
+
+    // A frame drawn with the canvas tool.
+    const canvas = await page.locator('iframe[data-viewport]').first().boundingBox();
+    await page.evaluate(() => document.activeElement?.blur?.());
+    await page.keyboard.press('a');
+    await page.mouse.move(canvas.x + 60, canvas.y + 300); await page.mouse.down();
+    await page.mouse.move(canvas.x + 260, canvas.y + 360, { steps: 4 }); await page.mouse.up();
+    await page.keyboard.press('v');
+    await expect.poll(readPage, { timeout: 30_000 }).toMatch(/<(?:div|section)[^>]*h-\[\d+px\]/);
+    const drawn = await readPage();
+
+    // Select it, then drag the south-east handle 60 px right and 40 px down.
+    await select(page, frame.locator('[class*="border-dashed"]').first());
+    const handle = page.locator('[data-handle="se"]').first();
+    await expect(handle).toBeVisible({ timeout: 10_000 });
+    const hb = await handle.boundingBox();
+    const cx = hb.x + hb.width / 2, cy = hb.y + hb.height / 2;
+    await page.mouse.move(cx, cy); await page.mouse.down();
+    await page.mouse.move(cx + 60, cy + 40, { steps: 6 }); await page.mouse.up();
+
+    await expect.poll(readPage, { timeout: 30_000 }).not.toBe(drawn);
+    const resized = await readPage();
+    const size = (source) => /w-\[(\d+)px\] h-\[(\d+)px\]/.exec(source.split('\n').find(l => l.includes('border-dashed')) ?? '');
+    expect(size(resized)?.[1], `w unchanged in ${resized}`).not.toBe(size(drawn)?.[1]);
+    expect(size(resized)?.[2], `h unchanged in ${resized}`).not.toBe(size(drawn)?.[2]);
+  } finally {
+    await app?.close().catch(() => {});
+    await fs.rm(temp, { recursive: true, force: true });
+  }
+});
+
+test('H: a component page already in the project opens at the desktop width', async ({}, info) => {
+  const temp = await fs.mkdtemp(path.join(os.tmpdir(), 'sq-component-pages-'));
+  let app;
+  try {
+    const dir = path.join(temp, 'fixture');
+    await fs.cp(fixture, dir, { recursive: true, filter: f => !f.includes('node_modules') });
+    await fs.mkdir(path.join(dir, 'src/component-pages'), { recursive: true });
+    await fs.writeFile(path.join(dir, 'src/component-pages/Page1.astro'),
+      '---\n// @sq-page-name Page 1\n---\n<div class="relative w-full min-h-screen">\n  <div class="w-[200px] h-[200px] bg-white absolute left-[40px] top-[40px]"></div>\n</div>\n');
+    let page; ({ app, page } = await launch(setupEnv(temp)));
+    const imported = await importProjectFixture(page, 'Component pages H', dir); page = imported.page;
+    const frame = preview(page);
+    await expect(frame.locator('body')).toBeVisible({ timeout: BOOT });
+    await page.getByRole('tab', { name: 'Assets', exact: true }).click();
+    await page.getByText('Page 1', { exact: true }).or(page.locator('input[value="Page 1"]')).first().click();
+    await expect(frame.locator('div.absolute')).toBeVisible({ timeout: BOOT });
+    // The width a page made with "+" opens at: the page is on the canvas at xl, not at base (375).
+    await expect.poll(() => frame.locator('body').evaluate(() => innerWidth), { timeout: 30_000 }).toBe(1280);
+  } catch (error) { await fail(app, temp, info, error); }
+  finally { await app?.close().catch(() => {}); await fs.rm(temp, { recursive: true, force: true, maxRetries: 10 }); }
+});
+
+test('A6: renaming a component page keeps its layer tree', async ({}, info) => {
+  const temp = await fs.mkdtemp(path.join(os.tmpdir(), 'sq-component-pages-'));
+  let app;
+  try {
+    const dir = path.join(temp, 'fixture');
+    await fs.cp(fixture, dir, { recursive: true, filter: f => !f.includes('node_modules') });
+    let page; ({ app, page } = await launch(setupEnv(temp)));
+    const imported = await importProjectFixture(page, 'Component pages A6', dir); page = imported.page; const id = imported.id;
+    const pagesDir = path.join(temp, 'projects', id, 'src/component-pages');
+    const readPage = () => fs.readFile(path.join(pagesDir, 'Page1.astro'), 'utf8').catch(() => null);
+    const frame = preview(page);
+    await expect(frame.locator('body')).toBeVisible({ timeout: BOOT });
+
+    await page.getByRole('tab', { name: 'Assets', exact: true }).click();
+    await page.getByTitle('New component page', { exact: true }).click();
+    await expect.poll(readPage, { timeout: 30_000 }).toContain('min-h-screen');
+    await expect(page.getByTestId('component-page-hint')).toBeVisible({ timeout: BOOT });
+    await page.keyboard.press('Escape');
+
+    const canvas = await page.locator('iframe[data-viewport]').first().boundingBox();
+    await page.evaluate(() => document.activeElement?.blur?.());
+    await page.keyboard.press('t');
+    await page.mouse.move(canvas.x + 60, canvas.y + 300); await page.mouse.down();
+    await page.mouse.move(canvas.x + 260, canvas.y + 360, { steps: 4 }); await page.mouse.up();
+    await page.keyboard.press('v');
+    await expect.poll(readPage, { timeout: 30_000 }).toContain('Type here');
+
+    const rows = () => page.getByTestId('layer-item').allInnerTexts();
+    await expect.poll(async () => (await rows()).includes('p'), { timeout: 30_000 }).toBe(true);
+    const before = await rows();
+
+    // The one gesture: rename the page row in Assets.
+    await page.locator('input[value="Page 1"]').first().dblclick();
+    await page.waitForTimeout(500);
+    await page.keyboard.press('ControlOrMeta+a');
+    await page.keyboard.type('Renamed page');
+    await page.keyboard.press('Enter');
+    await expect.poll(async () => (await fs.readdir(pagesDir).catch(() => [])).includes('Renamedpage.astro'), { timeout: 10_000 }).toBe(true);
+
+    // The frame reloads on the rename; let that scan land before reading the
+    // tree (measured: the stale rows survive ~2 s after the file moves).
+    await page.waitForTimeout(4000);
+    // The artboard and its layer are still listed — no reopen needed.
+    await expect.poll(rows, { timeout: 15_000 }).toEqual(before);
+  } catch (error) { await fail(app, temp, info, error); }
+  finally { await app?.close().catch(() => {}); await fs.rm(temp, { recursive: true, force: true, maxRetries: 10 }); }
+});
+
+// 2026-12-20: a Source-tab save is one undo step. ⌘Z returns the file bytes,
+// with the keyboard on the canvas and with it still in the Source editor.
+test('S: a Source-tab edit, then ⌘Z, returns the file bytes (canvas focus and Source focus)', async ({}, info) => {
+  const temp = await fs.mkdtemp(path.join(os.tmpdir(), 'sq-component-pages-'));
+  let app;
+  try {
+    const dir = path.join(temp, 'fixture');
+    await fs.cp(fixture, dir, { recursive: true, filter: f => !f.includes('node_modules') });
+    let page; ({ app, page } = await launch(setupEnv(temp)));
+    const imported = await importProjectFixture(page, 'Component pages S', dir); page = imported.page;
+    const file = path.join(temp, 'projects', imported.id, 'src/pages/index.astro');
+    const read = () => fs.readFile(file, 'utf8');
+    const frame = preview(page);
+    await expect(frame.locator('body')).toBeVisible({ timeout: BOOT });
+    await page.waitForTimeout(5000);
+    const before = await read();
+
+    const bar = page.getByTestId('design-bar');
+    const editor = bar.locator('textarea');
+    for (const [focus, marker] of [['canvas', 'Source one'], ['source', 'Source two']]) {
+      await select(page, frame.getByText(/editable paragraph/).first());
+      await bar.getByText('Source', { exact: true }).click();
+      await expect(editor).toHaveValue(/<p/, { timeout: 30_000 });
+      await editor.click();
+      await page.keyboard.press('ControlOrMeta+a');
+      await page.keyboard.type(`<p class="mt-4 text-lg">${marker}</p>`);
+      await page.getByRole('button', { name: 'Apply', exact: true }).click();
+      await expect.poll(read, { timeout: 30_000 }).toContain(marker);
+
+      if (focus === 'canvas') {
+        const canvas = await page.locator('iframe[data-viewport]').first().boundingBox();
+        await page.mouse.click(canvas.x + 4, canvas.y + 4);
+      } else {
+        await editor.click();
+      }
+      await page.keyboard.press('ControlOrMeta+z');
+      await expect.poll(read, { timeout: 30_000 }).toBe(before);
+    }
+  } catch (error) { await fail(app, temp, info, error); }
+  finally { await app?.close().catch(() => {}); await fs.rm(temp, { recursive: true, force: true, maxRetries: 10 }); }
+});
+
+// bug8: a pen path drawn on a component page must stay where it was drawn —
+// the same `absolute left-… top-…` a drawn rectangle gets.
+test('B: a pen path drawn on a component page stays where it was drawn', async () => {
+  const temp = await fs.mkdtemp(path.join(os.tmpdir(), 'sq-component-pages-'));
+  let app;
+  try {
+    const dir = path.join(temp, 'fixture');
+    await fs.cp(fixture, dir, { recursive: true, filter: f => !f.includes('node_modules') });
+    let page; ({ app, page } = await launch(setupEnv(temp)));
+    const imported = await importProjectFixture(page, 'Component pages B', dir); page = imported.page; const id = imported.id;
+    const project = path.join(temp, 'projects', id);
+    const pageFile = path.join(project, 'src/component-pages/Page1.astro');
+    const readPageSoon = () => fs.readFile(pageFile, 'utf8').catch(() => null);
+    const frame = preview(page);
+    await expect(frame.locator('body')).toBeVisible({ timeout: BOOT });
+    await page.waitForTimeout(5000);
+
+    await page.getByRole('tab', { name: 'Assets', exact: true }).click();
+    await page.getByTitle('New component page', { exact: true }).click();
+    await expect.poll(readPageSoon, { timeout: 30_000 }).toBe('---\n// @sq-page-name Page 1\n---\n<div class="relative w-full min-h-screen"></div>\n');
+
+    // Pen: three points in the middle of the artboard, Enter commits the path.
+    const canvas = await page.locator('iframe[data-viewport]').first().boundingBox();
+    await page.evaluate(() => document.activeElement?.blur?.());
+    await page.keyboard.press('p');
+    await page.waitForTimeout(300); // the tool must be armed before the first click
+    for (const [x, y] of [[300, 300], [420, 340], [340, 420]]) {
+      await page.mouse.click(canvas.x + x, canvas.y + y);
+      await page.waitForTimeout(200);
+    }
+    await page.keyboard.press('Enter');
+    await page.waitForTimeout(600);
+    await page.keyboard.press('v');
+
+    // The written element carries the placement classes a drawn rectangle gets.
+    await expect.poll(async () => {
+      const now = await readPageSoon();
+      return /w-\[\d+px\] h-\[\d+px\][^"]*absolute left-\[\d+px\] top-\[\d+px\]/.test(now ?? '');
+    }, { timeout: 30_000 }).toBe(true);
+  } finally {
+    await app?.close().catch(() => {});
+    await fs.rm(temp, { recursive: true, force: true });
+  }
+});
+
+// Bug 5: ⌘Z of a display change must repaint the canvas, not only the file. The
+// write's frame-liveness guard used to survive the undo and repaint the dropped
+// value on every later scan.
+test('⌘Z of Flex: the file and the canvas agree again', async ({}, info) => {
+  const temp = await fs.mkdtemp(path.join(os.tmpdir(), 'sq-component-pages-'));
+  let app;
+  try {
+    const dir = path.join(temp, 'fixture');
+    await fs.cp(fixture, dir, { recursive: true, filter: f => !f.includes('node_modules') });
+    let page; ({ app, page } = await launch(setupEnv(temp)));
+    const imported = await importProjectFixture(page, 'Flex undo repaint', dir); page = imported.page;
+    const read = () => fs.readFile(path.join(temp, 'projects', imported.id, 'src/pages/index.astro'), 'utf8');
+    const frame = preview(page);
+    await expect(frame.locator('body')).toBeVisible({ timeout: BOOT });
+    await page.waitForTimeout(5000); // the dev server's own boot writes
+    const before = await read();
+    const main = frame.locator('main');
+    const display = () => main.evaluate(el => getComputedStyle(el).display);
+
+    await select(page, main);
+    await page.waitForTimeout(900);
+    await page.getByTestId('design-bar').getByRole('button', { name: 'Flex', exact: true }).click();
+    await expect.poll(read, { timeout: 10_000 }).toMatch(/<main class="[^"]*\bflex\b/);
+
+    await page.evaluate(() => document.activeElement?.blur?.());
+    await page.keyboard.press('ControlOrMeta+z');
+    await expect.poll(read, { timeout: 10_000 }).toBe(before);
+
+    // The canvas must follow the file and STAY there: the stale repaint lands about a second later.
+    const seen = [];
+    for (let i = 0; i < 10; i++) { seen.push(await display()); await page.waitForTimeout(800); }
+    expect(seen, 'canvas display over 8 s after the undo').not.toContain('flex');
+  } finally {
+    await app?.close().catch(() => {});
+    await fs.rm(temp, { recursive: true, force: true });
+  }
+});
+
+test('H: a site page Absolute child of a Relative parent drags', async ({}, info) => {
+  const temp = await fs.mkdtemp(path.join(os.tmpdir(), 'sq-component-pages-'));
+  let app;
+  try {
+    const dir = path.join(temp, 'fixture');
+    await fs.cp(fixture, dir, { recursive: true, filter: f => !f.includes('node_modules') });
+    let page; ({ app, page } = await launch(setupEnv(temp)));
+    const imported = await importProjectFixture(page, 'Component pages H', dir); page = imported.page;
+    const homeFile = path.join(temp, 'projects', imported.id, 'src/pages/index.astro');
+    const readHome = () => fs.readFile(homeFile, 'utf8').catch(() => '');
+    const frame = preview(page);
+    await expect(frame.locator('body')).toBeVisible({ timeout: BOOT });
+    await page.waitForTimeout(5000);
+
+    // A frame drawn into <main>: on a site page it joins the flow.
+    const main = frame.locator('main');
+    const mb = await main.boundingBox();
+    await page.keyboard.press('Escape');
+    await page.evaluate(() => document.activeElement?.blur?.());
+    await page.keyboard.press('a');
+    await page.mouse.move(mb.x + 20, mb.y + mb.height - 90); await page.mouse.down();
+    await page.mouse.move(mb.x + 200, mb.y + mb.height - 40, { steps: 5 }); await page.mouse.up();
+    await page.keyboard.press('v');
+    await expect.poll(readHome, { timeout: 30_000 }).toContain('border-dashed');
+
+    // The parent → Relative, the child → Absolute, through the right panel.
+    const bar = page.getByTestId('design-bar');
+    const positionOther = () => bar.locator('xpath=//button[normalize-space()="Static"]/following-sibling::button[normalize-space()="Other"]').first();
+    const openPosition = async () => {
+      if (!(await bar.getByRole('button', { name: 'Static', exact: true }).first().isVisible().catch(() => false))) {
+        await bar.getByText('Position', { exact: true }).first().click();
+        await page.waitForTimeout(500);
+      }
+    };
+    const setPosition = async (value) => {
+      await openPosition();
+      await positionOther().click();
+      await page.waitForTimeout(500);
+      await page.getByRole('menuitem', { name: value, exact: true }).first().click();
+    };
+    const child = frame.locator('main > div[class*="border-dashed"]').first();
+    await select(page, main);
+    await expect.poll(() => page.getByTestId('design-bar-heading').textContent(), { timeout: 30_000 }).toBe('Main');
+    await setPosition('Relative');
+    await expect.poll(readHome, { timeout: 30_000 }).toMatch(/<main[^>]*\brelative\b/);
+    await page.waitForTimeout(2000);
+
+    await select(page, child);
+    await expect.poll(() => page.getByTestId('design-bar-heading').textContent(), { timeout: 30_000 }).toBe('Div');
+    await setPosition('Absolute');
+    await expect.poll(readHome, { timeout: 30_000 }).toMatch(/<div class="[^"]*border-dashed[^"]*\babsolute\b/);
+    await page.waitForTimeout(2500);
+
+    // A real drag on the canvas moves it, and the file gets the new left/top.
+    await select(page, child);
+    await page.waitForTimeout(800);
+    const before = await readHome();
+    const rectOf = () => child.evaluate(e => { const r = e.getBoundingClientRect(); return { x: Math.round(r.left), y: Math.round(r.top) }; });
+    const r0 = await rectOf();
+    const box = await child.boundingBox();
+    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2); await page.mouse.down();
+    await page.mouse.move(box.x + box.width / 2 + 90, box.y + box.height / 2 + 60, { steps: 6 }); await page.mouse.up();
+    await expect.poll(readHome, { timeout: 30_000 }).toMatch(/<div class="[^"]*border-dashed[^"]*\babsolute left-\[\d+px\] top-\[\d+px\]/);
+    const after = await readHome();
+    expect(after).not.toBe(before);
+    await expect.poll(async () => { const r = await rectOf(); return r.x > r0.x && r.y > r0.y; }, { timeout: 30_000 }).toBe(true);
+
+    // One undo puts it back.
+    await page.evaluate(() => document.activeElement?.blur?.());
+    await page.keyboard.press('ControlOrMeta+z');
+    await expect.poll(readHome, { timeout: 30_000 }).toBe(before);
+  } catch (error) { await fail(app, temp, info, error); }
+  finally { await app?.close().catch(() => {}); await fs.rm(temp, { recursive: true, force: true, maxRetries: 10 }); }
+});
+
+test('F2: undoing the creation of the OPEN component page leaves the view, leaves no file, and redo restores it', async ({}, info) => {
+  const temp = await fs.mkdtemp(path.join(os.tmpdir(), 'sq-component-pages-'));
+  let app;
+  try {
+    const dir = path.join(temp, 'fixture');
+    await fs.cp(fixture, dir, { recursive: true, filter: f => !f.includes('node_modules') });
+    let page; ({ app, page } = await launch(setupEnv(temp)));
+    const imported = await importProjectFixture(page, 'Component pages F2', dir); page = imported.page;
+    const project = path.join(temp, 'projects', imported.id);
+    const pageFile = path.join(project, 'src/component-pages/Page1.astro');
+    const readPage = () => fs.readFile(pageFile, 'utf8').catch(() => null);
+    let frame = preview(page);
+    await expect(frame.locator('body')).toBeVisible({ timeout: BOOT });
+    await page.getByRole('tab', { name: 'Assets', exact: true }).click();
+    await page.getByTitle('New component page', { exact: true }).click();
+    await expect.poll(readPage, { timeout: 30_000 }).toContain('min-h-screen');
+    await expect(page.getByTestId('component-page-hint')).toBeVisible({ timeout: BOOT });
+
+    // One undo removes the creation — and the canvas may not stay on a page that is gone.
+    await page.keyboard.press('Escape');
+    await page.evaluate(() => document.activeElement?.blur?.());
+    await page.keyboard.press('ControlOrMeta+z');
+    await expect.poll(readPage, { timeout: 30_000 }).toBe(null);
+    await expect.poll(async () => (await frame.locator('body').innerText().catch(() => '')).includes('Release fixture'), { timeout: 30_000 }).toBe(true);
+    await page.getByRole('tab', { name: 'Assets', exact: true }).click();
+    await expect.poll(() => page.locator('input[value="Page 1"]').count(), { timeout: 30_000 }).toBe(0);
+
+    // Shift+Cmd+Z brings the page file back.
+    await page.keyboard.press('ControlOrMeta+Shift+z');
+    await expect.poll(readPage, { timeout: 30_000 }).toContain('min-h-screen');
+  } catch (error) { await fail(app, temp, info, error); }
+  finally { await app?.close().catch(() => {}); await fs.rm(temp, { recursive: true, force: true, maxRetries: 10 }); }
+});
+
+test('S2: a saved shape has one Fill control and it writes fill-* on the wrapper', async ({}, info) => {
+  const temp = await fs.mkdtemp(path.join(os.tmpdir(), 'sq-component-pages-'));
+  let app;
+  try {
+    const dir = path.join(temp, 'fixture');
+    await fs.cp(fixture, dir, { recursive: true, filter: f => !f.includes('node_modules') });
+    await fs.mkdir(path.join(dir, 'src/component-pages'), { recursive: true });
+    await fs.writeFile(path.join(dir, 'src/component-pages/Page1.astro'),
+      '---\n// @sq-page-name Page 1\n---\n<div class="relative w-full min-h-screen">\n  <div class="w-[200px] h-[140px] fill-gray-200 absolute left-[40px] top-[40px]"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 140" preserveAspectRatio="none" width="100%" height="100%" style="display:block;overflow:visible"><path d="M0 0H200V140H0Z" /></svg></div>\n</div>\n');
+    let page; ({ app, page } = await launch(setupEnv(temp)));
+    const imported = await importProjectFixture(page, 'Component pages S2', dir); page = imported.page;
+    const pageFile = path.join(temp, 'projects', imported.id, 'src/component-pages/Page1.astro');
+    const shapeClass = async () => (await fs.readFile(pageFile, 'utf8')).match(/<div class="([^"]*fill-[^"]*)"/)?.[1] ?? '';
+    const frame = preview(page);
+    await expect(frame.locator('body')).toBeVisible({ timeout: BOOT });
+    await page.getByRole('tab', { name: 'Assets', exact: true }).click();
+    await page.getByText('Page 1', { exact: true }).or(page.locator('input[value="Page 1"]')).first().click();
+    const shape = frame.locator('div.fill-gray-200').first();
+    await expect(shape).toBeVisible({ timeout: BOOT });
+    await select(page, shape);
+    const bar = page.getByTestId('design-bar');
+    await expect(bar.getByTestId('pen-fill-picker')).toBeVisible({ timeout: 30_000 });
+    // One Fill control: no background Fill section beside it.
+    await expect(bar.getByRole('button', { name: /^(Add|Remove) fill$/ })).toHaveCount(0);
+    await expect(bar.getByTestId('pen-fill-picker')).toHaveCount(1);
+    await bar.getByTestId('pen-fill-picker').getByRole('button').first().click();
+    await page.locator('button[title="red-500"]').first().click();
+    await expect.poll(shapeClass, { timeout: 30_000 }).toContain('fill-red-500');
+    expect(await shapeClass()).not.toMatch(/(^|\s)bg-/);
+  } catch (error) { await fail(app, temp, info, error); }
+  finally { await app?.close().catch(() => {}); await fs.rm(temp, { recursive: true, force: true, maxRetries: 10 }); }
+});
+
+test('B2: a double click on the selected h1 starts text editing', async ({}, info) => {
+  const temp = await fs.mkdtemp(path.join(os.tmpdir(), 'sq-component-pages-'));
+  let app;
+  try {
+    const dir = path.join(temp, 'fixture');
+    await fs.cp(fixture, dir, { recursive: true, filter: f => !f.includes('node_modules') });
+    let page; ({ app, page } = await launch(setupEnv(temp)));
+    const imported = await importProjectFixture(page, 'Component pages B2', dir); page = imported.page;
+    const frame = preview(page);
+    await expect(frame.locator('body')).toBeVisible({ timeout: BOOT });
+    await page.waitForTimeout(5000);
+    const h1 = frame.locator('h1');
+    await expect(h1).toBeVisible({ timeout: BOOT });
+    await select(page, h1);
+    await page.waitForTimeout(800);
+    const box = await h1.boundingBox(); expect(box).not.toBeNull();
+    await page.mouse.dblclick(box.x + box.width / 2, box.y + box.height / 2);
+    const editable = frame.locator('[contenteditable="plaintext-only"]');
+    await expect(editable, 'a double click must put the text element into edit mode').toBeVisible({ timeout: 15_000 });
+    await page.keyboard.press('Escape');
+    await expect(editable).toHaveCount(0, { timeout: 15_000 });
+  } catch (error) { await fail(app, temp, info, error); }
+  finally { await app?.close().catch(() => {}); await fs.rm(temp, { recursive: true, force: true, maxRetries: 10 }); }
+});
+
+test('R2: a resize handle drag moves the element itself live, and the west handle keeps the right edge', async ({}, info) => {
+  const temp = await fs.mkdtemp(path.join(os.tmpdir(), 'sq-component-pages-'));
+  let app;
+  try {
+    const dir = path.join(temp, 'fixture');
+    await fs.cp(fixture, dir, { recursive: true, filter: f => !f.includes('node_modules') });
+    let page; ({ app, page } = await launch(setupEnv(temp)));
+    const imported = await importProjectFixture(page, 'Component pages R2', dir); page = imported.page;
+    const project = path.join(temp, 'projects', imported.id);
+    const pageFile = path.join(project, 'src/component-pages/Page1.astro');
+    const read = () => fs.readFile(pageFile, 'utf8').catch(() => null);
+    const frame = preview(page);
+    await expect(frame.locator('body')).toBeVisible({ timeout: BOOT });
+    await page.getByRole('tab', { name: 'Assets', exact: true }).click();
+    await page.getByTitle('New component page', { exact: true }).click();
+    await expect(page.getByTestId('component-page-hint')).toBeVisible({ timeout: BOOT });
+    await page.keyboard.press('Escape');
+    await expect.poll(read, { timeout: 30_000 }).toContain('min-h-screen');
+    await page.waitForTimeout(2000);
+
+    const canvas = await page.locator('iframe[data-viewport]').first().boundingBox();
+    const before = await read();
+    await page.evaluate(() => document.activeElement?.blur?.());
+    await page.keyboard.press('a');
+    await page.mouse.move(canvas.x + 120, canvas.y + 300); await page.mouse.down();
+    await page.mouse.move(canvas.x + 320, canvas.y + 400, { steps: 6 }); await page.mouse.up();
+    await page.keyboard.press('v');
+    await expect.poll(read, { timeout: 30_000 }).not.toBe(before);
+    await page.waitForTimeout(1200);
+
+    const drawn = frame.locator('[class*="border-dashed"]').last();
+    await select(page, drawn);
+    await page.waitForTimeout(1000);
+    const rectOf = () => drawn.evaluate(e => { const r = e.getBoundingClientRect(); return { x: Math.round(r.left), w: Math.round(r.width) }; });
+    const r0 = await rectOf();
+
+    // The element itself follows the handle while it is held.
+    const se = page.locator('[data-handle="se"]').first();
+    await expect(se).toBeVisible({ timeout: 10_000 });
+    const hb = await se.boundingBox();
+    const cx = hb.x + hb.width / 2, cy = hb.y + hb.height / 2;
+    await page.mouse.move(cx, cy); await page.mouse.down();
+    await page.mouse.move(cx + 60, cy + 40, { steps: 8 });
+    await page.waitForTimeout(600);
+    const live = await rectOf();
+    await page.mouse.up();
+    expect(live.w, 'the element did not follow the handle during the drag').toBeGreaterThan(r0.w + 20);
+    await page.waitForTimeout(6000);
+    const r1 = await rectOf();
+
+    // The west handle keeps the right edge: left moves with the size.
+    const w = page.locator('[data-handle="w"]').first();
+    await expect(w).toBeVisible({ timeout: 10_000 });
+    const wb = await w.boundingBox();
+    await page.mouse.move(wb.x + wb.width / 2, wb.y + wb.height / 2); await page.mouse.down();
+    await page.mouse.move(wb.x + wb.width / 2 - 60, wb.y + wb.height / 2, { steps: 8 });
+    await page.mouse.up();
+    await page.waitForTimeout(8000);
+    const r2 = await rectOf();
+    expect(r2.x).toBeLessThan(r1.x - 20);
+    expect(r2.x + r2.w).toBe(r1.x + r1.w);
+  } catch (error) { await fail(app, temp, info, error); }
+  finally { await app?.close().catch(() => {}); await fs.rm(temp, { recursive: true, force: true, maxRetries: 10 }); }
+});
+
+test('H2: a dragged absolute element follows the pointer live on a site page', async ({}, info) => {
+  const temp = await fs.mkdtemp(path.join(os.tmpdir(), 'sq-component-pages-'));
+  let app;
+  try {
+    const dir = path.join(temp, 'fixture');
+    await fs.cp(fixture, dir, { recursive: true, filter: f => !f.includes('node_modules') });
+    let page; ({ app, page } = await launch(setupEnv(temp)));
+    const imported = await importProjectFixture(page, 'Component pages H2', dir); page = imported.page;
+    const homeFile = path.join(temp, 'projects', imported.id, 'src/pages/index.astro');
+    const readHome = () => fs.readFile(homeFile, 'utf8').catch(() => '');
+    const frame = preview(page);
+    await expect(frame.locator('body')).toBeVisible({ timeout: BOOT });
+    await page.waitForTimeout(5000);
+
+    const main = frame.locator('main');
+    const mb = await main.boundingBox();
+    await page.keyboard.press('Escape');
+    await page.evaluate(() => document.activeElement?.blur?.());
+    await page.keyboard.press('a');
+    await page.mouse.move(mb.x + 20, mb.y + mb.height - 90); await page.mouse.down();
+    await page.mouse.move(mb.x + 200, mb.y + mb.height - 40, { steps: 5 }); await page.mouse.up();
+    await page.keyboard.press('v');
+    await expect.poll(readHome, { timeout: 30_000 }).toContain('border-dashed');
+
+    const bar = page.getByTestId('design-bar');
+    const positionOther = () => bar.locator('xpath=//button[normalize-space()="Static"]/following-sibling::button[normalize-space()="Other"]').first();
+    const openPosition = async () => {
+      if (!(await bar.getByRole('button', { name: 'Static', exact: true }).first().isVisible().catch(() => false))) {
+        await bar.getByText('Position', { exact: true }).first().click();
+        await page.waitForTimeout(500);
+      }
+    };
+    const setPosition = async (value) => {
+      await openPosition();
+      await positionOther().click();
+      await page.waitForTimeout(500);
+      await page.getByRole('menuitem', { name: value, exact: true }).first().click();
+    };
+    const child = frame.locator('main > div[class*="border-dashed"]').first();
+    await select(page, main);
+    await expect.poll(() => page.getByTestId('design-bar-heading').textContent(), { timeout: 30_000 }).toBe('Main');
+    await setPosition('Relative');
+    await expect.poll(readHome, { timeout: 30_000 }).toMatch(/<main[^>]*\brelative\b/);
+    await page.waitForTimeout(2000);
+    await select(page, child);
+    await expect.poll(() => page.getByTestId('design-bar-heading').textContent(), { timeout: 30_000 }).toBe('Div');
+    await setPosition('Absolute');
+    await expect.poll(readHome, { timeout: 30_000 }).toMatch(/<div class="[^"]*border-dashed[^"]*\babsolute\b/);
+    await page.waitForTimeout(2500);
+
+    await select(page, child);
+    await page.waitForTimeout(800);
+    const rectOf = () => child.evaluate(e => { const r = e.getBoundingClientRect(); return { x: Math.round(r.left), y: Math.round(r.top) }; });
+    const r0 = await rectOf();
+    const box = await child.boundingBox();
+    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2); await page.mouse.down();
+    await page.mouse.move(box.x + box.width / 2 + 40, box.y + box.height / 2 + 30, { steps: 4 });
+    await page.mouse.move(box.x + box.width / 2 + 90, box.y + box.height / 2 + 60, { steps: 4 });
+    await page.waitForTimeout(500);
+    const live = await rectOf();
+    await page.mouse.up();
+    expect(live.x, 'the element did not follow the pointer during the drag').toBeGreaterThan(r0.x + 20);
+    expect(live.y, 'the element did not follow the pointer during the drag').toBeGreaterThan(r0.y + 20);
+  } catch (error) { await fail(app, temp, info, error); }
+  finally { await app?.close().catch(() => {}); await fs.rm(temp, { recursive: true, force: true, maxRetries: 10 }); }
 });

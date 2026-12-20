@@ -133,10 +133,14 @@ const handleArrowKeys = (
 /**
  * Numeric spacing input. Padding is purely numeric → UnitField (type=number);
  * margin stays a text input so typing "auto" keeps working (the number input
- * would swallow it). Both pass the custom arrow-key handler through.
+ * would swallow it). Both run the value gesture kit, so a typed value is ONE
+ * undo step.
  */
-const SpacingField: React.FC<UnitFieldProps & { spacingType: SpacingType }> = ({ spacingType, ...props }) =>
-  spacingType === 'p' ? <UnitField {...props} /> : <Field {...props} type="text" />;
+const SpacingField: React.FC<UnitFieldProps & { spacingType: SpacingType }> = ({ spacingType, onKeyDown: _onKeyDown, ...props }) =>
+  // Neither gets a caller onKeyDown: a Field with no key handler of its own runs the value gesture kit (Field.tsx), so a typed
+  // value commits ONCE (settle / Enter / Tab / blur) — one undo step for the whole edit. Padding's stepper keeps it >= 0;
+  // margin opts in as a text field (it must accept "auto") and keeps the universal arrow stepping, negatives included.
+  spacingType === 'p' ? <UnitField {...props} min={0} /> : <Field {...props} type="text" gesture />;
 
 
 // Compact spacing control (Figma-style)

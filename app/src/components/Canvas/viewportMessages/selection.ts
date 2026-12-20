@@ -97,9 +97,11 @@ export function handleElementClick(ctx: ViewportMessageContext, rawPayload: unkn
   // Handle drill-down context (Figma-like behavior)
   const { isDoubleClick, hasChildren, isDirectSelect, isOutsideContext, drillDownContext } = payload;
 
-  // Double-click on the already-selected childless element edits its text, whatever
-  // its tag (audit #41: a tag list left a div/section uneditable that Enter edits).
-  if (isDoubleClick && payload.key === ctx.refs.selectedKey.current && !hasChildren && !ctx.refs.isEditingText.current) {
+  // Double-click on a childless element edits its text, whatever its tag (audit #41:
+  // a tag list left a div/section uneditable that Enter edits). The first click of
+  // the gesture selects the Layout or a container, so the clicked text element is
+  // rarely the selected key yet — Figma edits it either way.
+  if (isDoubleClick && !hasChildren && !ctx.refs.isEditingText.current) {
     ctx.actions.sendEnterEditMode(payload.key); // db-bound keys are blocked inside the funnel itself
     return;
   }

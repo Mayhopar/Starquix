@@ -487,7 +487,8 @@
         allAncestors.push(current);
       }
 
-      if (this.isTrackedElement(current)) {
+      // The inside of an svg (path, g, a nested svg) is never a layer row, so a click on it selects the shape that holds it.
+      if (this.isTrackedElement(current) && SKIP_TAGS.indexOf(tagName) === -1 && !current.ownerSVGElement && !this.isShapeSvg(current)) {
         editableAncestors.push(current);
       }
       current = current.parentElement;
@@ -527,6 +528,8 @@
     // (the Astro page wrapper with [pageId].astro in its key)
     for (var j = editableAncestors.length - 1; j >= 0; j--) {
       var ancestorKey = this.getElementKey(editableAncestors[j]);
+      // A component page's artboard is its page: a click on a layer selects the layer, as on a Figma frame. Only a click on the bare artboard selects it.
+      if (j > 0 && j === editableAncestors.length - 1 && ancestorKey && ancestorKey.indexOf('src/component-pages/') === 0) continue;
       if (!ancestorKey || !ancestorKey.includes('[pageId].astro')) {
         return editableAncestors[j];
       }
@@ -706,6 +709,12 @@ IFrameBridge.prototype.requireElement = function(key, warnMsg) {
   IFrameBridge.prototype.isBlogChrome = function(element) {
     return element.hasAttribute('data-sq-post-slug') ||
            element.getAttribute('data-blog-source') === 'pagination';
+  };
+
+  // The svg a drawn shape's wrapper holds (written by the draw tools as width and height 100%). The wrapper is the layer.
+  IFrameBridge.prototype.isShapeSvg = function(element) {
+    return element.tagName.toLowerCase() === 'svg' && element.getAttribute('preserveAspectRatio') === 'none' &&
+      element.getAttribute('width') === '100%' && element.getAttribute('height') === '100%';
   };
 
   IFrameBridge.prototype.isTrackedElement = function(element) {
@@ -2014,7 +2023,7 @@ IFrameBridge.prototype.updateAttribute = function(element, attr, value) {
         // svg is scannable ONLY as a content root: nested <svg> (ownerSVGElement
         // set) stays internal, and drawn-shape wrappers (data-drawn) own their
         // inline svg — keying it would break pen/shape editing.
-        if (tagName === 'svg' && (el.ownerSVGElement ||
+        if (tagName === 'svg' && (el.ownerSVGElement || this.isShapeSvg(el) ||
             (el.closest && el.closest('[data-drawn]')))) continue;
         // View-slot scenery: the placeholder ROOT is reported (as a slot row);
         // its inline-styled children are scenery and never rows.
@@ -2240,6 +2249,8 @@ IFrameBridge.prototype.updateAttribute = function(element, attr, value) {
             })(),
             tagName: reportedTagName,
             classes: scannedClasses,
+            // A saved shape's wrapper: it holds the inline svg the draw tools write.
+            isShape: !!(element.firstElementChild && self.isShapeSvg(element.firstElementChild)) || undefined,
             layout: layout,
             sourceLocation: srcLoc,
             // task-148 item 7 — the invocation tag that placed this element's
@@ -2418,7 +2429,7 @@ IFrameBridge.prototype.updateAttribute = function(element, attr, value) {
     // not consume a repeat index here, or the `#N` keys drift apart.
     if (SKIP_TAGS.indexOf(tag) !== -1) return;
     if (el.hasAttribute('data-slot-placeholder')) return;
-    if (tag === 'svg' && (el.ownerSVGElement ||
+    if (tag === 'svg' && (el.ownerSVGElement || self.isShapeSvg(el) ||
         (el.closest && el.closest('[data-drawn]')))) return;
     var src = el.getAttribute('data-sq-source');
     if (!src) return;
@@ -4800,7 +4811,9 @@ IFrameBridge.prototype.handleDrillDown = function(event, target, key) {
     if (!childTarget || childTarget === target) return false;
 
     var payload = this.buildElementPayload(childTarget, {
-      isDoubleClick: false,
+      // The element the double click landed on, one level deeper: the host
+      // starts text editing when it is a text element.
+      isDoubleClick: true,
       isDirectSelect: false,
       isOutsideContext: false,
       drillDownContext: key
@@ -5856,6 +5869,11 @@ IFrameBridge.prototype.handleSetMediaDemo = function(payload) {
 
       var isDirectSelect = event.metaKey || event.ctrlKey;
       var isShift = !!event.shiftKey; // multi-select toggle: the host decides, the bridge never drills
+      // The host forwards a double click it swallowed (selection overlay) as
+      // SIMULATE_CLICK isDoubleClick -> detail 2; a real click carries its own.
+      // It only flags the gesture — the target still resolves by context, so a
+      // double click goes one level deeper, never straight to the innermost tag.
+      var hintedDoubleClick = (event.detail || 0) >= 2;
       var blogCtx = this._resolveBlogClickContext(event.target);
 
       var target = this.findEditableElement(blogCtx.resolvedTarget, true, isDirectSelect);
@@ -5868,7 +5886,7 @@ IFrameBridge.prototype.handleSetMediaDemo = function(payload) {
       event.stopPropagation();
 
       var now = Date.now();
-      var isDoubleClick = (key === this.lastClickKey) && (now - this.lastClickTime < DOUBLE_CLICK_THRESHOLD_MS);
+      var isDoubleClick = hintedDoubleClick || ((key === this.lastClickKey) && (now - this.lastClickTime < DOUBLE_CLICK_THRESHOLD_MS));
       this.lastClickKey = key;
       this.lastClickTime = now;
 

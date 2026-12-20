@@ -30,7 +30,7 @@ import { LinkBlock } from './blocks/LinkBlock';
 import { TypographyBlock } from './blocks/TypographyBlock';
 import { VideoBlock } from './blocks/VideoBlock';
 import { FillBlock } from './blocks/FillBlock';
-import { PenStyleBlock } from './blocks/PenStyleBlock';
+import { PenStyleBlock, PenFillPicker } from './blocks/PenStyleBlock';
 import { StrokeBlock } from './blocks/StrokeBlock';
 import { EffectsBlock } from './blocks/EffectsBlock';
 import { AnimationsSection } from './blocks/AnimationsBlock';
@@ -60,6 +60,8 @@ export interface ElementDesignBundle {
   isVideoElement: boolean;
   /** Element with a penPath (pen tool OR any shape tool, task-109) — shows the fill/stroke path-style block. */
   hasPenPath: boolean;
+  /** A saved shape (a wrapper div holding an inline shape svg): its Fill block is the wrapper's `fill-*` class. */
+  isShape: boolean;
   isEditingText: boolean;
   isGridChild: boolean;
   parentGridInfo: { cols: number; rows: number; sizeIsExact: boolean };
@@ -118,7 +120,7 @@ export function shouldShowFillSection(_opts: {
 export default function ElementDesignPanel({ design }: { design: ElementDesignBundle }) {
   const {
     key, currentClasses, fullClasses, handleClassesChange, deletePrefixClasses, computedStyles,
-    isTextElement, isImageElement, isVideoElement, imageSrc, hasPenPath, isEditingText, isGridChild, parentGridInfo, gridCell,
+    isTextElement, isImageElement, isVideoElement, imageSrc, hasPenPath, isShape, isEditingText, isGridChild, parentGridInfo, gridCell,
     placementClasses, handleGridPlacementChange, handleGridTemplateChange,
     isInsideBlogSlot, blogSlotKey, showPostPicker, postPageSlotKey,
     hasFillClasses, handleAddFill, handleRemoveFill,
@@ -296,6 +298,7 @@ export default function ElementDesignPanel({ design }: { design: ElementDesignBu
             <PenStyleBlock
               classes={currentClasses}
               onClassesChange={handleClassesChange}
+              showFill={!isShape}
             />
           </BlockErrorBoundary>
         </ExpandableRow></FieldBoundary>
@@ -304,7 +307,11 @@ export default function ElementDesignPanel({ design }: { design: ElementDesignBu
       {/* 7. Fill — for an img/video the section is forced open: the Media tab is
           the one image surface (task-144) and holds its Delete. Any other
           element gets Stroke's +/– (owner 2026-10-18: a fill must be removable). */}
-      {showFill && show('fill') && (isImageElement || isVideoElement
+      {showFill && show('fill') && (isShape
+        ? <ExpandableRow title="Fill" defaultExpanded><BlockErrorBoundary blockName="Fill" resetKey={key}>
+          <PenFillPicker classes={currentClasses} onClassesChange={handleClassesChange} />
+        </BlockErrorBoundary></ExpandableRow>
+        : isImageElement || isVideoElement
         ? <ExpandableRow title="Fill" defaultExpanded tags={fillTags}>{fillBlock}</ExpandableRow>
         : <OptionalSection title="Fill" hasClasses={hasFillClasses} onAdd={handleAddFill} onRemove={handleRemoveFill} tags={fillTags}>{fillBlock}</OptionalSection>)}
 

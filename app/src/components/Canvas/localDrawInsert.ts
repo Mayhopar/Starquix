@@ -114,7 +114,11 @@ export async function insertLocalDrawnElement(
     }
     // Drawn INTO a container: land at the drawn slot, beside the nearest
     // anchorable sibling (the reparent-drop rule), not at the container's end.
-    if (dropTarget?.sourceLocation && draw.insertIndex !== undefined && 'loc' in target && target.position === 'inside-end') {
+    // A free layer (`absolute left/top` — a component page's artboard) keeps
+    // its own place, so file order only decides stacking: it goes LAST, in
+    // draw order, never ahead of a sibling drawn before it.
+    const freePlaced = /(^|\s)absolute(\s|$)/.test(draw.classes);
+    if (!freePlaced && dropTarget?.sourceLocation && draw.insertIndex !== undefined && 'loc' in target && target.position === 'inside-end') {
       const byKey = new Map(scannedElements.map((e) => [e.key, e]));
       const slot = planLocalReparentInsert(dropTarget.key, scannedElements.filter((e) => e.parentKey === dropTarget.key).map((e) => e.key), draw.insertIndex);
       // A rendered component's anchor is its `<Card />` tag; the anchor must share the container's file.

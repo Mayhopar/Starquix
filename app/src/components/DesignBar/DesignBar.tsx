@@ -1241,11 +1241,14 @@ export const DesignBar: React.FC<DesignBarProps> = ({ onClassesChange }) => {
   const fullClasses = overlay ?? baseClasses;
   const [capabilityState, setCapabilityState] = useState<{ target: string; value: TagCapabilities | null } | null>(null);
   const capabilityBaseClasses = scannedByKey.get(key ?? '')?.classes ?? selectedClasses ?? baseClasses;
-  const capabilityTarget = JSON.stringify([key, sourceLocation, capabilityBaseClasses, additionalSelections.map(e => [e.key, scannedByKey.get(e.key)?.sourceLocation])]);
+  // The selection keeps the location from the click. After its own write the scan holds the new source version of the same tag.
+  const scannedLocation = scannedByKey.get(key ?? '')?.sourceLocation;
+  const capabilityLocation = sourceLocation && scannedLocation && scannedLocation.file === sourceLocation.file && scannedLocation.line === sourceLocation.line && scannedLocation.column === sourceLocation.column ? scannedLocation : sourceLocation;
+  const capabilityTarget = JSON.stringify([key, capabilityLocation, capabilityBaseClasses, additionalSelections.map(e => [e.key, scannedByKey.get(e.key)?.sourceLocation])]);
   const currentCapabilities = sourceLocation ? (capabilityState?.target === capabilityTarget ? capabilityState.value : unavailableCapabilities('stale-source', 'Checking current source…')) : null;
   useEffect(() => {
     let cancelled = false;
-    if (sourceLocation) void loadSelectionCapabilities({ ...sourceLocation, start: -1, baseClasses: capabilityBaseClasses, instanceOverride: key ? capturePropOverride(key, sourceLocation, captureLocalWriteOrigin()) : null, sourceVersion: sourceLocation.sourceVersion ?? '' })
+    if (capabilityLocation) void loadSelectionCapabilities({ ...capabilityLocation, start: -1, baseClasses: capabilityBaseClasses, instanceOverride: key ? capturePropOverride(key, capabilityLocation, captureLocalWriteOrigin()) : null, sourceVersion: capabilityLocation.sourceVersion ?? '' })
       .then(async value => {
         for (const member of additionalSelections) {
           const row = scannedByKey.get(member.key);
@@ -1686,7 +1689,7 @@ export const DesignBar: React.FC<DesignBarProps> = ({ onClassesChange }) => {
       return getEffectiveClasses(pendingStorageRef.current ?? (fresh ? parseClasses(fresh) : storageRef.current), currentBreakpoint, currentTheme, currentState).join(' ');
     },
     key, currentClasses, fullClasses, handleClassesChange, deletePrefixClasses, computedStyles, motionRecorder: recorder,
-    isTextElement, isImageElement, isVideoElement, hasPenPath: keyElementInfo.hasPenPath, isEditingText, isGridChild, parentGridInfo: effectiveParentGrid, gridCell,
+    isTextElement, isImageElement, isVideoElement, hasPenPath: keyElementInfo.hasPenPath || /(^|\s)(fill|stroke)-/.test(fullClasses), isShape: scannedByKey.get(key ?? '')?.isShape === true, isEditingText, isGridChild, parentGridInfo: effectiveParentGrid, gridCell,
     placementClasses, handleGridPlacementChange, handleGridTemplateChange,
     isInsideBlogSlot, blogSlotKey, showPostPicker, postPageSlotKey,
     hasFillClasses, handleAddFill, handleRemoveFill,

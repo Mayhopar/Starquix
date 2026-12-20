@@ -135,6 +135,8 @@ export async function scanEditableSource(source, parser) {
     const parse = parser ?? (await initializedParser());
     const result = await parse(source, { position: true });
     for (const diagnostic of result.diagnostics || []) {
+      // Severity 1 is an error. A warning or a hint (a <script> with an attribute) still compiles, so the page stays editable.
+      if (diagnostic.severity && diagnostic.severity !== 1) continue;
       const loc = diagnostic.location;
       const lineStart = loc ? source.split('\n').slice(0, loc.line - 1).reduce((n, line) => n + line.length + 1, 0) : 0;
       diagnostics.push({ offset: lineStart + Math.max(0, (loc?.column || 1) - 1), reason: diagnostic.text || String(diagnostic) });
@@ -160,8 +162,12 @@ export async function scanEditableSource(source, parser) {
       if (node.type === 'expression') expressions = [...expressions, (node.children || []).filter(c => c.type === 'text').map(c => c.value).join('')];
       if (['element', 'component', 'custom-element'].includes(node.type)) {
         let start = map[node.position?.start?.offset];
-        // Astro reports component starts at the name, and omits the html wrapper's position.
-        if (node.type === 'component' && source[start - 1] === '<') start--;
+        // Astro reports some starts inside the tag name (a component at its name, a <meta> in <head> two
+        // characters in), and omits the html wrapper's position. Step back to the tag's own "<".
+        if (typeof start === 'number' && source[start] !== '<') {
+          const open = source.lastIndexOf('<' + node.name, start);
+          if (open !== -1 && start - open <= node.name.length) start = open;
+        }
         if (typeof start !== 'number' && node.name === 'html') {
           const frontmatter = (result.ast.children || []).find(child => child.type === 'frontmatter');
           const templateStart = map[frontmatter?.position?.end?.offset] ?? 0;
