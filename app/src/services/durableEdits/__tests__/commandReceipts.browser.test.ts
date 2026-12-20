@@ -12,11 +12,16 @@ import { materializerRegistry } from '../registry';
 import { createMaterializer } from '../materializer';
 import { acceptStoredEdit, getDurableProjectState } from '../store';
 import * as store from '../store';
-import { teardown } from '../../../../node_modules/@astrojs/compiler/dist/browser/index.js';
+import { teardown } from '@astrojs/compiler';
 
 // Select the REAL package browser entry, as Vite's production resolver does.
 // No compiler or transformation behavior is mocked.
-vi.mock('@astrojs/compiler', () => import('../../../../node_modules/@astrojs/compiler/dist/browser/index.js'));
+vi.mock('@astrojs/compiler', async () => {
+  const { createRequire } = await import('node:module');
+  const { dirname, join } = await import('node:path');
+  const packageFile = createRequire(import.meta.url).resolve('@astrojs/compiler/package.json');
+  return vi.importActual(join(dirname(packageFile), 'dist/browser/index.js'));
+});
 afterEach(() => { teardown(); vi.unstubAllGlobals(); });
 it('initializes the real browser WASM compiler under jsdom before source preparation', async () => {
   vi.stubGlobal('crypto', webcrypto);
