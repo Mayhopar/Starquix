@@ -5,7 +5,7 @@
  * Note: z-index is in AppearanceBlock.
  */
 
-import React, { useState, useEffect, useCallback, useContext, useRef } from 'react';
+import React, { useState, useEffect, useCallback, useContext, useRef, useSyncExternalStore } from 'react';
 import { GestureHostContext } from '@/components/ui/valueGesture';
 import { findClass, setClass, utilityPattern, splitLength, lengthProps } from '../utils';
 import { resolveToClass } from '@/core/classes/vocabulary';
@@ -13,6 +13,8 @@ import { SegmentedControl } from '@/components/ui';
 import { Field, Row } from '@/components/ui';
 import { InsetTopIcon, InsetBottomIcon, InsetLeftIcon, InsetRightIcon } from '@/assets/icons';
 import { useMixedValue, ownsGroups, type Owns } from '../multi/mixed';
+import { useSelectedKeyOptional } from '@/context/SelectionContext';
+import { dragOffsetStore } from '@/components/Canvas/dragOffsetStore';
 
 // ============================================================================
 // Constants
@@ -137,6 +139,18 @@ export const PositionBlock: React.FC<PositionBlockProps> = ({
   const [typing, setTyping] = useState<Side | null>(null);
   const insetMixed = (side: Side) => mixed[side] && typing !== side;
 
+  // D5 (plan 2026-12-20): the dragged place while THIS element is being dragged. Its own subscription, so the rest of the
+  // right panel does not render once per frame. Display only — no class write reads the store.
+  const selectedKey = useSelectedKeyOptional();
+  const live = useSyncExternalStore(dragOffsetStore.subscribe, dragOffsetStore.get);
+  const liveOffset = live && live.key === selectedKey ? live : null;
+  /** What a field shows: its own value plus the live offset, for a px length. */
+  const shown = (value: string, delta: number) => {
+    if (!liveOffset) return value;
+    const length = splitLength(value);
+    return length && length.unit === 'px' ? `${Number(length.num) + delta}px` : value;
+  };
+
   // Sync from classes
   useEffect(() => {
     setTyping(null);
@@ -251,7 +265,7 @@ export const PositionBlock: React.FC<PositionBlockProps> = ({
               aria-label="Top inset"
               mixed={insetMixed('top')}
               icon={<InsetTopIcon className="w-4 h-4" />}
-              {...lengthProps(top, INSET_UNITS, (v) => handleInsetChange('top', v))}
+              {...lengthProps(shown(top, liveOffset?.dy ?? 0), INSET_UNITS, (v) => handleInsetChange('top', v))}
               type="number"
               placeholder="-"
             />
@@ -259,7 +273,7 @@ export const PositionBlock: React.FC<PositionBlockProps> = ({
               aria-label="Left inset"
               mixed={insetMixed('left')}
               icon={<InsetLeftIcon className="w-4 h-4" />}
-              {...lengthProps(left, INSET_UNITS, (v) => handleInsetChange('left', v))}
+              {...lengthProps(shown(left, liveOffset?.dx ?? 0), INSET_UNITS, (v) => handleInsetChange('left', v))}
               type="number"
               placeholder="-"
             />

@@ -42,6 +42,13 @@ Variants:
 
 ## Decisions for the owner
 
+Decided by the owner on 2026-12-20:
+- Decision 1: one typed prop per property (one prop for type, one for size, and so on). As recommended.
+- Decision 5: as Figma. "−" keeps every variant and the panel marks the ones that collide.
+- Decision 6: as Figma. A placed copy switches to the nearest variant that has the picked value.
+
+Decisions 2, 3, 4 and 7 stand as recommended until the owner says otherwise.
+
 1. **How properties are stored.** Recommended: one typed prop per property.
    `style?: 'Primary' | 'Plain'; size?: 'Medium' | 'Large';` and a branch `{style === 'Primary' && size === 'Large' && <button …/>}`.
    - It is the form approved on 2026-12-18.
@@ -58,7 +65,7 @@ Variants:
 
 ## Part 1. Drag
 
-### D1. Reproduce in the packaged app. No source change.
+### 1.1. Reproduce in the packaged app. No source change.
 
 Goal: name the cause with evidence.
 
@@ -69,7 +76,7 @@ Goal: name the cause with evidence.
 - For each case record: the right panel heading, whether the move overlay exists, whether the element moves during the drag, the file after the drag.
 - Expected from the code reading: case 1 moves, case 2 does not, in both apps. If case 1 fails in the packaged app only, stop and report. The cause is then something else.
 
-### D2. One rule for what moves
+### 1.2. One rule for what moves
 
 Goal: the same rule on both page kinds.
 
@@ -77,10 +84,10 @@ Goal: the same rule on both page kinds.
 - Rule: an element moves by free drag when its own classes hold `absolute` or `fixed`, and it has a positioned parent or an offset of its own. The file its tag lives in does not matter.
 - Remove the component page branch (`!placed && parent?.layout`). Remove the `drawn-` special case if the rule covers it.
 - Do not touch `Canvas.tsx`: a drawn layer on a component page already gets `absolute left top` (**draft**: `Canvas.tsx:663-670`). Test D must stay green.
-- Tests first: change e2e test F so a plain `<p>` on the artboard does not move by drag and gains no `absolute`. After Absolute is set in the Position block it moves. Add the D1 case 2 as a regression test.
+- Tests first: change e2e test F so a plain `<p>` on the artboard does not move by drag and gains no `absolute`. After Absolute is set in the Position block it moves. Add the 1.1 case 2 as a regression test.
 - Risk: a pasted layer on a component page no longer moves until Absolute is set. That is the owner's rule.
 
-### D3. One way to write a move
+### 1.3. One way to write a move
 
 Goal: a drag writes the same way the Position inputs write.
 
@@ -88,18 +95,18 @@ Goal: a drag writes the same way the Position inputs write.
 - A component root placed by a usage tag on the open page keeps `moveLayerOnComponentPage` (the offset lives on the usage tag).
 - Every other element writes through the class store `setClasses` with the shifted `left-[..] top-[..]`, as `handleResize` does. Reuse `shiftOffsetClasses`, `readOffset`, `withOffset`.
 - Check first, by reading, that the Position block's change reaches the same `setClasses`. If it does not, use the writer the Position block uses.
-- Tests first: D1 case 2 writes the new offset into the component file. One ⌘Z restores it.
+- Tests first: 1.1 case 2 writes the new offset into the component file. One ⌘Z restores it.
 
-### D4. No jump on drop
+### 1.4. No jump on drop
 
 Goal: the element stays where it was dropped.
 
 - File: `ViewportFrame.tsx`, `handleMove` and `settle`.
 - The preview is cleared when the next scan shows the written offset in that element's classes. Fallback: 10 seconds. On a failed write: at once, with the existing toast.
-- With D3 the class store path updates the canvas at once, so this matters mostly for the usage tag path.
+- With 1.3 the class store path updates the canvas at once, so this matters mostly for the usage tag path.
 - Tests first: in tests D and H2 read the element's rect 300 ms and 2 s after `mouse.up()`. Both equal the dropped place within 1 px.
 
-### D5. Position values change during the drag
+### 1.5. Position values change during the drag
 
 Goal: Left and Top in the right panel show the dragged place while the pointer moves.
 
@@ -108,19 +115,19 @@ Goal: Left and Top in the right panel show the dragged place while the pointer m
 - The live value is for display. No class write reads it.
 - Tests first: vitest on the Position block: classes `absolute left-[10px] top-[20px]` with a live offset 40, 30 show 50 and 50. With no live offset they show 10 and 20.
 
-### D6. Gate for Part 1
+### 1.6. Gate for Part 1
 
 - `npx tsc --noEmit` in `app/`: exit 0.
 - `npx vitest run` in `app/`: 11724 passed before this plan, plus the new tests.
 - e2e `component-pages.spec.mjs` and `component-artboard.spec.mjs`: 20 passed and 1 known failure (`component-artboard.spec.mjs:7`) before this plan, plus the new tests.
-- The D1 spec in the packaged app, after a new build.
+- The 1.1 spec in the packaged app, after a new build.
 - Owner check in the packaged app: drag an absolute element that lives in a component of the real site.
 
 ## Part 2. Variant properties
 
-Assumes decision 1 as recommended. If the owner picks the other form, V1 to V4 change and V5 to V7 stay.
+Decision 1 is settled: one typed prop per property.
 
-### V1. Read a set with several properties. Pure functions, no UI.
+### 3.1. Read a set with several properties. Pure functions, no UI.
 
 - File: `app/src/services/durableEdits/componentSet.ts`, tests in `__tests__/componentSet.test.ts`.
 - Read from a component source: the properties (name, values, default) and the variants (their value per property, their root location). A property is a typed union prop that the branches test.
@@ -128,7 +135,7 @@ Assumes decision 1 as recommended. If the owner picks the other form, V1 to V4 c
 - `variantNames`, `variantRootNames`, `variantOfUsage` keep their results for a one property set. For more properties a variant's name is its values joined by ", ".
 - Tests first: today's `Default`, `Variant2` source reads as one property `variant`. A two property source reads as two properties in file order.
 
-### V2. Rename a property, rename a value
+### 3.2. Rename a property, rename a value
 
 - Planner functions in `componentSet.ts`, one gesture each, shaped like `addVariantOnComponentPage` (read, plan, one `acceptFileChanges`).
 - A property rename rewrites: the prop in `Props`, the default in the `Astro.props` line, every branch test, and the attribute on every usage tag in every file that imports the component.
@@ -137,58 +144,58 @@ Assumes decision 1 as recommended. If the owner picks the other form, V1 to V4 c
 - A usage tag that sets the prop in code (`size={x}`) is left as it is.
 - Tests first: a component, a component page with two usage tags and a site page with one instance. After a rename all three files agree. One undo restores all bytes.
 
-### V3. Add a property, remove a property
+### 3.3. Add a property, remove a property
 
 - "+" adds a typed prop with one value, its default, and its test in every branch. Usage tags need no change because the default applies.
 - "−" removes the prop, its default, its test in every branch and its attribute on every usage tag. Collisions follow decision 5.
 - Tests first: add `theme` with `Light` to a two variant set, then remove it. The file returns to its bytes.
 
-### V4. Change a value on one variant. "Add variant" on a set with several properties.
+### 3.4. Change a value on one variant. "Add variant" on a set with several properties.
 
 - With a variant selected, a new value for a property changes that variant: its branch test and its usage tag on the component page. A typed new value also joins the union.
 - This renames nothing else. It does not copy the variant. In Figma the same edit changes the selected variant.
 - "Add variant" copies the selected variant and gives the copy a new value in the first property (`Variant2`, `Variant3`, as today).
 - Tests first: one variant moves from `size: Medium` to `Large`. Only its branch and its usage tag change.
 
-### V5. "Properties" block on the selected section
+### 3.5. "Properties" block on the selected section
 
 - New block in `DesignBar/blocks/`, shown when the selected element is the set's section (`data-sq-set`, `setName` in the scan). It sits above the style controls, where `InstanceSettingsBlock` sits.
 - One row per property: icon, name, a dot, the values joined by commas and cut with an ellipsis. "+" in the block header. On hover: "Edit property" and "−".
 - Reuse (**draft**, check each): `OptionalSection` in `DesignBar/sections.tsx`, `Row`, `IconButton`, `Popover`, `Field`, `Menu` in `app/src/components/ui/`. Read the set's source the way `useVariantNames` does.
 - Tests first: render test with a two property source shows two rows and a "+".
 
-### V6. "Edit variant property" popover
+### 3.6. "Edit variant property" popover
 
 - Name field and a Values list. Each value is renamed in place. Enter or blur commits. One commit is one undo step.
 - A name that decision 2 does not accept writes nothing and shows the note.
-- Tests first: a rename in the popover calls the V2 gesture with the old and the new name.
+- Tests first: a rename in the popover calls the 3.2 gesture with the old and the new name.
 
-### V7. "Current variant" block on a selected variant
+### 3.7. "Current variant" block on a selected variant
 
 - One row per property: the name on the left, editable in place by a click, and a dropdown with this variant's value. The dropdown lists the property's values and takes a new typed one.
-- A pick calls V4. A name edit calls V2.
-- Tests first: a variant with `style: Primary`, `size: Medium` shows two rows. Picking `Plain` calls V4 with `style`, `Plain`.
+- A pick calls 3.4. A name edit calls 3.2.
+- Tests first: a variant with `style: Primary`, `size: Medium` shows two rows. Picking `Plain` calls 3.4 with `style`, `Plain`.
 
-### V8. A placed copy and a missing combination
+### 3.8. A placed copy and a missing combination
 
 - File: `DesignBar/blocks/InstanceSettingsBlock.tsx`.
 - When a pick gives a combination with no variant, write the nearest variant that has the picked value (decision 6).
 - Tests first: variants `Primary/Medium` and `Plain/Large`. A copy at `Primary/Medium` picks `Large`. The tag becomes `Plain/Large`.
 
-### V9. Gate for Part 2
+### 3.9. Gate for Part 2
 
-- The same three checks as D6, counted against the numbers after Part 1.
+- The same three checks as 1.6, counted against the numbers after Part 1.
 - e2e on a component page: make a set, add a property, rename it, rename a value, change a variant's value, remove the property, then undo each step. The files return to their bytes.
 - Owner check in the packaged app.
 
 ## Order and size
 
-D1, D2, D3, D4, D5, D6, then V1 to V9. 15 tasks. Agents run one after the other because they edit the same tree.
+1.1, 1.2, 1.3, 1.4, 1.5, 1.6, then 3.1 to 3.9. 15 tasks. Agents run one after the other because they edit the same tree.
 
 ## Relation to `docs/plans/2026-12-19-component-pages-sections.md`
 
-- Its task 4 (free drag unless the parent is flex or grid) is replaced by D2.
-- Its tasks 5 to 14 were not re-read for this plan. Before V1, check which of them touch `componentSet.ts` ("Add variant never refuses", variant rename and delete in the layer tree) and run those first or fold them into V4.
+- Its task 4 (free drag unless the parent is flex or grid) is replaced by 1.2.
+- Its tasks 5 to 14 were not re-read for this plan. Before 3.1, check which of them touch `componentSet.ts` ("Add variant never refuses", variant rename and delete in the layer tree) and run those first or fold them into 3.4.
 
 ## Not in this plan
 

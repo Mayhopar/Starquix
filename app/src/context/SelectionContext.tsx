@@ -1264,6 +1264,9 @@ export const useSelectionContext = (): SelectionContextValue => {
 /** The selected element's rendered rect (canvas CSS px), or null — also outside a provider (panels under test). */
 export const useSelectedRectOptional = (): ElementRect | null => useContext(RectHoverContext)?.selectedRect ?? null;
 
+/** The selected key, or null — also outside a provider (panels under test). */
+export const useSelectedKeyOptional = (): string | null => useContext(SelectionContext)?.selectedKey ?? null;
+
 /**
  * Access high-frequency selection rect state without triggering re-renders of the main context.
  * Use this instead of useSelection() when you only need selectedRect or updateSelectionRect.

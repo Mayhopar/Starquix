@@ -25,6 +25,27 @@ async function projectBytes(root) {
   return out;
 }
 
+/** D4 (plan 2026-12-20): nothing jumps on drop — the element's rect 300 ms and 2 s after mouse.up() is where it was
+ *  dropped, within 1 px. `dropped` is the rect read while the pointer is still down. */
+async function staysWhereDropped(page, rectOf, dropped, label) {
+  // Every 20 ms for the first 500 ms, then at 2 s: the element never leaves the place it was dropped at.
+  const start = Date.now();
+  const samples = [];
+  while (Date.now() - start < 500) { const r = await rectOf(); samples.push({ at: Date.now() - start, ...r }); await page.waitForTimeout(20); }
+  const off = r => Math.abs(r.x - dropped.x) > 1 || Math.abs(r.y - dropped.y) > 1;
+  const deviant = samples.filter(off);
+  expect(deviant, `${label}: ${deviant.length} of ${samples.length} rects in the first 500 ms are off the dropped place: ${JSON.stringify(deviant.slice(0, 3))}`).toEqual([]);
+  // The plan's two fixed reads: 300 ms and 2 s after mouse.up().
+  const at300 = samples.reduce((best, s) => (Math.abs(s.at - 300) < Math.abs(best.at - 300) ? s : best), samples[0]);
+  expect(at300.at, `${label}: no rect read near 300 ms`).toBeGreaterThan(200);
+  await page.waitForTimeout(2000 - (Date.now() - start));
+  const at2s = await rectOf();
+  expect(Math.abs(at300.x - dropped.x), `${label}: x jumped 300 ms after the drop`).toBeLessThanOrEqual(1);
+  expect(Math.abs(at300.y - dropped.y), `${label}: y jumped 300 ms after the drop`).toBeLessThanOrEqual(1);
+  expect(Math.abs(at2s.x - dropped.x), `${label}: x jumped 2 s after the drop`).toBeLessThanOrEqual(1);
+  expect(Math.abs(at2s.y - dropped.y), `${label}: y jumped 2 s after the drop`).toBeLessThanOrEqual(1);
+}
+
 const BUTTON = `---
 interface Props { label?: string }
 const { label = 'Click me' } = Astro.props;
@@ -360,9 +381,14 @@ test('D: a drawn layer lands where it was drawn, a drag moves it, one undo puts 
 
     const text = frame.getByText('Type here', { exact: true });
     await select(page, text);
+    const rectOf = () => text.evaluate(e => { const r = e.getBoundingClientRect(); return { x: Math.round(r.left), y: Math.round(r.top) }; });
     const box = await text.boundingBox();
     await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2); await page.mouse.down();
-    await page.mouse.move(box.x + box.width / 2 + 120, box.y + box.height / 2 + 90, { steps: 6 }); await page.mouse.up();
+    await page.mouse.move(box.x + box.width / 2 + 120, box.y + box.height / 2 + 90, { steps: 6 });
+    await page.waitForTimeout(400);
+    const dropped = await rectOf();
+    await page.mouse.up();
+    await staysWhereDropped(page, rectOf, dropped, 'test D (class store path)');
     await expect.poll(async () => { const m = (await readPage()).match(place); return m ? Number(m[1]) > x0 && Number(m[2]) > y0 : false; }, { timeout: 30_000 }).toBe(true);
 
     await page.evaluate(() => document.activeElement?.blur?.());
@@ -374,8 +400,9 @@ test('D: a drawn layer lands where it was drawn, a drag moves it, one undo puts 
   }
 });
 
-// F3/F4 (Q1): a layer with a parent drags freely unless that parent is flex or grid.
-test('F: a plain layer on the artboard drags freely, a child of a flex box does not', async ({}, info) => {
+// D2 (plan 2026-12-20): an element moves by free drag only when its own classes hold absolute or fixed. A plain <p> on the
+// artboard stays in the flow and gains no `absolute`; once Absolute is set in the Position block it drags.
+test('F: a plain layer on the artboard does not drag until Absolute is set, a child of a flex box never does', async ({}, info) => {
   const temp = await fs.mkdtemp(path.join(os.tmpdir(), 'sq-component-pages-'));
   let app;
   try {
@@ -404,8 +431,27 @@ test('F: a plain layer on the artboard drags freely, a child of a flex box does 
     await expect.poll(readPage, { timeout: 30_000 }).toContain('<div class="relative w-full min-h-screen"></div>');
     await fs.writeFile(pageFile, (await readPage()).replace('></div>', '>\n  <p>Plain layer</p>\n  <div class="flex">\n    <p>Flow one</p>\n    <p>Flow two</p>\n  </div>\n</div>'));
     await expect(frame.getByText('Flow two', { exact: true })).toBeVisible({ timeout: 30_000 });
+    // No position: the drag moves nothing and writes no `absolute`.
     await drag('Plain layer', 50, 30);
-    await expect.poll(readPage, { timeout: 30_000 }).toMatch(/<p class="absolute left-\[\d+px\] top-\[\d+px\]">Plain layer<\/p>/);
+    await page.waitForTimeout(3000);
+    expect(await readPage()).toContain('<p>Plain layer</p>');
+
+    // Absolute through the Position block, then the same drag moves it.
+    const bar = page.getByTestId('design-bar');
+    await select(page, frame.getByText('Plain layer', { exact: true }));
+    if (!(await bar.getByRole('button', { name: 'Static', exact: true }).first().isVisible().catch(() => false))) {
+      await bar.getByText('Position', { exact: true }).first().click();
+      await page.waitForTimeout(500);
+    }
+    await bar.locator('xpath=//button[normalize-space()="Static"]/following-sibling::button[normalize-space()="Other"]').first().click();
+    await page.waitForTimeout(500);
+    await page.getByRole('menuitem', { name: 'Absolute', exact: true }).first().click();
+    await expect.poll(readPage, { timeout: 30_000 }).toMatch(/<p class="[^"]*\babsolute\b[^"]*">Plain layer<\/p>/);
+    await page.waitForTimeout(2500);
+    const before = await readPage();
+    await drag('Plain layer', 50, 30);
+    await expect.poll(async () => { const m = (await readPage()).match(/<p class="[^"]*left-\[(\d+)px\] top-\[(\d+)px\][^"]*">Plain layer<\/p>/); return m ? Number(m[1]) : 0; }, { timeout: 30_000 }).toBeGreaterThan(0);
+    expect(await readPage()).not.toBe(before);
 
     // Inside the flex box a child stays in the flow.
     await drag('Flow one', 50, 30);
@@ -506,7 +552,12 @@ test('E: Add variant makes a set, a second variant, the tree names them, a varia
     await page.waitForTimeout(800); // past the double-click window, so the press starts a drag
     const box = await third.boundingBox();
     await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2); await page.mouse.down();
-    await page.mouse.move(box.x + box.width / 2 + 140, box.y + box.height / 2, { steps: 6 }); await page.mouse.up();
+    await page.mouse.move(box.x + box.width / 2 + 140, box.y + box.height / 2, { steps: 6 });
+    await page.waitForTimeout(400);
+    const rectOf = () => third.evaluate(e => { const r = e.getBoundingClientRect(); return { x: Math.round(r.left), y: Math.round(r.top) }; });
+    const dropped = await rectOf();
+    await page.mouse.up();
+    await staysWhereDropped(page, rectOf, dropped, 'test E (usage tag path)');
     await expect.poll(readPage, { timeout: 30_000 }).not.toBe(before);
     const moved = await readPage();
     expect(moved.match(/<P variant="Variant3" class="absolute left-\[(\d+)px\]/)?.[1]).not.toBe(before.match(/<P variant="Variant3" class="absolute left-\[(\d+)px\]/)?.[1]);
@@ -1067,8 +1118,152 @@ test('H2: a dragged absolute element follows the pointer live on a site page', a
     await page.waitForTimeout(500);
     const live = await rectOf();
     await page.mouse.up();
+    await staysWhereDropped(page, rectOf, live, 'test H2 (class store path)');
     expect(live.x, 'the element did not follow the pointer during the drag').toBeGreaterThan(r0.x + 20);
     expect(live.y, 'the element did not follow the pointer during the drag').toBeGreaterThan(r0.y + 20);
+  } catch (error) { await fail(app, temp, info, error); }
+  finally { await app?.close().catch(() => {}); await fs.rm(temp, { recursive: true, force: true, maxRetries: 10 }); }
+});
+
+// D2 (plan 2026-12-20) regression for D1 case 2: an absolute element whose tag lives in a COMPONENT file the page uses is
+// movable — the file its tag lives in does not matter. Run at the desktop breakpoint, where the canvas zoom is not 1, and
+// the pointer travel is computed with that zoom.
+test('D2: an absolute element in a component file drags (desktop breakpoint, zoom ≠ 1)', async ({}, info) => {
+  const temp = await fs.mkdtemp(path.join(os.tmpdir(), 'sq-component-pages-'));
+  let app;
+  try {
+    const dir = path.join(temp, 'fixture');
+    await fs.cp(fixture, dir, { recursive: true, filter: f => !f.includes('node_modules') });
+    await fs.mkdir(path.join(dir, 'src/components'), { recursive: true });
+    const PAIR = `<div class="relative w-full min-h-screen">\n  <div class="absolute left-[40px] top-[40px] w-[200px] h-[120px] bg-red-500">Drag me</div>\n</div>\n`;
+    await fs.writeFile(path.join(dir, 'src/components/Card.astro'), `---\n---\n${PAIR}`);
+    await fs.writeFile(path.join(dir, 'src/pages/index.astro'), `---\nimport Card from '../components/Card.astro';\n---\n<Card />\n`);
+    let page; ({ app, page } = await launch(setupEnv(temp)));
+    const imported = await importProjectFixture(page, 'Component pages D2', dir); page = imported.page;
+    const project = path.join(temp, 'projects', imported.id);
+    const readComponent = () => fs.readFile(path.join(project, 'src/components/Card.astro'), 'utf8').catch(() => '');
+    const readHome = () => fs.readFile(path.join(project, 'src/pages/index.astro'), 'utf8').catch(() => '');
+    const frame = preview(page);
+    await expect(frame.locator('body')).toBeVisible({ timeout: BOOT });
+    await page.waitForTimeout(5000);
+
+    // Desktop breakpoint: the frame is 1280 wide inside a smaller iframe, so the canvas zoom is below 1.
+    await page.getByRole('button', { name: /^xs/ }).first().click();
+    await page.waitForTimeout(400);
+    await page.getByText('xl', { exact: true }).first().click();
+    await expect.poll(() => frame.locator('body').evaluate(() => innerWidth), { timeout: 30_000 }).toBe(1280);
+    await page.waitForTimeout(2500);
+
+    const el = frame.locator('div.bg-red-500').first();
+    await expect(el).toBeVisible({ timeout: BOOT });
+    /** A click point from the element's own rect in the frame, the iframe box and the canvas zoom. */
+    const geometry = async () => {
+      const r = await el.evaluate(e => { const b = e.getBoundingClientRect(); return { x: b.left, y: b.top, w: b.width, h: b.height }; });
+      const f = await page.locator('iframe[data-viewport]').first().evaluate(e => { const b = e.getBoundingClientRect(); return { x: b.left, y: b.top, w: b.width, h: b.height }; });
+      const zoom = f.w / await frame.locator('body').evaluate(() => innerWidth);
+      return { zoom, x: f.x + (r.x + r.w / 2) * zoom, y: f.y + (r.y + r.h / 2) * zoom };
+    };
+    const rectOf = () => el.evaluate(e => { const b = e.getBoundingClientRect(); return { x: Math.round(b.left), y: Math.round(b.top) }; });
+
+    const g = await geometry();
+    expect(g.zoom, 'the desktop breakpoint must give a zoom that is not 1').not.toBe(1);
+    await page.keyboard.down('ControlOrMeta');
+    try { await page.mouse.click(g.x, g.y); } finally { await page.keyboard.up('ControlOrMeta'); }
+    await expect.poll(() => page.getByTestId('design-bar-heading').first().textContent(), { timeout: 30_000 }).toBe('Div');
+
+    const before = await rectOf();
+    const componentBefore = await readComponent();
+    const homeBefore = await readHome();
+    expect(homeBefore).toContain('<Card />');
+    await page.mouse.move(g.x, g.y); await page.mouse.down();
+    await page.mouse.move(g.x + 90 * g.zoom, g.y + 60 * g.zoom, { steps: 8 });
+    await page.waitForTimeout(600);
+    const during = await rectOf();
+    await page.mouse.up();
+    expect(during.x, 'the element did not follow the pointer during the drag').toBeGreaterThan(before.x + 20);
+    expect(during.y, 'the element did not follow the pointer during the drag').toBeGreaterThan(before.y + 20);
+    expect(await page.getByTestId('design-bar-heading').first().textContent(), 'the selection fell through to the component root').toBe('Div');
+
+    // D3: the drag writes through the class writer the Position inputs use — the new offset lands on the usage tag in
+    // index.astro, the component file keeps the same form the Position inputs leave.
+    const expectedX = 40 + Math.round(during.x - before.x);
+    const expectedY = 40 + Math.round(during.y - before.y);
+    await expect.poll(async () => {
+      const text = `${await readHome()}\n${await readComponent()}`;
+      const x = [...text.matchAll(/left-\[(-?\d+)px\]/g)].map(m => Number(m[1]));
+      const y = [...text.matchAll(/top-\[(-?\d+)px\]/g)].map(m => Number(m[1]));
+      return x.includes(expectedX) && y.includes(expectedY);
+    }, { timeout: 30_000 }).toBe(true);
+
+    // One ⌘Z restores both files.
+    await page.evaluate(() => document.activeElement?.blur?.());
+    await page.keyboard.press('ControlOrMeta+z');
+    await expect.poll(readHome, { timeout: 30_000 }).toBe(homeBefore);
+    await expect.poll(readComponent, { timeout: 30_000 }).toBe(componentBefore);
+  } catch (error) { await fail(app, temp, info, error); }
+  finally { await app?.close().catch(() => {}); await fs.rm(temp, { recursive: true, force: true, maxRetries: 10 }); }
+});
+
+// D3 (plan 2026-12-20): one way to write a move. An absolute element that carries NO offset of its own (it sits where its
+// positioned parent puts it) is movable; the drag has to write the place the pointer put it at, the way the Position inputs
+// write — through the class writer, into the usage tag of the open page.
+test('D3: a drag on an absolute element with no offset writes the new place, one undo restores it', async ({}, info) => {
+  const temp = await fs.mkdtemp(path.join(os.tmpdir(), 'sq-component-pages-'));
+  let app;
+  try {
+    const dir = path.join(temp, 'fixture');
+    await fs.cp(fixture, dir, { recursive: true, filter: f => !f.includes('node_modules') });
+    await fs.mkdir(path.join(dir, 'src/components'), { recursive: true });
+    const PAIR = `<div class="relative w-full min-h-screen">\n  <div class="absolute w-[200px] h-[120px] bg-red-500">Drag me</div>\n</div>\n`;
+    await fs.writeFile(path.join(dir, 'src/components/Card.astro'), `---\n---\n${PAIR}`);
+    await fs.writeFile(path.join(dir, 'src/pages/index.astro'), `---\nimport Card from '../components/Card.astro';\n---\n<Card />\n`);
+    let page; ({ app, page } = await launch(setupEnv(temp)));
+    const imported = await importProjectFixture(page, 'Component pages D3', dir); page = imported.page;
+    const project = path.join(temp, 'projects', imported.id);
+    const readComponent = () => fs.readFile(path.join(project, 'src/components/Card.astro'), 'utf8').catch(() => '');
+    const readHome = () => fs.readFile(path.join(project, 'src/pages/index.astro'), 'utf8').catch(() => '');
+    const frame = preview(page);
+    await expect(frame.locator('body')).toBeVisible({ timeout: BOOT });
+    await page.waitForTimeout(5000);
+
+    const el = frame.locator('div.bg-red-500').first();
+    await expect(el).toBeVisible({ timeout: BOOT });
+    const geometry = async () => {
+      const r = await el.evaluate(e => { const b = e.getBoundingClientRect(); return { x: b.left, y: b.top, w: b.width, h: b.height }; });
+      const f = await page.locator('iframe[data-viewport]').first().evaluate(e => { const b = e.getBoundingClientRect(); return { x: b.left, y: b.top, w: b.width, h: b.height }; });
+      const zoom = f.w / await frame.locator('body').evaluate(() => innerWidth);
+      return { zoom, x: f.x + (r.x + r.w / 2) * zoom, y: f.y + (r.y + r.h / 2) * zoom };
+    };
+    const rectOf = () => el.evaluate(e => { const b = e.getBoundingClientRect(); return { x: Math.round(b.left), y: Math.round(b.top) }; });
+
+    const g = await geometry();
+    await page.keyboard.down('ControlOrMeta');
+    try { await page.mouse.click(g.x, g.y); } finally { await page.keyboard.up('ControlOrMeta'); }
+    await expect.poll(() => page.getByTestId('design-bar-heading').first().textContent(), { timeout: 30_000 }).toBe('Div');
+
+    const before = await rectOf();
+    const componentBefore = await readComponent();
+    const homeBefore = await readHome();
+    expect(homeBefore).toContain('<Card />');
+    await page.mouse.move(g.x, g.y); await page.mouse.down();
+    await page.mouse.move(g.x + 90 * g.zoom, g.y + 60 * g.zoom, { steps: 8 });
+    await page.waitForTimeout(600);
+    const during = await rectOf();
+    await page.mouse.up();
+    await staysWhereDropped(page, rectOf, during, 'test D3 (class store path)');
+    const expectedX = before.x + Math.round(during.x - before.x);
+    const expectedY = before.y + Math.round(during.y - before.y);
+    await expect.poll(async () => {
+      const text = `${await readHome()}\n${await readComponent()}`;
+      const x = [...text.matchAll(/left-\[(-?\d+)px\]/g)].map(m => Number(m[1]));
+      const y = [...text.matchAll(/top-\[(-?\d+)px\]/g)].map(m => Number(m[1]));
+      return x.includes(expectedX) && y.includes(expectedY);
+    }, { timeout: 30_000 }).toBe(true);
+
+    await page.evaluate(() => document.activeElement?.blur?.());
+    await page.keyboard.press('ControlOrMeta+z');
+    await expect.poll(readHome, { timeout: 30_000 }).toBe(homeBefore);
+    await expect.poll(readComponent, { timeout: 30_000 }).toBe(componentBefore);
   } catch (error) { await fail(app, temp, info, error); }
   finally { await app?.close().catch(() => {}); await fs.rm(temp, { recursive: true, force: true, maxRetries: 10 }); }
 });
