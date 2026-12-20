@@ -400,6 +400,68 @@ test('D: a drawn layer lands where it was drawn, a drag moves it, one undo puts 
   }
 });
 
+// 2026-12-20: "Make component" right after a drag goes through at once — the toast "Source changed before
+// acceptance" is gone — and the component's section stands where the drag put the element.
+test('D1: make component right after a drag keeps the drag and shows no refusal', async () => {
+  const temp = await fs.mkdtemp(path.join(os.tmpdir(), 'sq-component-pages-'));
+  let app;
+  try {
+    const dir = path.join(temp, 'fixture');
+    await fs.cp(fixture, dir, { recursive: true, filter: f => !f.includes('node_modules') });
+    let page; ({ app, page } = await launch(setupEnv(temp)));
+    const imported = await importProjectFixture(page, 'Component pages D1', dir); page = imported.page;
+    const project = path.join(temp, 'projects', imported.id);
+    const readPage = () => fs.readFile(path.join(project, 'src/component-pages/Page1.astro'), 'utf8').catch(() => '');
+    const readComponent = () => fs.readFile(path.join(project, 'src/components/P.astro'), 'utf8').catch(() => null);
+    const frame = preview(page);
+    await expect(frame.locator('body')).toBeVisible({ timeout: BOOT });
+    await page.evaluate(() => {
+      window.__toasts = [];
+      new MutationObserver(() => document.querySelectorAll('[data-sonner-toast]').forEach(n => {
+        const t = n.textContent?.trim(); if (t && !window.__toasts.includes(t)) window.__toasts.push(t);
+      })).observe(document.body, { subtree: true, childList: true, characterData: true });
+    });
+    await page.getByRole('tab', { name: 'Assets', exact: true }).click();
+    await page.getByTitle('New component page', { exact: true }).click();
+    await expect(page.getByTestId('component-page-hint')).toBeVisible({ timeout: BOOT });
+    await page.keyboard.press('Escape');
+
+    const canvas = await page.locator('iframe[data-viewport]').first().boundingBox();
+    await page.evaluate(() => document.activeElement?.blur?.());
+    await page.keyboard.press('t');
+    await page.mouse.move(canvas.x + 300, canvas.y + 200); await page.mouse.down();
+    await page.mouse.move(canvas.x + 460, canvas.y + 260, { steps: 4 }); await page.mouse.up();
+    await page.keyboard.press('v');
+    const place = /<p class="[^"]*absolute left-\[(\d+)px\] top-\[(\d+)px\]">Type here<\/p>/;
+    await expect.poll(readPage, { timeout: 30_000 }).toMatch(place);
+    const drawn = await readPage();
+    const [, x0, y0] = drawn.match(place).map(Number);
+
+    // Drag, then "Make component" at once: the drag is accepted but not on disk yet.
+    const text = frame.getByText('Type here', { exact: true });
+    await select(page, text);
+    const make = page.getByTitle('Make component', { exact: true });
+    await expect(make).toBeVisible({ timeout: 30_000 });
+    const box = await text.boundingBox();
+    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2); await page.mouse.down();
+    await page.mouse.move(box.x + box.width / 2 + 120, box.y + box.height / 2 + 90, { steps: 6 });
+    await page.mouse.up();
+    await make.click();
+    expect(await readPage()).toBe(drawn);
+
+    await expect.poll(readComponent, { timeout: 30_000 }).toContain('Type here');
+    // The section took the DRAGGED place: x and y moved past the drawn ones.
+    const section = /<div data-sq-set="P" class="[^"]*absolute left-\[(\d+)px\] top-\[(\d+)px\]">/;
+    await expect.poll(readPage, { timeout: 30_000 }).toMatch(section);
+    const [, x1, y1] = (await readPage()).match(section).map(Number);
+    expect(x1).toBeGreaterThan(x0); expect(y1).toBeGreaterThan(y0);
+    expect(await page.evaluate(() => window.__toasts.filter(t => /Source changed before acceptance/.test(t)))).toEqual([]);
+  } finally {
+    await app?.close().catch(() => {});
+    await fs.rm(temp, { recursive: true, force: true });
+  }
+});
+
 // D2 (plan 2026-12-20): an element moves by free drag only when its own classes hold absolute or fixed. A plain <p> on the
 // artboard stays in the flow and gains no `absolute`; once Absolute is set in the Position block it drags.
 test('F: a plain layer on the artboard does not drag until Absolute is set, a child of a flex box never does', async ({}, info) => {

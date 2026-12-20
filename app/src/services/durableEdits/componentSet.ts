@@ -19,6 +19,7 @@ import { isComponentFile, isComponentPageFile } from '@/utils/componentPages';
 import { SET_GAP, literalClass, locationAt, readOffset, rewriteOpeningTag, splitPlace, withOffset } from './componentPageLayout';
 import { acceptFileChanges, finishAcceptedFiles } from './fileAcceptance';
 import { readProjectedSourceState } from './projectedSource';
+import { prepareSourceGesture } from './sourceGesture';
 import type { MutationSnapshot } from '@/store/documentMutation';
 
 const CLASS_PROP = 'const { class: className } = Astro.props;';
@@ -187,13 +188,19 @@ export async function addVariantOnComponentPage(
   args: AddVariantGesture,
 ): Promise<{ ok: true; added: string } | { ok: false; reason: string }> {
   try {
-    const [pageSource, componentSource] = await Promise.all([
-      readProjectedSourceState(args.projectId, args.pageFile),
-      readProjectedSourceState(args.projectId, args.componentPath),
-    ]);
-    if (pageSource === null || componentSource === null) throw new Error('That component has no file yet');
-    const plan = planAddVariant({ ...args, pageSource, componentSource });
-    const accepted = await acceptFileChanges(`wc://${args.projectId}`, plan.files, undefined, () => {}, args.snapshot);
+    // Planned inside the acceptance slot, as make component does: earlier edits
+    // not on disk yet are included, and the scanned usage is mapped through them.
+    const gesture = prepareSourceGesture(args.projectId);
+    let plan!: AddVariantPlan;
+    const accepted = await acceptFileChanges(`wc://${args.projectId}`, async () => {
+      const [pageSource, componentSource] = await Promise.all([
+        readProjectedSourceState(args.projectId, args.pageFile),
+        readProjectedSourceState(args.projectId, args.componentPath),
+      ]);
+      if (pageSource === null || componentSource === null) throw new Error('That component has no file yet');
+      plan = planAddVariant({ ...args, usage: await gesture.resolve(args.usage), pageSource, componentSource });
+      return plan.files;
+    }, undefined, () => {}, args.snapshot);
     void finishAcceptedFiles(accepted);
     return { ok: true, added: plan.added };
   } catch (error) {

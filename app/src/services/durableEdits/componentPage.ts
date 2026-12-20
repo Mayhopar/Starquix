@@ -21,6 +21,7 @@ import { COMPONENT_PAGES_DIR, COMPONENTS_DIR, PAGE_NAME_MARKER, componentPageFil
 import { localFetch } from '@/utils/sqLocalBase';
 import { acceptFileChanges, finishAcceptedFiles } from './fileAcceptance';
 import { readProjectedSourceState } from './projectedSource';
+import { prepareSourceGesture } from './sourceGesture';
 import type { MutationSnapshot } from '@/store/documentMutation';
 
 export { COMPONENT_PAGES_DIR, isComponentPageFile } from '@/utils/componentPages';
@@ -135,18 +136,27 @@ export interface MakeComponentGesture {  projectId: string;
  * The gesture: plan against the projected bytes, then accept both files as one
  * durable revision. Nothing is written when planning refuses; a refusal comes
  * back as a plain reason for the toast.
+ * It plans INSIDE the acceptance slot: only there do the projected bytes include
+ * the user's earlier edits that have not reached the disk yet, and the scanned
+ * place is mapped through them (prepareSourceGesture). A read before the slot
+ * saw the older disk copy and was refused as "Source changed before acceptance".
  */
 export async function makeComponentOnComponentPage(  args: MakeComponentGesture,
 ): Promise<{ ok: true; componentName: string; componentPath: string; usageLine: number } | { ok: false; reason: string }> {
   try {
-    const pageSource = await readProjectedSourceState(args.projectId, args.pageFile);
-    if (pageSource === null) throw new Error('This component page has no file yet');
-    const plan = planMakeComponentFromSource({
-      pageFile: args.pageFile, pageSource, tag: args.tag,
-      existingNames: args.existingNames, file: args.location.file, line: args.location.line, column: args.location.column,
-      rendered: args.rendered,
-    });
-    const accepted = await acceptFileChanges(`wc://${args.projectId}`, plan.files, undefined, () => {}, args.snapshot);
+    const gesture = prepareSourceGesture(args.projectId);
+    let plan!: MakeComponentPlan;
+    const accepted = await acceptFileChanges(`wc://${args.projectId}`, async () => {
+      const pageSource = await readProjectedSourceState(args.projectId, args.pageFile);
+      if (pageSource === null) throw new Error('This component page has no file yet');
+      const location = await gesture.resolve(args.location);
+      plan = planMakeComponentFromSource({
+        pageFile: args.pageFile, pageSource, tag: args.tag,
+        existingNames: args.existingNames, file: location.file, line: location.line, column: location.column,
+        rendered: args.rendered,
+      });
+      return plan.files;
+    }, undefined, () => {}, args.snapshot);
     void finishAcceptedFiles(accepted);
     return { ok: true, componentName: plan.componentName, componentPath: plan.componentPath, usageLine: plan.usageLine };
   } catch (error) {
@@ -290,18 +300,22 @@ export async function detachComponentOnComponentPage(
   args: DetachComponentGesture,
 ): Promise<{ ok: true; componentDeleted: boolean } | { ok: false; reason: string }> {
   try {
-    const pageSource = await readProjectedSourceState(args.projectId, args.pageFile);
-    if (pageSource === null) throw new Error('This component page has no file yet');
-    const componentSource = await readProjectedSourceState(args.projectId, args.componentPath);
-    if (componentSource === null) throw new Error('That component has no file');
     const importers = await componentImporters(args.projectPath, args.componentPath);
-    const plan = planDetachComponent({
-      pageFile: args.pageFile, pageSource,
-      componentName: args.componentPath.split('/').pop()!.replace(/\.astro$/, ''),
-      componentPath: args.componentPath, componentSource,
-      importedElsewhere: importers.some(file => file !== args.pageFile),
-    });
-    const accepted = await acceptFileChanges(`wc://${args.projectId}`, plan.files, undefined, () => {}, args.snapshot);
+    let plan!: DetachComponentPlan;
+    // Read inside the acceptance slot, as make component does: earlier edits not on disk yet are included.
+    const accepted = await acceptFileChanges(`wc://${args.projectId}`, async () => {
+      const pageSource = await readProjectedSourceState(args.projectId, args.pageFile);
+      if (pageSource === null) throw new Error('This component page has no file yet');
+      const componentSource = await readProjectedSourceState(args.projectId, args.componentPath);
+      if (componentSource === null) throw new Error('That component has no file');
+      plan = planDetachComponent({
+        pageFile: args.pageFile, pageSource,
+        componentName: args.componentPath.split('/').pop()!.replace(/\.astro$/, ''),
+        componentPath: args.componentPath, componentSource,
+        importedElsewhere: importers.some(file => file !== args.pageFile),
+      });
+      return plan.files;
+    }, undefined, () => {}, args.snapshot);
     void finishAcceptedFiles(accepted);
     return { ok: true, componentDeleted: plan.componentDeleted };
   } catch (error) {
@@ -319,13 +333,16 @@ export async function renameComponentPage(
   const toFile = `${COMPONENT_PAGES_DIR}/${componentPageFileName(newName)}.astro`;
   try {
     if (!isComponentPageFile(fromFile)) throw new Error('Only a component page can be renamed this way');
-    const source = await readProjectedSourceState(projectId, fromFile);
-    if (source === null) throw new Error('This component page has no file yet');
-    if (await readProjectedSourceState(projectId, toFile) !== null) throw new Error(`A component page named "${newName}" already exists`);
-    const accepted = await acceptFileChanges(`wc://${projectId}`, [
-      { file: fromFile, beforeSource: source, afterSource: null },
-      { file: toFile, beforeSource: null, afterSource: withPageName(source, newName) },
-    ], undefined, () => {}, snapshot);
+    // Read inside the acceptance slot, as make component does: earlier edits not on disk yet are included.
+    const accepted = await acceptFileChanges(`wc://${projectId}`, async () => {
+      const source = await readProjectedSourceState(projectId, fromFile);
+      if (source === null) throw new Error('This component page has no file yet');
+      if (await readProjectedSourceState(projectId, toFile) !== null) throw new Error(`A component page named "${newName}" already exists`);
+      return [
+        { file: fromFile, beforeSource: source, afterSource: null },
+        { file: toFile, beforeSource: null, afterSource: withPageName(source, newName) },
+      ];
+    }, undefined, () => {}, snapshot);
     void finishAcceptedFiles(accepted);
     return { ok: true, path: toFile };
   } catch (error) {

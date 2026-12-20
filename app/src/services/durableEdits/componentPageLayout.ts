@@ -13,6 +13,7 @@ import { readOpeningTag } from '@/vite-plugin/ast-updater';
 import { replaceOrAddClassAttribute } from '../../../../preview-template/src/plugins/sq-class-ownership.js';
 import { acceptFileChanges, finishAcceptedFiles } from './fileAcceptance';
 import { readProjectedSourceState } from './projectedSource';
+import { prepareSourceGesture } from './sourceGesture';
 import type { MutationSnapshot } from '@/store/documentMutation';
 
 /** Room between a section and its variants, and between two variants. */
@@ -101,11 +102,14 @@ export interface MoveLayerGesture extends Omit<MoveLayerPlanInput, 'pageSource'>
 /** The gesture: one drag is one accepted file change, so one undo step. */
 export async function moveLayerOnComponentPage(args: MoveLayerGesture): Promise<{ ok: true } | { ok: false; reason: string }> {
   try {
-    const pageSource = await readProjectedSourceState(args.projectId, args.pageFile);
-    if (pageSource === null) throw new Error('This component page has no file yet');
-    const files = planMoveLayer({ ...args, pageSource });
-    if (files.length === 0) return { ok: true };
-    const accepted = await acceptFileChanges(`wc://${args.projectId}`, files, undefined, () => {}, args.snapshot);
+    // Planned inside the acceptance slot, as make component does: an earlier drag
+    // not on disk yet is included, and the scanned place is mapped through it.
+    const gesture = prepareSourceGesture(args.projectId);
+    const accepted = await acceptFileChanges(`wc://${args.projectId}`, async () => {
+      const pageSource = await readProjectedSourceState(args.projectId, args.pageFile);
+      if (pageSource === null) throw new Error('This component page has no file yet');
+      return planMoveLayer({ ...args, location: await gesture.resolve(args.location), pageSource });
+    }, undefined, () => {}, args.snapshot);
     void finishAcceptedFiles(accepted);
     return { ok: true };
   } catch (error) {

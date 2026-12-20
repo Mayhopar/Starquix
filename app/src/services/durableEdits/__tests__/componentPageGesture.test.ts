@@ -4,6 +4,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { db } from '@/db';
 import { projectFsRuntime } from '@/test/projectFsRuntime';
 import { flushDurableSourceWritesThrough } from '../sourceMaterialization';
+import { acceptFileChanges } from '../fileAcceptance';
 import { makeComponentOnComponentPage, detachComponentOnComponentPage, createComponentPage, renameComponentPage } from '../componentPage';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -31,6 +32,21 @@ it('writes the component file and rewrites the page in one accepted revision', a
   expect(runtime.read('src/components/Section.astro')).toBe('---\nconst { class: className } = Astro.props;\n---\n<section class:list={["p-4", className]}>\n  <p>Card</p>\n</section>\n');
   expect(runtime.read(PAGE)).toBe("---\nimport Section from '../components/Section.astro';\n---\n<div data-sq-set=\"Section\">\n  <Section />\n</div>\n<p>Plain</p>\n");
   expect(await db.durableEdits.count()).toBe(1);
+});
+
+it('plans on an accepted edit that has not reached the disk yet, and keeps it', async () => {
+  // The user's last edit (here: a class change) is accepted but still on its way to the file.
+  await acceptFileChanges(`wc://${projectId}`, [{ file: PAGE, beforeSource: SOURCE, afterSource: SOURCE.replace('p-4', 'p-8') }]);
+  expect(runtime.read(PAGE)).toBe(SOURCE);
+
+  const result = await makeComponentOnComponentPage({
+    projectId, pageFile: PAGE, tag: 'section', existingNames: [],
+    location: { file: PAGE, line: 3, column: 1 },
+  });
+  expect(result, JSON.stringify(result)).toMatchObject({ ok: true, componentName: 'Section' });
+  await flushDurableSourceWritesThrough(projectId, 2);
+  expect(runtime.read('src/components/Section.astro')).toContain('<section class:list={["p-8", className]}>');
+  expect(runtime.read(PAGE)).toContain('<Section />');
 });
 
 it('writes nothing when the element is not on the component page', async () => {
