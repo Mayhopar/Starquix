@@ -152,6 +152,40 @@ describe('unavailable settings', () => {
   });
 });
 
+// Decision 6 (plan 2026-12-20, 3.8): a pick with no variant moves the copy to the nearest variant holding it.
+describe('a set copy and a missing combination', () => {
+  const set = (branches: string[]) => `---\ninterface Props {\n  style?: 'Primary' | 'Plain';\n  size?: 'Medium' | 'Large';\n}\nconst { style = 'Primary', size = 'Medium' } = Astro.props;\n---\n${branches.join('\n')}\n`;
+  const branch = (style: string, size: string) => `{style === '${style}' && size === '${size}' && <button>${style} ${size}</button>}`;
+
+  it('switches to the nearest variant that has the picked value, in one write', async () => {
+    h.files[BTN] = set([branch('Primary', 'Medium'), branch('Plain', 'Large')]);
+    h.files[PAGE] = '<Button />\n';
+    show();
+    fireEvent.click(await screen.findByText('Large'));
+    await waitFor(() => expect(h.accept).toHaveBeenCalledTimes(1));
+    expect(h.accept.mock.calls[0][1]).toMatchObject({ prop: 'size', value: 'Large', also: { style: 'Plain' } });
+    expect(h.take).toHaveBeenCalledTimes(1);
+  });
+
+  it('a pick that has its own variant changes that prop alone', async () => {
+    h.files[BTN] = set([branch('Primary', 'Medium'), branch('Primary', 'Large'), branch('Plain', 'Large')]);
+    h.files[PAGE] = '<Button />\n';
+    show();
+    fireEvent.click(await screen.findByText('Large'));
+    await waitFor(() => expect(h.accept).toHaveBeenCalledTimes(1));
+    expect(h.accept.mock.calls[0][1]).toMatchObject({ prop: 'size', value: 'Large', also: {} });
+  });
+
+  it('moving back to a default value removes its attribute', async () => {
+    h.files[BTN] = set([branch('Primary', 'Medium'), branch('Plain', 'Large')]);
+    h.files[PAGE] = '<Button style="Plain" size="Large" />\n';
+    show();
+    fireEvent.click(await screen.findByText('Medium'));
+    await waitFor(() => expect(h.accept).toHaveBeenCalledTimes(1));
+    expect(h.accept.mock.calls[0][1]).toMatchObject({ prop: 'size', value: null, also: { style: null } });
+  });
+});
+
 describe('source values replace completed drafts', () => {
   const fields = [
     { label: 'Label', original: 'Button', replacement: 'Continue', draft: 'Draft' },

@@ -24,7 +24,8 @@ import { readTagProps } from '@/core/manifest/instanceProps';
 import { maskSourceText } from '@/core/manifest/sourceText';
 import { openingTagAttributes } from '../../../../preview-template/src/plugins/sq-image-fill.js';
 import { placementsIn } from '@/utils/propOverrides';
-import { DESTR_RE as PROPS_LINE } from '@/vite-plugin/layoutPropEdit';
+// Not from vite-plugin/layoutPropEdit: that module pulls node:fs server code and crashes the editor on load.
+import { DESTR_RE as PROPS_LINE } from '@/core/manifest/astroPropsLine';
 import { locationAt, rewriteOpeningTag } from './componentPageLayout';
 import { componentImporters } from './componentPage';
 import { acceptFileChanges, finishAcceptedFiles } from './fileAcceptance';

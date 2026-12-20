@@ -65,6 +65,12 @@ it('a setting no class list reads keeps every hand edit', async () => {
   expect(localOverridesForPlacement(doc, BTN, P)).toHaveLength(2);
 });
 
+it('`also` writes more props of the same pick in the same write', async () => {
+  await acceptComponentProp(doc, { component: BTN, usage, prop: 'label', value: 'Sell', also: { size: 'Large', spanClass: null }, overrides: [] });
+  expect(files[PAGE]).toBe('<Button size="Large" buttonClass="flex bg-red-500" label="Sell" />\n');
+  expect(accepted).toHaveLength(1);
+});
+
 it('booleans are written as expressions, and null removes the prop', async () => {
   await pick('wide', true);
   expect(files[PAGE]).toContain('wide={true}');

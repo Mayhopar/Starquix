@@ -155,13 +155,16 @@ export async function dropPropOverrides(entries: readonly { key: string; kind: '
  * One pick in a placed component's settings: the page tag passes `prop`, and
  * hand-edited classes that setting decides are dropped — they hold the full
  * class list, so they would hide the pick. One accepted write, one ⌘Z.
- * Text, image and unrelated class edits stay.
+ * Text, image and unrelated class edits stay. `also`: more props the same pick
+ * moves (a set copy switching to the nearest variant), in the same write.
  */
 export async function acceptComponentProp(doc: Y.Doc, edit: { component: string; usage: SourceLocation; prop: string;
-  value: string | number | boolean | null; overrides: readonly LocalMasterOverride[]; expectedSources?: { component: string; page: string } }, snapshot?: MutationSnapshot): Promise<void> {
+  value: string | number | boolean | null; also?: Readonly<Record<string, string | number | boolean | null>>;
+  overrides: readonly LocalMasterOverride[]; expectedSources?: { component: string; page: string } }, snapshot?: MutationSnapshot): Promise<void> {
   const projectId = getActiveSaveProjectId();
   if (!projectId) throw new Error('Project storage is not ready');
   const { component, usage, prop, value } = edit;
+  const writes = [[prop, value] as const, ...Object.entries(edit.also ?? {})];
   const origin = captureLocalWriteOrigin();
   // Keep failed captures: an affected override must be removed or the pick
   // would appear accepted while its old class prop still hides the setting.
@@ -196,8 +199,8 @@ export async function acceptComponentProp(doc: Y.Doc, edit: { component: string;
       throw new SourcePreparationRefused('Component tag is gone — reload the selection');
     const tag = readOpeningTag(pageSource, usage);
     const props = readTagProps(pageSource, usage);
-    if (props.spread || props.code.has(prop)) throw new SourcePreparationRefused(`${prop} is set in code`);
-    dropped = classes.filter(c => classReadsProp(source, c.entry.sourceLocation, prop)).map(({ entry, target }) => {
+    for (const [name] of writes) if (props.spread || props.code.has(name)) throw new SourcePreparationRefused(`${name} is set in code`);
+    dropped = classes.filter(c => writes.some(([name]) => classReadsProp(source, c.entry.sourceLocation, name))).map(({ entry, target }) => {
       if (!target || target.refused)
         throw new SourcePreparationRefused(target?.refused ?? 'Cannot locate the affected class override — reload the selection');
       return { entry, item: { target, value: null, key: entry.key } };
@@ -210,7 +213,8 @@ export async function acceptComponentProp(doc: Y.Doc, edit: { component: string;
     const at = prior ? projectCoordinate(usage, prior.identityMaps ?? []) : usage;
     if (!at || readOpeningTag(before, at).match(/^<[^\s/>]+/)?.[0] !== tag.match(/^<[^\s/>]+/)?.[0])
       throw new SourcePreparationRefused('Component tag moved while preparing the setting');
-    const afterSource = await setTagProp(before, at, prop, value);
+    let afterSource = before;
+    for (const [name, next] of writes) afterSource = await setTagProp(afterSource, at, name, next);
     const page: PropFileChange = { file: usage.file, beforeSource: prior?.beforeSource ?? before, afterSource,
       identityMaps: [...prior?.identityMaps ?? [], ...afterSource === before ? [] : [identityMapOf(before, afterSource)]] };
     settleOverrides(dropped.map(c => c.entry));

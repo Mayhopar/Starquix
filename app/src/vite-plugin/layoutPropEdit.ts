@@ -1,8 +1,8 @@
 import { extractFrontmatter, extractProps } from './component-discovery';
 import { isReservedLayoutProp } from '../store/layoutReservedProps';
+import { DESTR_RE } from '../core/manifest/astroPropsLine';
 
 const IFACE_RE = /interface\s+Props\s*\{([\s\S]*?)\}/;
-export const DESTR_RE = /const\s*\{([^}]*)\}\s*=\s*Astro\.props/;
 
 /** Add `name?: string` to interface Props and `name` to the Astro.props destructuring. */
 export function addLayoutProp(source: string, name: string): string {

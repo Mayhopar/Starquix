@@ -638,6 +638,87 @@ test('E: Add variant makes a set, a second variant, the tree names them, a varia
   }
 });
 
+test('V: the selected set lists its properties, a value renamed in the popover reaches both files, one undo', async ({}, info) => {
+  const temp = await fs.mkdtemp(path.join(os.tmpdir(), 'sq-component-pages-'));
+  let app;
+  try {
+    const dir = path.join(temp, 'fixture');
+    await fs.cp(fixture, dir, { recursive: true, filter: f => !f.includes('node_modules') });
+    let page; ({ app, page } = await launch(setupEnv(temp)));
+    const imported = await importProjectFixture(page, 'Component pages V', dir); page = imported.page;
+    const root = path.join(temp, 'projects', imported.id);
+    const read = rel => fs.readFile(path.join(root, rel), 'utf8').catch(() => '');
+    const readPage = () => read('src/component-pages/Page1.astro');
+    const readComp = () => read('src/components/P.astro');
+    const frame = preview(page);
+    await expect(frame.locator('body')).toBeVisible({ timeout: BOOT });
+    await page.getByRole('tab', { name: 'Assets', exact: true }).click();
+    await page.getByTitle('New component page', { exact: true }).click();
+    await expect(page.getByTestId('component-page-hint')).toBeVisible({ timeout: BOOT });
+    await page.keyboard.press('Escape');
+
+    // A text layer, made a component, then a set of two (as test E).
+    const canvas = await page.locator('iframe[data-viewport]').first().boundingBox();
+    await page.evaluate(() => document.activeElement?.blur?.());
+    await page.keyboard.press('t');
+    await page.mouse.move(canvas.x + 300, canvas.y + 200); await page.mouse.down();
+    await page.mouse.move(canvas.x + 460, canvas.y + 260, { steps: 4 }); await page.mouse.up();
+    await page.keyboard.press('v');
+    await expect.poll(readPage, { timeout: 30_000 }).toMatch(/Type here<\/p>/);
+    await select(page, frame.getByText('Type here', { exact: true }));
+    await page.getByTitle('Make component', { exact: true }).click();
+    await expect.poll(readComp, { timeout: 30_000 }).toMatch(/Type here/);
+    await expect(async () => {
+      await select(page, frame.getByText('Type here', { exact: true }).first());
+      await expect(page.getByTitle('Add variant', { exact: true })).toBeVisible({ timeout: 3000 });
+    }).toPass({ timeout: 60_000 });
+    await page.getByTitle('Add variant', { exact: true }).click();
+    await expect.poll(readComp, { timeout: 30_000 }).toMatch(/variant\?: 'Default' \| 'Variant2';/);
+    await expect(frame.getByText('Type here', { exact: true })).toHaveCount(2, { timeout: 30_000 });
+    const two = { page: await readPage(), comp: await readComp() };
+
+    // The set selected from its layer row: one property row with its values.
+    const properties = page.getByTestId('set-properties');
+    await expect(async () => {
+      await page.getByTestId('layer-item').filter({ hasText: /^\s*P\s*$/ }).first().click();
+      await expect(properties).toBeVisible({ timeout: 3000 });
+    }).toPass({ timeout: 60_000 });
+    await expect(properties).toContainText('variant · Default, Variant2');
+    await page.screenshot({ path: info.outputPath('properties.png') });
+
+    // The row opens "Edit variant property"; a value renamed there (Enter) is one gesture.
+    await properties.getByText('variant · Default, Variant2').click();
+    const popover = page.getByTestId('edit-variant-property');
+    await expect(popover).toBeVisible({ timeout: 5000 });
+    await popover.getByLabel('Value Variant2', { exact: true }).fill('Large');
+    await popover.getByLabel('Value Variant2', { exact: true }).press('Enter');
+    await page.screenshot({ path: info.outputPath('popover.png') });
+    await expect.poll(readComp, { timeout: 30_000 }).toMatch(/variant\?: 'Default' \| 'Large';/);
+    expect(await readComp()).toContain("{variant === 'Large' && ");
+    await expect.poll(readPage, { timeout: 30_000 }).toMatch(/<P variant="Large" class="[^"]*" \/>/);
+    await expect(properties).toContainText('variant · Default, Large', { timeout: 30_000 });
+
+    // One ⌘Z returns both files to their bytes.
+    await page.keyboard.press('Escape');
+    await page.evaluate(() => document.activeElement?.blur?.());
+    await page.keyboard.press('ControlOrMeta+z');
+    await expect.poll(readComp, { timeout: 30_000 }).toBe(two.comp);
+    await expect.poll(readPage, { timeout: 30_000 }).toBe(two.page);
+
+    // A variant selected: "Current variant" shows its value in place of the placed copy's settings.
+    const current = page.getByTestId('current-variant');
+    await expect(async () => {
+      await page.getByTestId('layer-item').filter({ hasText: /^\s*Variant2\s*$/ }).first().click();
+      await expect(current.getByRole('textbox', { name: 'variant', exact: true })).toHaveValue('Variant2', { timeout: 3000 });
+    }).toPass({ timeout: 60_000 });
+    await expect(page.getByTestId('instance-settings')).toHaveCount(0);
+    await page.screenshot({ path: info.outputPath('current-variant.png') });
+  } finally {
+    await app?.close().catch(() => {});
+    await fs.rm(temp, { recursive: true, force: true });
+  }
+});
+
 // Regression (bug 1): dragging a selection resize handle must write the new
 // w-/h- classes into the page file. The overlay drag commits through
 // SelectionOverlay's onResize; ViewportFrame used to pass no onResize at all.

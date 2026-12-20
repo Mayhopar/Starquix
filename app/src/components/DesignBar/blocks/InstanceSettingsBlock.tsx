@@ -17,6 +17,7 @@ import { basenameFromAstroSource } from '@/utils/astroAssetPaths';
 import { localOverridesForPlacement } from '@/store/localMasterOverrides';
 import { acquireStructuralWrite, releaseStructuralWrite } from '@/store/structuralWriteGuard';
 import { acceptComponentProp } from '@/services/durableEdits/propOverrideCommands';
+import { nearestVariantWithValue, readSetProperties } from '@/services/durableEdits/componentSetProperties';
 import { requestPreviewReload } from '@/components/Canvas/reloadPreview';
 import { ComponentSettingsBlock, type PropValue } from './ComponentSettingsBlock';
 import { GoToSourceButton } from '../HeaderActionButtons';
@@ -63,10 +64,27 @@ export const InstanceSettingsBlock: FC<{ target: SettingsTarget; scan: unknown }
   const name = basenameFromAstroSource(component) ?? 'Component';
   const locked = new Set(tag.spread ? manifest.props.map(p => p.name) : tag.code);
 
+  /** Decision 6 (plan 2026-12-20): a set copy whose pick has no variant moves to the nearest one that has it.
+   *  The other props that move, each as its new attribute value (null: back to its default). */
+  const nearestMoves = (prop: string, picked: PropValue): Record<string, PropValue> => {
+    if (typeof picked !== 'string') return {};
+    const source = loaded.sources.component;
+    const properties = readSetProperties(source);
+    if (!properties.some(p => p.name === prop)) return {};
+    const current = Object.fromEntries(properties.map(p => [p.name, String(tag.values[p.name] ?? p.defaultValue)]));
+    // The exact variant, when there is one, is the nearest: it keeps every other value, so nothing else moves.
+    const nearest = nearestVariantWithValue(source, current, prop, picked);
+    if (!nearest) return {};
+    // Null only for a default the file declares, as `apply` does: an absent prop with no default renders no variant.
+    return Object.fromEntries(properties.filter(p => p.name !== prop && nearest[p.name] !== current[p.name])
+      .map(p => [p.name, nearest[p.name] === defaults[p.name] ? null : nearest[p.name]]));
+  };
+
   const apply = async (prop: string, picked: PropValue) => {
     if (target.readOnly !== null || locked.has(prop) || saving.current) return;
     const value = picked === defaults[prop] ? null : picked;
-    if (value === (tag.values[prop] ?? null)) {
+    const also = nearestMoves(prop, picked);
+    if (value === (tag.values[prop] ?? null) && Object.keys(also).length === 0) {
       setDraftReset(n => n + 1);
       return;
     }
@@ -84,7 +102,7 @@ export const InstanceSettingsBlock: FC<{ target: SettingsTarget; scan: unknown }
       const overrides = localOverridesForPlacement(doc, component, placement);
       takeSnapshot();
       const claim = claimSnapshot();
-      await acceptComponentProp(doc, { component, usage: here, prop, value, overrides, expectedSources: loaded.sources }, claim);
+      await acceptComponentProp(doc, { component, usage: here, prop, value, also, overrides, expectedSources: loaded.sources }, claim);
       requestPreviewReload();
       if (mounted.current && current.current.identity === identity) await refresh();
     } catch (error) {

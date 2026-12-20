@@ -64,6 +64,7 @@ import { docPostPageTarget, importedPostTargetFor } from './postTarget';
 import { resolveComponentUnit } from './componentUnit';
 import { SystemComponentBlock } from './blocks/SystemComponentBlock';
 import { InstanceSettingsBlock } from './blocks/InstanceSettingsBlock';
+import { CurrentVariantBlock, PropertiesBlock } from './blocks/ComponentSetBlocks';
 import { componentSettingsTarget } from './componentSettingsTarget';
 import { MEDIA_SYSTEM_COMPONENT } from '@/utils/systemComponents';
 import { SlotBlock } from './blocks/SlotBlock';
@@ -671,7 +672,18 @@ export const DesignBar: React.FC<DesignBarProps> = ({ onClassesChange }) => {
   const inSet = !!(key && scannedByKey.get(scannedByKey.get(key)?.parentKey ?? '')?.setName);
   // A variant lives in its section; detaching one would inline every branch.
   const scannedList = useMemo(() => [...scannedByKey.values()], [scannedByKey]);
-  const hasVariants = useVariantNames(projectId, scannedList, scannedByKey).has(key ?? '');
+  const variantRoots = useVariantNames(projectId, scannedList, scannedByKey);
+  const hasVariants = variantRoots.has(key ?? '');
+  // The set's section selected: its component is the file its variants are placed from (Properties block).
+  const setTarget = useMemo(() => {
+    if (!onComponentPage || !key || !projectId || !localProjectPathValue || !scannedByKey.get(key)?.setName) return null;
+    const componentPath = scannedList.find(el => el.parentKey === key && isComponentFile(el.sourceLocation?.file))?.sourceLocation?.file;
+    return componentPath ? { projectId, projectPath: localProjectPathValue, componentPath } : null;
+  }, [onComponentPage, key, projectId, localProjectPathValue, scannedByKey, scannedList]);
+  // A variant of a set selected: the Current variant block takes the place of the placed copy's settings.
+  const variantTarget = hasVariants && heldComponentPath && variantUsage && projectId && localProjectPathValue && localComponentViewFile
+    ? { target: { projectId, projectPath: localProjectPathValue, componentPath: heldComponentPath }, pageFile: localComponentViewFile, usage: variantUsage.usage }
+    : null;
   const handleAddVariant = useCallback(async () => {
     if (!variantUsage || !heldComponentPath || !localComponentViewFile || !projectId || isMakingComponent) return;
     setIsMakingComponent(true);
@@ -1886,9 +1898,21 @@ export const DesignBar: React.FC<DesignBarProps> = ({ onClassesChange }) => {
             </BlockErrorBoundary>
           )}
 
-          {!mediaSelection && !componentUnit && settingsTarget && (
+          {!mediaSelection && !componentUnit && settingsTarget && !variantRoots.has(settingsTarget.rootKey) && (
             <BlockErrorBoundary blockName="Component settings" resetKey={key}>
               <InstanceSettingsBlock key={settingsTarget.rootKey} target={settingsTarget} scan={scannedByKey} />
+            </BlockErrorBoundary>
+          )}
+
+          {setTarget && (
+            <BlockErrorBoundary blockName="Properties" resetKey={key}>
+              <PropertiesBlock key={setTarget.componentPath} target={setTarget} scan={scannedByKey} />
+            </BlockErrorBoundary>
+          )}
+
+          {variantTarget && (
+            <BlockErrorBoundary blockName="Current variant" resetKey={key}>
+              <CurrentVariantBlock key={key} {...variantTarget} scan={scannedByKey} />
             </BlockErrorBoundary>
           )}
 
