@@ -118,6 +118,13 @@ export const BRIDGE_EVENTS = `
     // re-sends with the same mode and a new height.
     var height = payload && payload.designViewportHeight;
     var validHeight = typeof height === 'number' && isFinite(height) && height > 0;
+    // The viewer owns this style. A file's @sq-backdrop has higher specificity.
+    if (payload && payload.artboardBackground !== undefined && document.body.hasAttribute('data-sq-artboard')) {
+      var style = document.getElementById('sq-artboard-background');
+      var color = payload.artboardBackground;
+      if (style) style.textContent = typeof color === 'string' && /^#(?:[a-f0-9]{6}|[a-f0-9]{8})$/i.test(color)
+        ? ':where(html,body){background:' + color + ' !important}' : '';
+    }
     if (newMode !== this.mode) {
       this.mode = newMode;
       if (this.mode === 'design') {
@@ -371,8 +378,22 @@ export const BRIDGE_EVENTS = `
         return;
       }
 
+      // Only the isolated component document has an editable artboard.
+      if ((event.target === document.body || event.target === document.documentElement)
+          && document.body.hasAttribute('data-sq-artboard')) {
+        this.lastClickKey = null;
+        this.lastClickTime = 0;
+        if (!event.shiftKey) this.sendToParent({ type: 'ARTBOARD_CLICK', payload: {} });
+        return;
+      }
+
       var isDirectSelect = event.metaKey || event.ctrlKey;
       var isShift = !!event.shiftKey; // multi-select toggle: the host decides, the bridge never drills
+      // The host forwards a double click it swallowed (selection overlay) as
+      // SIMULATE_CLICK isDoubleClick -> detail 2; a real click carries its own.
+      // It only flags the gesture — the target still resolves by context, so a
+      // double click goes one level deeper, never straight to the innermost tag.
+      var hintedDoubleClick = (event.detail || 0) >= 2;
       var blogCtx = this._resolveBlogClickContext(event.target);
 
       var target = this.findEditableElement(blogCtx.resolvedTarget, true, isDirectSelect);
@@ -385,7 +406,7 @@ export const BRIDGE_EVENTS = `
       event.stopPropagation();
 
       var now = Date.now();
-      var isDoubleClick = (key === this.lastClickKey) && (now - this.lastClickTime < DOUBLE_CLICK_THRESHOLD_MS);
+      var isDoubleClick = hintedDoubleClick || ((key === this.lastClickKey) && (now - this.lastClickTime < DOUBLE_CLICK_THRESHOLD_MS));
       this.lastClickKey = key;
       this.lastClickTime = now;
 

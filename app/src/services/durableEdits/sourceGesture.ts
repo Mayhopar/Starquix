@@ -1,3 +1,4 @@
+import { assertSourceCapability } from '../editability/selectionCapabilities';
 import type { StructuralOp } from '@/store/structuralUndo';
 import type { DurableFileChange } from './types';
 import { readProjectedSourceState } from './projectedSource';
@@ -55,6 +56,12 @@ export function prepareSourceGesture(projectId: string, masterImportFiles: strin
       if ('loc' in op) assertSourceLocationVersion(op.loc, before);
       else if (op.kind === 'move') {
         assertSourceLocationVersion(op.from, before); assertSourceLocationVersion(op.to, before);
+      }
+      if (op.kind === 'move') {
+        await assertSourceCapability(before, op.from, 'move');
+        await assertSourceCapability(before, op.to, 'insert');
+      } else if ('loc' in op && ['remove', 'insert', 'replace', 'duplicate'].includes(op.kind)) {
+        await assertSourceCapability(before, op.loc, op.kind === 'remove' ? 'delete' : op.kind as 'insert' | 'replace' | 'duplicate');
       }
       const { content, ...result } = applyStructuralTransform(before, op);
       (change.identityMaps ??= []).push(structuralIdentityMap(before, content, op, result));

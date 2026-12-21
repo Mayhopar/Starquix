@@ -23,7 +23,7 @@ export function MultiDesignPanel({ memberKeys, slot }: { memberKeys: readonly st
     key: null, fillVariant: '', getCurrentClasses: m.getCurrentClasses,
     currentClasses: m.currentClasses, fullClasses: m.unionClasses,
     handleClassesChange: m.handleClassesChange, deletePrefixClasses: noop, computedStyles: null,
-    isTextElement: m.allText, isImageElement: false, isVideoElement: false, hasPenPath: false, isEditingText: false,
+    isTextElement: m.allText, isImageElement: false, isVideoElement: false, hasPenPath: false, isShape: false, isEditingText: false,
     isGridChild: false, parentGridInfo: { cols: 0, rows: 0, sizeIsExact: false }, gridCell: null,
     isInsideBlogSlot: false, blogSlotKey: null, showPostPicker: false, postPageSlotKey: null,
     hasFillClasses: m.hasFill, handleAddFill: () => m.addDefault('bg-white'), handleRemoveFill: () => m.removeMatching([/^bg-/]),

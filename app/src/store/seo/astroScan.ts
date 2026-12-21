@@ -42,7 +42,11 @@ export interface Frontmatter {
 }
 
 const VOID = new Set(['area', 'base', 'br', 'col', 'embed', 'hr', 'img', 'input', 'link', 'meta', 'source', 'track', 'wbr']);
-const RAW = new Set(['script', 'style']);
+const RAW = new Set(['script', 'style', 'iframe', 'noembed', 'noframes', 'xmp', 'plaintext']);
+
+export function isRawText(tag: Pick<Tag, 'name' | 'attrs'>) {
+  return RAW.has(tag.name) || tag.attrs.some(a => a.name === 'is:raw');
+}
 
 export function splitFrontmatter(src: string): Frontmatter | null {
   const m = /^(\s*)---[ \t]*\r?\n/.exec(src);
@@ -154,7 +158,16 @@ type Frame = { kind: 'markup'; tag: number } | { kind: 'js'; start: number; tags
  * tag pops back to the nearest open tag of that name; never throws.
  */
 export function scanTags(src: string, from = 0): Tag[] {
+  return scanTemplate(src, from).tags;
+}
+
+/** Keep the tolerant tag list for readers. Editors removing a binding also
+ * need to know about uncertain boundaries and JS references outside tags. */
+export function scanTemplate(src: string, from = 0) {
   const tags: Tag[] = [];
+  const code: Span[] = [];
+  let complete = true;
+  let jsStart = -1;
   const stack: Frame[] = [{ kind: 'markup', tag: -1 }];
   const parentOf = () => { for (let s = stack.length - 1; s >= 0; s--) { const f = stack[s]; if (f.kind === 'markup') return f.tag; } return -1; };
   const exprOf = () => { for (let s = stack.length - 1; s >= 0; s--) { const f = stack[s]; if (f.kind === 'js') return f; } return undefined; };
@@ -163,24 +176,31 @@ export function scanTags(src: string, from = 0): Tag[] {
     const top = stack[stack.length - 1];
     const ch = src[i];
     if (top.kind === 'js') {
+      if (jsStart < 0) jsStart = i;
       if (ch === '"' || ch === "'" || ch === '`') { i = skipString(src, i); continue; }
       if (ch === '/' && src[i + 1] === '/') { const n = src.indexOf('\n', i); i = n < 0 ? src.length : n; continue; }
       if (ch === '/' && src[i + 1] === '*') { const n = src.indexOf('*/', i + 2); i = n < 0 ? src.length : n + 2; continue; }
       if (ch === '{') { stack.push({ kind: 'js', start: i, tags: [] }); i++; continue; }
       if (ch === '}') {
         stack.pop();
+        if (stack[stack.length - 1].kind !== 'js') endCode(i + 1);
         const span = { start: top.start, end: i + 1 };
         for (const t of top.tags) tags[t].expr = span;
         i++;
         continue;
       }
-      if (ch === '<' && /[A-Za-z]/.test(src[i + 1] ?? '')) { i = openTag(i); continue; }
+      if (ch === '<' && /[A-Za-z]/.test(src[i + 1] ?? '')) { endCode(i); i = openTag(i); continue; }
       i++;
       continue;
     }
     // markup
-    if (ch === '{') { stack.push({ kind: 'js', start: i, tags: [] }); i++; continue; }
-    if (ch === '<' && src.startsWith('<!--', i)) { const n = src.indexOf('-->', i + 4); i = n < 0 ? src.length : n + 3; continue; }
+    if (ch === '{') { jsStart = i; stack.push({ kind: 'js', start: i, tags: [] }); i++; continue; }
+    if (ch === '<' && src.startsWith('<!--', i)) {
+      const n = src.indexOf('-->', i + 4);
+      if (n < 0) { complete = false; break; }
+      i = n + 3;
+      continue;
+    }
     if (ch === '<' && src[i + 1] === '/') {
       const m = CLOSE_RE;
       m.lastIndex = i;
@@ -189,6 +209,7 @@ export function scanTags(src: string, from = 0): Tag[] {
         for (let s = stack.length - 1; s > 0; s--) {
           const f = stack[s];
           if (f.kind === 'markup' && f.tag >= 0 && tags[f.tag].name === cm[1]) {
+            if (s !== stack.length - 1) complete = false;
             tags[f.tag].close = { start: i, end: m.lastIndex };
             stack.length = s;
             break;
@@ -202,22 +223,46 @@ export function scanTags(src: string, from = 0): Tag[] {
     if (ch === '<' && /[A-Za-z]/.test(src[i + 1] ?? '')) { i = openTag(i); continue; }
     i++;
   }
-  return tags;
+  return { tags, code, complete: complete && stack.length === 1 };
+
+  function endCode(end: number) {
+    if (end > jsStart) code.push({ start: jsStart, end });
+    jsStart = -1;
+  }
 
   function openTag(at: number): number {
     const t = parseOpenTag(src, at);
-    if (!t) return at + 1;
+    if (!t) { complete = false; return at + 1; }
     const js = exprOf();
     const idx = tags.push({ ...t, parent: parentOf() }) - 1;
     if (js) js.tags.push(idx);
     const lower = t.name.toLowerCase();
     if (t.selfClosing || (VOID.has(lower) && t.name === lower)) return t.openEnd;
-    if (RAW.has(lower)) {
-      const close = src.toLowerCase().indexOf(`</${lower}`, t.openEnd);
-      if (close < 0) return src.length;
-      const end = src.indexOf('>', close) + 1;
-      tags[idx].close = { start: close, end };
-      return end;
+    // Apparent child tags are text. Lowercasing the entire source would
+    // shift offsets after characters like İ. Match only a full end tag.
+    const rcdata = t.name === 'title' || t.name === 'textarea';
+    if (rcdata || isRawText(t)) {
+      const close = /<\/([A-Za-z][\w$.:-]*)(?=[\t\n\f\r />])([\t\n\f\r ]*\/?>)?/g;
+      close.lastIndex = t.openEnd;
+      let match;
+      while (t.name !== 'plaintext' && (match = close.exec(src))) {
+        if (match[1].toLowerCase() !== lower) continue;
+        if (!match[2]) break;
+        tags[idx].close = { start: match.index, end: close.lastIndex };
+        // Unlike scripts, title and textarea can still interpolate values.
+        if (rcdata) {
+          for (let j = t.openEnd; j < match.index; j++) {
+            if (src[j] !== '{') continue;
+            const end = skipJs(src, j);
+            if (isRawText(t) || end > match.index) { complete = false; break; }
+            code.push({ start: j, end });
+            j = end - 1;
+          }
+        }
+        return close.lastIndex;
+      }
+      complete = false;
+      return src.length;
     }
     stack.push({ kind: 'markup', tag: idx });
     return t.openEnd;

@@ -112,31 +112,17 @@ const MARGIN_ICONS = {
   l: MarginLeftIcon
 };
 
-// Helper for arrow key handling on inputs
-const handleArrowKeys = (
-  e: React.KeyboardEvent<HTMLInputElement>,
-  currentValue: string,
-  onChange: (value: string) => void,
-  allowNegative: boolean = false
-) => {
-  if (e.key === 'ArrowUp' || e.key === 'ArrowDown') {
-    e.preventDefault();
-    const step = e.shiftKey ? 10 : 1;
-    const numValue = parseFloat(currentValue) || 0;
-    const newValue = e.key === 'ArrowUp' ? numValue + step : numValue - step;
-    // Padding can't be negative, margin can
-    const finalValue = allowNegative ? newValue : Math.max(0, newValue);
-    onChange(finalValue.toString());
-  }
-};
-
 /**
  * Numeric spacing input. Padding is purely numeric → UnitField (type=number);
  * margin stays a text input so typing "auto" keeps working (the number input
- * would swallow it). Both pass the custom arrow-key handler through.
+ * would swallow it). Both run the value gesture kit, so a typed value is ONE
+ * undo step.
  */
 const SpacingField: React.FC<UnitFieldProps & { spacingType: SpacingType }> = ({ spacingType, ...props }) =>
-  spacingType === 'p' ? <UnitField {...props} /> : <Field {...props} type="text" />;
+  // Neither gets a caller onKeyDown: a Field with no key handler of its own runs the value gesture kit (Field.tsx), so a typed
+  // value commits ONCE (settle / Enter / Tab / blur) — one undo step for the whole edit. Padding's stepper keeps it >= 0;
+  // margin opts in as a text field (it must accept "auto") and keeps the universal arrow stepping, negatives included.
+  spacingType === 'p' ? <UnitField {...props} min={0} /> : <Field {...props} type="text" gesture />;
 
 
 // Compact spacing control (Figma-style)
@@ -205,7 +191,6 @@ const SpacingControl: React.FC<SpacingControlProps> = ({
                         onValueChange(side, val, values[side].unit, false);
                       }
                     }}
-                    onKeyDown={e => handleArrowKeys(e, values[side].value, val => onValueChange(side, val, values[side].unit, false), type === 'm')}
                     placeholder={type === 'm' ? 'auto' : '0'}
                     {...unitProps(side, values[side])}
                   />
@@ -231,7 +216,6 @@ const SpacingControl: React.FC<SpacingControlProps> = ({
                       onValueChange('y', val, yValue.unit, false);
                     }
                   }}
-                  onKeyDown={e => handleArrowKeys(e, yValue.value, val => onValueChange('y', val, yValue.unit, false), type === 'm')}
                   placeholder={yMixed ? '~' : (type === 'm' ? 'auto' : '0')}
                   {...unitProps('y', yValue)}
                 />
@@ -252,7 +236,6 @@ const SpacingControl: React.FC<SpacingControlProps> = ({
                       onValueChange('x', val, xValue.unit, false);
                     }
                   }}
-                  onKeyDown={e => handleArrowKeys(e, xValue.value, val => onValueChange('x', val, xValue.unit, false), type === 'm')}
                   placeholder={xMixed ? '~' : (type === 'm' ? 'auto' : '0')}
                   {...unitProps('x', xValue)}
                 />

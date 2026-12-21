@@ -9,6 +9,7 @@ import { useState } from 'react';
 import { describe, it, expect, vi } from 'vitest';
 import { render, screen, fireEvent } from '@testing-library/react';
 import { renderInMulti } from '../multi/__tests__/renderInMulti';
+import { GestureHostContext, getGestureScope } from '@/components/ui/valueGesture';
 
 vi.mock('@/assets/icons', async (importOriginal) => {
   const actual = await importOriginal<Record<string, unknown>>();
@@ -70,5 +71,50 @@ describe('SpacingBlock: an edit keeps the tokens it cannot read (#5) and replace
     const owns = spy.mock.calls.at(-1)![1] as (t: string) => boolean;
     expect(owns('!pt-4')).toBe(true);
     expect(owns('!px-4')).toBe(false);
+  });
+});
+
+/**
+ * Bug 3 (one Cmd+Z after typing a padding value undid a single keystroke): the padding field passed its own onKeyDown,
+ * which switched the value gesture kit OFF in Field, so every keystroke was a real edit = its own undo step.
+ * Under a gesture host a typed value must commit ONCE.
+ */
+describe('SpacingBlock: a typed padding value is ONE commit under a gesture host', () => {
+  it('typing 1 then 16 commits once, and only in the commit scope', () => {
+    const scopes: string[] = [];
+    const spy = vi.fn((classes: string) => { scopes.push(getGestureScope()); });
+    const host = { pin: 'k|xs|light|default', hold: () => () => {}, undo: vi.fn(), abort: vi.fn() };
+    render(
+      <GestureHostContext.Provider value={host}>
+        <SpacingBlock classes="p-8" onClassesChange={spy} />
+      </GestureHostContext.Provider>);
+    const input = field('Padding Y');
+    fireEvent.change(input, { target: { value: '1' } });
+    fireEvent.change(input, { target: { value: '16' } });
+    fireEvent.keyDown(input, { key: 'Enter' });
+    expect(scopes.filter(scope => scope === 'commit')).toHaveLength(1);
+    expect(tokens(spy.mock.calls.at(-1)![0])).toEqual(tokens('px-8 py-4'));
+  });
+});
+
+/**
+ * Bug 3 follow-up: the margin fields were text fields with their own onKeyDown, so the value gesture kit stayed OFF
+ * and every keystroke was its own undo step. Under a gesture host a typed margin must commit ONCE too.
+ */
+describe('SpacingBlock: a typed margin value is ONE commit under a gesture host', () => {
+  it('typing 1 then 16 commits once, and only in the commit scope', () => {
+    const scopes: string[] = [];
+    const spy = vi.fn((classes: string) => { scopes.push(getGestureScope()); });
+    const host = { pin: 'k|xs|light|default', hold: () => () => {}, undo: vi.fn(), abort: vi.fn() };
+    render(
+      <GestureHostContext.Provider value={host}>
+        <SpacingBlock classes="mx-auto max-w-3xl p-8" onClassesChange={spy} />
+      </GestureHostContext.Provider>);
+    const input = field('Margin Y');
+    fireEvent.change(input, { target: { value: '1' } });
+    fireEvent.change(input, { target: { value: '16' } });
+    fireEvent.keyDown(input, { key: 'Enter' });
+    expect(scopes.filter(scope => scope === 'commit')).toHaveLength(1);
+    expect(tokens(spy.mock.calls.at(-1)![0])).toEqual(tokens('max-w-3xl p-8 ml-auto mr-auto my-4'));
   });
 });

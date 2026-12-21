@@ -29,18 +29,13 @@ function parseStrokeWidth(classes: string): string {
 interface PenStyleBlockProps {
   classes: string;
   onClassesChange: (classes: string) => void;
+  /** A shape's Fill is the Fill block's own control — the Path block then keeps stroke only. */
+  showFill?: boolean;
 }
 
-export const PenStyleBlock: React.FC<PenStyleBlockProps> = ({ classes, onClassesChange }) => {
+/** The shape's Fill control: reads and writes the wrapper's `fill-*` class. */
+export const PenFillPicker: React.FC<{ classes: string; onClassesChange: (classes: string) => void }> = ({ classes, onClassesChange }) => {
   const fillToken = findClass(classes, FILL_COLOR_RE) || '';
-  const strokeToken = findClass(classes, STROKE_COLOR_RE) || '';
-  const [width, setWidth] = useState(() => parseStrokeWidth(classes));
-
-  // External class changes (undo, reselect) re-sync the width draft.
-  useEffect(() => {
-    setWidth(parseStrokeWidth(classes));
-  }, [classes]);
-
   const handleFillChange = useCallback(
     (colorClass: string) => {
       const next = setClass(classes, FILL_COLOR_RE, null);
@@ -51,6 +46,22 @@ export const PenStyleBlock: React.FC<PenStyleBlockProps> = ({ classes, onClasses
     },
     [classes, onClassesChange],
   );
+  return (
+    <div data-testid="pen-fill-picker">
+      <Row title="Fill" size="sm" />
+      <ColorPicker value={fillToken} onChange={handleFillChange} prefix="fill" placeholder="None" />
+    </div>
+  );
+};
+
+export const PenStyleBlock: React.FC<PenStyleBlockProps> = ({ classes, onClassesChange, showFill = true }) => {
+  const strokeToken = findClass(classes, STROKE_COLOR_RE) || '';
+  const [width, setWidth] = useState(() => parseStrokeWidth(classes));
+
+  // External class changes (undo, reselect) re-sync the width draft.
+  useEffect(() => {
+    setWidth(parseStrokeWidth(classes));
+  }, [classes]);
 
   const handleStrokeChange = useCallback(
     (colorClass: string) => {
@@ -70,10 +81,7 @@ export const PenStyleBlock: React.FC<PenStyleBlockProps> = ({ classes, onClasses
 
   return (
     <div className="space-y-1 pr-8 pb-2">
-      <div data-testid="pen-fill-picker">
-        <Row title="Fill" size="sm" />
-        <ColorPicker value={fillToken} onChange={handleFillChange} prefix="fill" placeholder="None" />
-      </div>
+      {showFill && <PenFillPicker classes={classes} onClassesChange={onClassesChange} />}
       <div data-testid="pen-stroke-picker">
         <Row title="Stroke" size="sm" />
         <ColorPicker value={strokeToken} onChange={handleStrokeChange} prefix="stroke" placeholder="None" />

@@ -39,6 +39,7 @@ import type { SourceLocation } from '@/bridge/types';
 import { resolveLocalUsageTarget, type UsageTargetNode } from '@/utils/localUsageTarget';
 import {
   classifyLocalWriteTarget,
+  allowsStructuralWrite,
   notifyLocalCrossFileWrite,
   captureLocalElementOrigin,
   type LocalWriteScope,
@@ -217,7 +218,7 @@ function planLocalElementTarget(key: string, scannedByKey: ReadonlyMap<string, U
   const target = resolveLocalUsageTarget(key, scannedByKey, pageFile) ??
     scannedByKey?.get(key)?.sourceLocation ?? { file: parsed.file, line: parsed.line, column: parsed.column };
   const scope = classifyLocalWriteTarget(target.file, pageFile);
-  if (scope === 'cross-file') { refuseCrossFileEdit(target.file); return null; }
+  if (scope === 'cross-file' && !allowsStructuralWrite(target.file, pageFile)) { refuseCrossFileEdit(target.file); return null; }
   return { target, allowRootRemoval: scope === 'same-file' };
 }
 
@@ -359,7 +360,7 @@ export async function moveLocalElement(
     // Same rule as delete: a move INSIDE a shared component, driven from a page
     // view, rewrites that component for every page — refused.
     const scope = classifyLocalWriteTarget(fromLoc.file, pageFile);
-    if (scope === 'cross-file') {
+    if (scope === 'cross-file' && !allowsStructuralWrite(fromLoc.file, pageFile)) {
       refuseCrossFileEdit(fromLoc.file);
       return false;
     }

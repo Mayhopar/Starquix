@@ -30,7 +30,10 @@ beforeEach(async () => {
   h.doc = new Y.Doc(); h.doc.getMap('meta').set('projectId', projectId);
   requests = [];
   setLocalTransport({ projectPath: `wc://${projectId}`, fetch: async url => {
-    requests.push(url); return new Response('<main class="p-2"></main>');
+    // Only WRITE requests count against the debounce; the acceptance-time
+    // capability check reads the file once, which must not look like a write.
+    if (String(url).includes('source-command')) requests.push(url);
+    return new Response('<main class="p-2"></main>');
   } });
 });
 afterEach(() => { cleanup(); h.doc.destroy(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });

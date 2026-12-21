@@ -100,7 +100,15 @@ export async function resolveOwnedLocalPendingMatch(p: LocalPendingSelection,
   elements: Array<{ key: string; sourceLocation?: SourceLocation; usageLocation?: SourceLocation }>,
   projectId: string | undefined, scanRevision: number): Promise<{ key: string | null; consumed: boolean }> {
   if (p.projectId && (p.projectId !== projectId || p.projectGeneration !== getActiveSaveProjectGeneration() || p.surfaceGeneration !== getLocalSurfaceGeneration())) return { key: null, consumed: true };
-  if (!p.sourceLocation || !p.projectId) return resolveLocalPendingMatch(p, elements.map(el => el.key));
+  if (!p.sourceLocation || !p.projectId) {
+    const byKey = resolveLocalPendingMatch(p, elements.map(el => el.key));
+    if (byKey.key || !byKey.consumed || p.exact !== undefined) return byKey;
+    // A plain file batch leaves no accepted point. A component's root has no key
+    // in the page file: it answers by its usage tag, on the exact predicted line.
+    const line = Number(/:(\d+):$/.exec(p.predicted)?.[1]);
+    const usage = elements.find(el => !/#\d+$/.test(el.key) && el.usageLocation?.file === p.file && el.usageLocation.line === line);
+    return { key: usage?.key ?? null, consumed: true };
+  }
   const covers = elements.some(el => el.sourceLocation?.file === p.file || el.usageLocation?.file === p.file);
   if (!covers) return { key: null, consumed: false };
   try {

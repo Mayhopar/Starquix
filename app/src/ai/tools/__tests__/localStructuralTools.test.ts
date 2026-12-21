@@ -146,8 +146,7 @@ describe('add_page_content (local)', () => {
     expect(writeInsert).toHaveBeenCalledWith(
       { file: PAGE_FILE, line: 5, column: 1 },
       '<section><h1>Hi</h1></section>',
-      'inside-end',
-    );
+      'inside-end', undefined, expect.any(Function));
     // No doc mutation on the local path — the doc is a disposable session copy.
     expect(ctx.dispatch).not.toHaveBeenCalled();
     expect(result.data).toMatchObject({ file: PAGE_FILE, insertedLine: 12 });
@@ -228,7 +227,7 @@ describe('add_page_content (local)', () => {
     });
     expect(result.success).toBe(true);
     expect(writeInsert).not.toHaveBeenCalled();
-    expect(writeAppendPage).toHaveBeenCalledWith(PAGE_FILE, '<section>x</section>');
+    expect(writeAppendPage).toHaveBeenCalledWith(PAGE_FILE, '<section>x</section>', undefined, expect.any(Function));
   });
 
   it('refuses a non-current pageId (local writes target the shown page only)', async () => {
@@ -328,8 +327,7 @@ describe('add_page_content (local)', () => {
     expect(writeInsert).toHaveBeenCalledWith(
       { file: PAGE_FILE, line: 5, column: 1 },
       '<section>x</section>',
-      'inside-end',
-    );
+      'inside-end', undefined, expect.any(Function));
   });
 });
 
@@ -371,8 +369,7 @@ describe('add_page_content — beforeId/afterId anchors (gap 13, local)', () => 
     expect(writeInsert).toHaveBeenCalledWith(
       { file: PAGE_FILE, line: 9, column: 1 },
       '<section>x</section>',
-      'before',
-    );
+      'before', undefined, expect.any(Function));
     // Honored placement never carries the ignored-note.
     expect(result.message).not.toMatch(/ignored/i);
   });
@@ -387,8 +384,7 @@ describe('add_page_content — beforeId/afterId anchors (gap 13, local)', () => 
     expect(writeInsert).toHaveBeenCalledWith(
       { file: PAGE_FILE, line: 9, column: 1 },
       '<section>x</section>',
-      'after',
-    );
+      'after', undefined, expect.any(Function));
   });
 
   it('unknown anchor → honest failure, NO write (anchor-not-found parity)', async () => {
@@ -429,8 +425,7 @@ describe('add_page_content — beforeId/afterId anchors (gap 13, local)', () => 
     expect(writeInsert).toHaveBeenCalledWith(
       { file: PAGE_FILE, line: 7, column: 3 },
       '<section>x</section>',
-      'before',
-    );
+      'before', undefined, expect.any(Function));
   });
 
   it('component-rendered anchor with NO page-file usage → refusal, never a component-file write', async () => {
@@ -729,7 +724,7 @@ describe('add_page_content — page-body anchor (local)', () => {
 
     expect(res.success).toBe(true);
     expect(writeInsert).not.toHaveBeenCalled();
-    expect(writeAppendPage).toHaveBeenCalledWith(PAGE_FILE, '<section>AI</section>');
+    expect(writeAppendPage).toHaveBeenCalledWith(PAGE_FILE, '<section>AI</section>', undefined, expect.any(Function));
     expect(ctx.pushStructuralUndo).toHaveBeenCalledTimes(1);
     const record = (ctx.pushStructuralUndo as ReturnType<typeof vi.fn>).mock.calls[0][0];
     expect(record.structuralOp.forward).toEqual([

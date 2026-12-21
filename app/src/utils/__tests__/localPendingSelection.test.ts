@@ -6,6 +6,7 @@ import {
   peekLocalPendingSelection,
   clearLocalPendingSelection,
   resolveLocalPendingMatch,
+  resolveOwnedLocalPendingMatch,
   getSelectionEpoch,
   noteSelectionChanged,
 } from '../localPendingSelection';
@@ -65,5 +66,26 @@ describe('resolveLocalPendingMatch', () => {
     // File present but nothing at line 12 (component emitted no data-sq-source).
     const keys = [`${FILE}:3:1`, `${FILE}:40:2`];
     expect(resolveLocalPendingMatch(pending, keys)).toEqual({ key: null, consumed: true });
+  });
+});
+
+// Make component on a component page: the page file is rewritten as a plain file batch, so the pending carries
+// no accepted source point. The new component's root has its key in the component file and names the page by its usage tag.
+describe('resolveOwnedLocalPendingMatch without an accepted source point', () => {
+  beforeEach(() => clearLocalPendingSelection());
+  const PAGE = 'src/component-pages/Page1.astro';
+  const root = { key: 'src/components/P.astro:4:1~s1', usageLocation: { file: PAGE, line: 6, column: 3 } };
+  const elements = [{ key: `${PAGE}:5:1` }, root];
+
+  it('selects the component root whose usage tag sits on the predicted line', async () => {
+    setLocalPendingSelection(PAGE, 6);
+    expect(await resolveOwnedLocalPendingMatch(peekLocalPendingSelection()!, elements, undefined, 0)).toEqual({ key: root.key, consumed: true });
+  });
+
+  it('still prefers a key on that line, and never takes a usage on another line', async () => {
+    setLocalPendingSelection(PAGE, 5);
+    expect(await resolveOwnedLocalPendingMatch(peekLocalPendingSelection()!, elements, undefined, 0)).toEqual({ key: `${PAGE}:5:1`, consumed: true });
+    setLocalPendingSelection(PAGE, 7);
+    expect(await resolveOwnedLocalPendingMatch(peekLocalPendingSelection()!, elements, undefined, 0)).toEqual({ key: null, consumed: true });
   });
 });

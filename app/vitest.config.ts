@@ -2,11 +2,15 @@ import { defineConfig } from 'vitest/config';
 import react from '@vitejs/plugin-react';
 import path from 'path';
 import { realpathSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
+
+const configDir = path.dirname(fileURLToPath(import.meta.url));
 
 export default defineConfig({
+  cacheDir: path.resolve(configDir, '.vite/vitest'),
   // Worktrees share installed packages through node_modules. Browser WASM URL
   // imports must be served from that exact real package directory in tests.
-  server: { fs: { allow: [path.resolve(__dirname, '..'), realpathSync(path.resolve(__dirname, 'node_modules'))] } },
+  server: { fs: { allow: [path.resolve(configDir, '..'), realpathSync(path.resolve(configDir, 'node_modules'))] } },
   plugins: [react()],
   test: {
     globals: true,
@@ -34,8 +38,8 @@ export default defineConfig({
   },
   resolve: {
     alias: {
-      '@': path.resolve(__dirname, './src'),
-      'virtual:built-in-components': path.resolve(__dirname, './src/test/__mocks__/virtual-built-in-components.ts'),
+      '@': path.resolve(configDir, './src'),
+      'virtual:built-in-components': path.resolve(configDir, './src/test/__mocks__/virtual-built-in-components.ts'),
     },
   },
 });

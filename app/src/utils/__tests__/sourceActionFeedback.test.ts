@@ -4,8 +4,8 @@ import { recoverStaleCanvas, sourceActionFailure } from '../sourceActionFeedback
 describe('sourceActionFailure (2026-09-16: the toast carries the real cause)', () => {
   it('appends an Error message or a string reason', () => {
     expect(sourceActionFailure('delete-element', new Error('Structural edits cannot change another surface file')))
-      .toBe("Couldn't delete the element: Structural edits cannot change another surface file");
-    expect(sourceActionFailure('draw', 'plugin refused')).toBe("Couldn't add the shape: plugin refused");
+      .toBe("Not saved. Couldn't delete the element: Structural edits cannot change another surface file");
+    expect(sourceActionFailure('draw', 'plugin refused')).toBe("Not saved. Couldn't add the shape: plugin refused");
   });
   it('never emits the retired "not confirmed. Check saving" copy', () => {
     for (const action of ['create-page', 'delete-page', 'rename-page', 'delete-element', 'move-element', 'draw', 'insert', 'prepare-insert'] as const) {

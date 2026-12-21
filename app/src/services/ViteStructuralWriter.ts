@@ -113,8 +113,9 @@ class ViteStructuralWriter extends BaseViteWriter {
     markup: string,
     position: StructuralInsertPosition,
     origin?: LocalWriteOrigin,
+    validateFiles?: (files: readonly import('./durableEdits/types').DurableFileChange[]) => Promise<void>,
   ): Promise<StructuralInsertResult | false> {
-    return (await acceptStructuralOperations([{ kind: 'insert', loc: sourceLocation, markup: stripStamps(markup), position }], { origin }))[0] as StructuralInsertResult;
+    return (await acceptStructuralOperations([{ kind: 'insert', loc: sourceLocation, markup: stripStamps(markup), position }], { origin, validateFiles }))[0] as StructuralInsertResult;
   }
 
   /**
@@ -131,8 +132,9 @@ class ViteStructuralWriter extends BaseViteWriter {
     pageFile: string,
     markup: string,
     origin?: LocalWriteOrigin,
+    validateFiles?: (files: readonly import('./durableEdits/types').DurableFileChange[]) => Promise<void>,
   ): Promise<StructuralInsertResult | false> {
-    return (await acceptStructuralOperations([{ kind: 'append-page', pageFile, markup: stripStamps(markup) }], { origin }))[0] as StructuralInsertResult;
+    return (await acceptStructuralOperations([{ kind: 'append-page', pageFile, markup: stripStamps(markup) }], { origin, validateFiles }))[0] as StructuralInsertResult;
   }
 
   /**

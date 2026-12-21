@@ -21,6 +21,8 @@ export interface TreeNode {
   slotId?: string;
   /** Component name from the bridge (filled drawn-slot first child). */
   componentName?: string;
+  /** The component a set frame (`data-sq-set`) holds the variants of. */
+  setName?: string;
   /** Layout slot name when this node is a layout slot ('' = default). Present ⇒
    *  render as a slot (label "slot", slot icon) even when the filled slot is a div. */
   slotName?: string;
@@ -85,6 +87,7 @@ export function buildTreeFromScannedElements(input: ScannedElement[], labelOf?: 
       layout: el.layout,
       elementId,
       componentName: el.componentName,
+      setName: el.setName,
       slotName: el.slotName,
       children: [],
       depth: 0,

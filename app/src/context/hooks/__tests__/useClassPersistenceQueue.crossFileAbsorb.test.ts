@@ -21,6 +21,7 @@ import { setServerWriteMode } from '@/services/serverWriteMode';
 import { setLocalExpectedRoute, setLocalPageFile, _resetLocalPageSyncForTests } from '@/utils/localPageSync';
 import { setActiveSaveProjectId } from '@/services/pendingProjectMutations';
 import { resetClassWriteBaselines } from '@/services/classWriteBaseline';
+import { setLocalTransport } from '@/utils/sqLocalBase';
 import { LOCAL_CROSS_FILE_WRITE_EVENT, type LocalCrossFileWriteDetail } from '@/utils/localWriteScope';
 
 vi.mock('react-hot-toast', () => ({ default: vi.fn() }));
@@ -48,7 +49,7 @@ afterEach(async () => {
   await act(async () => { cleanup(); });
   window.removeEventListener(LOCAL_CROSS_FILE_WRITE_EVENT, onRefusal);
   viteClassWriter.setIframeRef(null); viteClassWriter.setLocalInstanceState(null);
-  setServerWriteMode(false); setActiveSaveProjectId(null); _resetLocalPageSyncForTests();
+  setServerWriteMode(false); setActiveSaveProjectId(null); setLocalTransport(null); _resetLocalPageSyncForTests();
   vi.useRealTimers(); vi.restoreAllMocks();
 });
 
@@ -73,6 +74,7 @@ it('a component instance edit accepts its overlay without any master source comm
 
 it('a same-file page write from the page origin is written — as a durable class-write, never through the iframe', async () => {
   vi.useRealTimers();
+  setLocalTransport({ projectPath: 'wc://browser_lf_cross_file_refusal', fetch: async () => new Response('<main>\n<p class="x">Hi</p>\n</main>') });
   const pageLoc = { file: 'src/pages/about.astro', line: 2, column: 1 };
   void persistClassToFile(pageLoc, 'p-4', 'src/pages/about.astro:2:1', { armed: true, pageFile: 'src/pages/about.astro' });
   await vi.waitFor(async () => {

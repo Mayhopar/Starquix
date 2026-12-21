@@ -3,7 +3,7 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { launcherText, launcherCmd, cmdPath, encodeCode, createMcpHost } from '../src/agents.mjs';
+import { launcherText, launcherCmd, cmdPath, encodeCode, createMcpHost, mergeClaudeSettings } from '../src/agents.mjs';
 import { encodePairingCode, decodePairingCode } from '../../mcp/src/protocol.ts';
 
 const roots = [];
@@ -11,6 +11,16 @@ async function home() { const p = await fs.mkdtemp(path.join(os.tmpdir(), 'sq-ag
 afterEach(async () => { await Promise.all(roots.splice(0).map(p => fs.rm(p, { recursive: true, force: true }))); });
 const read = async f => fs.readFile(f, 'utf8');
 const win = process.platform === 'win32';
+
+it('mergeClaudeSettings prepends the Starquix observer and preserves unrelated hooks/settings', () => {
+  const ours = { hooks: { PostToolUse: [{ matcher: 'Write|Edit', hooks: [{ type: 'command', command: 'sq hook' }] }] } };
+  const user = { model: 'sonnet', permissions: { allow: ['Bash(*)'] }, hooks: { Notification: [{ matcher: '*', hooks: [{ type: 'command', command: 'notify' }] }] } };
+  expect(mergeClaudeSettings(ours, user)).toEqual({
+    model: 'sonnet', permissions: { allow: ['Bash(*)'] },
+    hooks: { Notification: user.hooks.Notification, PostToolUse: [...ours.hooks.PostToolUse] },
+  });
+  expect(mergeClaudeSettings(ours, {})).toEqual({ hooks: { PostToolUse: ours.hooks.PostToolUse } });
+});
 
 it('launcher runs the bundled relay on the app runtime, shell-safe for odd paths', () => {
   const text = launcherText("/Apps/It's $X.app/bin", '/R/mcp/starquix-mcp.mjs');
@@ -25,6 +35,9 @@ it('the code mirrors mcp/src/protocol.ts', () => {
 function host(h, over = {}) {
   return { m: createMcpHost({ relayHome: path.join(h, '.starquix-mcp'), execPath: '/App/Starquix', script: '/App/mcp/starquix-mcp.mjs', platform: 'darwin', ...over }) };
 }
+// The claude shim is a Node script the shim execs through the app runtime; the
+// tests use the real runtime so its merge actually runs.
+const realHost = h => ({ m: createMcpHost({ relayHome: path.join(h, '.starquix-mcp'), execPath: process.execPath, script: '/App/mcp/starquix-mcp.mjs', platform: 'darwin' }) });
 
 it('code: creates daemon.json (0600, port 47821) once, keeps a relay-written identity, follows changes', async () => {
   const h = await home(); const { m } = host(h);
@@ -66,11 +79,27 @@ it('shell hook: shims 0755, zsh files, bashrc, opencode config; rewritten only w
   expect((await fs.stat(path.join(hook.shims, 'claude'))).mtimeMs).toBe(before);
 });
 it.skipIf(win)('claude shim: the real claude further down PATH, --mcp-config=<json> as ONE argument before the user\'s', async () => {
-  const h = await home(); const { m } = host(h); const hook = m.writeShellHook();
+  const h = await home(); const { m } = realHost(h); const hook = m.writeShellHook();
   await fakeAgent(path.join(h, 'bin'), 'claude');
   const out = execFileSync(path.join(hook.shims, 'claude'), ['fix the header', '-p'],
-    { env: { PATH: `${hook.shims}:${path.join(h, 'bin')}:/usr/bin:/bin` } }).toString().split('\n');
-  expect(out.slice(0, 3)).toEqual([`--mcp-config=${JSON.stringify({ mcpServers: { starquix: { command: m.launcher } } })}`, 'fix the header', '-p']);
+    { env: { PATH: `${hook.shims}:${path.join(h, 'bin')}:/usr/bin:/bin` } }).toString().trim().split('\n');
+  expect(out.slice(0, 5)).toEqual([`--mcp-config=${JSON.stringify({ mcpServers: { starquix: { command: m.launcher } } })}`, '--settings', path.join(h, '.starquix-mcp', 'claude-editability.json'), 'fix the header', '-p']);
+});
+it.skipIf(win)('claude shim folds the Starquix hook into a user --settings (last-wins) as ONE merged file', async () => {
+  const h = await home(); const { m } = realHost(h); const hook = m.writeShellHook();
+  await fakeAgent(path.join(h, 'bin'), 'claude');
+  const userSettings = path.join(h, 'my-claude-settings.json');
+  await fs.writeFile(userSettings, JSON.stringify({ model: 'sonnet', hooks: { Notification: [{ matcher: '*', hooks: [{ type: 'command', command: 'notify' }] }] } }));
+  const out = execFileSync(path.join(hook.shims, 'claude'), ['--settings', userSettings, 'prompt'],
+    { env: { PATH: `${hook.shims}:${path.join(h, 'bin')}:/usr/bin:/bin` } }).toString().trim().split('\n');
+  expect(out[0]).toBe(`--mcp-config=${JSON.stringify({ mcpServers: { starquix: { command: m.launcher } } })}`);
+  expect(out[1]).toBe('--settings');
+  expect(out[2]).not.toBe(userSettings);
+  const merged = JSON.parse(await fs.readFile(out[2], 'utf8'));
+  expect(merged.model).toBe('sonnet');
+  expect(merged.hooks.Notification).toEqual([{ matcher: '*', hooks: [{ type: 'command', command: 'notify' }] }]);
+  expect(merged.hooks.PostToolUse[0]).toMatchObject({ matcher: 'Write|Edit' });
+  expect(out[3]).toBe('prompt');
 });
 it.skipIf(win)('codex shim: -c mcp_servers.starquix.command="<launcher>"', async () => {
   const h = await home(); const { m } = host(h); const hook = m.writeShellHook();
@@ -79,7 +108,7 @@ it.skipIf(win)('codex shim: -c mcp_servers.starquix.command="<launcher>"', async
   expect(out.slice(0, 3)).toEqual(['-c', `mcp_servers.starquix.command=${JSON.stringify(m.launcher)}`, 'exec']);
 });
 it.skipIf(win)('a shim with no real agent on PATH says so (127) and never runs itself', async () => {
-  const h = await home(); const { m } = host(h); const hook = m.writeShellHook();
+  const h = await home(); const { m } = realHost(h); const hook = m.writeShellHook();
   const r = spawnSync(path.join(hook.shims, 'claude'), [], { env: { PATH: `${hook.shims}:${hook.shims}/:/usr/bin:/bin` } });
   expect(r.status).toBe(127); expect(r.stderr.toString()).toContain('claude: not found on PATH');
 });
@@ -105,7 +134,7 @@ it('Windows hook: claude.cmd + codex.cmd shims, claude reads the server from a f
     opencode: JSON.stringify({ mcp: { starquix: { type: 'local', command: [m.server.command, ...m.server.args], environment: { ELECTRON_RUN_AS_NODE: '1' } } } }) });
   expect(JSON.parse(await read(path.join(relay, 'claude-mcp.json')))).toEqual({ mcpServers: { starquix: m.server } });
   const claude = await read(path.join(hook.shims, 'claude.cmd'));
-  expect(claude).toContain(`"%SQ_REAL%" "--mcp-config=${path.join(relay, 'claude-mcp.json').replaceAll('%', '%%')}" %*`);
+  expect(claude).toContain(`"%SQ_REAL%" "--mcp-config=${path.join(relay, 'claude-mcp.json').replaceAll('%', '%%')}" "--settings=${path.join(relay, 'claude-editability.json').replaceAll('%', '%%')}" %*`);
   const codex = await read(path.join(hook.shims, 'codex.cmd'));
   expect(codex).toContain(`-c "mcp_servers.starquix.command='C:\\Apps\\100%% Starquix\\Starquix.exe'"`);
   expect(codex).toContain(`-c "mcp_servers.starquix.env={ELECTRON_RUN_AS_NODE='1'}"`);
@@ -128,7 +157,7 @@ const winRig = async () => {
 it.runIf(win)('Windows claude shim (cmd.exe): runs the real claude further down PATH with --mcp-config first, never itself', async () => {
   const { h, m, env } = await winRig(); m.writeShellHook();
   const out = execFileSync('cmd.exe', ['/d', '/c', path.join(h, '.starquix-mcp', 'shims', 'claude.cmd'), 'fix', 'it'], { env }).toString().trim();
-  expect(out).toBe(`REAL "--mcp-config=${path.join(h, '.starquix-mcp', 'claude-mcp.json')}" fix it`);
+  expect(out).toBe(`REAL "--mcp-config=${path.join(h, '.starquix-mcp', 'claude-mcp.json')}" "--settings=${path.join(h, '.starquix-mcp', 'claude-editability.json')}" fix it`);
 });
 it.runIf(win)('Windows shim with no real agent on PATH: says so, exits 127', async () => {
   const { h, m, bin, env } = await winRig(); m.writeShellHook(); await fs.rm(path.join(bin, 'claude.cmd'));
@@ -152,3 +181,24 @@ it.runIf(win)('Windows launcher (cmd.exe) under a non-ASCII user folder still fi
   expect(await read(m.launcher)).toContain('"%USERPROFILE%\\relay.mjs"');
   expect(execFileSync('cmd.exe', ['/d', '/c', m.launcher], { env: { ...process.env, USERPROFILE: profile } }).toString().trim()).toBe('relay ok');
 });
+
+it.each(['darwin', 'win32'])('refreshLauncher also installs the standalone checker on %s', async platform => {
+  const h = await home(); const { m } = host(h, { platform });
+  m.refreshLauncher();
+  const launcher = path.join(h, '.starquix-mcp/bin', platform === 'win32' ? 'starquix.cmd' : 'starquix');
+  expect(await read(launcher)).toContain('starquix.mjs');
+  expect(m.checkLauncher).toBe(launcher);
+});
+
+it('bundled checker carries compiler WASM and runs outside the checkout', async () => {
+  const desktop = path.resolve(import.meta.dirname, '..');
+  execFileSync(process.execPath, ['scripts/build-mcp.mjs'], { cwd: desktop, stdio: 'pipe' });
+  const h = await home();
+  await fs.copyFile(path.join(desktop, 'mcp/starquix.mjs'), path.join(h, 'starquix.mjs'));
+  await fs.cp(path.join(desktop, 'mcp/node_modules'), path.join(h, 'node_modules'), { recursive: true });
+  await fs.writeFile(path.join(h, 'X.astro'), '<img src={lookup()} />');
+  const run = spawnSync(process.execPath, [path.join(h, 'starquix.mjs'), 'check', '--json', 'X.astro'], { cwd: h, encoding: 'utf8', env: { ...process.env, NODE_PATH: '' } });
+  expect(run.status, run.stderr).toBe(1);
+  expect(JSON.parse(run.stdout)[0]).toMatchObject({ file: 'X.astro', field: 'src', code: 'dynamic-expression' });
+  expect(await read(path.join(h, 'X.astro'))).toBe('<img src={lookup()} />');
+}, 60_000);

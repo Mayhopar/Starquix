@@ -1,3 +1,4 @@
+import { FieldBoundary } from './EditabilityBoundary';
 /**
  * ElementDesignPanel — the style stack for one concrete selected element
  * (Position · Appearance · Layout · Link · Typography · Image · Fill · Stroke ·
@@ -26,10 +27,12 @@ import { AppearanceBlock } from './blocks/AppearanceBlock';
 import { LayoutAppearanceBlock } from './blocks/LayoutAppearanceBlock';
 import { SpacingBlock } from './blocks/SpacingBlock';
 import { LinkBlock } from './blocks/LinkBlock';
+import { useContext } from 'react';
+import { PropertyControls } from './blocks/ComponentBlock';
 import { TypographyBlock } from './blocks/TypographyBlock';
 import { VideoBlock } from './blocks/VideoBlock';
 import { FillBlock } from './blocks/FillBlock';
-import { PenStyleBlock } from './blocks/PenStyleBlock';
+import { PenStyleBlock, PenFillPicker } from './blocks/PenStyleBlock';
 import { StrokeBlock } from './blocks/StrokeBlock';
 import { EffectsBlock } from './blocks/EffectsBlock';
 import { AnimationsSection } from './blocks/AnimationsBlock';
@@ -47,6 +50,7 @@ export interface ElementDesignBundle {
   fillVariant?: string;
   getCurrentClasses?: () => string;
   currentClasses: string;
+  positionDisplayClasses?: string;
   fullClasses: string;
   /** `owns` = the tokens this write owns; only they change on each member while ≥2 are selected (multi/mixed.ts). */
   handleClassesChange: (newBlockClasses: string, owns?: Owns) => void;
@@ -59,6 +63,8 @@ export interface ElementDesignBundle {
   isVideoElement: boolean;
   /** Element with a penPath (pen tool OR any shape tool, task-109) — shows the fill/stroke path-style block. */
   hasPenPath: boolean;
+  /** A saved shape (a wrapper div holding an inline shape svg): its Fill block is the wrapper's `fill-*` class. */
+  isShape: boolean;
   isEditingText: boolean;
   isGridChild: boolean;
   parentGridInfo: { cols: number; rows: number; sizeIsExact: boolean };
@@ -117,7 +123,7 @@ export function shouldShowFillSection(_opts: {
 export default function ElementDesignPanel({ design }: { design: ElementDesignBundle }) {
   const {
     key, currentClasses, fullClasses, handleClassesChange, deletePrefixClasses, computedStyles,
-    isTextElement, isImageElement, isVideoElement, imageSrc, hasPenPath, isEditingText, isGridChild, parentGridInfo, gridCell,
+    isTextElement, isImageElement, isVideoElement, imageSrc, hasPenPath, isShape, isEditingText, isGridChild, parentGridInfo, gridCell,
     placementClasses, handleGridPlacementChange, handleGridTemplateChange,
     isInsideBlogSlot, blogSlotKey, showPostPicker, postPageSlotKey,
     hasFillClasses, handleAddFill, handleRemoveFill,
@@ -128,6 +134,7 @@ export default function ElementDesignPanel({ design }: { design: ElementDesignBu
   } = design;
   // effectiveTagName comes from the selection descriptor (ledger tension #2 —
   // descriptor exposes the tag, the derived kind bools live in the bundle).
+  const propertyControls = useContext(PropertyControls);
   const { effectiveTagName } = useDesignBarContext()!.descriptor;
   const multi = design.multi?.sections;
   const show = (section: MultiSection) => !multi || multi.has(section);
@@ -183,32 +190,33 @@ export default function ElementDesignPanel({ design }: { design: ElementDesignBu
       )}
 
       {/* 1. Position */}
-      {show('position') && <ExpandableRow title="Position" className="mt-2" defaultExpanded={false} hasValues={sets(BLOCK_PATTERNS.position)} resetKey={key} tags={pills(BLOCK_PATTERNS.position)}>
+      {show('position') && <FieldBoundary field="classes"><ExpandableRow title="Position" className="mt-2" defaultExpanded={false} hasValues={sets(BLOCK_PATTERNS.position)} resetKey={key} tags={pills(BLOCK_PATTERNS.position)}>
         <BlockErrorBoundary blockName="Position" resetKey={key}>
           <PositionBlock
+            displayClasses={design.positionDisplayClasses}
             classes={currentClasses}
             onClassesChange={handleClassesChange}
           />
         </BlockErrorBoundary>
-      </ExpandableRow>}
+      </ExpandableRow></FieldBoundary>}
 
       {/* 2. Appearance */}
-      {show('appearance') && <ExpandableRow title="Appearance" defaultExpanded={false} hasValues={sets(BLOCK_PATTERNS.appearance)} resetKey={key} tags={pills(BLOCK_PATTERNS.appearance)}>
+      {show('appearance') && <ExpandableRow title="Appearance" defaultExpanded={false} hasValues={sets(BLOCK_PATTERNS.appearance)} resetKey={key} tags={<FieldBoundary field="classes">{pills(BLOCK_PATTERNS.appearance)}</FieldBoundary>}>
         <BlockErrorBoundary blockName="Appearance" resetKey={key}>
-          {!multi && <ContentFieldPickerPair
+          {!multi && <FieldBoundary field="src"><ContentFieldPickerPair
             elementKey={key} filterTypes={['image']} autoFieldType="image" enabled={isImageElement}
             isInsideBlogSlot={isInsideBlogSlot} blogSlotKey={blogSlotKey}
             showPostPicker={showPostPicker} postPageSlotKey={postPageSlotKey}
-          />}
-          <AppearanceBlock
+          /></FieldBoundary>}
+          <FieldBoundary field="classes"><AppearanceBlock
             classes={currentClasses}
             onClassesChange={handleClassesChange}
-          />
+          /></FieldBoundary>
         </BlockErrorBoundary>
       </ExpandableRow>}
 
       {/* 3. Layout & Size (combined) - collapsed by default for text elements */}
-      {(show('layout') || show('spacing')) && <ExpandableRow title="Layout" defaultExpanded={!isTextElement}
+      {(show('layout') || show('spacing')) && <FieldBoundary field="classes"><ExpandableRow title="Layout" defaultExpanded={!isTextElement}
         hasValues={sets(BLOCK_PATTERNS.layout) || sets(BLOCK_PATTERNS.spacing)} resetKey={key} tags={pills(BLOCK_PATTERNS.layout)}>
         <BlockErrorBoundary blockName="Layout" resetKey={key}>
           <>
@@ -231,11 +239,11 @@ export default function ElementDesignPanel({ design }: { design: ElementDesignBu
             />}
           </>
         </BlockErrorBoundary>
-      </ExpandableRow>}
+      </ExpandableRow></FieldBoundary>}
 
       {/* 4. Link (the selected element's, or the text session's) */}
       {showLinkBlock && (
-        <BlockErrorBoundary blockName="Link" resetKey={key}>
+        <FieldBoundary field="href"><BlockErrorBoundary blockName="Link" resetKey={key}>
           <ContentFieldPickerPair
             elementKey={key} filterTypes={['url']} autoFieldType="url"
             isInsideBlogSlot={isInsideBlogSlot} blogSlotKey={blogSlotKey}
@@ -249,24 +257,24 @@ export default function ElementDesignPanel({ design }: { design: ElementDesignBu
             onUnlink={handleUnlink}
             onInteractingChange={setLinkInteracting}
           />
-        </BlockErrorBoundary>
+        </BlockErrorBoundary></FieldBoundary>
       )}
 
       {/* 5. Typography (only for text elements; in multi only when EVERY member is text — C3) */}
       {isTextElement && show('typography') && (
-        <ExpandableRow title="Typography" tags={pills(BLOCK_PATTERNS.typography)}>
+        <ExpandableRow title="Typography" right={!multi && propertyControls?.text} tags={<FieldBoundary field="classes">{pills(BLOCK_PATTERNS.typography)}</FieldBoundary>}>
           <BlockErrorBoundary blockName="Typography" resetKey={key}>
-            {!multi && <ContentFieldPickerPair
+            {!multi && <FieldBoundary field="text"><ContentFieldPickerPair
               elementKey={key} filterTypes={['text', 'date']} autoFieldType="text"
               isInsideBlogSlot={isInsideBlogSlot} blogSlotKey={blogSlotKey}
               showPostPicker={showPostPicker} postPageSlotKey={postPageSlotKey}
-            />}
-            <TypographyBlock
+            /></FieldBoundary>}
+            <FieldBoundary field="classes"><TypographyBlock
               elementKey={key}
               classes={currentClasses}
               computedStyles={computedStyles}
               onClassesChange={handleClassesChange}
-            />
+            /></FieldBoundary>
           </BlockErrorBoundary>
         </ExpandableRow>
       )}
@@ -290,25 +298,30 @@ export default function ElementDesignPanel({ design }: { design: ElementDesignBu
 
       {/* 6b. Path style (penPath elements: fill/stroke inherit into the inner SVG) */}
       {hasPenPath && (
-        <ExpandableRow title="Path" defaultExpanded>
+        <FieldBoundary field="classes"><ExpandableRow title="Path" defaultExpanded>
           <BlockErrorBoundary blockName="Path" resetKey={key}>
             <PenStyleBlock
               classes={currentClasses}
               onClassesChange={handleClassesChange}
+              showFill={!isShape}
             />
           </BlockErrorBoundary>
-        </ExpandableRow>
+        </ExpandableRow></FieldBoundary>
       )}
 
       {/* 7. Fill — for an img/video the section is forced open: the Media tab is
           the one image surface (task-144) and holds its Delete. Any other
           element gets Stroke's +/– (owner 2026-10-18: a fill must be removable). */}
-      {showFill && show('fill') && (isImageElement || isVideoElement
+      {showFill && show('fill') && (isShape
+        ? <ExpandableRow title="Fill" defaultExpanded><BlockErrorBoundary blockName="Fill" resetKey={key}>
+          <PenFillPicker classes={currentClasses} onClassesChange={handleClassesChange} />
+        </BlockErrorBoundary></ExpandableRow>
+        : isImageElement || isVideoElement
         ? <ExpandableRow title="Fill" defaultExpanded tags={fillTags}>{fillBlock}</ExpandableRow>
         : <OptionalSection title="Fill" hasClasses={hasFillClasses} onAdd={handleAddFill} onRemove={handleRemoveFill} tags={fillTags}>{fillBlock}</OptionalSection>)}
 
       {/* 8. Stroke */}
-      {show('stroke') && <OptionalSection
+      {show('stroke') && <FieldBoundary field="classes"><OptionalSection
         title="Stroke"
         hasClasses={hasStrokeClasses}
         onAdd={handleAddStroke}
@@ -321,10 +334,10 @@ export default function ElementDesignPanel({ design }: { design: ElementDesignBu
             onClassesChange={handleClassesChange}
           />
         </BlockErrorBoundary>
-      </OptionalSection>}
+      </OptionalSection></FieldBoundary>}
 
       {/* 9. Effects */}
-      {show('effects') && <EffectsSection
+      {show('effects') && <FieldBoundary field="classes"><EffectsSection
         title="Effects"
         hasEffects={hasEffectsClasses}
         onAdd={handleAddEffects}
@@ -337,7 +350,7 @@ export default function ElementDesignPanel({ design }: { design: ElementDesignBu
             onClassesChange={handleClassesChange}
           />
         </BlockErrorBoundary>
-      </EffectsSection>}
+      </EffectsSection></FieldBoundary>}
 
       {/* 10. Animations (Motion tab design, 2026-12-13): the entrance; one element at a time */}
       {!multi && <BlockErrorBoundary blockName="Animations" resetKey={key}><AnimationsSection /></BlockErrorBoundary>}

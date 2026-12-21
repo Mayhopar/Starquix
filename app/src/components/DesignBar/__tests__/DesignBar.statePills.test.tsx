@@ -33,7 +33,7 @@ vi.mock('@/store/hooks', () => ({
 vi.mock('@/store/EditorContext', () => ({ useEditorDoc: () => h.doc }));
 
 vi.mock('@/context/SelectionContext', () => {
-  const scan = () => ({ scannedByKey: new Map() });
+  const scan = () => ({ scannedElements: [], scannedByKey: new Map() });
   return ({
   useSelectedElement: () => ({
     key: h.key,
@@ -153,7 +153,7 @@ describe('DesignBar — header state-pills replace the 3 selector rows', () => {
     vi.stubGlobal('crypto', webcrypto); await db.delete(); await db.open();
     h.realClasses = true; h.key = 'src/pages/index.astro:1:1';
     const doc = h.doc as Y.Doc; doc.getMap('meta').set('projectId', 'browser_variant_delete');
-    setLocalTransport({ projectPath: 'wc://browser_variant_delete', fetch: async () => new Response('offline', { status: 503 }) });
+    setLocalTransport({ projectPath: 'wc://browser_variant_delete', fetch: async () => new Response('<main class="dark:text-white"></main>') });
     let controls!: { classes: ReturnType<typeof useClassStore>; undo: ReturnType<typeof useUndoContext> };
     function Probe() { controls = { classes: useClassStore(), undo: useUndoContext() }; return <DesignBar />; }
     render(<UndoProvider><ClassStoreProvider><Probe /></ClassStoreProvider></UndoProvider>);

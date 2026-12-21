@@ -1,5 +1,6 @@
+import { assertSourceCapability } from '../editability/selectionCapabilities';
 import type { MaterializationCommand, DurableFileChange } from './types';
-import { acceptedIdentityMaps, assertSourceLocationVersion, attributeIdentityMap, projectCoordinate, resolveProjectedSourceLocation } from './sourceIdentity';
+import { assertSourceLocationVersion, attributeIdentityMap, projectCoordinate, resolveProjectedSourceLocation } from './sourceIdentity';
 import { hasProjectedSource, readProjectedSourceState, withProjectedSource } from './projectedSource';
 import { updateClassAttribute } from '@/vite-plugin/ast-updater';
 import { updateTextContent } from '@/vite-plugin/ast-updater';
@@ -10,15 +11,10 @@ import { pm } from '@/utils/probeMark';
 // @ts-expect-error shared browser-safe production expression guard
 import { updateTextContent as validateTextContent } from '../../../../preview-template/src/plugins/sq-source-transforms.js';
 
-/** Freeze real editor class intents in the acceptance lane. Old compatibility
- * commands without scan ownership retain their existing deferred preparation. */
-export async function prepareClassIdentities(projectId: string, revision: number, commands: MaterializationCommand[], force = false): Promise<void> {
-  const owned = new Set<string>();
-  for (const command of commands) if (command.kind === 'class-write' && (force || command.payload.sourceLocation.sourceVersion || (await acceptedIdentityMaps(projectId, command.payload.sourceLocation.file)).length)) owned.add(command.payload.sourceLocation.file);
-  for (const command of commands) if (command.kind === 'source-batch') {
-    for (const edit of command.payload.sourceTextEdits ?? []) owned.add(edit.sourceLocation.file);
-  }
-  if (!owned.size && !commands.some(command => command.kind === 'source-batch')) return;
+/** Freeze every source-writing class/text intent in the acceptance lane.
+ * Legacy coordinates without a version still require a current authored owner. */
+export async function prepareClassIdentities(projectId: string, revision: number, commands: MaterializationCommand[], _force = false): Promise<void> {
+  if (!commands.some(command => command.kind === 'class-write' || command.kind === 'source-batch')) return;
   const run = async () => {
     const files = new Map<string, DurableFileChange>();
     const read = async (file: string) => files.has(file) ? files.get(file)!.afterSource : readProjectedSourceState(projectId, file);
@@ -41,6 +37,7 @@ export async function prepareClassIdentities(projectId: string, revision: number
           const accepted = await resolveProjectedSourceLocation(projectId, edit.sourceLocation, edit.sourceLocation.sourceRevision ?? 0, revision);
           const loc = projectCoordinate(accepted, files.get(file)?.identityMaps ?? []);
           if (!loc) throw new Error('Text source element has been deleted');
+          await assertSourceCapability(before, loc, 'text');
           assertSourceLocationVersion(loc, before);
           await validateTextContent(before, loc, edit.text);
           const identityMaps: NonNullable<DurableFileChange['identityMaps']> = [];
@@ -64,7 +61,6 @@ export async function prepareClassIdentities(projectId: string, revision: number
       }
       if (command.kind !== 'class-write' || command.payload.preparedFiles) continue;
       const p = command.payload, file = p.sourceLocation.file;
-      if (!owned.has(file)) continue;
       pm('pci:cmd');
       const before = await read(file);
       pm('pci:read', () => ({ bytes: before?.length }));
@@ -73,6 +69,7 @@ export async function prepareClassIdentities(projectId: string, revision: number
       pm('pci:resolved');
       const loc = projectCoordinate(accepted, files.get(file)?.identityMaps ?? []);
       if (!loc) throw new Error('Class source element has been deleted');
+      await assertSourceCapability(before, loc, 'classes', p.baseClasses ?? undefined);
       assertSourceLocationVersion(loc, before);
       const after = await updateClassAttribute(before, file, loc, p.newClasses, p.baseClasses ?? undefined);
       pm('pci:updated');

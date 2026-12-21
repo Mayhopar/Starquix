@@ -261,7 +261,7 @@ describe('AssetsPanel — runtime parity', () => {
       it('shows BOTH the Add folder and Add component buttons', () => {
         renderPanel();
         expect(screen.getByTitle('Add folder')).toBeTruthy();
-        expect(screen.getByTitle('Add component')).toBeTruthy();
+        expect(screen.getByTitle('New component page')).toBeTruthy();
       });
 
       it('offers the same context menu on a component row, Delete included', () => {
@@ -367,7 +367,7 @@ describe('AssetsPanel scoped discovery failure', () => {
     expect(screen.getByText('Media')).toBeInTheDocument();
     expect(screen.getByText('Layouts')).toBeInTheDocument();
     expect(screen.getByDisplayValue('Hero')).toBeInTheDocument();
-    expect(screen.getByTitle('Add component')).toBeDisabled();
+    expect(screen.getByTitle('New component page')).toBeDisabled();
   });
   it('shows unavailable project data read-only beside usable built-ins without raw errors', () => {
     h.componentError = '/private/token-secret';

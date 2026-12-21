@@ -26,6 +26,8 @@ interface Props {
    *  the generic knobs. Media's count/width/slots ride here (Task 5) — they
    *  are an array contract and a class token, not plain attributes. */
   children?: ReactNode;
+  captions?: boolean;
+  locked?: ReadonlySet<string>;
 }
 
 const CONTROLLED = new Set(['enum', 'number', 'text', 'boolean']);
@@ -36,10 +38,11 @@ const SELECT_THRESHOLD = 6;
 type EnumControl = Extract<Control, { kind: 'enum' }>;
 type NumberControl = Extract<Control, { kind: 'number' }>;
 
-export const ComponentSettingsBlock: FC<Props> = ({ name, manifest, values, readOnly, onChange, children }) => {
+export const ComponentSettingsBlock: FC<Props> = ({ name, manifest, values, readOnly, onChange, children, captions, locked }) => {
   const [draft, setDraft] = useState<Record<string, string>>({});
-  const specs = manifest.props.filter(p => CONTROLLED.has(p.control.kind));
-  if (specs.length === 0 && !children) return null; // A15
+  const controlled = manifest.props.filter(p => CONTROLLED.has(p.control.kind));
+  const specs = controlled.filter(p => !locked?.has(p.name));
+  if (controlled.length === 0 && !children) return null; // A15
 
   const numerics = specs.filter(p => p.control.kind === 'number');
   const others = specs.filter(p => p.control.kind !== 'number');
@@ -65,7 +68,8 @@ export const ComponentSettingsBlock: FC<Props> = ({ name, manifest, values, read
       <Row title={name} hover={false} size="sm" />
       {children}
       {others.map(p => (
-        <div key={p.name} className="px-2 py-1">
+        <fieldset key={p.name} disabled={readOnly} aria-label={p.control.kind === 'boolean' || (p.control.kind === 'enum' && p.control.values.length <= SELECT_THRESHOLD) ? p.label : undefined} className="min-w-0 px-2 py-1 disabled:opacity-50">
+          {captions && p.control.kind !== 'text' && <div className="pb-1 text-xs text-text-muted">{p.label}</div>}
           {p.control.kind === 'enum' && (
             p.control.values.length > SELECT_THRESHOLD ? (
               <Field
@@ -101,7 +105,7 @@ export const ComponentSettingsBlock: FC<Props> = ({ name, manifest, values, read
               onChange={(v: string) => { if (!readOnly) onChange(p.name, v === 'true'); }}
             />
           )}
-        </div>
+        </fieldset>
       ))}
       {numerics.length > 0 && (
         <div className="px-2 py-1 grid grid-cols-2 gap-1">
@@ -120,6 +124,9 @@ export const ComponentSettingsBlock: FC<Props> = ({ name, manifest, values, read
           })}
         </div>
       )}
+      {controlled.filter(p => locked?.has(p.name)).map(p => (
+        <div key={p.name} className="px-2 py-1 text-2xs text-text-secondary">{p.label} is set in code</div>
+      ))}
     </div>
   );
 };

@@ -71,3 +71,23 @@ describe('Motion tab drag on the selection box', () => {
     expect(target.move).not.toHaveBeenCalled();
   });
 });
+
+it('forwards a click through a movable relative wrapper to its nested child', () => {
+  const onMove = vi.fn();
+  const { container } = render(<SelectionOverlay selectedRect={rect} scale={2} containerOffset={{ x: 0, y: 0 }} isMovable onMove={onMove} />);
+  const box = container.querySelector('.z-\\[1000\\]') as HTMLElement;
+  const post = vi.spyOn(document.querySelector('iframe')!.contentWindow!, 'postMessage');
+  fireEvent.mouseDown(box, { clientX: 50, clientY: 30 });
+  fireEvent.mouseUp(document, { clientX: 50, clientY: 30 });
+  expect(onMove).not.toHaveBeenCalled();
+  expect(post).toHaveBeenCalledWith(expect.objectContaining({ type: 'SIMULATE_CLICK' }), '*');
+});
+
+it('does not forward a stationary press on a nonmovable selection', () => {
+  const { container } = render(<SelectionOverlay selectedRect={rect} scale={2} containerOffset={{ x: 0, y: 0 }} onMove={vi.fn()} />);
+  const box = container.querySelector('.z-\\[1000\\]') as HTMLElement;
+  const post = vi.spyOn(document.querySelector('iframe')!.contentWindow!, 'postMessage');
+  fireEvent.mouseDown(box, { clientX: 50, clientY: 30 });
+  fireEvent.mouseUp(document, { clientX: 50, clientY: 30 });
+  expect(post).not.toHaveBeenCalled();
+});

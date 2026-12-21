@@ -12,7 +12,7 @@ export type ZoomCommandAction = 'in' | 'out' | 'reset' | 'fit';
 export interface ZoomCommandEnv {
   getView(): ViewTransform;
   applyView(view: ViewTransform): void;
-  getCanvasSize(): { width: number; height: number } | null;
+  getCanvasSize(): { width: number; height: number; insetLeft?: number; insetRight?: number } | null;
   /** Frame height in CONTENT px (screen px ÷ current scale); null when unmeasurable. */
   getFrameHeight(): number | null;
   viewportWidth: number;
@@ -44,6 +44,8 @@ export function executeZoomCommand(action: ZoomCommandAction, env: ZoomCommandEn
       env.applyView(fitView({
         canvasWidth: size.width,
         canvasHeight: size.height,
+        insetLeft: size.insetLeft,
+        insetRight: size.insetRight,
         viewportWidth: env.viewportWidth,
         frameHeight: env.getFrameHeight() ?? 0,
       }));

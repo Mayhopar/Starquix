@@ -12,6 +12,7 @@ import {
   isCrossFileAtOrigin,
   isLocalCrossFileWrite,
   allowsCrossFileOverrideWrite,
+  allowsComponentPageMasterWrite,
   notifyLocalCrossFileWrite,
   type LocalWriteOrigin,
 } from '@/utils/localWriteScope';
@@ -265,7 +266,10 @@ export abstract class BaseViteWriter {
           return Promise.resolve(false);
         }
         // Master-surface gesture — fall through and dispatch to the component's file.
-      } else {
+      } else if (!allowsComponentPageMasterWrite(origin, targetFile)) {
+        // A component page is an editor workspace: everything it holds is a
+        // master, so a structural write from that surface into a component file
+        // is a master edit (2026-12-18). Every other surface keeps the refusal.
         console.warn(
           `[${this.config.writerName}] refused ${messageType}: ${targetFile} is not the page being edited`,
         );

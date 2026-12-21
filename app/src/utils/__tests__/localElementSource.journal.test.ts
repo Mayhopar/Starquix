@@ -29,7 +29,7 @@ beforeEach(() => {
 describe('writeLocalFile', () => {
   it('journals the exact before/after bytes with an open project (never the raw route)', async () => {
     await writeLocalFile('src/components/A.astro', 'new');
-    expect(accept).toHaveBeenCalledWith('wc://browser_p', expect.any(Function), undefined, undefined, undefined);
+    expect(accept).toHaveBeenCalledWith('wc://browser_p', expect.any(Function), undefined, undefined, undefined, { validateFiles: undefined });
     expect(await accept.mock.results[0].value).toMatchObject({ changes: [{ file: 'src/components/A.astro', beforeSource: 'old', afterSource: 'new' }] });
     expect(finish).toHaveBeenCalled();
     expect(localFetch).not.toHaveBeenCalled();

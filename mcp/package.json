@@ -9,15 +9,16 @@
   "repository": { "type": "git", "url": "git+https://github.com/Mayhopar/Starquix.git", "directory": "mcp" },
   "bugs": "https://github.com/Mayhopar/Starquix/issues",
   "type": "module",
-  "bin": { "starquix-mcp": "./dist/cli.js" },
+  "bin": { "starquix-mcp": "./dist/cli.js", "starquix": "./dist/check-cli.js" },
   "files": ["dist"],
   "scripts": {
-    "build": "tsc -p tsconfig.json",
+    "build": "node scripts/copy-editability.mjs --declarations && tsc -p tsconfig.json && node scripts/copy-editability.mjs",
     "prepack": "npm run build",
     "test:run": "vitest run",
     "start": "node dist/cli.js"
   },
   "dependencies": {
+    "@astrojs/compiler": "2.13.0",
     "@modelcontextprotocol/sdk": "^1.30.0",
     "ws": "^8.18.3",
     "zod": "^4.3.6"

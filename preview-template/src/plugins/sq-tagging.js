@@ -97,7 +97,7 @@ const SKIP_INJECTION_TAGS = new Set([
   'template',
 ]);
 
-export function collectElements(node, insertions) {
+export function collectElements(node, insertions, source) {
   if (!node) return;
 
   const n = node;
@@ -122,9 +122,15 @@ export function collectElements(node, insertions) {
           n.name.startsWith('Fragment');
 
     if (!shouldSkip) {
+      let column = n.position.start.column;
+      // Astro reports a TOP-LEVEL component's position at its NAME, not its
+      // '<' (nested components already report '<'). Normalize so the usage
+      // coordinate always names the '<' — the coordinate every writer and the
+      // component-settings guard consume (same normalization as scan.js).
+      if (n.type === 'component' && source && source[n.position.start.offset - 1] === '<') column -= 1;
       insertions.push({
         line: n.position.start.line,
-        column: n.position.start.column,
+        column,
         tagName: n.name,
         // task-149: placement identity needs to tell an Astro component
         // INVOCATION (compiles to `${$$renderComponent(...)}`, never a literal
@@ -144,12 +150,12 @@ export function collectElements(node, insertions) {
 
   if (n.children && Array.isArray(n.children)) {
     for (const child of n.children) {
-      collectElements(child, insertions);
+      collectElements(child, insertions, source);
     }
   }
 
   if (n.content) {
-    collectElements(n.content, insertions);
+    collectElements(n.content, insertions, source);
   }
 }
 
@@ -1209,7 +1215,7 @@ export async function transformCompiledOutput(
   });
 
   const elements = [];
-  collectElements(parseResult.ast, elements);
+  collectElements(parseResult.ast, elements, originalCode);
 
   if (elements.length === 0) {
     return null;

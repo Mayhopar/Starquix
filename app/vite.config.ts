@@ -1,14 +1,22 @@
 // vite.config.ts
-import { defineConfig, loadEnv } from 'vite';
+import { defineConfig, loadEnv, searchForWorkspaceRoot } from 'vite';
 import react from '@vitejs/plugin-react';
 import tailwindcss from '@tailwindcss/vite';
 import { fileURLToPath } from 'url';
-import { basename, dirname, resolve } from 'path';
-import { existsSync, readFileSync } from 'fs';
+import { dirname, resolve } from 'path';
+import { existsSync, readFileSync, realpathSync } from 'fs';
 import { sqSourcePlugin } from './src/vite-plugin';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = dirname(__filename);
+
+// Worktrees symlink node_modules to the shared checkout, so raw assets the
+// editor imports from there (the @astrojs/compiler WASM) resolve OUTSIDE the
+// workspace root and Vite's default allow list refuses to serve them. Allow
+// the real node_modules targets alongside the workspace root.
+const nodeModulesAllow = ['node_modules', '../preview-template/node_modules', '../mcp/node_modules']
+  .map(p => { try { return realpathSync(resolve(__dirname, p)); } catch { return null; } })
+  .filter((p): p is string => p !== null);
 const snapshotVersion = JSON.parse(
   readFileSync(resolve(__dirname, 'public/astro-snapshot.json'), 'utf-8'),
 ).version;
@@ -36,7 +44,7 @@ export default defineConfig(({ mode }) => {
     // server then rewrites the shared dep cache under a running server
     // (504 'Outdated Optimize Dep' → 'Failed to fetch dynamically imported
     // module' in tabs that cached the old ?v=). Key the cache by checkout.
-    cacheDir: resolve(__dirname, 'node_modules/.vite', basename(resolve(__dirname, '..'))),
+    cacheDir: resolve(__dirname, '.vite'),
     plugins: [react(), tailwindcss(), sqSourcePlugin()],
     resolve: {
       alias: {
@@ -44,6 +52,7 @@ export default defineConfig(({ mode }) => {
       },
     },
     server: {
+      fs: { allow: [searchForWorkspaceRoot(process.cwd()), ...nodeModulesAllow] },
       port: parseInt(env.VITE_PORT || '3000', 10),
       strictPort: true,
       // The spawned Astro child (a random localhost port) loads the in-page

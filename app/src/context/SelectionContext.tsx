@@ -66,6 +66,8 @@ export interface ScannedElement {
   legacyKeys?: readonly string[];
   tagName: string;
   classes: string;
+  /** This element is a saved shape's wrapper: it holds an inline shape svg (bridge isShapeSvg). */
+  isShape?: boolean;
   /** Computed flex/grid layout; absent for ordinary flow containers. */
   layout?: ContainerLayout;
   sourceLocation?: SourceLocation;
@@ -122,6 +124,8 @@ export interface ScannedElement {
    * `mapKeysToPositions` can resolve them in the parent .astro source.
    */
   componentSrc?: string;
+  /** `data-sq-set` value: this element is the frame of that component's set. */
+  setName?: string;
   /**
    * The layout slot's name when this element is a layout slot (the filled
    * `<div data-sq-slot>` or an empty chrome `<slot>`). '' = the default slot.
@@ -203,7 +207,8 @@ export interface MultiSelectionEntry {
 }
 
 interface SelectionState {
-  /** Currently selected element key */
+  /** The editor artboard has no element key or source node. */
+  artboardSelected: boolean;
   selectedKey: string | null;
   /** The doc (Yjs page id) the selection belongs to, stamped at select time
    *  from the scope set via setSelectionDocScope. Lets consumers ask "is the
@@ -300,7 +305,7 @@ interface SelectionContextValue extends SelectionState {
       ownerComponentFile?: string | null;
     }
   ) => void;
-  /** Clear selection */
+  selectArtboard: () => void;
   clearSelection: () => void;
   /** Refresh the facts of the CURRENT selection in place (the rescan after
    *  a write, or the writer itself): tag, classes, image src/alt/thumbnail.
@@ -467,6 +472,7 @@ export function scannedElementsShallowEqual(
       !samePostLinkPaths(x.postLinkPaths, y.postLinkPaths) ||
       x.componentName !== y.componentName ||
       x.componentSrc !== y.componentSrc ||
+      x.setName !== y.setName ||
       x.slotName !== y.slotName ||
       x.imageSrc !== y.imageSrc ||
       x.imageAlt !== y.imageAlt ||
@@ -517,6 +523,7 @@ interface SelectionProviderProps {
 
 /** Cleared selection fields (reusable for clearSelection) */
 const CLEARED_SELECTION = {
+  artboardSelected: false,
   selectedKey: null,
   selectedDocId: null,
   selectedSourceLocation: null,
@@ -702,7 +709,7 @@ export const SelectionProvider: React.FC<SelectionProviderProps> = ({
 
       // Update selection state
       setSelectionState(prev => {
-        if (prev.selectedKey === key && !options) {
+        if (prev.selectedKey === key && !prev.artboardSelected && !options) {
           // Re-anchoring the same primary keeps the extension set — the
           // multi-select toggle path relies on this.
           return prev;
@@ -711,6 +718,7 @@ export const SelectionProvider: React.FC<SelectionProviderProps> = ({
           ...prev,
           // Any plain select collapses the multi-selection extension set.
           additionalSelections: [],
+          artboardSelected: false,
           selectedKey: key,
           selectedDocId: key === null ? null : docScopeRef.current,
           selectedSourceLocation: options?.sourceLocation ?? null,
@@ -737,16 +745,19 @@ export const SelectionProvider: React.FC<SelectionProviderProps> = ({
     []
   );
 
-  const clearSelection = useCallback(() => {
+  const resetSelection = useCallback((artboardSelected: boolean) => {
     setIsEditingText(false);
     if (selectedKeyRef.current !== null) noteSelectionChanged();
     selectedKeyRef.current = null;
     additionalSelectionsRef.current = [];
     contextKeyRef.current = null;
     contextStackRef.current = [];
-    setSelectionState(prev => ({ ...prev, ...CLEARED_SELECTION }));
+    setSelectionState(prev => ({ ...prev, ...CLEARED_SELECTION, artboardSelected }));
     selectedRectRef.current = null; setSelectedRect(null);
   }, []);
+
+  const clearSelection = useCallback(() => resetSelection(false), [resetSelection]);
+  const selectArtboard = useCallback(() => resetSelection(true), [resetSelection]);
 
   const patchSelection = useCallback((key: string, patch: SelectionPatch) => {
     setSelectionState(prev => {
@@ -997,13 +1008,15 @@ export const SelectionProvider: React.FC<SelectionProviderProps> = ({
     setScannedState(prev => {
       let newExpandedNodes = prev.expandedNodes;
 
-      // Auto-expand root nodes on initial load
-      if (!initialExpandDoneRef.current && elements.length > 0) {
+      // Auto-expand root nodes on initial load — and on a scan whose keys are ALL new (a renamed component page:
+      // every key carries the file path), where nothing the user had expanded survives.
+      const nothingExpandedSurvives = newExpandedNodes.size > 0 && !elements.some(el => newExpandedNodes.has(el.key));
+      if (elements.length > 0 && (!initialExpandDoneRef.current || nothingExpandedSurvives)) {
         initialExpandDoneRef.current = true;
-        const rootKeys = elements
-          .filter(el => el.parentKey === null)
-          .map(el => el.key);
-        newExpandedNodes = new Set(rootKeys);
+        newExpandedNodes = new Set([
+          ...newExpandedNodes,
+          ...elements.filter(el => el.parentKey === null).map(el => el.key),
+        ]);
       }
 
       // Auto-expand drawn parent elements so nested drawn children are visible.
@@ -1177,6 +1190,7 @@ export const SelectionProvider: React.FC<SelectionProviderProps> = ({
       exitEditMode,
       select,
       patchSelection,
+      selectArtboard,
       clearSelection,
       addAdditionalSelection,
       removeAdditionalSelection,
@@ -1194,7 +1208,7 @@ export const SelectionProvider: React.FC<SelectionProviderProps> = ({
       setReparentDragKey,
     }),
     [selectionState, isEditingText, isLinkInteracting, handleSetLinkInteracting, enterEditMode, exitEditMode, select,
-      patchSelection, clearSelection, addAdditionalSelection, removeAdditionalSelection, clearAdditionalSelections, toggleInSelection, setSelectionDocScope, enterContext, exitContext, resetContext, setTextSelection, clearTextSelection, updateBgImagePreview, updateImagePreview, reparentDragKey]
+      patchSelection, selectArtboard, clearSelection, addAdditionalSelection, removeAdditionalSelection, clearAdditionalSelections, toggleInSelection, setSelectionDocScope, enterContext, exitContext, resetContext, setTextSelection, clearTextSelection, updateBgImagePreview, updateImagePreview, reparentDragKey]
   );
 
   const scannedValue = useMemo<ScannedElementsContextValue>(
@@ -1249,6 +1263,9 @@ export const useSelectionContext = (): SelectionContextValue => {
 
 /** The selected element's rendered rect (canvas CSS px), or null — also outside a provider (panels under test). */
 export const useSelectedRectOptional = (): ElementRect | null => useContext(RectHoverContext)?.selectedRect ?? null;
+
+/** The selected key, or null — also outside a provider (panels under test). */
+export const useSelectedKeyOptional = (): string | null => useContext(SelectionContext)?.selectedKey ?? null;
 
 /**
  * Access high-frequency selection rect state without triggering re-renders of the main context.

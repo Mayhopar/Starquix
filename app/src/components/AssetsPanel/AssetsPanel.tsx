@@ -53,7 +53,7 @@ import {
   type TreeItemBase,
 } from '@/components/ui';
 import { useLayersDrag } from '@/components/Editor/useLayersDrag';
-import { ComponentIcon, FolderIcon, PageIcon, TrashIcon } from '@/assets/icons';
+import { ComponentIcon, FrameIcon, FolderIcon, PageIcon, TrashIcon } from '@/assets/icons';
 import { PlusIcon } from '@/assets/icons';
 import { DRAG_TYPES } from '@/types/drag';
 import { useUndoContext } from '@/context/UndoContext';
@@ -64,8 +64,12 @@ import { isPageWrapperKey } from '@/utils/pageWrapperKey';
 import { useVariables } from '@/context/VariablesContext';
 import { ElementsTree } from '@/components/LayersPanel/ElementsTree';
 import { viewRootKey } from '@/utils/treeUtils';
+import { isComponentArtboard } from '../Canvas/componentArtboard';
+import { isComponentPageFile } from '@/utils/componentPages';
 import { useSelectionContext, useScannedElementsRef } from '@/context/SelectionContext';
 import { createDefaultCollection } from '@/core/variables/types';
+import { requestLocalComponentView } from '@/services/localComponentView';
+import { createComponentPage, renameComponentPage } from '@/services/durableEdits/componentPage';
 
 // ── Shared class constants ─────────────────────────────────────────────
 
@@ -239,6 +243,10 @@ interface TreeCtx {
   /** Open editor doc's root id — computed once by AssetsPanel so each row
    *  doesn't open its own (identical) Yjs subscription. */
   editorRootId: string | null;
+  /** Components held by each component page, keyed by the page's path. */
+  nestedByPage: Map<string, ScannedComponent[]>;
+  artboardSelected: boolean;
+  selectArtboard: () => void;
   selectedKey: string | null;
 }
 
@@ -310,6 +318,9 @@ interface ComponentNodeProps {
    *  open-doc row drops its highlight when an element inside its tree is selected. */
   isSelected: boolean;
   isEditing: boolean;
+  /** A helper row, as a Figma page is: neutral colour and the page icon. The
+   *  purple component is the row INSIDE its artboard, never this one. */
+  helper?: boolean;
   ctx: TreeCtx;
   onSelect: (component: ScannedComponent) => void;
   onStartEditing: () => void;
@@ -321,7 +332,7 @@ function rowMods(e: React.MouseEvent): RowClickModifiers {
   return { toggle: e.metaKey || e.ctrlKey, range: e.shiftKey };
 }
 
-function ComponentNode({ item, depth, isActive, isSelected, isEditing, ctx, onSelect, onStartEditing, onFinishEditing }: ComponentNodeProps) {
+function ComponentNode({ item, depth, isActive, isSelected, isEditing, helper = false, ctx, onSelect, onStartEditing, onFinishEditing }: ComponentNodeProps) {
   const { onRowClick, onArmContextMenu } = ctx;
   const unavailable = ctx.unavailablePaths.has(item.component?.path ?? '');
   const { setNodeRef, attributes, listeners, isDragging, dropZone } = useTreeNodeDnd(
@@ -350,7 +361,7 @@ function ComponentNode({ item, depth, isActive, isSelected, isEditing, ctx, onSe
   // Dynamic rows (derived OR user-forced) wear the yellow dynamic accent on
   // icon AND label — same treatment as Layers rows and the DesignBar caption.
   const isDynamic = isDynamicComponent(item.component) || ctx.forcedDynamicIds.has(item.id);
-  const identityClass = isDynamic ? 'text-dynamic' : 'text-stroke-component';
+  const identityClass = helper ? '' : isDynamic ? 'text-dynamic' : 'text-stroke-component';
 
   return (
     <div ref={setNodeRef} {...attributes} {...listeners} className="relative group/row" style={{ opacity: isDragging ? 0.5 : 1 }}>
@@ -367,8 +378,8 @@ function ComponentNode({ item, depth, isActive, isSelected, isEditing, ctx, onSe
           { type: 'chevron', expanded: false, visible: false },
           {
             type: 'icon',
-            icon: item.component?.pageTemplate
-              ? <PageIcon className={`w-4 h-4 ${identityClass}`} aria-label="Page template" />
+            icon: helper || item.component?.pageTemplate || item.component?.componentPage
+              ? <PageIcon className={`w-4 h-4 ${identityClass}`} aria-label={item.component?.pageTemplate ? 'Page template' : 'Component page'} />
               : <ComponentIcon className={`w-4 h-4 ${identityClass}`} />,
           },
         ]}
@@ -439,20 +450,72 @@ function TreeNode({ id, depth, ctx }: { id: string; depth: number; ctx: TreeCtx 
 
   const path = item.component?.path;
   const isActive = ctx.activeComponentPath === path;
+  // A component page's artboard is a plain div in its file, a normal layer row.
+  const hasArtboard = isActive && isComponentArtboard(path) && !isComponentPageFile(path);
+  // With an artboard the component's root has its own row inside it, so the
+  // helper row on top is selected only while nothing is: one selection, one row.
+  const componentSelected = hasArtboard ? !ctx.selectedKey : docRowSelected(isActive, ctx.selectedKey, ctx.editorRootId) || ctx.isMultiSelected(item.id);
+  // A component page holds its components: the rows nest under it (the scan
+  // lists only components no site page renders, so nothing is listed twice).
+  const nested = item.component?.componentPage ? ctx.nestedByPage.get(path!) ?? [] : [];
   return (
     <>
       <ComponentNode
         item={item}
         depth={depth}
         isActive={isActive}
-        isSelected={docRowSelected(isActive, ctx.selectedKey, ctx.editorRootId) || ctx.isMultiSelected(item.id)}
+        isSelected={componentSelected && !(hasArtboard && ctx.artboardSelected)}
         isEditing={ctx.editingId === item.id}
+        helper={!!item.component?.componentPage || hasArtboard}
         ctx={ctx}
         onSelect={ctx.onSelectComponent}
         onStartEditing={() => ctx.onStartEditing(item.id)}
         onFinishEditing={(newName) => ctx.onFinishEditing(item.id, newName)}
       />
-      {isActive && <ElementsTree baseDepth={depth + 1} viewedComponentFile={item.component?.path ?? null} dynamicIndex={ctx.dynamicIndex} />}
+      {/* Open, the page shows its components where they are: inside the artboard. */}
+      {!isActive && nested.map((child) => {
+        const childItem: AssetTreeItem = { id: componentItemId(child.path), kind: 'component', name: child.name, children: [], component: child };
+        const childActive = ctx.activeComponentPath === child.path;
+        return (
+          <ComponentNode
+            key={child.path}
+            item={childItem}
+            depth={depth + 1}
+            isActive={childActive}
+            isSelected={docRowSelected(childActive, ctx.selectedKey, ctx.editorRootId)}
+            isEditing={false}
+            ctx={ctx}
+            onSelect={ctx.onSelectComponent}
+            onStartEditing={() => {}}
+            onFinishEditing={() => {}}
+          />
+        );
+      })}
+      {hasArtboard && (
+        <Row
+          title="Artboard"
+          depth={depth + 1}
+          size="sm"
+          className="h-7 px-2 rounded gap-1"
+          left={[
+            { type: 'chevron', expanded: false, visible: false },
+            { type: 'icon', icon: <FrameIcon className="w-4 h-4" /> },
+          ]}
+          selected={ctx.artboardSelected}
+          onClick={ctx.selectArtboard}
+          rowProps={{
+            role: 'button', tabIndex: 0, 'data-canvas-keys': true, 'aria-label': 'Artboard', 'aria-pressed': ctx.artboardSelected,
+            onKeyDown: e => {
+              if (e.key === 'Enter' || e.key === ' ') {
+                e.preventDefault();
+                e.stopPropagation();
+                ctx.selectArtboard();
+              }
+            },
+          }}
+        />
+      )}
+      {isActive && <ElementsTree baseDepth={depth + (hasArtboard ? 2 : 1)} viewedComponentFile={path ?? null} dynamicIndex={ctx.dynamicIndex} />}
     </>
   );
 }
@@ -747,7 +810,7 @@ export function AssetsPanel({ activeComponentPath, onSelectComponent, onClearCom
     [builtIn, userProject, layouts],
   );
   const { takeSnapshot, claimSnapshot } = useUndoContext();
-  const { selectedKey } = useSelectionContext();
+  const { selectedKey, artboardSelected, selectArtboard } = useSelectionContext();
   const { scannedElementsRef } = useScannedElementsRef();
   // Files-truth: the master's ROOT (utils/treeUtils viewRootKey — the layout
   // <body>, lifted out of the nested tree so it has no row of its own, or the
@@ -840,6 +903,33 @@ export function AssetsPanel({ activeComponentPath, onSelectComponent, onClearCom
     () => mergeScannedComponents(builtIn, displayProject),
     [builtIn, displayProject],
   );
+  // A component page holds its components: those rows nest under the page and
+  // are not listed a second time at the root (the scan only nests components no
+  // site page renders, so every site component keeps its own row).
+  const nestedByPage = useMemo(() => {
+    const byPath = new Map(allComponents.map(c => [c.path, c]));
+    const map = new Map<string, ScannedComponent[]>();
+    for (const c of allComponents) {
+      if (!c.componentPage) continue;
+      map.set(c.path, (c.components ?? []).map(p => byPath.get(p)).filter((x): x is ScannedComponent => !!x));
+    }
+    return map;
+  }, [allComponents]);
+  const nestedPaths = useMemo(
+    () => new Set([...nestedByPage.values()].flat().map(c => c.path)),
+    [nestedByPage],
+  );
+  const treeComponents = useMemo(
+    () => allComponents.filter(c => !nestedPaths.has(c.path) && !c.componentPage),
+    [allComponents, nestedPaths],
+  );
+  // Component pages are never filed: they sit at the TOP of the Static list,
+  // outside every folder, so a new page is the first thing the owner sees.
+  const pageItems = useMemo<AssetItem[]>(
+    () => allComponents.filter(c => c.componentPage)
+      .map(c => ({ id: componentItemId(c.path), kind: 'component' as const, name: c.name, children: [], component: c })),
+    [allComponents],
+  );
 
   // ── The tree is DERIVED, never stored ──────────────────────────────
   // Folder structure lives in the manifest file; the tree is a pure function of
@@ -855,20 +945,32 @@ export function AssetsPanel({ activeComponentPath, onSelectComponent, onClearCom
   const canEditTree = !isLoading && !error && manifestLoaded && !foldersSaving && (!folderIssue || folderIssue.outcome === 'no-write');
   const canCreate = canEditTree && !layoutsLoading && !layoutsError;
   const { items: treeItems, rootIds: treeRootIds } = useMemo(
-    () => resolveFolderTree(allComponents, manifest),
-    [allComponents, manifest],
+    () => resolveFolderTree(treeComponents, manifest),
+    [treeComponents, manifest],
   );
   // The Blog section: a RENDER overlay (overlayBlogSection); manifest writes
   // below keep using treeItems/treeRootIds (the real tree).
   const { collections: contentCollections } = useContentCollections();
   const cardsVersion = useCardTitleLockVersion();
-  const view = useMemo(
-    () => overlayBlogSection({ items: treeItems, rootIds: treeRootIds }, { assignments: allCardAssignments() }),
+  const view = useMemo(() => {
+    const base = overlayBlogSection({ items: treeItems, rootIds: treeRootIds }, { assignments: allCardAssignments() });
+    return { ...base, items: [...pageItems, ...base.items], rootIds: [...pageItems.map(i => i.id), ...base.rootIds] };
     // eslint-disable-next-line react-hooks/exhaustive-deps -- cardsVersion: the assignments changed
-    [treeItems, treeRootIds, cardsVersion],
-  );
+  }, [treeItems, treeRootIds, pageItems, cardsVersion]);
   const itemById = useMemo(() => new Map(view.items.map((i) => [i.id, i])), [view]);
   const [editingId, setEditingId] = useState<string | null>(null);
+  // The page just created: its row is selected and its name is ready to rename
+  // inline, the way every other new row is.
+  const pendingPageRef = useRef<string | null>(null);
+  useEffect(() => {
+    const path = pendingPageRef.current;
+    if (!path || !canEditTree) return;
+    const item = itemById.get(componentItemId(path));
+    if (!item?.component) return;
+    pendingPageRef.current = null;
+    setEditingId(item.id);
+    onSelectComponent(item.component);
+  }, [canEditTree, itemById, onSelectComponent]);
 
   // Static vs Dynamic is a PRESENTATION split over the same derived tree —
   // identical in every runtime, and the provider still gets the full rootIds
@@ -935,50 +1037,32 @@ export function AssetsPanel({ activeComponentPath, onSelectComponent, onClearCom
     });
   }, [activeComponentPath, treeItems]);
 
-  // When a component is created via HTTP, we don't know its ID until HMR rebuilds the tree.
-  // Store the expected name so we can auto-edit and auto-select it when it appears.
-  const pendingEditNameRef = useRef<string | null>(null);
-  useEffect(() => {
-    const name = pendingEditNameRef.current;
-    if (!name || !canEditTree) return;
-    const newItem = treeItems.find(i => i.kind === 'component' && i.name === name);
-    if (!newItem) return;
-    pendingEditNameRef.current = null;
-    setEditingId(newItem.id);
-    if (newItem.component) onSelectComponent(newItem.component);
-  }, [canEditTree, treeItems, onSelectComponent]);
-
   // No auto-select on open (owner report 2026-09-16): opening the Assets tab
   // used to open the FIRST component's view — the frame navigated away from
   // the page the user was on, and that in-flight switch raced their own click
   // ("Source gesture owner changed" on the copy they actually asked for).
 
+  /**
+   * Assets "+" makes a COMPONENT PAGE (2026-12-18): an editor workspace under
+   * src/component-pages, which Astro never routes and never builds. It opens
+   * as an EMPTY artboard at the desktop breakpoint; components are made on it
+   * with "Make component". It never touches an existing component file.
+   */
   const handleCreateComponent = useCallback(async () => {
-    // Layouts count too. They left `allComponents` (see the merge above), but a
-    // component sharing a layout's name is the documented drift incident — two
-    // same-named .astro files — so the collision set spans both libraries.
-    const existingNames = new Set([...allComponents.map(c => c.name), ...layouts.map(l => l.name)]);
+    const projectId = doc.getMap('meta').get('projectId');
+    if (typeof projectId !== 'string' || !projectId) { toast.error('Project storage is not ready'); return; }
+    const taken = new Set(allComponents.filter(c => c.componentPage).map(c => c.name));
     let index = 1;
-    let name = 'Component1';
-    while (existingNames.has(name)) {
-      index++;
-      name = `Component${index}`;
-    }
+    let name = 'Page 1';
+    while (taken.has(name)) { index++; name = `Page ${index}`; }
 
-    const astroContent = `---\n---\n<section>\n  <p>${name}</p>\n</section>\n`;
-
-    pendingEditNameRef.current = name;
-    const createdPath = await componentFiles.create(name, astroContent);
-    if (!createdPath) { pendingEditNameRef.current = null; return; }
-
-    takeSnapshot({
-      reverse: () => { componentFiles.remove(createdPath); },
-      forward: () => {
-        pendingEditNameRef.current = name;
-        componentFiles.create(name, astroContent);
-      },
-    });
-  }, [allComponents, layouts, takeSnapshot, componentFiles]);
+    takeSnapshot();
+    const created = await createComponentPage(projectId, name, claimSnapshot());
+    if (!created.ok) { toast.error('Could not create the component page'); return; }
+    pendingPageRef.current = created.path;
+    refresh();
+    requestLocalComponentView(created.path);
+  }, [allComponents, takeSnapshot, claimSnapshot, doc, refresh]);
 
   /**
    * Scaffold a new layout. A FULL Astro document, not a fragment: codegen emits
@@ -1148,9 +1232,27 @@ export function AssetsPanel({ activeComponentPath, onSelectComponent, onClearCom
     }
 
     if (item.component) {
+      if (item.component.componentPage) {
+        // A component page is renamed by its FILE, through the durable lane —
+        // the component-file endpoint only knows src/components.
+        const projectId = doc.getMap('meta').get('projectId');
+        if (typeof projectId !== 'string' || !projectId) return;
+        const component = item.component;
+        const pagePath = component.path;
+        takeSnapshot();
+        void renameComponentPage(projectId, pagePath, newName, claimSnapshot()).then(renamed => {
+          if (!renamed.ok) { toast.error(renamed.reason); return; }
+          refresh();
+          // The open view AND the open Assets row are keyed by FILE path: the old path is gone, so its route 404s
+          // and the row that holds the layer tree no longer matches. Follow the file to its new path — the same
+          // call a click on the row makes.
+          if (activeComponentPath === pagePath) onSelectComponent({ ...component, path: renamed.path });
+        });
+        return;
+      }
       void renameComponent(item.component.path, item.name, newName);
     }
-  }, [canEditTree, itemById, treeItems, treeRootIds, manifest, commitManifest, rekeyUiState, renameComponent]);
+  }, [canEditTree, itemById, treeItems, treeRootIds, manifest, commitManifest, rekeyUiState, renameComponent, doc, takeSnapshot, claimSnapshot, refresh, activeComponentPath, onSelectComponent]);
 
   /**
    * Every move is one whole-manifest swap. Dropping onto a component row means
@@ -1385,13 +1487,14 @@ export function AssetsPanel({ activeComponentPath, onSelectComponent, onClearCom
     onStartEditing: handleStartEditing,
     onFinishEditing: handleFinishEditing,
     editorRootId,
-    selectedKey,
+    nestedByPage,
+    selectedKey, artboardSelected, selectArtboard,
   }), [
     canEditTree, unavailablePaths, itemById, expandedFolders, handleToggle, handleRowClick, sel.isSelected, sel.selectedIds.length,
     handleArmContextMenu, handleNewFolderFromSelection, handleDeleteSelection, handleSetDynamic,
     forcedDynamicIds, dynamicIndex, handlePromoteComponent,
     activeComponentPath, onSelectComponent,
-    editingId, handleStartEditing, handleFinishEditing, editorRootId, selectedKey,
+    editingId, handleStartEditing, handleFinishEditing, editorRootId, nestedByPage, selectedKey, artboardSelected, selectArtboard,
   ]);
 
   return (
@@ -1453,7 +1556,7 @@ export function AssetsPanel({ activeComponentPath, onSelectComponent, onClearCom
                 title="Add folder" aria-label="Add folder" disabled={!canEditTree} onClick={handleCreateFolder}
                 icon={<FolderPlusIcon className="w-4 h-4" />} /> },
               { type: 'custom', unboxed: true, node: <Button variant="ghost" size="sm" iconOnly
-                title="Add component" aria-label="Add component" disabled={!canCreate} onClick={handleCreateComponent}
+                title="New component page" aria-label="New component page" disabled={!canCreate} onClick={handleCreateComponent}
                 icon={<PlusIcon className="w-4 h-4" />} /> },
             ]}
           />

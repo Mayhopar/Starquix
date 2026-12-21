@@ -71,7 +71,7 @@ export function SourceTab({ elementKey, sourceLocation }: SourceTabProps): React
   });
 
   const dispatch = useDispatch();
-  const { takeSnapshot } = useUndoContext();
+  const { takeSnapshot, claimSnapshot, undo } = useUndoContext();
   const projectId = useYjsValue(selectProjectId);
   const currentPageId = useYjsValue(selectCurrentPageId);
 
@@ -113,7 +113,9 @@ export function SourceTab({ elementKey, sourceLocation }: SourceTabProps): React
       setState(prev => ({ ...prev, isLoading: true, error: null }));
 
       try {
-        await writeLocalElementSource(sourceLocation.file, state.startLine, state.endLine, state.text);
+        // One ⌘Z for this save: the file inverse rides the snapshot (claimSnapshot), as the class/field write paths do.
+        takeSnapshot();
+        await writeLocalElementSource(sourceLocation.file, state.startLine, state.endLine, state.text, claimSnapshot?.());
         setState(prev => ({
           ...prev,
           isDirty: false,
@@ -128,7 +130,15 @@ export function SourceTab({ elementKey, sourceLocation }: SourceTabProps): React
         }));
       }
     }
-  }, [isComponentInstance, instanceId, sourceLocation, state.startLine, state.endLine, state.text, dispatch, setState, takeSnapshot, loadedElementKey, elementKey]);
+  }, [isComponentInstance, instanceId, sourceLocation, state.startLine, state.endLine, state.text, dispatch, setState, takeSnapshot, claimSnapshot, loadedElementKey, elementKey]);
+
+  // ⌘Z with the keyboard in this editor: the global shortcut ignores a focused textarea, and an applied buffer has
+  // nothing of its own to undo, so the app undo runs. An unapplied draft keeps the textarea's own undo.
+  const handleEditorKeyDown = useCallback((e: React.KeyboardEvent) => {
+    if (!(e.metaKey || e.ctrlKey) || e.shiftKey || e.key.toLowerCase() !== 'z' || state.isDirty) return;
+    e.preventDefault();
+    void undo();
+  }, [state.isDirty, undo]);
 
   const handleReset = useCallback(() => {
     if (!elementKey || !defaultHtml) return;
@@ -182,6 +192,7 @@ export function SourceTab({ elementKey, sourceLocation }: SourceTabProps): React
         <div
           className="code-editor source-editor w-full overflow-auto border border-input-stroke rounded-sm bg-input-fill focus-within:border-stroke-active"
           style={{ height: editorHeight }}
+          onKeyDown={handleEditorKeyDown}
         >
           <Editor
             value={state.text}

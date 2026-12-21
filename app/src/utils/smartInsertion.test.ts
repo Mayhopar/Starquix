@@ -174,4 +174,31 @@ describe('literal <slot> placeholders never parent a draw (2026-08-26)', () => {
     );
     expect(result.parentKey).toBe('layoutchrome-p:slot-0');
   });
+
+  it('F10: a draw over a section goes to the section\'s parent, a draw over a variant goes into the variant', () => {
+    const elements: ScannedElement[] = [
+      makeScanned({ key: 'artboard', rect: { top: 0, left: 0, width: 1000, height: 800 } }),
+      makeScanned({ key: 'section', setName: 'Button', parentKey: 'artboard', rect: { top: 100, left: 100, width: 400, height: 300 } }),
+      makeScanned({ key: 'variant', parentKey: 'section', rect: { top: 120, left: 120, width: 200, height: 200 } }),
+    ];
+    expect(findInsertionTarget({ top: 350, left: 350, width: 20, height: 20 }, elements).parentKey).toBe('artboard');
+    expect(findInsertionTarget({ top: 150, left: 150, width: 20, height: 20 }, elements).parentKey).toBe('variant');
+  });
+});
+
+// bug15: on a site page that uses a layout, the layout's <body> spans the whole
+// viewport, so it was the only container under a draw on EMPTY canvas — and the
+// page view may never write the layout file, so the draw was refused (no
+// element, only a cross-file toast). <body> is never a content parent.
+describe('the page <body> never parents a draw (bug15)', () => {
+  const body = makeScanned({ key: 'src/layouts/Layout.astro:14:3', tagName: 'body', rect: { top: 0, left: 0, width: 375, height: 844 } });
+  const main = makeScanned({ key: 'src/pages/index.astro:5:3', tagName: 'main', parentKey: body.key, rect: { top: 0, left: 0, width: 375, height: 424 } });
+
+  it('a draw below main (empty canvas) resolves to page root, not the layout body', () => {
+    expect(findInsertionTarget({ top: 464, left: 60, width: 180, height: 80 }, [body, main], true).parentKey).toBeNull();
+  });
+
+  it('a draw inside main still nests in main', () => {
+    expect(findInsertionTarget({ top: 100, left: 20, width: 100, height: 50 }, [body, main], true).parentKey).toBe('src/pages/index.astro:5:3');
+  });
 });

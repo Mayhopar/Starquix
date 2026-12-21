@@ -47,6 +47,7 @@ import { projectIdFromPath } from '@/utils/localMode';
 import { beginInsertPlaceholder } from './insertPlaceholder';
 
 export interface LocalInsertArgs {
+  validateFiles?: (files: readonly DurableFileChange[]) => Promise<void>;
   component: ScannedComponent | ThemeComponentTemplate;
   /** The selected scanned element, if any (Editor resolves selectedKeyRef → scan). */
   selection: ScannedElement | null;
@@ -118,7 +119,7 @@ export async function insertLocalComponent(args: LocalInsertArgs): Promise<Local
       result = await prepareLocalComponentInsert(args, prepared, origin, selectionEpoch);
       if (!result.ok) throw new Error(result.reason);
       return prepared.files;
-    });
+    }, undefined, undefined, undefined, { validateFiles: args.validateFiles });
     try { prepared.accepted?.(); } catch (error) { console.error('[insert accepted inverse]', error); }
     void finishAcceptedFiles(accepted).then(result => {
       if (result.status === 'materialized') prepared.materialized?.();

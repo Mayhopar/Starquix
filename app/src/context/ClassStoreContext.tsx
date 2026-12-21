@@ -45,6 +45,7 @@ import { capturePropOverride, preparePropOverrides, stampMasterFileValue } from 
 import { captureSourceClassTarget, currentSourceClassValue, prepareSourceClassTarget, applySourceClassTarget, stampAcceptedSourceClass,
   type PreparedClassTarget } from '@/services/durableEdits/sourceClassIdentity';
 import {
+  clearPendingWrite,
   getClassWriteBaseline,
   noteClassWriteBaseline,
   resetClassWriteBaselines,
@@ -329,8 +330,14 @@ export const ClassStoreProvider: React.FC<ClassStoreProviderProps> = ({
       //
       // Undo's accepted commands, not this repaint observer, own source writes.
       if (isUndoing) {
+        // An undo / redo moves the file back under a frame-liveness guard that still holds the value it
+        // replaced: every later scan of that line judges the restored bytes 'stale' and repaints the old
+        // value (viewportMessages/scanning.ts -> observeScannedValue -> paintPendingValue). Disarm it for
+        // every key this transaction touched.
+        for (const key of editedKeys) clearPendingWrite('classes', key);
         Object.keys(prev).forEach(key => {
           if (!next[key]) {
+            clearPendingWrite('classes', key);
             const originalClasses = initialClassesRef.current[key] ?? '';
             const sourceLocation = prev[key].sourceLocation;
             const tag = intentOfOrigin(projectId, transaction?.origin);

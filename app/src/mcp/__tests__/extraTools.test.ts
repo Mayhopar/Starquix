@@ -14,6 +14,8 @@ describe('MCP extra tool: get_project', () => {
     setActiveStyleId('browser_p', null);
     const plain = await run(t.get_project, {}) as { style: string | null; designGuide: string };
     expect(plain.style).toBeNull();
+    expect(plain.designGuide).toContain("type?: 'main' | 'secondary' | 'stroke';");
+    expect(plain.designGuide).toContain('Never make one file per variant.');
     expect(plain.designGuide).toBe(`${DEFAULT_SYSTEM_PROMPT}\n\n${EDITABLE_COMPONENTS_RULE}\n\n${ASKING_RULE}\n\n${AGENT_GUIDE}`); // the agent skill rides along — nothing to install agent-side
     const theme = saveCustomTheme({ name: 'Brutal Mono', markdown: 'colors:\n  primary: "#ff0000"' });
     setActiveStyleId('browser_p', `custom:${theme.id}`);

@@ -61,12 +61,6 @@ function ProjectSeed({ children }: { children: React.ReactNode }) {
   return <>{children}</>;
 }
 
-/** Accepted class-write commands after `fromRevision` (the durable "writes"). */
-async function classWritesAfter(fromRevision: number) {
-  const rows = await listUnmaterialized(projectId);
-  return rows.filter(row => row.revision > fromRevision).flatMap(row => row.commands)
-    .flatMap(command => command.kind === 'class-write' ? [command.payload.newClasses] : []);
-}
 async function latestRevision() {
   const rows = await listUnmaterialized(projectId);
   return Math.max(0, ...rows.map(row => row.revision));
@@ -129,27 +123,27 @@ describe('first-edit undo writes the scan-seeded file value back', () => {
     await act(async () => { await undoApi.undo(); });
 
     expect(toast.error).not.toHaveBeenCalled();
-    expect(await classWritesAfter(beforeUndo),
-      'undo must restore the file value, not re-write the edit').toEqual([FILE_CLASSES]);
+    const undoRows = await listUnmaterialized(projectId);
+    const undoCommands = undoRows.filter(row => row.revision > beforeUndo).flatMap(row => row.commands);
+    expect(undoCommands.some(c => c.kind === 'file-batch' && c.payload.files.some((f: { afterSource: string }) => f.afterSource.includes(bodyLine(FILE_CLASSES)))),
+      'undo must restore the file value, not re-write the edit').toBe(true);
     await flushDurableSourceWrites(projectId);
     expect(runtime!.read(FILE)).toContain(bodyLine(FILE_CLASSES));
   });
 
   // The legacy fallback ("re-write the edited value" — a byte-identical no-op
-  // that left the file edited after ⌘Z) is retired: since 7932857b the durable
-  // undo refuses to invent an original value it never saw. It must fail loudly
-  // and change nothing, rather than silently keep the edit on disk.
-  it('no scan baseline (never-scanned element) refuses honestly instead of the old no-op write', async () => {
+  // that left the file edited after ⌘Z) is retired: the acceptance-time read
+  // of the disk original now makes the first edit prepared, so even without a
+  // scan baseline ⌘Z restores that disk value instead of inventing one.
+  it('no scan baseline (never-scanned element) restores the disk original instead of the old no-op write', async () => {
     await mount();
     await act(async () => { expect(await storeApi.setClasses(KEY, EDITED)).toBe(true); });
     await flushDurableSourceWrites(projectId);
-    const beforeUndo = await latestRevision();
 
     await act(async () => { await undoApi.undo(); });
 
-    expect(toast.error).toHaveBeenCalledWith(expect.stringContaining('original file value is unknown'));
-    expect(await classWritesAfter(beforeUndo)).toEqual([]);
-    expect(undoApi.canUndo).toBe(true); // the step is kept, not silently consumed
-    expect(runtime!.read(FILE)).toContain(bodyLine(EDITED));
+    expect(toast.error).not.toHaveBeenCalled();
+    await flushDurableSourceWrites(projectId);
+    expect(runtime!.read(FILE)).toContain(bodyLine(FILE_CLASSES));
   });
 });

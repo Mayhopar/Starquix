@@ -37,6 +37,12 @@ interface ElementHeaderActionsProps {
   isDrawnElement: boolean;
   onMakeComponent: () => void;
   isMakingComponent: boolean;
+  /** Component page (2026-12-18): the selected element is this page's own
+   *  markup — "Make component" turns it into a component file. */
+  onMakeComponentFromSource?: () => void;
+  /** Component page: the selected element belongs to a component this page
+   *  holds — the same control "Detaches" it back into plain markup. */
+  onDetachComponentFromSource?: () => void;
   /** task-136 local mode: the user component/layout file this element lives in
    *  (source keys only) — ↗ opens its lone-component view. */
   localComponentSource?: string | null;
@@ -58,7 +64,7 @@ export const ElementHeaderActions: FC<ElementHeaderActionsProps> = ({
   isComponentEditor, canResetInstance, showReload, onReset,
   isInstanceRoot, isBlogSlot, isPostRoot, astroSource, goToSourceComponentName,
   isDiverged, isPushingToSource, onPush, canResetFromMenu,
-  isDrawnElement, onMakeComponent, isMakingComponent,
+  isDrawnElement, onMakeComponent, isMakingComponent, onMakeComponentFromSource, onDetachComponentFromSource,
   localComponentSource,
   localMasterDiverged = false, isPushingLocalMaster = false, onLocalPush, onLocalReset,
   systemMaster,
@@ -123,7 +129,25 @@ export const ElementHeaderActions: FC<ElementHeaderActionsProps> = ({
           <SharedShuffleIcon className="w-4 h-4" />
         </Button>
       )}
-      {noChrome || isComponentEditor ? null : canResetInstance ? (
+      {noChrome ? null : onDetachComponentFromSource ? (
+        <Button
+          variant="ghost" size="sm" iconOnly
+          onClick={onDetachComponentFromSource}
+          disabled={isMakingComponent}
+          title="Detach component"
+        >
+          <SharedComponentIcon className="w-4 h-4" />
+        </Button>
+      ) : onMakeComponentFromSource ? (
+        <Button
+          variant="ghost" size="sm" iconOnly
+          onClick={onMakeComponentFromSource}
+          disabled={isMakingComponent}
+          title="Make component"
+        >
+          <SharedComponentIcon className="w-4 h-4" />
+        </Button>
+      ) : noChrome || isComponentEditor ? null : canResetInstance ? (
         <>
           {showReload && <PullFromSourceButton onClick={onReset} />}
           {isInstanceish && astroSource && (

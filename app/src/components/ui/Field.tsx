@@ -93,6 +93,8 @@ interface FieldBaseProps {
 interface FieldInputProps extends FieldBaseProps {
   as?: 'input';
   type?: 'text' | 'number' | 'date' | 'password';
+  /** Opt a TEXT field into the value gesture kit (margin: it must stay text so typing "auto" works). */
+  gesture?: boolean;
   placeholder?: string;
   min?: number;
   max?: number;
@@ -175,7 +177,7 @@ export const Field = forwardRef<HTMLInputElement | HTMLSelectElement | HTMLTextA
     // Enter, Tab, blur), steps by preview ticks that commit once, and aborts on Esc. No host / custom onKeyDown = per-event
     // commit exactly as before.
     const gestureHost = useContext(GestureHostContext);
-    const gestureOn = !!gestureHost && inputProps?.type === 'number' && !inputProps.onKeyDown;
+    const gestureOn = !!gestureHost && (inputProps?.type === 'number' || inputProps?.gesture === true) && !inputProps.onKeyDown;
     const gesture = useValueGesture({
       value: String(shown ?? ''), onChange: onChange as (text: string) => void, host: gestureHost, enabled: gestureOn,
       min: numericMin, max: numericMax,
@@ -268,7 +270,7 @@ export const Field = forwardRef<HTMLInputElement | HTMLSelectElement | HTMLTextA
             onChange={gestureOn ? (e) => gesture.onText(e.target.value) : handleChange}
             onCompositionStart={gestureOn ? gesture.onCompositionStart : undefined}
             onCompositionEnd={gestureOn ? gesture.onCompositionEnd : undefined}
-            onKeyDown={props.type === 'number'
+            onKeyDown={props.type === 'number' || gestureOn
               ? (e) => { props.onKeyDown?.(e); if (!e.defaultPrevented) (gestureOn ? gesture.onKeyDown : handleNumericKeyDown)(e); }
               : props.onKeyDown}
             onBlur={(e) => { running.current = null; if (gestureOn) gesture.onBlur(); props.onBlur?.(e); }}

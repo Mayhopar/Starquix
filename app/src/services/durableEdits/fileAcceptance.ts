@@ -75,14 +75,14 @@ export function retryAcceptedFiles(accepted: AcceptedFileEdit): Promise<Accepted
  * optional materialization wait; callers can finish/retry this exact edit. */
 export async function acceptFileChanges(folder: string, input: DurableFileChange[] | (() => Promise<DurableFileChange[]>), doc?: Y.Doc,
   mutate: (staged: Y.Doc) => void = () => {}, snapshot?: MutationSnapshot,
-  options: { operationId?: string; commands?: MaterializationCommand[]; background?: boolean } = {}): Promise<AcceptedFileEdit> {
+  options: { operationId?: string; commands?: MaterializationCommand[]; background?: boolean; validateFiles?: (files: readonly DurableFileChange[]) => Promise<void> } = {}): Promise<AcceptedFileEdit> {
   const projectId = projectIdForFolder(folder, doc);
   const frozen = typeof input === 'function' ? input : structuredClone(input);
   const target = doc ?? new Y.Doc();
   if (!doc) target.getMap('meta').set('projectId', projectId);
   try {
     const commands: MaterializationCommand[] = structuredClone(options.commands ?? []);
-    const accepted = await acceptProjectEdit(target, { projectId, operationId: options.operationId ?? crypto.randomUUID(), commands, background: options.background,
+    const accepted = await acceptProjectEdit(target, { projectId, operationId: options.operationId ?? crypto.randomUUID(), commands, background: options.background, validateFiles: options.validateFiles,
       prepare: precedingRevision => withProjectedSource(projectId, precedingRevision, async () => {
         const files = await withVariablesImport(projectId, folder, structuredClone(typeof frozen === 'function' ? await frozen() : frozen));
         for (const file of files) {

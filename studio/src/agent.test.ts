@@ -148,3 +148,18 @@ describe('userPrompt', () => {
     expect(p).not.toContain('Zalupa');
   });
 });
+
+it('checks full proposed Astro before repo.write, including old unsupported regions', async () => {
+  const source = '<div class={runtime()}><p>Old</p><img src={lookup()} /></div>';
+  await repo.write('src/bad.astro', source);
+  const { vi } = await import('vitest');
+  const write = vi.spyOn(repo, 'write');
+  const ai = scripted([[['edit_file', { path: 'src/bad.astro', old: 'Old', new: 'New' }],
+    ['write_file', { path: 'src/new.astro', content: source }]], [['done', { summary: 'refused' }]]]);
+  await runAgent({ ai, model: 'm', repo, rules: null, requests: ['edit'], photos: [], spend: spendOk });
+  expect(write).not.toHaveBeenCalled();
+  expect(new TextDecoder().decode((await repo.read('src/bad.astro'))!)).toBe(source);
+  const results = ai.seen.at(-1).filter((m: any) => m.role === 'tool').map((m: any) => m.content);
+  expect(results).toHaveLength(2);
+  for (const result of results) { expect(result).toMatch(/:1:\d+ dynamic-expression/); expect(result.split('\n').length).toBeGreaterThan(1); }
+});
