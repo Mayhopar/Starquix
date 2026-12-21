@@ -472,8 +472,8 @@ function TreeNode({ id, depth, ctx }: { id: string; depth: number; ctx: TreeCtx 
         onStartEditing={() => ctx.onStartEditing(item.id)}
         onFinishEditing={(newName) => ctx.onFinishEditing(item.id, newName)}
       />
-      {/* Open, the page shows its components where they are: inside the artboard. */}
-      {!isActive && nested.map((child) => {
+      {/* Always listed, open or not: a component made on the open page must show up at once. */}
+      {nested.map((child) => {
         const childItem: AssetTreeItem = { id: componentItemId(child.path), kind: 'component', name: child.name, children: [], component: child };
         const childActive = ctx.activeComponentPath === child.path;
         return (

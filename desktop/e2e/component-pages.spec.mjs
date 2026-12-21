@@ -322,7 +322,8 @@ test('A2bc: make component, undo, redo, detach, undo', async ({}, info) => {
     const componentRow = page.locator('.text-stroke-component').filter({ hasText: /^P$/ }).first();
     await expect(componentRow).toBeVisible({ timeout: 30_000 });
     expect((await componentRow.boundingBox()).y).toBeGreaterThan((await artboardRow.boundingBox()).y);
-    await expect(page.locator('input[readonly][value="P"]')).toHaveCount(0);
+    // 2026-12-20: the new component also has its own Assets row at once, while its page is open.
+    await expect(page.locator('input[readonly][value="P"]')).toHaveCount(1);
     await select(page, frame.getByText('Type here', { exact: true }));
     await expect(page.locator('.border-stroke-component').first()).toBeVisible({ timeout: 30_000 });
 
@@ -534,6 +535,40 @@ test('F: a plain layer on the artboard does not drag until Absolute is set, a ch
     await app?.close().catch(() => {});
     await fs.rm(temp, { recursive: true, force: true, maxRetries: 10 });
   }
+});
+
+// TASK-128: a hand-placed absolute layer (left/top of its own, relative artboard) drags by the plain overlay and its
+// new place reaches the page file; a second page beside it changes nothing.
+test('G2: an absolute layer of a reopened page drags and the file takes the new place', async ({}, info) => {
+  const temp = await fs.mkdtemp(path.join(os.tmpdir(), 'sq-component-pages-'));
+  let app;
+  try {
+    const dir = path.join(temp, 'fixture');
+    await fs.cp(fixture, dir, { recursive: true, filter: f => !f.includes('node_modules') });
+    await fs.mkdir(path.join(dir, 'src/component-pages'), { recursive: true });
+    const red = '---\n// @sq-page-name Page 2\n---\n<div class="relative w-full min-h-screen">\n  <div class="w-[296px] h-[291px] border border-dashed border-gray-300 bg-red-600 absolute left-[473px] top-[301px]"></div>\n</div>\n';
+    await fs.writeFile(path.join(dir, 'src/component-pages/Page1.astro'), '---\n// @sq-page-name Page 1\n---\n<div class="relative w-full min-h-screen"></div>\n');
+    await fs.writeFile(path.join(dir, 'src/component-pages/Page2.astro'), red);
+    let page; ({ app, page } = await launch(setupEnv(temp)));
+    const imported = await importProjectFixture(page, 'Component pages G2', dir); page = imported.page;
+    const pageFile = path.join(temp, 'projects', imported.id, 'src/component-pages/Page2.astro');
+    const frame = preview(page);
+    await expect(frame.locator('body')).toBeVisible({ timeout: BOOT });
+    await page.getByRole('tab', { name: 'Assets', exact: true }).click();
+    await page.getByText('Page 2', { exact: true }).or(page.locator('input[value="Page 2"]')).first().click();
+    const layer = frame.locator('div.bg-red-600');
+    await expect(layer).toBeVisible({ timeout: BOOT });
+    await select(page, layer);
+    const box = await layer.boundingBox();
+    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2); await page.mouse.down();
+    await page.mouse.move(box.x + box.width / 2 + 50, box.y + box.height / 2 + 50, { steps: 6 }); await page.mouse.up();
+    // The class write is deferred 5 s by design (classCommands), so the poll outlasts it.
+    await expect.poll(async () => {
+      const m = (await fs.readFile(pageFile, 'utf8')).match(/left-\[(\d+)px\] top-\[(\d+)px\]/);
+      return m ? Number(m[1]) > 473 && Number(m[2]) > 301 : false;
+    }, { timeout: 30_000 }).toBe(true);
+  } catch (error) { await fail(app, temp, info, error); }
+  finally { await app?.close().catch(() => {}); await fs.rm(temp, { recursive: true, force: true, maxRetries: 10 }); }
 });
 
 test('G: a layer of a reopened page takes the click while the artboard is selected', async ({}, info) => {

@@ -32,6 +32,10 @@ const h = vi.hoisted(() => {
     name: 'Card', path: 'src/components/ui/Card.astro', source: 'user-project', html: '',
     category: 'Uncategorized', props: [], slots: [], dependencies: [], pageTemplate: null,
   }];
+  const pageWithComponent = [
+    { name: 'Page 1', path: 'src/component-pages/Page1.astro', source: 'user-project', html: '', category: 'Uncategorized', props: [], slots: [], dependencies: [], pageTemplate: null, componentPage: true, components: ['src/components/P.astro'] },
+    { name: 'P', path: 'src/components/P.astro', source: 'user-project', html: '', category: 'Uncategorized', props: [], slots: [], dependencies: [], pageTemplate: null },
+  ];
   const sqComp = [{
     name: 'Media', path: 'src/components/sq/Media.astro', source: 'user-project', html: '',
     category: 'Uncategorized', props: [], slots: [], dependencies: [], pageTemplate: null,
@@ -47,6 +51,7 @@ const h = vi.hoisted(() => {
     userComp,
     uiCard,
     sqComp,
+    pageWithComponent,
     builtIn,
     defaultBuiltIn: builtIn,
     layouts: [{
@@ -182,6 +187,27 @@ describe('AssetsPanel — single-row selection highlight', () => {
       />,
     );
     expect(docRow()).toHaveClass('bg-bg-selected');
+  });
+});
+
+// Make component on an open component page: the new row must be in Assets
+// while that page is still the active one.
+describe('AssetsPanel — component made on the open page', () => {
+  it('lists the new component row while its page is active', () => {
+    h.selectedKey = null;
+    h.localPath = '/tmp/their-site';
+    h.builtIn = h.pageWithComponent as typeof h.builtIn;
+    Element.prototype.scrollIntoView = vi.fn();
+    const store = new Map<string, string>();
+    vi.stubGlobal('localStorage', {
+      getItem: (k: string) => store.get(k) ?? null,
+      setItem: (k: string, v: string) => { store.set(k, String(v)); },
+      removeItem: (k: string) => { store.delete(k); },
+      clear: () => store.clear(),
+    });
+    render(<AssetsPanel activeComponentPath="src/component-pages/Page1.astro" onSelectComponent={vi.fn()} onClearComponent={vi.fn()} />);
+    expect(screen.getByDisplayValue('P')).toBeTruthy();
+    h.builtIn = h.defaultBuiltIn;
   });
 });
 
