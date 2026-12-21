@@ -34,6 +34,12 @@ const rendered = { x: 40, y: 60, width: 100, height: 40 };
 describe('planAddVariant', () => {
   const first = () => planAddVariant({ pageFile: PAGE, pageSource: page, componentName: 'P', componentPath: COMP, componentSource: plain, usage: { file: PAGE, line: 4, column: 1 }, rendered });
 
+  it('keeps the main marker when building the first frame', () => {
+    const marked = page.replace('---\n', '---\n// @sq-main P\n');
+    const plan = planAddVariant({ pageFile: PAGE, pageSource: marked, componentName: 'P', componentPath: COMP, componentSource: plain, usage: { file: PAGE, line: 5, column: 1 }, rendered });
+    expect(plan.files[1].afterSource).toBe(first().files[1].afterSource!.replace('---\n', '---\n// @sq-main P\n'));
+  });
+
   it('makes a set from a plain main component, as Figma does', () => {
     const plan = first();
     expect(plan.added).toBe('Variant2');

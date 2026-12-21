@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { COMPONENT_PAGES_DIR, componentPageScaffold, isComponentPageFile, planDetachComponent, planMakeComponentFromSource } from '../componentPage';
+import { COMPONENT_PAGES_DIR, componentPageScaffold, mainUsageOf, isComponentPageFile, planDetachComponent, planMakeComponentFromSource } from '../componentPage';
 import { componentPageDisplayName, componentPageFileName } from '@/utils/componentPages';
 
 const PAGE = 'src/component-pages/ComponentPage1.astro';
@@ -105,14 +105,14 @@ describe('planMakeComponentFromSource', () => {
     expect(created.afterSource).toBe('---\nconst { class: className } = Astro.props;\n---\n<section class:list={["p-4", className]}>\n  <p>Card</p>\n</section>\n');
     const page = plan.files.find(f => f.file === PAGE)!;
     expect(page.beforeSource).toBe(source);
-    expect(page.afterSource).toBe("---\nimport Section from '../components/Section.astro';\n---\n<div data-sq-set=\"Section\">\n  <Section />\n</div>\n<p>Plain</p>\n");
+    expect(page.afterSource).toBe("---\n// @sq-main Section\nimport Section from '../components/Section.astro';\n---\n<Section />\n<p>Plain</p>\n");
   });
 
   it('adds the import inside an existing frontmatter block', () => {
     const source = '---\nconst x = 1;\n---\n<div><span>Hi</span></div>\n';
     const plan = planMakeComponentFromSource({ pageFile: PAGE, pageSource: source, tag: 'div', existingNames: [] });
     const page = plan.files.find(f => f.file === PAGE)!;
-    expect(page.afterSource).toBe("---\nimport Div from '../components/Div.astro';\nconst x = 1;\n---\n<div data-sq-set=\"Div\">\n  <Div />\n</div>\n");
+    expect(page.afterSource).toBe("---\n// @sq-main Div\nimport Div from '../components/Div.astro';\nconst x = 1;\n---\n<Div />\n");
   });
 
   it('keeps siblings before and after the extracted element', () => {
@@ -121,26 +121,32 @@ describe('planMakeComponentFromSource', () => {
       pageFile: PAGE, pageSource: source, tag: 'div', existingNames: [], line: 2, column: 1,
     });
     const page = plan.files.find(f => f.file === PAGE)!;
-    expect(page.afterSource).toBe("---\nimport Div from '../components/Div.astro';\n---\n<p>Before</p>\n<div data-sq-set=\"Div\">\n  <Div />\n</div>\n<p>After</p>\n");
+    expect(page.afterSource).toBe("---\n// @sq-main Div\nimport Div from '../components/Div.astro';\n---\n<p>Before</p>\n<Div />\n<p>After</p>\n");
   });
 
-  it('Make component wraps the usage in a section at the same place', () => {
+  it('marks a drawn main after the page name and writes it directly in the artboard', () => {
+    const source = '---\n// @sq-page-name Page 1\n---\n<div>\n  <p class="w-4 absolute left-[473px] top-[301px]">Hi</p>\n</div>\n';
+    const made = planMakeComponentFromSource({ pageFile: PAGE, pageSource: source, tag: 'p', existingNames: [] });
+    const page = made.files[1].afterSource!;
+    expect(page).toBe('---\nimport P from \'../components/P.astro\';\n// @sq-page-name Page 1\n// @sq-main P\n---\n<div>\n  <P class="absolute left-[473px] top-[301px]" />\n</div>\n');
+    expect(planDetachComponent({ pageFile: PAGE, pageSource: page, componentName: 'P', componentPath: made.componentPath, componentSource: made.files[0].afterSource!, importedElsewhere: false }).files[0].afterSource).toBe(source);
+  });
+
+  it('Make component leaves a frameless usage at the same place', () => {
     const page = '---\n---\n<p class="w-[100px] absolute left-[40px] top-[60px]">Hi</p>\n';
     const plan = planMakeComponentFromSource({ pageFile: PAGE, pageSource: page, tag: 'p', existingNames: [], rendered: { width: 100, height: 40 } });
     const name = plan.componentName;
     expect(plan.files.find(f => f.file === PAGE)!.afterSource).toBe([
-      '---', `import ${name} from '../components/${name}.astro';`, '---',
-      `<div data-sq-set="${name}" class="w-[132px] h-[72px] absolute left-[24px] top-[44px]">`,
-      `  <${name} class="absolute left-[16px] top-[16px]" />`,
-      '</div>', '',
+      '---', `// @sq-main ${name}`, `import ${name} from '../components/${name}.astro';`, '---',
+      `<${name} class="absolute left-[40px] top-[60px]" />`, '',
     ].join('\n'));
   });
 
-  it('an element in the normal flow gets a section in the flow: no place on the section or on the tag inside', () => {
+  it('a flow element gets a frameless usage without class', () => {
     const page = '---\n---\n<div class="flex">\n  <p class="w-[100px]">Hi</p>\n</div>\n';
     const plan = planMakeComponentFromSource({ pageFile: PAGE, pageSource: page, tag: 'p', existingNames: [], line: 4, column: 3, rendered: { width: 100, height: 40 } });
     expect(plan.files.find(f => f.file === PAGE)!.afterSource).toBe(
-      "---\nimport P from '../components/P.astro';\n---\n<div class=\"flex\">\n  <div data-sq-set=\"P\">\n    <P />\n  </div>\n</div>\n");
+      "---\n// @sq-main P\nimport P from '../components/P.astro';\n---\n<div class=\"flex\">\n  <P />\n</div>\n");
     const comp = plan.files.find(f => f.file !== PAGE)!;
     const back = planDetachComponent({ pageFile: PAGE, pageSource: plan.files.find(f => f.file === PAGE)!.afterSource!, componentName: 'P', componentPath: comp.file, componentSource: comp.afterSource!, importedElsewhere: false });
     expect(back.files.find(f => f.file === PAGE)!.afterSource).toBe(page);
@@ -174,5 +180,16 @@ describe('planMakeComponentFromSource', () => {
     expect(() => planMakeComponentFromSource({
       pageFile: PAGE, pageSource: '<Card />\n', tag: 'Card', existingNames: [],
     })).toThrow(/already a component/);
+  });
+});
+
+describe('mainUsageOf', () => {
+  it('uses the first exact usage with a frontmatter marker', () => {
+    expect(mainUsageOf('---\n// @sq-main P\n---\n<Panel /><P />\n<P />', 'P')).toEqual({ file: '', line: 4, column: 10 });
+  });
+  it('finds the first legacy framed usage, skipping instances outside', () => {
+    expect(mainUsageOf('<P />\n<div data-sq-set="P"><P /><P /></div>', 'P')).toEqual({ file: '', line: 2, column: 22 });
+    expect(mainUsageOf('<P />', 'P')).toBeNull();
+    expect(mainUsageOf('---\n// @sq-main P\n---\n<Panel />', 'P')).toBeNull();
   });
 });

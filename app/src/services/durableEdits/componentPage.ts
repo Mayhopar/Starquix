@@ -15,7 +15,7 @@
 import type { SourceLocation } from '@/bridge/types';
 import type { DurableFileChange } from './types';
 import { getElementSource, readOpeningTag } from '@/vite-plugin/ast-updater';
-import { SET_GAP, literalClass, locationAt, readOffset, splitPlace, withOffset } from './componentPageLayout';
+import { literalClass, locationAt, readOffset, splitPlace, withOffset } from './componentPageLayout';
 import { generateComponentName } from '@/store/serializeDrawnTree';
 import { COMPONENT_PAGES_DIR, COMPONENTS_DIR, PAGE_NAME_MARKER, componentPageFileName, isComponentFile, isComponentPageFile } from '@/utils/componentPages';
 import { localFetch } from '@/utils/sqLocalBase';
@@ -69,6 +69,29 @@ function firstLocationOf(source: string, tag: string, file: string): SourceLocat
   return { file, line, column };
 }
 
+/** Locate the marked main, or the first usage inside a legacy set. */
+export function mainUsageOf(pageSource: string, componentName: string): SourceLocation | null {
+  if (!/^[A-Z][A-Za-z0-9]*$/.test(componentName)) return null;
+  const frontmatter = pageSource.match(/^---\n([\s\S]*?)\n?---(?:\n|$)/);
+  const usage = new RegExp(`<${componentName}(?=[\\s/>])`, 'g');
+  const bodyAt = frontmatter?.[0].length ?? 0;
+  if (frontmatter?.[1].split('\n').some(line => line.trim() === `// @sq-main ${componentName}`)) {
+    usage.lastIndex = bodyAt;
+    const match = usage.exec(pageSource);
+    return match ? locationAt(pageSource, match.index) : null;
+  }
+  const frames = /<div\b[^>]*\bdata-sq-set=(["'])([^"']*)\1[^>]*>/g;
+  frames.lastIndex = bodyAt;
+  for (const match of pageSource.matchAll(frames)) {
+    if (match[2] !== componentName) continue;
+    const frame = getElementSource(pageSource, locationAt(pageSource, match.index!));
+    usage.lastIndex = match.index! + match[0].length;
+    const found = usage.exec(pageSource);
+    if (found && found.index < frame.endOffset) return locationAt(pageSource, found.index);
+  }
+  return null;
+}
+
 /**
  * Plan "Make component" for one element of a component page. Pure: no fetch,
  * no doc, no undo — the caller accepts the returned batch.
@@ -90,26 +113,18 @@ export function planMakeComponentFromSource(input: MakeComponentPlanInput): Make
   const importLine = `import ${componentName} from '../components/${componentName}.astro';`;
 
   const made = forwardClass(span.source.trim());
-  // The component sits in a section: inside a section is the source. A freely
-  // placed element hands its place to the section and sits SET_GAP inside it.
-  // An element in the normal flow gets a section in the flow, with no place.
-  const free = made.place.split(' ').includes('absolute');
-  const offset = readOffset(made.place);
-  const size = free && input.rendered
-    ? `w-[${Math.round(input.rendered.width) + SET_GAP * 2}px] h-[${Math.round(input.rendered.height) + SET_GAP * 2}px]` : '';
-  const sectionClass = free ? withOffset(size, (offset.x ?? SET_GAP) - SET_GAP, (offset.y ?? SET_GAP) - SET_GAP) : '';
-  const usageClass = free ? withOffset('', SET_GAP, SET_GAP) : made.place;
-  const indent = pageSource.slice(pageSource.lastIndexOf('\n', span.startOffset - 1) + 1, span.startOffset).match(/^\s*/)![0];
-  const section = [
-    `<div data-sq-set="${componentName}"${sectionClass ? ` class="${sectionClass}"` : ''}>`,
-    `${indent}  <${componentName}${usageClass ? ` class="${usageClass}"` : ''} />`,
-    `${indent}</div>`,
-  ].join('\n');
-  const body = `${pageSource.slice(0, span.startOffset)}${section}${pageSource.slice(span.endOffset)}`;
+  const usage = `<${componentName}${made.place ? ` class="${made.place}"` : ''} />`;
+  const body = `${pageSource.slice(0, span.startOffset)}${usage}${pageSource.slice(span.endOffset)}`;
   const at = frontmatterInsertAt(body);
-  const pageAfter = at === null
+  let pageAfter = at === null
     ? `---\n${importLine}\n---\n${body}`
     : `${body.slice(0, at)}${importLine}\n${body.slice(at)}`;
+
+  const marker = `// @sq-main ${componentName}\n`;
+  const nameLine = new RegExp(`^// ${PAGE_NAME_MARKER} .*\n`, 'm');
+  pageAfter = nameLine.test(pageAfter)
+    ? pageAfter.replace(nameLine, line => line + marker)
+    : pageAfter.replace(/^---\n/, `---\n${marker}`);
 
   return {
     componentName,
@@ -261,6 +276,7 @@ export function planDetachComponent(input: DetachComponentPlanInput): DetachComp
   let pageAfter = `${pageSource.slice(0, target.startOffset)}${unforwardClass(componentBody(componentSource), place)}${pageSource.slice(target.endOffset)}`;
   const stillUsed = new RegExp(`<${componentName}(?![\\w$])`).test(pageAfter);
   if (!stillUsed) {
+    pageAfter = pageAfter.replace(new RegExp(`^// @sq-main ${componentName}\\n`, 'gm'), '');
     pageAfter = pageAfter.replace(new RegExp(`^import\\s+${componentName}\\s+from\\s+['"][^'"]+['"];\\n`, 'm'), '');
   }
   const componentDeleted = !input.importedElsewhere && !stillUsed;
