@@ -18,6 +18,8 @@ vi.mock('../sourceGesture', () => ({ prepareSourceGesture: () => ({ resolve: asy
 vi.mock('@/utils/sqLocalBase', () => ({
   localFetch: vi.fn(async () => ({ ok: true, json: async () => ({ importers: io.importers }) })),
 }));
+import { planBindBoolean, planBindText, readComponentProperties } from '../componentProperties';
+import { locationAt } from '../componentPageLayout';
 import { planAddVariant, variantNames, variantRootNames } from '../componentSet';
 import {
   readSetProperties, readSetVariants, readUsageValues, variantCollisions, nearestVariantWithValue,
@@ -33,6 +35,56 @@ const rendered = { x: 40, y: 60, width: 100, height: 40 };
 
 describe('planAddVariant', () => {
   const first = () => planAddVariant({ pageFile: PAGE, pageSource: page, componentName: 'P', componentPath: COMP, componentSource: plain, usage: { file: PAGE, line: 4, column: 1 }, rendered });
+
+  it('keeps editor-created fields and defaults when Variant is added last', () => {
+    const source = plain.replace('const { class:', `// @sq-props
+interface Props {
+  class?: string;
+  show?: boolean;
+  label?: string;
+}
+const { label = 'Hello', show = true, class:`);
+    const plan = planAddVariant({ pageFile: PAGE, pageSource: page, componentName: 'P', componentPath: COMP,
+      componentSource: source, usage: { file: PAGE, line: 4, column: 1 }, rendered });
+    const set = plan.files[0].afterSource!;
+    expect(variantNames(set)).toEqual(['Default', 'Variant2']);
+    expect(set).toContain("variant = 'Default', label = 'Hello', show = true, class: className");
+    expect(set).toContain('  show?: boolean;\n  label?: string;');
+    expect(set.match(/interface Props/g)).toHaveLength(1);
+  });
+
+  it.each([false, true])('clones the complete placement with mixed bindings (existing frame %s)', framed => {
+    const original = plain.replace('Type here', '<span>Welcome --- home</span>');
+    const bind = (componentSource: string, planner: typeof planBindText, name: string) =>
+      planner({ componentSource, componentPath: COMP, importers: [] },
+        { ...locationAt(componentSource, componentSource.indexOf('<span>')), file: COMP }, name, true).files[0].afterSource!;
+    const componentSource = bind(bind(original, planBindText, 'Label'), planBindBoolean, 'Show');
+    const slot = '<b>My slot</b><!-- keep -->';
+    const usage = `<P Label="Buy" Show={false} class="absolute left-[3px] bg-red-500">${slot}</P>`;
+    const pageSource = `---\n// @sq-main P\n---\n${framed ? '<div data-sq-set="P" class="h-[72px]">' + usage + '</div>' : usage}`;
+    const add = (pageSource: string, componentSource: string, needle: string) => planAddVariant({
+      pageFile: PAGE, pageSource, componentName: 'P', componentPath: COMP, componentSource,
+      usage: { ...locationAt(pageSource, pageSource.indexOf(needle)), file: PAGE }, rendered,
+    });
+    const [set, board] = add(pageSource, componentSource, usage).files;
+    expect(readComponentProperties(set.afterSource!)).toEqual([
+      { name: 'Label', kind: 'text', defaultValue: 'Welcome --- home' },
+      { name: 'Show', kind: 'boolean', defaultValue: true },
+    ]);
+    expect(set.afterSource!.match(/\{Show && <span>\{Label\}<\/span>\}/g)).toHaveLength(2);
+    const copy = (variant: string, dy: number) =>
+      `<P variant="${variant}" Label="Buy" Show={false} class="bg-red-500 absolute left-[${framed ? 3 : 16}px] top-[${(framed ? 60 : 16) + dy}px]">${slot}</P>`;
+    expect(board.afterSource).toContain(copy('Default', 0));
+    expect(board.afterSource).toContain(copy('Variant2', 56));
+    const next = add(board.afterSource!, set.afterSource!, copy('Variant2', 56));
+    expect(next.files[1].afterSource).toContain(copy('Variant3', 112));
+  });
+
+  it.each(['<Panel />', '<P class={classes} />', '<P {...props} />', '<P variant="Other" />',
+    '<P class:list={classes} />', '<P class="one" class="two" />'])('refuses ambiguous first placement %s', tag => {
+    expect(() => planAddVariant({ pageFile: PAGE, pageSource: tag, componentName: 'P', componentPath: COMP,
+      componentSource: plain, usage: { file: PAGE, line: 1, column: 1 }, rendered })).toThrow();
+  });
 
   it('keeps the main marker when building the first frame', () => {
     const marked = page.replace('---\n', '---\n// @sq-main P\n');
@@ -501,7 +553,7 @@ describe('3.4 change one variant value, add a variant to a set with several prop
     expect(planSetVariantValue({ ...input(), importers: [{ file: PAGE, source: code }] }, 'size', 'Large')).toEqual({ files: [], reason: expect.any(String) });
   });
 
-  it('"Add variant" copies the selected variant with a new value in the first property', () => {
+  it('Variant copies the selected variant with a new value in the first property', () => {
     const plan = planAddVariant({ pageFile: PAGE, pageSource: PAGE2, componentName: 'P', componentPath: COMP, componentSource: TWO,
       usage: plainMedium, rendered: { x: 16, y: 128, width: 100, height: 40 } });
     expect(plan.added).toBe('Variant2');

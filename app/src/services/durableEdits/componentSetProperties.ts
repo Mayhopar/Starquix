@@ -19,7 +19,8 @@
 import type { SourceLocation } from '@/bridge/types';
 import type { DurableFileChange } from './types';
 import { getElementSource, readOpeningTag, setOrRemoveAttribute } from '@/vite-plugin/ast-updater';
-import { isHidden, propDefaults } from '@/core/manifest/parseManifest';
+import { PROPERTY_NAME, isReservedPropertyName } from './componentPropertyName';
+import { propDefaults } from '@/core/manifest/parseManifest';
 import { readTagProps } from '@/core/manifest/instanceProps';
 import { maskSourceText } from '@/core/manifest/sourceText';
 import { openingTagAttributes } from '../../../../preview-template/src/plugins/sq-image-fill.js';
@@ -227,18 +228,14 @@ function planFiles(input: PropertyPlanInput, componentAfter: string, prop: strin
 
 // ── Validation (decision 2) ─────────────────────────────────────────────────
 
-const NAME = /^[A-Za-z][A-Za-z0-9]*$/;
-// A destructured binding cannot be a reserved word: `const { default } = …` does not parse.
-const RESERVED = /^(?:arguments|await|break|case|catch|class|const|continue|debugger|default|delete|do|else|enum|eval|export|extends|false|finally|for|function|if|implements|import|in|instanceof|interface|let|new|null|package|private|protected|public|return|static|super|switch|this|throw|true|try|typeof|var|void|while|with|yield)$/;
 // The value sits in a JS string, a TS union and a quoted attribute; the house writer quotes only these safely (setUsageValue).
 const BAD_VALUE = /['"\\{}&<>\r\n]/;
 
 const refuse = (reason: string): SetPlan => ({ files: [], reason });
 
 function nameReason(name: string, componentSource: string): string | null {
-  if (!NAME.test(name)) return 'A property name uses only letters and digits, and starts with a letter';
-  // isHidden: a placed copy's settings never show these props (parseManifest).
-  if (RESERVED.test(name) || isHidden(name)) return `${name} is reserved. Pick another name`;
+  if (!PROPERTY_NAME.test(name)) return 'A property name uses only letters and digits, and starts with a letter';
+  if (isReservedPropertyName(name)) return `${name} is reserved. Pick another name`;
   const frontmatter = /^---\n([\s\S]*?)\n---/.exec(componentSource)?.[1] ?? '';
   if (new RegExp(`\\b${name}\\b`).test(maskSourceText(frontmatter, true))) return `This component already uses the name ${name}`;
   return null;

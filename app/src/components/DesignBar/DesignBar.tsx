@@ -31,6 +31,7 @@ import { sanitizeUrl } from '@/utils/sanitizeUrl';
 import { resetInstanceToOriginal, makeComponentFromDrawn, pushInstanceToSource, selectInstanceDivergence, collectInstanceDivergence } from '@/store/instanceLifecycle';
 import { makeComponentOnComponentPage, detachComponentOnComponentPage } from '@/services/durableEdits/componentPage';
 import { getSelectionEpoch, setLocalPendingSelection } from '@/utils/localPendingSelection';
+import { useMainUsage } from './useMainUsage';
 import { useVariantNames } from '../LayersPanel/useVariantNames';
 import { isComponentFile, isComponentPageFile } from '@/utils/componentPages';
 import { addVariantOnComponentPage } from '@/services/durableEdits/componentSet';
@@ -64,7 +65,8 @@ import { docPostPageTarget, importedPostTargetFor } from './postTarget';
 import { resolveComponentUnit } from './componentUnit';
 import { SystemComponentBlock } from './blocks/SystemComponentBlock';
 import { InstanceSettingsBlock } from './blocks/InstanceSettingsBlock';
-import { CurrentVariantBlock, PropertiesBlock } from './blocks/ComponentSetBlocks';
+import { CurrentVariantBlock } from './blocks/ComponentSetBlocks';
+import { ApplyProperty, ComponentBlock, PropertyControls } from './blocks/ComponentBlock';
 import { componentSettingsTarget } from './componentSettingsTarget';
 import { MEDIA_SYSTEM_COMPONENT } from '@/utils/systemComponents';
 import { SlotBlock } from './blocks/SlotBlock';
@@ -604,8 +606,11 @@ export const DesignBar: React.FC<DesignBarProps> = ({ onClassesChange }) => {
   // Elements inside a component are that component's masters — they are edited
   // in place, so the action is offered only for the page's own elements.
   const onComponentPage = isLocalProject && isComponentPageFile(localComponentViewFile);
+  const pageUsage = useMemo(() => onComponentPage
+    ? resolveLocalUsageTarget(key, scannedByKey, localComponentViewFile)
+    : null, [onComponentPage, key, scannedByKey, localComponentViewFile]);
   const canMakeComponentOnPage = onComponentPage && !isDrawnElement && !!key && !!sourceLocation
-    && sourceLocation.file === localComponentViewFile && !scannedByKey.get(key)?.setName;
+    && sourceLocation.file === localComponentViewFile && !scannedByKey.get(key)?.setName && !pageUsage;
   const handleMakeComponentOnPage = useCallback(async () => {
     if (!canMakeComponentOnPage || !localComponentViewFile || !sourceLocation || !projectId || isMakingComponent) return;
     setIsMakingComponent(true);
@@ -656,20 +661,27 @@ export const DesignBar: React.FC<DesignBarProps> = ({ onClassesChange }) => {
     setIsMakingComponent(false);
   }, [heldComponentPath, localComponentViewFile, projectId, localProjectPathValue, isMakingComponent, takeSnapshot, claimSnapshot, refreshComponents]);
 
-  // "Add variant" on the main component a component page holds: the selected
+  // Variant creation requires the rendered size and page placement. The selected
   // element is that component's own root, placed by a usage tag on this page.
   // On a plain component it makes the set (frame + Default + one copy).
   const variantUsage = useMemo(() => {
-    if (!heldComponentPath || !key || !localComponentViewFile) return null;
-    const usage = resolveLocalUsageTarget(key, scannedByKey, localComponentViewFile);
+    if (!heldComponentPath || !key || !pageUsage) return null;
     const el = scannedByKey.get(key);
-    if (!usage || !el) return null;
+    if (!el) return null;
     const parent = el.parentKey ? scannedByKey.get(el.parentKey) : undefined;
-    return { usage, rendered: { x: el.rect.left - (parent?.rect.left ?? 0), y: el.rect.top - (parent?.rect.top ?? 0), width: el.rect.width, height: el.rect.height } };
-  }, [heldComponentPath, key, localComponentViewFile, scannedByKey]);
-  // Inside a section is the source: the source actions need a section around the
-  // selected component. Outside one it is an instance and gets neither.
-  const inSet = !!(key && scannedByKey.get(scannedByKey.get(key)?.parentKey ?? '')?.setName);
+    return { usage: pageUsage, rendered: { x: el.rect.left - (parent?.rect.left ?? 0), y: el.rect.top - (parent?.rect.top ?? 0), width: el.rect.width, height: el.rect.height } };
+  }, [heldComponentPath, key, pageUsage, scannedByKey]);
+  // Only the marked main and roots inside their own set get source actions.
+  // A descendant binds its own layer, but main/instance identity belongs to the placement root.
+  const owner = useMemo(() => heldComponentPath
+    ? componentSettingsTarget(key, scannedByKey, localComponentViewFile)
+    : null, [heldComponentPath, key, scannedByKey, localComponentViewFile]);
+  const ownerIsMain = useMainUsage(projectId, pageUsage ?? owner?.usage ?? null, pageUsage ? key : owner?.rootKey, scannedByKey, heldComponentPath);
+  const isMainUsage = !!pageUsage && ownerIsMain;
+  const bindingTarget = ownerIsMain && heldComponentPath && projectId && localProjectPathValue
+    && (pageUsage || (owner?.component === heldComponentPath && owner.usage.file === localComponentViewFile))
+    ? { projectId, projectPath: localProjectPathValue, componentPath: heldComponentPath }
+    : null;
   // A variant lives in its section; detaching one would inline every branch.
   const scannedList = useMemo(() => [...scannedByKey.values()], [scannedByKey]);
   const variantRoots = useVariantNames(projectId, scannedList, scannedByKey);
@@ -680,14 +692,28 @@ export const DesignBar: React.FC<DesignBarProps> = ({ onClassesChange }) => {
     const componentPath = scannedList.find(el => el.parentKey === key && isComponentFile(el.sourceLocation?.file))?.sourceLocation?.file;
     return componentPath ? { projectId, projectPath: localProjectPathValue, componentPath } : null;
   }, [onComponentPage, key, projectId, localProjectPathValue, scannedByKey, scannedList]);
-  // A variant of a set selected: the Current variant block takes the place of the placed copy's settings.
-  const variantTarget = hasVariants && heldComponentPath && variantUsage && projectId && localProjectPathValue && localComponentViewFile
-    ? { target: { projectId, projectPath: localProjectPathValue, componentPath: heldComponentPath }, pageFile: localComponentViewFile, usage: variantUsage.usage }
-    : null;
+  const componentTarget = setTarget ?? (isMainUsage && heldComponentPath && variantUsage && projectId && localProjectPathValue
+    ? { projectId, projectPath: localProjectPathValue, componentPath: heldComponentPath }
+    : null);
+  // Adding a declaration shifts component source keys. Keep the editor with
+  // its page placement while the old root disappears and the new one mounts.
+  const placementId = pageUsage && heldComponentPath
+    ? JSON.stringify([pageUsage.file, pageUsage.line, pageUsage.column, heldComponentPath]) : null;
+  const [propertyEditor, setPropertyEditor] = useState<{ placement: string; name: string; key: string } | null>(null);
+  useEffect(() => {
+    if (propertyEditor && propertyEditor.key !== key && propertyEditor.placement !== placementId) setPropertyEditor(null);
+  }, [key, placementId, propertyEditor]);
+  // Creating a set replaces the selected root with a frame. Pass the editor
+  // request to that next selection only, so returning later won't reopen it.
+  const [newSet, setNewSet] = useState<{ from: string; path: string } | null>(null);
+  useEffect(() => {
+    if (newSet && newSet.from !== key) setNewSet(null);
+  }, [newSet, key]);
   const handleAddVariant = useCallback(async () => {
-    if (!variantUsage || !heldComponentPath || !localComponentViewFile || !projectId || isMakingComponent) return;
+    if (!key || !variantUsage || !heldComponentPath || !localComponentViewFile || !projectId || isMakingComponent) return;
     setIsMakingComponent(true);
     takeSnapshot();
+    const selectionEpoch = getSelectionEpoch();
     const result = await addVariantOnComponentPage({
       projectId,
       pageFile: localComponentViewFile,
@@ -696,10 +722,16 @@ export const DesignBar: React.FC<DesignBarProps> = ({ onClassesChange }) => {
       ...variantUsage,
       snapshot: claimSnapshot(),
     });
-    if (result.ok) refreshComponents();
-    else toast.error(`Variant not added. ${result.reason}`);
+    if (result.ok) {
+      if (!hasVariants && selectionEpoch === getSelectionEpoch()) {
+        // The frame starts on the line previously occupied by the plain usage.
+        setLocalPendingSelection(localComponentViewFile, variantUsage.usage.line, selectionEpoch);
+        setNewSet({ from: key, path: heldComponentPath });
+      }
+      refreshComponents();
+    } else toast.error(`Variant not added. ${result.reason}`);
     setIsMakingComponent(false);
-  }, [variantUsage, heldComponentPath, localComponentViewFile, projectId, isMakingComponent, takeSnapshot, claimSnapshot, refreshComponents]);
+  }, [key, hasVariants, variantUsage, heldComponentPath, localComponentViewFile, projectId, isMakingComponent, takeSnapshot, claimSnapshot, refreshComponents]);
 
   // headingLabel / elementDisplayName / effectiveTagName all come from the
   // selection descriptor above (deriveSelectionDescriptor).
@@ -1867,8 +1899,7 @@ export const DesignBar: React.FC<DesignBarProps> = ({ onClassesChange }) => {
                 isDrawnElement={isDrawnElement}
                 onMakeComponent={handleMakeComponent}
                 onMakeComponentFromSource={canMakeComponentOnPage ? handleMakeComponentOnPage : undefined}
-                onDetachComponentFromSource={heldComponentPath && inSet && !hasVariants ? handleDetachComponentOnPage : undefined}
-                onAddVariant={variantUsage && inSet ? handleAddVariant : undefined}
+                onDetachComponentFromSource={heldComponentPath && isMainUsage && !hasVariants ? handleDetachComponentOnPage : undefined}
                 isMakingComponent={isMakingComponent}
                 localComponentSource={localComponentSource}
                 localMasterDiverged={localMasterDiverged}
@@ -1901,21 +1932,26 @@ export const DesignBar: React.FC<DesignBarProps> = ({ onClassesChange }) => {
             </BlockErrorBoundary>
           )}
 
-          {!mediaSelection && !componentUnit && settingsTarget && !variantRoots.has(settingsTarget.rootKey) && (
+          {!mediaSelection && !componentUnit && !componentTarget && settingsTarget && !variantRoots.has(settingsTarget.rootKey) && (
             <BlockErrorBoundary blockName="Component settings" resetKey={key}>
               <InstanceSettingsBlock key={settingsTarget.rootKey} target={settingsTarget} scan={scannedByKey} />
             </BlockErrorBoundary>
           )}
 
-          {setTarget && (
-            <BlockErrorBoundary blockName="Properties" resetKey={key}>
-              <PropertiesBlock key={setTarget.componentPath} target={setTarget} scan={scannedByKey} />
+          {componentTarget && (
+            <BlockErrorBoundary blockName="Component" resetKey={key}>
+              <ComponentBlock key={placementId ?? key} usage={pageUsage} target={componentTarget} scan={scannedByKey}
+                onRenamed={refreshComponents} existingNames={userProject.map(c => c.name)}
+                pendingEditor={propertyEditor?.placement === placementId ? propertyEditor.name : undefined}
+                onEditorChange={name => setPropertyEditor(name && key && placementId ? { placement: placementId, name, key } : null)}
+                onAddVariant={setTarget ? undefined : handleAddVariant}
+                openVariant={!!newSet && newSet.path === setTarget?.componentPath} />
             </BlockErrorBoundary>
           )}
 
-          {variantTarget && (
+          {componentTarget && hasVariants && pageUsage && (
             <BlockErrorBoundary blockName="Current variant" resetKey={key}>
-              <CurrentVariantBlock key={key} {...variantTarget} scan={scannedByKey} />
+              <CurrentVariantBlock key={key} target={componentTarget} pageFile={pageUsage.file} usage={pageUsage} scan={scannedByKey} />
             </BlockErrorBoundary>
           )}
 
@@ -2002,7 +2038,12 @@ export const DesignBar: React.FC<DesignBarProps> = ({ onClassesChange }) => {
           {/* Selected-element style stack (Position→Effects). Extracted to its
               own component (task-043); the bundle is recreated each render to
               match the old inline JSX's re-render semantics (ledger #17). */}
-          <ElementDesignPanel design={elementDesign} />
+          <PropertyControls.Provider value={bindingTarget && sourceLocation ? {
+            boolean: <ApplyProperty key={key} target={bindingTarget} location={sourceLocation} usage={pageUsage} scan={scannedByKey} kind="boolean" />,
+            text: <ApplyProperty key={key} target={bindingTarget} location={sourceLocation} usage={pageUsage} scan={scannedByKey} kind="text" />,
+          } : null}>
+            <ElementDesignPanel design={elementDesign} />
+          </PropertyControls.Provider>
             </>
           )}
         </>

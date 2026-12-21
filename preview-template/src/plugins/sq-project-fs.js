@@ -24,6 +24,7 @@ import { escapeAstroBraces } from './sq-prop-fallback.js';
 import { withSourceFileLock, withSourceFileLocks } from './sq-file-write-lock.js';
 import { writeFileAtomic } from './sq-atomic-write.js';
 import { libraryTags } from './sq-library-tags.js';
+import { astroImportPaths } from './sq-component-imports.js';
 import { FENCE_RE } from './sq-inline-layout.js';
 
 /** THE way a writer here replaces a user's file (audit 2026-10-18 follow-up).
@@ -143,9 +144,9 @@ export function discoverLocalPages(dir) {
   return pages.sort((a, b) => (a.route === '/' ? -1 : b.route === '/' ? 1 : a.route.localeCompare(b.route)));
 }
 
-/** Reverse import graph over src/**‍/*.{astro,md,mdx}: imported file → its
- *  importers (both project-relative).
- *  ponytail: relative import specifiers only (no aliases). */
+/** Reverse import graph over source files. Detach uses absence from this
+ * graph as permission to delete, so include ambiguous literal dependencies
+ * and let a failed read abort the scan rather than report a partial graph. */
 export function importGraph(dir) {
   const srcRoot = path.join(dir, 'src');
   const sourceFiles = [];
@@ -153,21 +154,37 @@ export function importGraph(dir) {
     for (const entry of readdirSync(d, { withFileTypes: true })) {
       const full = path.join(d, entry.name);
       if (entry.isDirectory()) { walk(full); continue; }
-      if (/\.(astro|md|mdx)$/.test(entry.name)) sourceFiles.push(path.relative(dir, full).replace(/\\/g, '/'));
+      if (/\.(astro|mdx?|[cm]?[jt]sx?|vue|svelte)$/i.test(entry.name)) sourceFiles.push(path.relative(dir, full).replace(/\\/g, '/'));
     }
   };
   if (existsSync(srcRoot)) walk(srcRoot);
+  const byName = new Map();
+  for (const file of sourceFiles) {
+    if (!file.endsWith('.astro')) continue;
+    const name = path.posix.basename(file).toLowerCase();
+    if (!byName.has(name)) byName.set(name, []);
+    byName.get(name).push(file);
+  }
+
   const importersOf = new Map();
   for (const f of sourceFiles) {
-    let text = '';
-    try { text = readFileSync(path.join(dir, f), 'utf8'); } catch { continue; }
-    for (const m of text.matchAll(/from\s+['"]([^'"]+\.astro)['"]/g)) {
-      const spec = m[1];
-      if (!spec.startsWith('.')) continue;
-      const resolved = path.normalize(path.join(path.dirname(f), spec)).replace(/\\/g, '/');
-      const list = importersOf.get(resolved);
-      if (list) list.push(f);
-      else importersOf.set(resolved, [f]);
+    const text = readFileSync(path.join(dir, f), 'utf8');
+    const targets = new Set();
+    for (const spec of astroImportPaths(text)) {
+      const resolved = spec.startsWith('.') ? path.posix.join(path.posix.dirname(f), spec)
+        : spec.replace(/^[@~]\//, 'src/').replace(/^\//, '');
+      const candidates = byName.get(path.posix.basename(resolved).toLowerCase()) ?? [];
+      targets.add(resolved);
+      // An unknown alias or a case difference may still name a real file.
+      if (!candidates.includes(resolved)) {
+        for (const candidate of candidates) {
+          if (!spec.startsWith('.') || candidate.toLowerCase() === resolved.toLowerCase()) targets.add(candidate);
+        }
+      }
+    }
+    for (const target of targets) {
+      if (!importersOf.has(target)) importersOf.set(target, []);
+      importersOf.get(target).push(f);
     }
   }
   return importersOf;

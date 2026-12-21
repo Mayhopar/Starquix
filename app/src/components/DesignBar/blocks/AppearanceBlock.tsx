@@ -1,3 +1,4 @@
+import { PropertyControls } from './ComponentBlock';
 import { OpacityIcon as SharedOpacityIcon } from '@/assets/icons';
 /**
  * Appearance Block - Opacity, Z-Index, Scale, Border Radius, Visibility, Overflow, Cursor controls
@@ -233,6 +234,7 @@ export const AppearanceBlock: React.FC<AppearanceBlockProps> = ({
   classes,
   onClassesChange
 }) => {
+  const controls = React.useContext(PropertyControls);
   // Parse all values
   const {
     opacity,
@@ -535,13 +537,15 @@ export const AppearanceBlock: React.FC<AppearanceBlockProps> = ({
       </div>
 
       {/* Row 4: Visibility (no label) */}
-      <div className="pr-8">
+      <div className={controls ? 'flex items-center gap-1' : 'pr-8'}>
         <SegmentedControl
+          className={controls ? 'flex-1 min-w-0' : undefined}
           options={VISIBILITY_OPTIONS}
           value={visibility}
           mixed={mixed.visibility}
           onChange={handleVisibilityChange}
         />
+        {controls?.boolean}
       </div>
 
       {/* Row 5: Overflow */}

@@ -3,7 +3,7 @@ import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 
 const h = vi.hoisted(() => ({
   files: {} as Record<string, string>, take: vi.fn(), snapshot: { commit: vi.fn(), stage: vi.fn() }, error: vi.fn(),
-  rename: vi.fn(), renameValue: vi.fn(), add: vi.fn(), remove: vi.fn(), setValue: vi.fn(),
+  rename: vi.fn(), setValue: vi.fn(),
 }));
 vi.mock('react-hot-toast', () => ({ default: { error: h.error } }));
 vi.mock('@/context/UndoContext', () => ({ useUndoContext: () => ({ takeSnapshot: h.take, claimSnapshot: () => h.snapshot }) }));
@@ -11,11 +11,10 @@ vi.mock('@/services/durableEdits/projectedSource', () => ({ readProjectedSourceS
 vi.mock('@/utils/acceptedSource', () => ({ currentSourceLocation: async (l: unknown) => l }));
 vi.mock('@/services/durableEdits/componentSetProperties', async (original) => ({
   ...await original<typeof import('@/services/durableEdits/componentSetProperties')>(),
-  renamePropertyOnSet: h.rename, renamePropertyValueOnSet: h.renameValue, addPropertyOnSet: h.add,
-  removePropertyOnSet: h.remove, setVariantValueOnComponentPage: h.setValue,
+  renamePropertyOnSet: h.rename, setVariantValueOnComponentPage: h.setValue,
 }));
 
-import { CurrentVariantBlock, PropertiesBlock } from '../ComponentSetBlocks';
+import { CurrentVariantBlock } from '../ComponentSetBlocks';
 
 const BTN = 'src/components/Button.astro', PAGE = 'src/component-pages/Page1.astro';
 const SET = `---
@@ -40,107 +39,11 @@ import Button from '../components/Button.astro';
 const target = { projectId: 'p1', projectPath: '/projects/p1', componentPath: BTN };
 const args = { ...target, snapshot: h.snapshot };
 const usage = { file: PAGE, line: 5, column: 3 };
-const showSet = () => render(<PropertiesBlock target={target} scan={1} />);
 const showVariant = () => render(<CurrentVariantBlock target={target} pageFile={PAGE} usage={usage} scan={1} />);
 
 beforeEach(() => {
   h.files = { [BTN]: SET, [PAGE]: PAGE_SOURCE };
-  for (const f of [h.take, h.error, h.rename, h.renameValue, h.add, h.remove, h.setValue]) f.mockReset().mockResolvedValue({ ok: true });
-});
-
-describe('Properties block (3.5)', () => {
-  it('shows one row per property with its values, and a +', async () => {
-    showSet();
-    expect(await screen.findByText('style')).toBeTruthy();
-    expect(screen.getByText('· Primary, Plain', { exact: false })).toBeTruthy();
-    expect(screen.getByText('· Medium, Large', { exact: false })).toBeTruthy();
-    expect(screen.getByRole('button', { name: 'Add property' })).toBeTruthy();
-  });
-
-  it('shows nothing for a component that is not a set', async () => {
-    h.files[BTN] = '---\n---\n<button>A</button>\n';
-    const { container } = showSet();
-    await new Promise(r => setTimeout(r, 0));
-    expect(container.textContent).toBe('');
-  });
-
-  it('"+" adds a property in one undo step and opens its editor', async () => {
-    showSet();
-    fireEvent.click(await screen.findByRole('button', { name: 'Add property' }));
-    await waitFor(() => expect(h.add).toHaveBeenCalledWith(args, 'Property1', 'Default'));
-    expect(h.take).toHaveBeenCalledTimes(1);
-  });
-
-  it('"−" removes the property; a refusal shows the model\'s reason', async () => {
-    h.remove.mockResolvedValue({ ok: false, reason: 'A set keeps at least one property' });
-    showSet();
-    fireEvent.click(await screen.findByRole('button', { name: 'Remove size' }));
-    await waitFor(() => expect(h.remove).toHaveBeenCalledWith(args, 'size'));
-    expect(h.error).toHaveBeenCalledWith('A set keeps at least one property');
-  });
-
-  it('names the variants that hold the same values', async () => {
-    h.files[BTN] = SET.replace("style === 'Plain' && size === 'Large'", "style === 'Primary' && size === 'Medium'");
-    showSet();
-    expect(await screen.findByText(/Some variants have the same values: Primary, Medium\./)).toBeTruthy();
-  });
-});
-
-describe('Edit variant property popover (3.6)', () => {
-  const open = async () => {
-    showSet();
-    fireEvent.click(await screen.findByText('style'));
-    return screen.findByTestId('edit-variant-property');
-  };
-
-  it('a row opens the popover with the name and each value', async () => {
-    await open();
-    expect((screen.getByLabelText('Property name') as HTMLInputElement).value).toBe('style');
-    expect((screen.getByLabelText('Value Primary') as HTMLInputElement).value).toBe('Primary');
-    expect((screen.getByLabelText('Value Plain') as HTMLInputElement).value).toBe('Plain');
-  });
-
-  it('Enter on a value renames it with the old and the new value', async () => {
-    await open();
-    const field = screen.getByLabelText('Value Plain');
-    fireEvent.change(field, { target: { value: 'Outline' } });
-    fireEvent.keyDown(field, { key: 'Enter' });
-    fireEvent.blur(field);
-    await waitFor(() => expect(h.renameValue).toHaveBeenCalledWith(args, 'style', 'Plain', 'Outline'));
-    expect(h.renameValue).toHaveBeenCalledTimes(1);
-  });
-
-  it('blur on the name renames the property', async () => {
-    await open();
-    const field = screen.getByLabelText('Property name');
-    fireEvent.change(field, { target: { value: 'kind' } });
-    fireEvent.blur(field);
-    await waitFor(() => expect(h.rename).toHaveBeenCalledWith(args, 'style', 'kind'));
-  });
-
-  it('an unchanged field writes nothing', async () => {
-    await open();
-    fireEvent.blur(screen.getByLabelText('Property name'));
-    await new Promise(r => setTimeout(r, 0));
-    expect(h.rename).not.toHaveBeenCalled();
-    expect(h.take).not.toHaveBeenCalled();
-  });
-
-  it('a refused name shows the model\'s reason under the field', async () => {
-    const reason = 'A property name uses only letters and digits, and starts with a letter';
-    h.rename.mockResolvedValue({ ok: false, reason });
-    await open();
-    const field = screen.getByLabelText('Property name');
-    fireEvent.change(field, { target: { value: 'my style' } });
-    fireEvent.blur(field);
-    expect(await screen.findByText(reason)).toBeTruthy();
-  });
-
-  it('"Remove property" removes it', async () => {
-    await open();
-    fireEvent.click(screen.getByRole('button', { name: 'Remove property' }));
-    await waitFor(() => expect(h.remove).toHaveBeenCalledWith(args, 'style'));
-  });
+  for (const f of [h.take, h.error, h.rename, h.setValue]) f.mockReset().mockResolvedValue({ ok: true });
 });
 
 describe('Current variant block (3.7)', () => {

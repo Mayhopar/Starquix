@@ -8,26 +8,26 @@
 import { useCallback, useEffect, useRef, useState, type FC, type RefObject } from 'react';
 import toast from 'react-hot-toast';
 import { Button, Field, FieldChevron, InlineEdit, Menu, MenuItem, Popover, Row } from '@/components/ui';
-import { CloseIcon, InstanceIcon, MinusIcon, PencilIcon, PlusIcon } from '@/assets/icons';
+import { CloseIcon } from '@/assets/icons';
 import { useUndoContext } from '@/context/UndoContext';
 import type { SourceLocation } from '@/bridge/types';
 import { readOpeningTag } from '@/vite-plugin/ast-updater';
 import { readProjectedSourceState } from '@/services/durableEdits/projectedSource';
 import { currentSourceLocation } from '@/utils/acceptedSource';
 import {
-  addPropertyOnSet, readSetProperties, readUsageValues, removePropertyOnSet, renamePropertyOnSet, renamePropertyValueOnSet,
+  readSetProperties, readUsageValues, renamePropertyOnSet,
   setVariantValueOnComponentPage, variantCollisions, type SetGestureArgs, type SetProperty,
 } from '@/services/durableEdits/componentSetProperties';
 
 /** The set a block edits: its project, the project folder and the component file. */
-type SetTarget = Omit<SetGestureArgs, 'snapshot'>;
+export type SetTarget = Omit<SetGestureArgs, 'snapshot'>;
 type Outcome = { ok: true } | { ok: false; reason: string };
-const NOTE = 'px-2 py-1 text-2xs text-text-secondary';
+export const NOTE = 'px-2 py-1 text-2xs text-text-secondary';
 /** A model refusal, in its own words. */
-const say = (reason: string | null) => { if (reason) toast.error(reason); };
+export const say = (reason: string | null) => { if (reason) toast.error(reason); };
 
 /** `load` after every `scan` and on `reload()`. A newer read retires older ones. */
-function useLoaded<T>(load: () => Promise<T | null>, scan: unknown): [T | null, () => Promise<void>] {
+export function useLoaded<T>(load: () => Promise<T | null>, scan: unknown): [T | null, () => Promise<void>] {
   const [value, setValue] = useState<T | null>(null);
   const ticket = useRef(0);
   const reload = useCallback(async () => {
@@ -43,7 +43,7 @@ function useLoaded<T>(load: () => Promise<T | null>, scan: unknown): [T | null, 
 }
 
 /** One change to the set: a snapshot, the model gesture, a fresh read. Resolves to the model's refusal, or null. */
-function useSetGesture(target: SetTarget, reload: () => Promise<void>) {
+export function useSetGesture(target: SetTarget, reload: () => Promise<void>) {
   const { takeSnapshot, claimSnapshot } = useUndoContext();
   const busy = useRef(false);
   return async (run: (args: SetGestureArgs) => Promise<Outcome>): Promise<string | null> => {
@@ -60,86 +60,8 @@ function useSetGesture(target: SetTarget, reload: () => Promise<void>) {
   };
 }
 
-const nextPropertyName = (source: string) => {
-  let n = 1;
-  while (new RegExp(`\\bProperty${n}\\b`).test(source)) n++;
-  return `Property${n}`;
-};
-
-/** 3.5: the selected set's properties, one row each. "+" adds one, a row opens its editor, "−" removes it. */
-export const PropertiesBlock: FC<{ target: SetTarget; scan: unknown }> = ({ target, scan }) => {
-  const { projectId, componentPath } = target;
-  const load = useCallback(async () => {
-    const source = await readProjectedSourceState(projectId, componentPath);
-    return source ? { source, properties: readSetProperties(source), collisions: variantCollisions(source) } : null;
-  }, [projectId, componentPath]);
-  const [loaded, reload] = useLoaded(load, scan);
-  const change = useSetGesture(target, reload);
-  const [editing, setEditing] = useState<string | null>(null);
-  const anchor = useRef<HTMLDivElement>(null);
-  if (!loaded || loaded.properties.length === 0) return null;
-  const { source, properties, collisions } = loaded;
-  const open = properties.find(p => p.name === editing);
-
-  // As in Figma, a new property opens its editor so it can be named.
-  const add = async () => {
-    const name = nextPropertyName(source);
-    const reason = await change(args => addPropertyOnSet(args, name, 'Default'));
-    say(reason);
-    if (!reason) setEditing(name);
-  };
-  const remove = async (name: string) => {
-    const reason = await change(args => removePropertyOnSet(args, name));
-    say(reason);
-    if (!reason) setEditing(null);
-  };
-  const rename = async (from: string, to: string) => {
-    const reason = await change(args => renamePropertyOnSet(args, from, to));
-    if (!reason) setEditing(to.trim());
-    return reason;
-  };
-
-  return (
-    <div data-testid="set-properties" className="pb-2 border-b border-stroke">
-      <Row title="Properties" hover={false} className="pl-1 pr-0" right={
-        <Button variant="ghost" size="md" iconOnly title="Add property" aria-label="Add property" onClick={() => void add()}>
-          <PlusIcon className="w-4 h-4" />
-        </Button>
-      } />
-      {properties.map(p => (
-        <Row key={p.name} ref={p.name === editing ? anchor : undefined} size="sm" selected={p.name === editing}
-          left={[{ type: 'icon', icon: <InstanceIcon /> }]}
-          title={<>{p.name}<span className="text-text-secondary"> · {p.values.join(', ')}</span></>}
-          onClick={() => setEditing(p.name)}
-          right={[
-            { type: 'custom', unboxed: true, showOnHover: true, node: (
-              <Button variant="ghost" size="sm" iconOnly title="Edit property" aria-label={`Edit ${p.name}`}>
-                <PencilIcon className="w-4 h-4" />
-              </Button>
-            ) },
-            { type: 'custom', unboxed: true, showOnHover: true, node: (
-              <Button variant="ghost" size="sm" iconOnly title="Remove property" aria-label={`Remove ${p.name}`}
-                onClick={(e) => { e.stopPropagation(); void remove(p.name); }}>
-                <MinusIcon className="w-4 h-4" />
-              </Button>
-            ) },
-          ]} />
-      ))}
-      {collisions.length > 0 && (
-        <div className={NOTE}>Some variants have the same values: {collisions.map(group => group[0].name).join('; ')}. Change one of each to tell them apart.</div>
-      )}
-      {open && (
-        <EditPropertyPopover key={open.name} property={open} anchor={anchor} onClose={() => setEditing(null)}
-          onRename={to => rename(open.name, to)}
-          onRenameValue={(from, to) => change(args => renamePropertyValueOnSet(args, open.name, from, to))}
-          onRemove={() => void remove(open.name)} />
-      )}
-    </div>
-  );
-};
-
 /** 3.6: rename the property and each of its values in place, or remove it. */
-const EditPropertyPopover: FC<{
+export const EditPropertyPopover: FC<{
   property: SetProperty;
   anchor: RefObject<HTMLElement | null>;
   onClose: () => void;

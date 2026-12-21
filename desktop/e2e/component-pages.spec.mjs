@@ -10,6 +10,22 @@ import { BOOT, preview, importProjectFixture, fail, select, logs, launch, setupE
 
 test.afterEach(async ({}, info) => { await fs.writeFile(info.outputPath('console.log'), logs.splice(0).join('\n')); });
 
+// Playwright's screenshot can stall after fonts load in a hidden Electron window.
+// Capture the editor's viewport directly without activating the window.
+async function screenshot(app, page, file) {
+  if (process.env.SQ_PROBE_INVISIBLE !== '1') return page.screenshot({ path: file });
+  await page.evaluate(async () => { await document.fonts.ready; });
+  const png = await app.evaluate(async ({ webContents }, url) => {
+    // The BrowserWindow owns Home. Each editor tab has its own WebContentsView.
+    const editor = webContents.getAllWebContents().find(contents => contents.getURL() === url);
+    if (!editor) throw new Error('Editor tab closed before screenshot');
+    const image = await editor.capturePage(undefined, { stayHidden: true });
+    if (image.isEmpty()) throw new Error('Empty editor screenshot');
+    return image.toPNG().toString('base64');
+  }, page.url());
+  await fs.writeFile(file, Buffer.from(png, 'base64'));
+}
+
 /** Every project file's bytes, relative path → content (node_modules excluded). */
 async function projectBytes(root) {
   const out = new Map();
@@ -124,8 +140,9 @@ test('A: component page, make component, master edit, one undo, export without t
     await expect.poll(async () => (await components()).includes('P.astro'), { timeout: 30_000 }).toBe(true);
     const afterMake = await readPage();
     expect(afterMake).toContain("import P from '../components/P.astro';");
-    // The component sits in its section, and the section stands where the element stood.
-    expect(afterMake).toMatch(/<div data-sq-set="P" class="w-\[\d+px\] h-\[\d+px\] absolute left-\[\d+px\] top-\[\d+px\]">\s*<P class="absolute left-\[16px\] top-\[16px\]" \/>\s*<\/div>/);
+    // The usage keeps the drawn place without introducing a set.
+    expect(afterMake).not.toContain('data-sq-set');
+    expect(afterMake).toMatch(/<P class="absolute left-\[\d+px\] top-\[\d+px\]" \/>/);
     expect(afterMake).toMatch(/<(?:div|section)[^>]*h-\[/);
     expect(await fs.readFile(path.join(project, 'src/components/P.astro'), 'utf8')).toContain('Type here');
     expect(afterMake).not.toBe(drawn);
@@ -313,7 +330,13 @@ test('A2bc: make component, undo, redo, detach, undo', async ({}, info) => {
     }
     expect(made, 'Make component never wrote the component file').toBe(true);
     await expect.poll(readComponent, { timeout: 30_000 }).toContain('Type here');
-    expect(await readPage()).toMatch(/<P(?: class="[^"]*")? \/>/);
+    await expect.poll(readPageSoon, { timeout: 30_000 }).toMatch(/<div class="relative w-full min-h-screen">\s*<P class="absolute left-\[\d+px\] top-\[\d+px\]" \/>\s*<\/div>/);
+    const mainPage = await readPage();
+    expect(mainPage).not.toContain('data-sq-set');
+    expect(mainPage).toContain('// @sq-page-name Page 1\n// @sq-main P\n');
+    // The text is the component root itself, so it has just one layer row.
+    await expect.poll(() => page.getByTestId('layer-item').allInnerTexts(), { timeout: 30_000 }).toEqual(['div', 'P']);
+    await expect(frame.locator('p[data-sq-source^="src/components/P.astro:"]')).toHaveText('Type here');
 
     // The new component is visibly a component, the Figma way: the page and
     // its artboard div are neutral rows, and the purple component row sits
@@ -335,7 +358,7 @@ test('A2bc: make component, undo, redo, detach, undo', async ({}, info) => {
     // Redo: both are back.
     await page.keyboard.press('ControlOrMeta+Shift+z');
     await expect.poll(readComponent, { timeout: 30_000 }).toContain('Type here');
-    await expect.poll(readPageSoon, { timeout: 30_000 }).toMatch(/<P(?: class="[^"]*")? \/>/);
+    await expect.poll(readPageSoon, { timeout: 30_000 }).toBe(mainPage);
 
     // Disk redo finishes before the preview refresh. Select the restored component,
     // not the old inline <p> left in the iframe from undo.
@@ -344,6 +367,7 @@ test('A2bc: make component, undo, redo, detach, undo', async ({}, info) => {
       await select(page, frame.getByText('Type here', { exact: true }));
       await expect(page.getByTitle('Detach component', { exact: true })).toBeVisible({ timeout: 3000 });
     }).toPass({ timeout: 30_000 });
+    await expect(page.getByTitle('Make component', { exact: true })).toHaveCount(0);
     // Detach: the page holds the plain markup again and the component file is gone.
     await page.getByTitle('Detach component', { exact: true }).click();
     await expect.poll(readPageSoon, { timeout: 30_000 }).toBe(drawn);
@@ -353,7 +377,7 @@ test('A2bc: make component, undo, redo, detach, undo', async ({}, info) => {
     await page.evaluate(() => document.activeElement?.blur?.());
     await page.keyboard.press('ControlOrMeta+z');
     await expect.poll(readComponent, { timeout: 30_000 }).toContain('Type here');
-    await expect.poll(readPageSoon, { timeout: 30_000 }).toMatch(/<P(?: class="[^"]*")? \/>/);
+    await expect.poll(readPageSoon, { timeout: 30_000 }).toBe(mainPage);
   } catch (error) { await fail(app, temp, info, error); }
   finally { await app?.close().catch(() => {}); await fs.rm(temp, { recursive: true, force: true, maxRetries: 10 }); }
 });
@@ -460,8 +484,8 @@ test('D1: make component right after a drag keeps the drag and shows no refusal'
     expect(await readPage()).toBe(drawn);
 
     await expect.poll(readComponent, { timeout: 30_000 }).toContain('Type here');
-    // The section took the DRAGGED place: x and y moved past the drawn ones.
-    const section = /<div data-sq-set="P" class="[^"]*absolute left-\[(\d+)px\] top-\[(\d+)px\]">/;
+    // The main usage took the dragged place, past the drawn coordinates.
+    const section = /<P class="absolute left-\[(\d+)px\] top-\[(\d+)px\]" \/>/;
     await expect.poll(readPage, { timeout: 30_000 }).toMatch(section);
     const [, x1, y1] = (await readPage()).match(section).map(Number);
     expect(x1).toBeGreaterThan(x0); expect(y1).toBeGreaterThan(y0);
@@ -562,7 +586,126 @@ test('G: a layer of a reopened page takes the click while the artboard is select
   finally { await app?.close().catch(() => {}); await fs.rm(temp, { recursive: true, force: true, maxRetries: 10 }); }
 });
 
-test('E: Add variant makes a set, a second variant, the tree names them, a variant drags, undo', async ({}, info) => {
+async function makeTextMain(page, root) {
+  const read = rel => fs.readFile(path.join(root, rel), 'utf8').catch(() => '');
+  const readPage = () => read('src/component-pages/Page1.astro');
+  const readComp = () => read('src/components/P.astro');
+  const frame = preview(page);
+  await expect(frame.locator('body')).toBeVisible({ timeout: BOOT });
+  await page.getByRole('tab', { name: 'Assets', exact: true }).click();
+  await page.getByTitle('New component page', { exact: true }).click();
+  await expect(page.getByTestId('component-page-hint')).toBeVisible({ timeout: BOOT });
+  await page.keyboard.press('Escape');
+
+  const canvas = await page.locator('iframe[data-viewport]').first().boundingBox();
+  await page.evaluate(() => document.activeElement?.blur?.());
+  await page.keyboard.press('t');
+  await page.mouse.move(canvas.x + 300, canvas.y + 200); await page.mouse.down();
+  await page.mouse.move(canvas.x + 460, canvas.y + 260, { steps: 4 }); await page.mouse.up();
+  await page.keyboard.press('v');
+  await expect.poll(readPage, { timeout: 30_000 }).toMatch(/Type here<\/p>/);
+
+  await select(page, frame.getByText('Type here', { exact: true }));
+  await page.getByTitle('Make component', { exact: true }).click();
+  await expect.poll(readComp, { timeout: 30_000 }).toMatch(/Type here/);
+  const main = frame.locator('p[data-sq-source^="src/components/P.astro:"]');
+  await expect(main).toHaveText('Type here', { timeout: 30_000 });
+  return { frame, readPage, readComp, main };
+}
+
+test('A7: dragging the new main writes its usage offsets, stays put and undoes in one step', async ({}, info) => {
+  const { temp, dir } = await projectWithButton();
+  let app;
+  try {
+    let page; ({ app, page } = await launch(setupEnv(temp)));
+    const imported = await importProjectFixture(page, 'Component pages A7', dir); page = imported.page;
+    const { main, readPage, readComp, frame } = await makeTextMain(page, path.join(temp, 'projects', imported.id));
+    const place = /<P class="absolute left-\[(\d+)px\] top-\[(\d+)px\]" \/>/;
+    const before = await readPage();
+    const component = await readComp();
+    expect(before).not.toContain('data-sq-set');
+    expect(before).toMatch(place);
+    const [, left, top] = before.match(place).map(Number);
+    await select(page, main);
+    await page.waitForTimeout(800);
+    await expect(page.getByTitle('Detach component', { exact: true })).toBeVisible();
+
+    const rectOf = () => main.evaluate(el => {
+      const r = el.getBoundingClientRect();
+      return { x: Math.round(r.left), y: Math.round(r.top) };
+    });
+    const origin = await rectOf();
+    const box = await main.boundingBox();
+    const x = box.x + box.width / 2, y = box.y + box.height / 2;
+    // Mouse events use screen coordinates, while the file stores canvas pixels.
+    const canvas = await page.locator('iframe[data-viewport]').first().boundingBox();
+    const zoom = canvas.width / await frame.locator('body').evaluate(() => innerWidth);
+    await page.mouse.move(x, y); await page.mouse.down();
+    await page.mouse.move(x + 60 * zoom, y + 40 * zoom, { steps: 6 });
+    await page.waitForTimeout(400);
+    const dropped = await rectOf();
+    await page.mouse.up();
+    await staysWhereDropped(page, rectOf, dropped, 'test A7 (main usage)');
+    expect(Math.abs(dropped.x - origin.x - 60)).toBeLessThanOrEqual(2);
+    expect(Math.abs(dropped.y - origin.y - 40)).toBeLessThanOrEqual(2);
+    await expect.poll(async () => {
+      const match = (await readPage()).match(place);
+      return match && Math.max(Math.abs(Number(match[1]) - left - 60), Math.abs(Number(match[2]) - top - 40));
+    }, { timeout: 30_000 }).toBeLessThanOrEqual(2);
+    expect(await readComp()).toBe(component);
+
+    await page.evaluate(() => document.activeElement?.blur?.());
+    await page.keyboard.press('ControlOrMeta+z');
+    await expect.poll(readPage, { timeout: 30_000 }).toBe(before);
+  } catch (error) { await fail(app, temp, info, error); }
+  finally { await app?.close().catch(() => {}); await fs.rm(temp, { recursive: true, force: true, maxRetries: 10 }); }
+});
+
+async function chooseVariant(page) {
+  await page.getByTitle('Add property', { exact: true }).click();
+  await page.getByRole('menuitem', { name: 'Variant', exact: true }).click();
+}
+
+test('C1: Component properties create a variant set, open its editor and undo both files', async ({}, info) => {
+  const { temp, dir } = await projectWithButton();
+  let app;
+  try {
+    let page; ({ app, page } = await launch(setupEnv(temp)));
+    const imported = await importProjectFixture(page, 'Component pages C1', dir); page = imported.page;
+    const { main, readPage, readComp } = await makeTextMain(page, path.join(temp, 'projects', imported.id));
+    const plain = { page: await readPage(), comp: await readComp() };
+    expect(plain.page).not.toContain('data-sq-set');
+    const block = page.getByTestId('component-block');
+    await expect(async () => {
+      await select(page, main);
+      await expect(block.getByTitle('Add property', { exact: true })).toBeVisible({ timeout: 3000 });
+    }).toPass({ timeout: 60_000 });
+    await expect(block.getByText('P', { exact: true })).toBeVisible();
+    await expect(block.getByText('Properties', { exact: true })).toBeVisible();
+    await expect(page.getByTestId('instance-settings')).toHaveCount(0);
+    await block.getByTitle('Add property', { exact: true }).click();
+    await expect(page.getByRole('menuitem', { name: 'Boolean' })).toBeVisible();
+    await expect(page.getByRole('menuitem', { name: 'Text' })).toBeVisible();
+    await expect(page.getByRole('menuitem', { name: /Instance swap.*Soon/ })).toBeDisabled();
+    await screenshot(app, page, info.outputPath('menu.png'));
+    await page.getByRole('menuitem', { name: 'Variant', exact: true }).click();
+
+    await expect.poll(readPage, { timeout: 30_000 }).toMatch(/<div data-sq-set="P"[^>]*>\s*<P variant="Default"[^>]*\/>\s*<P variant="Variant2"[^>]*\/>\s*<\/div>/);
+    await expect.poll(readComp, { timeout: 30_000 }).toContain("variant?: 'Default' | 'Variant2';");
+    await expect(block).toContainText('variant · Default, Variant2', { timeout: 30_000 });
+    const editor = page.getByTestId('edit-variant-property');
+    await expect(editor.getByLabel('Property name')).toHaveValue('variant');
+    await screenshot(app, page, info.outputPath('editor.png'));
+    await editor.getByRole('button', { name: 'Close' }).click();
+    await page.evaluate(() => document.activeElement?.blur?.());
+    await page.keyboard.press('ControlOrMeta+z');
+    await expect.poll(readPage, { timeout: 30_000 }).toBe(plain.page);
+    await expect.poll(readComp, { timeout: 30_000 }).toBe(plain.comp);
+  } catch (error) { await fail(app, temp, info, error); }
+  finally { await app?.close().catch(() => {}); await fs.rm(temp, { recursive: true, force: true, maxRetries: 10 }); }
+});
+
+test('E: Variant makes a set, a second variant, the tree names them, a variant drags, undo', async ({}, info) => {
   const temp = await fs.mkdtemp(path.join(os.tmpdir(), 'sq-component-pages-'));
   let app;
   try {
@@ -570,52 +713,32 @@ test('E: Add variant makes a set, a second variant, the tree names them, a varia
     await fs.cp(fixture, dir, { recursive: true, filter: f => !f.includes('node_modules') });
     let page; ({ app, page } = await launch(setupEnv(temp)));
     const imported = await importProjectFixture(page, 'Component pages E', dir); page = imported.page;
-    const root = path.join(temp, 'projects', imported.id);
-    const read = rel => fs.readFile(path.join(root, rel), 'utf8').catch(() => '');
-    const readPage = () => read('src/component-pages/Page1.astro');
-    const readComp = () => read('src/components/P.astro');
-    const frame = preview(page);
-    await expect(frame.locator('body')).toBeVisible({ timeout: BOOT });
-    await page.getByRole('tab', { name: 'Assets', exact: true }).click();
-    await page.getByTitle('New component page', { exact: true }).click();
-    await expect(page.getByTestId('component-page-hint')).toBeVisible({ timeout: BOOT });
-    await page.keyboard.press('Escape');
-
-    const canvas = await page.locator('iframe[data-viewport]').first().boundingBox();
-    await page.evaluate(() => document.activeElement?.blur?.());
-    await page.keyboard.press('t');
-    await page.mouse.move(canvas.x + 300, canvas.y + 200); await page.mouse.down();
-    await page.mouse.move(canvas.x + 460, canvas.y + 260, { steps: 4 }); await page.mouse.up();
-    await page.keyboard.press('v');
-    await expect.poll(readPage, { timeout: 30_000 }).toMatch(/Type here<\/p>/);
-
-    await select(page, frame.getByText('Type here', { exact: true }));
-    await page.getByTitle('Make component', { exact: true }).click();
-    await expect.poll(readComp, { timeout: 30_000 }).toMatch(/Type here/);
+    const { frame, readPage, readComp } = await makeTextMain(page, path.join(temp, 'projects', imported.id));
     const plain = { page: await readPage(), comp: await readComp() };
 
-    // First "Add variant": the component becomes a set of two, in a frame that holds only variants.
+    // First Variant choice: the component becomes a set of two, in a frame that holds only variants.
     // The preview re-renders after Make component; select again until the row is the component's.
     await expect(async () => {
       await select(page, frame.getByText('Type here', { exact: true }).first());
-      await expect(page.getByTitle('Add variant', { exact: true })).toBeVisible({ timeout: 3000 });
+      await expect(page.getByTitle('Add property', { exact: true })).toBeVisible({ timeout: 3000 });
     }).toPass({ timeout: 60_000 });
-    await page.getByTitle('Add variant', { exact: true }).click();
+    await chooseVariant(page);
     await expect.poll(readPage, { timeout: 30_000 }).toMatch(/<div data-sq-set="P" class="[^"]*">\s*<P variant="Default" class="absolute left-\[16px\] top-\[16px\]" \/>\s*<P variant="Variant2" class="[^"]*" \/>\s*<\/div>/);
     expect(await readComp()).toMatch(/variant\?: 'Default' \| 'Variant2';/);
     await expect(frame.getByText('Type here', { exact: true })).toHaveCount(2, { timeout: 30_000 });
     const two = { page: await readPage(), comp: await readComp() };
 
+    await page.getByTestId('edit-variant-property').getByRole('button', { name: 'Close' }).click();
     // Second: a copy of the selected variant.
     await select(page, frame.getByText('Type here', { exact: true }).nth(1));
-    await page.getByTitle('Add variant', { exact: true }).click();
+    await chooseVariant(page);
     await expect.poll(readComp, { timeout: 30_000 }).toMatch(/'Default' \| 'Variant2' \| 'Variant3'/);
     await expect(frame.getByText('Type here', { exact: true })).toHaveCount(3, { timeout: 30_000 });
 
     // The tree: the artboard div, the set, then one row per variant, named by its variant.
     await expect.poll(() => page.getByTestId('layer-item').allInnerTexts(), { timeout: 30_000 }).toEqual(['div', 'P', 'Default', 'Variant2', 'Variant3']);
     await expect(page.getByTitle('Detach component', { exact: true })).toHaveCount(0);
-    await page.screenshot({ path: info.outputPath('set.png') });
+    await screenshot(app, page, info.outputPath('set.png'));
 
     // A variant drags inside the frame: only its own usage tag changes.
     const before = await readPage();
@@ -656,37 +779,17 @@ test('V: the selected set lists its properties, a value renamed in the popover r
     await fs.cp(fixture, dir, { recursive: true, filter: f => !f.includes('node_modules') });
     let page; ({ app, page } = await launch(setupEnv(temp)));
     const imported = await importProjectFixture(page, 'Component pages V', dir); page = imported.page;
-    const root = path.join(temp, 'projects', imported.id);
-    const read = rel => fs.readFile(path.join(root, rel), 'utf8').catch(() => '');
-    const readPage = () => read('src/component-pages/Page1.astro');
-    const readComp = () => read('src/components/P.astro');
-    const frame = preview(page);
-    await expect(frame.locator('body')).toBeVisible({ timeout: BOOT });
-    await page.getByRole('tab', { name: 'Assets', exact: true }).click();
-    await page.getByTitle('New component page', { exact: true }).click();
-    await expect(page.getByTestId('component-page-hint')).toBeVisible({ timeout: BOOT });
-    await page.keyboard.press('Escape');
-
-    // A text layer, made a component, then a set of two (as test E).
-    const canvas = await page.locator('iframe[data-viewport]').first().boundingBox();
-    await page.evaluate(() => document.activeElement?.blur?.());
-    await page.keyboard.press('t');
-    await page.mouse.move(canvas.x + 300, canvas.y + 200); await page.mouse.down();
-    await page.mouse.move(canvas.x + 460, canvas.y + 260, { steps: 4 }); await page.mouse.up();
-    await page.keyboard.press('v');
-    await expect.poll(readPage, { timeout: 30_000 }).toMatch(/Type here<\/p>/);
-    await select(page, frame.getByText('Type here', { exact: true }));
-    await page.getByTitle('Make component', { exact: true }).click();
-    await expect.poll(readComp, { timeout: 30_000 }).toMatch(/Type here/);
+    const { frame, readPage, readComp } = await makeTextMain(page, path.join(temp, 'projects', imported.id));
     await expect(async () => {
       await select(page, frame.getByText('Type here', { exact: true }).first());
-      await expect(page.getByTitle('Add variant', { exact: true })).toBeVisible({ timeout: 3000 });
+      await expect(page.getByTitle('Add property', { exact: true })).toBeVisible({ timeout: 3000 });
     }).toPass({ timeout: 60_000 });
-    await page.getByTitle('Add variant', { exact: true }).click();
+    await chooseVariant(page);
     await expect.poll(readComp, { timeout: 30_000 }).toMatch(/variant\?: 'Default' \| 'Variant2';/);
     await expect(frame.getByText('Type here', { exact: true })).toHaveCount(2, { timeout: 30_000 });
     const two = { page: await readPage(), comp: await readComp() };
 
+    await page.getByTestId('edit-variant-property').getByRole('button', { name: 'Close' }).click();
     // The set selected from its layer row: one property row with its values.
     const properties = page.getByTestId('set-properties');
     await expect(async () => {
@@ -694,7 +797,7 @@ test('V: the selected set lists its properties, a value renamed in the popover r
       await expect(properties).toBeVisible({ timeout: 3000 });
     }).toPass({ timeout: 60_000 });
     await expect(properties).toContainText('variant · Default, Variant2');
-    await page.screenshot({ path: info.outputPath('properties.png') });
+    await screenshot(app, page, info.outputPath('properties.png'));
 
     // The row opens "Edit variant property"; a value renamed there (Enter) is one gesture.
     await properties.getByText('variant · Default, Variant2').click();
@@ -702,7 +805,7 @@ test('V: the selected set lists its properties, a value renamed in the popover r
     await expect(popover).toBeVisible({ timeout: 5000 });
     await popover.getByLabel('Value Variant2', { exact: true }).fill('Large');
     await popover.getByLabel('Value Variant2', { exact: true }).press('Enter');
-    await page.screenshot({ path: info.outputPath('popover.png') });
+    await screenshot(app, page, info.outputPath('popover.png'));
     await expect.poll(readComp, { timeout: 30_000 }).toMatch(/variant\?: 'Default' \| 'Large';/);
     expect(await readComp()).toContain("{variant === 'Large' && ");
     await expect.poll(readPage, { timeout: 30_000 }).toMatch(/<P variant="Large" class="[^"]*" \/>/);
@@ -716,13 +819,19 @@ test('V: the selected set lists its properties, a value renamed in the popover r
     await expect.poll(readPage, { timeout: 30_000 }).toBe(two.page);
 
     // A variant selected: "Current variant" shows its value in place of the placed copy's settings.
+    // The new set starts collapsed when its frame was selected directly.
+    const setRow = page.getByTestId('layer-item').filter({ hasText: /^\s*P\s*$/ });
+    await setRow.hover();
+    const expand = setRow.getByRole('button', { name: 'Expand', exact: true });
+    if (await expand.isVisible()) await expand.click();
     const current = page.getByTestId('current-variant');
     await expect(async () => {
       await page.getByTestId('layer-item').filter({ hasText: /^\s*Variant2\s*$/ }).first().click();
       await expect(current.getByRole('textbox', { name: 'variant', exact: true })).toHaveValue('Variant2', { timeout: 3000 });
     }).toPass({ timeout: 60_000 });
+    await expect(properties).toContainText('variant · Default, Variant2');
     await expect(page.getByTestId('instance-settings')).toHaveCount(0);
-    await page.screenshot({ path: info.outputPath('current-variant.png') });
+    await screenshot(app, page, info.outputPath('current-variant.png'));
   } finally {
     await app?.close().catch(() => {});
     await fs.rm(temp, { recursive: true, force: true });
@@ -1417,6 +1526,149 @@ test('D3: a drag on an absolute element with no offset writes the new place, one
     await page.keyboard.press('ControlOrMeta+z');
     await expect.poll(readHome, { timeout: 30_000 }).toBe(homeBefore);
     await expect.poll(readComponent, { timeout: 30_000 }).toBe(componentBefore);
+  } catch (error) { await fail(app, temp, info, error); }
+  finally { await app?.close().catch(() => {}); await fs.rm(temp, { recursive: true, force: true, maxRetries: 10 }); }
+});
+
+async function selectPropertyLayer(page, main, kind) {
+  const button = page.getByTestId(`apply-${kind}-property`);
+  await expect(async () => {
+    await select(page, main);
+    await expect(page.getByTestId('component-block')).toBeVisible({ timeout: 3000 });
+    if (kind === 'boolean' && !await button.isVisible()) {
+      await page.getByText('Appearance', { exact: true }).click();
+    }
+    await expect(button).toBeVisible({ timeout: 3000 });
+  }).toPass({ timeout: 60_000 });
+  return button;
+}
+
+async function undoProperties(page, readComp, ...states) {
+  for (const source of states) {
+    await page.evaluate(() => document.activeElement?.blur?.());
+    await page.keyboard.press('ControlOrMeta+z');
+    await expect.poll(readComp, { timeout: 30_000 }).toBe(source);
+  }
+}
+
+test('P1: add a boolean, bind visibility, detach, remove and undo each change', async ({}, info) => {
+  const { temp, dir } = await projectWithButton();
+  let app;
+  try {
+    let page; ({ app, page } = await launch(setupEnv(temp)));
+    const imported = await importProjectFixture(page, 'Component pages P1', dir); page = imported.page;
+    const { main, readComp, readPage } = await makeTextMain(page, path.join(temp, 'projects', imported.id));
+    const plain = await readComp();
+    const placement = await readPage();
+    const block = page.getByTestId('component-block');
+    await selectPropertyLayer(page, main, 'boolean');
+    await block.getByTitle('Add property').click();
+    await page.getByRole('menuitem', { name: 'Boolean' }).click();
+    await expect(block).toContainText('Property1 · On', { timeout: 30_000 });
+    const editor = page.getByTestId('edit-boolean-property');
+    await expect(editor.getByLabel('Property name')).toHaveValue('Property1');
+    await screenshot(app, page, info.outputPath('editor.png'));
+    await editor.getByRole('button', { name: 'Close' }).click();
+    await expect.poll(readComp, { timeout: 30_000 }).toContain('Property1 = true');
+    const added = await readComp();
+    const apply = await selectPropertyLayer(page, main, 'boolean');
+    await apply.click();
+    await page.getByRole('menuitem', { name: 'Property1' }).click();
+    await expect.poll(readComp, { timeout: 30_000 }).toContain('{Property1 && <p');
+    const bound = await readComp();
+    await selectPropertyLayer(page, main, 'boolean');
+    await expect(apply).toHaveText('Property1');
+    await screenshot(app, page, info.outputPath('visibility.png'));
+    await apply.click();
+    await page.getByRole('menuitem', { name: 'Detach property' }).click();
+    await expect.poll(readComp, { timeout: 30_000 }).toBe(added);
+    await selectPropertyLayer(page, main, 'boolean');
+    await block.getByText('Property1 · On', { exact: true }).hover();
+    await block.getByLabel('Remove Property1').click();
+    await expect.poll(readComp, { timeout: 30_000 }).toBe(plain);
+    await undoProperties(page, readComp, added, bound, added, plain);
+    expect(await readPage()).toBe(placement);
+  } catch (error) { await fail(app, temp, info, error); }
+  finally { await app?.close().catch(() => {}); await fs.rm(temp, { recursive: true, force: true, maxRetries: 10 }); }
+});
+
+test('P2: create and bind text together, restore the literal on detach and undo each change', async ({}, info) => {
+  const { temp, dir } = await projectWithButton();
+  let app;
+  try {
+    let page; ({ app, page } = await launch(setupEnv(temp)));
+    const imported = await importProjectFixture(page, 'Component pages P2', dir); page = imported.page;
+    const { main, readComp, readPage } = await makeTextMain(page, path.join(temp, 'projects', imported.id));
+    const plain = await readComp();
+    const placement = await readPage();
+    const apply = await selectPropertyLayer(page, main, 'text');
+    await apply.click();
+    await page.getByRole('menuitem', { name: 'New property' }).click();
+    await expect.poll(readComp, { timeout: 30_000 }).toContain('{Property1}</p>');
+    const bound = await readComp();
+    expect(bound).toContain("Property1 = 'Type here'");
+    await selectPropertyLayer(page, main, 'text');
+    await expect(page.getByTestId('component-block')).toContainText('Property1 · Type here');
+    await expect(apply).toHaveText('Property1');
+    await expect(main).toHaveText('Type here');
+    await screenshot(app, page, info.outputPath('typography.png'));
+    await apply.click();
+    await page.getByRole('menuitem', { name: 'Detach property' }).click();
+    // Detach keeps the new property available for reuse. Only the literal changes back.
+    await expect.poll(readComp, { timeout: 30_000 }).toBe(bound.replace('{Property1}</p>', 'Type here</p>'));
+    await undoProperties(page, readComp, bound, plain);
+    expect(await readPage()).toBe(placement);
+  } catch (error) { await fail(app, temp, info, error); }
+  finally { await app?.close().catch(() => {}); await fs.rm(temp, { recursive: true, force: true, maxRetries: 10 }); }
+});
+
+test('N1: rename the main in the panel, update the tree and undo every file in one step', async ({}, info) => {
+  const { temp, dir } = await projectWithButton();
+  let app;
+  try {
+    let page; ({ app, page } = await launch(setupEnv(temp)));
+    const imported = await importProjectFixture(page, 'Component pages N1', dir); page = imported.page;
+    const project = path.join(temp, 'projects', imported.id);
+    const { main, readPage, readComp } = await makeTextMain(page, project);
+    const before = await readPage();
+    const component = await readComp();
+    const card = path.join(project, 'src/components/Card.astro');
+    const original = path.join(project, 'src/components/P.astro');
+    const missing = file => fs.stat(file).then(() => false, error => error.code === 'ENOENT');
+    const block = page.getByTestId('component-block');
+    const label = block.getByText('P', { exact: true });
+    await expect(async () => {
+      await select(page, main);
+      await expect(label).toBeVisible({ timeout: 3000 });
+    }).toPass({ timeout: 60_000 });
+    const rename = async name => {
+      await label.click();
+      const input = block.getByLabel('Component name');
+      await input.fill(name);
+      await input.press('Enter');
+    };
+    await rename('invalid');
+    await expect(block.getByRole('alert')).toContainText('uppercase');
+    await rename('Button');
+    await expect(block.getByRole('alert')).toContainText('Button');
+    expect(await readPage()).toBe(before);
+    expect(await readComp()).toBe(component);
+    await rename('Card');
+    await expect.poll(readPage, { timeout: 30_000 }).toContain("import Card from '../components/Card.astro';");
+    expect(await readPage()).toContain('// @sq-main Card\n');
+    expect(await readPage()).toContain('<Card class=');
+    expect(await fs.readFile(card, 'utf8')).toBe(component);
+    expect(await missing(original)).toBe(true);
+    const layers = () => page.getByTestId('layer-item').allInnerTexts();
+    await expect.poll(layers, { timeout: 30_000 }).toEqual(['div', 'Card']);
+    await screenshot(app, page, info.outputPath('renamed.png'));
+
+    await page.evaluate(() => document.activeElement?.blur?.());
+    await page.keyboard.press('ControlOrMeta+z');
+    await expect.poll(readPage, { timeout: 30_000 }).toBe(before);
+    expect(await readComp()).toBe(component);
+    expect(await missing(card)).toBe(true);
+    await expect.poll(layers, { timeout: 30_000 }).toEqual(['div', 'P']);
   } catch (error) { await fail(app, temp, info, error); }
   finally { await app?.close().catch(() => {}); await fs.rm(temp, { recursive: true, force: true, maxRetries: 10 }); }
 });

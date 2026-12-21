@@ -3,7 +3,7 @@ import { defineConfig, loadEnv, searchForWorkspaceRoot } from 'vite';
 import react from '@vitejs/plugin-react';
 import tailwindcss from '@tailwindcss/vite';
 import { fileURLToPath } from 'url';
-import { basename, dirname, resolve } from 'path';
+import { dirname, resolve } from 'path';
 import { existsSync, readFileSync, realpathSync } from 'fs';
 import { sqSourcePlugin } from './src/vite-plugin';
 
@@ -44,7 +44,7 @@ export default defineConfig(({ mode }) => {
     // server then rewrites the shared dep cache under a running server
     // (504 'Outdated Optimize Dep' → 'Failed to fetch dynamically imported
     // module' in tabs that cached the old ?v=). Key the cache by checkout.
-    cacheDir: resolve(__dirname, 'node_modules/.vite', basename(resolve(__dirname, '..'))),
+    cacheDir: resolve(__dirname, '.vite'),
     plugins: [react(), tailwindcss(), sqSourcePlugin()],
     resolve: {
       alias: {

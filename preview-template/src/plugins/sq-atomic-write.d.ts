@@ -3,4 +3,4 @@
 export const TMP_SUFFIX: string;
 
 export function discardTmp(tmp: string): void;
-export function writeFileAtomic(abs: string, data: string, encoding?: BufferEncoding): void;
+export function writeFileAtomic(abs: string, data: string, encoding?: BufferEncoding, beforeReplace?: () => void): void;

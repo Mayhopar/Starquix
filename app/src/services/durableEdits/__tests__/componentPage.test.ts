@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { COMPONENT_PAGES_DIR, componentPageScaffold, mainUsageOf, isComponentPageFile, planDetachComponent, planMakeComponentFromSource } from '../componentPage';
+import { planAddTextProperty, planBindBoolean, planBindText } from '../componentProperties';
+import { locationAt } from '../componentPageLayout';
 import { componentPageDisplayName, componentPageFileName } from '@/utils/componentPages';
 
 const PAGE = 'src/component-pages/ComponentPage1.astro';
@@ -62,6 +64,176 @@ describe('planDetachComponent', () => {
     expect(plan.componentDeleted).toBe(false);
     expect(plan.files.map(f => f.file)).toEqual([PAGE]);
     expect(plan.files[0].afterSource).toBe(source);
+  });
+
+  it.each([
+    ['semicolon-free import', "import P from '../components/P.astro'", '', '', true],
+    ['frontmatter reference', "import P from '../components/P.astro';", 'const widgets = [P];', '', false],
+    ['template reference', "import P from '../components/P.astro';", '', '<Widget item={P} />', false],
+    ['second binding', "import P from '../components/P.astro';", "import Copy from '../components/P.astro';", '<Copy />', false],
+    ['dynamic dependency', "import P from '../components/P.astro';", '', "{import('../components/P.astro?raw')}", false],
+  ] as const)('protects remaining dependencies after binding Text and detaching with a %s', (_, declaration, code, tail, deleted) => {
+    const made = planMakeComponentFromSource({ pageFile: PAGE, pageSource: '---\n---\n<p>Welcome</p>\n', tag: 'p', existingNames: [] });
+    const source = made.files[0].afterSource!;
+    const bound = planBindText({ componentSource: source, componentPath: made.componentPath, importers: [] },
+      { ...locationAt(source, source.indexOf('<p')), file: made.componentPath }, 'Label', true);
+    const pageSource = made.files[1].afterSource!
+      .replace("import P from '../components/P.astro';", [declaration, code].filter(Boolean).join('\n'))
+      .replace('<P />', '<P />' + tail);
+    const plan = planDetachComponent({ pageFile: PAGE, pageSource, componentSource: bound.files[0].afterSource!,
+      componentName: 'P', componentPath: made.componentPath, importedElsewhere: false });
+    const after = plan.files[0].afterSource!;
+    expect(after).toContain('<p>Welcome</p>' + tail);
+    expect(after).not.toContain('@sq-main');
+    if (code) expect(after).toContain(code);
+    if (code.includes('[P]') || tail.includes('{P}')) expect(after).toContain(declaration);
+    if (deleted) expect(after).not.toContain('P.astro');
+    expect(plan.componentDeleted).toBe(deleted);
+    expect(plan.files).toHaveLength(deleted ? 2 : 1);
+  });
+
+  it.each(['', "import P from '../other/P.astro';\n", "/*\nimport P from '../components/P.astro';\n*/\n"])(
+    'retains the file without a verified import of this path (%s)', header => {
+      const pageSource = '---\n// @sq-main P\n' + header + '---\n<P />';
+      const plan = planDetachComponent({ pageFile: PAGE, pageSource, componentName: 'P',
+        componentPath: 'src/components/P.astro', componentSource: '<p>Hello</p>', importedElsewhere: false });
+      expect(plan.componentDeleted).toBe(false);
+      expect(plan.files).toHaveLength(1);
+      expect(plan.files[0].afterSource).toBe('---\n' + header + '---\n<p>Hello</p>');
+    },
+  );
+
+  it('detaches the exact marked main, ignoring tag examples and longer component names', () => {
+    const source = '---\n// @sq-page-name Board\n---\n<Panel /><!-- <P /> --><p>Hello</p>\n';
+    const made = planMakeComponentFromSource({ pageFile: PAGE, pageSource: source, tag: 'p', existingNames: [] });
+    const pageSource = made.files[1].afterSource!;
+    expect(mainUsageOf(pageSource, 'P')).toMatchObject({ line: 6, column: 24 });
+    const plan = planDetachComponent({ pageFile: PAGE, pageSource, componentName: 'P',
+      componentPath: made.componentPath, componentSource: made.files[0].afterSource!, importedElsewhere: false });
+    expect(plan.files[0].afterSource).toBe(source);
+    expect(plan.componentDeleted).toBe(true);
+  });
+
+  it('leaves an earlier instance alone when detaching a legacy framed main', () => {
+    const pageSource = '<P />\n<div data-sq-set="P"><P /></div>\n';
+    const plan = planDetachComponent({ pageFile: PAGE, pageSource, componentName: 'P',
+      componentPath: 'src/components/P.astro', componentSource: '<p>Hello</p>', importedElsewhere: false });
+    expect(plan.files[0].afterSource).toBe('<P />\n<p>Hello</p>\n');
+    expect(plan.componentDeleted).toBe(false);
+  });
+
+  it('resolves bound defaults before discarding the component frontmatter', () => {
+    const componentSource = [
+      '---', '// @sq-props', 'interface Props {', '  class?: string;', '  show?: boolean;', '  label?: string;', '}',
+      "const { label = 'A --- B & C', show = true, class: className } = Astro.props;", '---',
+      '{show && <p class:list={["px-2", className]}>{label}</p>}', '',
+    ].join('\n');
+    const plan = planDetachComponent({ pageFile: PAGE, pageSource: '---\n// @sq-main P\n---\n<P class="absolute" />\n',
+      componentName: 'P', componentPath: 'src/components/P.astro', componentSource, importedElsewhere: true });
+    expect(plan.files[0].afterSource).toBe('---\n---\n<p class="px-2 absolute">A --- B &amp; C</p>\n');
+    expect(plan.files).toHaveLength(1);
+  });
+
+  it('preserves literal overrides on detach and refuses dynamic ones', () => {
+    const componentSource = [
+      '---', 'interface Props {', '  show?: boolean;', '  label?: string;', '}',
+      "const { label = 'Hello', show = true } = Astro.props;", '---',
+      '<div>{show && <p>{label}</p>}</div>',
+    ].join('\n');
+    const detach = (attrs: string) => planDetachComponent({
+      pageFile: PAGE, pageSource: `---\n// @sq-main P\n---\n<P ${attrs} />`,
+      componentName: 'P', componentPath: 'src/components/P.astro', componentSource, importedElsewhere: false,
+    });
+    expect(detach('show={false} label="Buy"').files[0].afterSource).toBe('---\n---\n<div>{false && <p>Buy</p>}</div>');
+    expect(() => detach('label={title}')).toThrow(/from code/);
+  });
+
+  it('detaches the last usage after Make, seeded Text and Boolean without losing the visible content', () => {
+    const pageSource = '---\n---\n<p class="text-xl absolute left-[3px]">Welcome &copy; --- &mdash; Sue</p>\n';
+    const made = planMakeComponentFromSource({ pageFile: PAGE, pageSource, tag: 'p', existingNames: [] });
+    const input = (componentSource: string) => ({ componentSource, componentPath: made.componentPath, importers: [] });
+    const at = (source: string) => ({ ...locationAt(source, source.indexOf('<p')), file: made.componentPath });
+    const added = planAddTextProperty(input(made.files[0].afterSource!), 'Label').files[0].afterSource!;
+    const text = planBindText(input(added), at(added), 'Label').files[0].afterSource!;
+    const componentSource = planBindBoolean(input(text), at(text), 'Show', true).files[0].afterSource!;
+    const plan = planDetachComponent({ pageFile: PAGE, pageSource: made.files[1].afterSource!, componentSource,
+      componentName: made.componentName, componentPath: made.componentPath, importedElsewhere: false });
+    expect(plan.files[0].afterSource).toBe(pageSource.replace('&copy;', '©').replace('&mdash;', '—'));
+    expect(plan.files[1]).toEqual({ file: made.componentPath, beforeSource: componentSource, afterSource: null });
+  });
+
+  it('materializes the only copy of mixed bound content and refuses unresolved inputs', () => {
+    const source = [
+      '---', '// @sq-props', 'interface Props {', '  class?: string;', '  Show?: boolean;', '  Label?: string;', '}',
+      "const { Label = 'Welcome', Show = true, class: className } = Astro.props;", '---',
+      '<div class:list={["px-2", className]}>{Show && <p>{Label}</p>}</div>',
+    ].join('\n');
+    const detach = (tag: string, componentSource = source) => planDetachComponent({
+      pageFile: PAGE, pageSource: `---\n// @sq-main P\nimport P from '../components/P.astro';\n---\n${tag}`,
+      componentName: 'P', componentPath: 'src/components/P.astro', componentSource, importedElsewhere: false,
+    });
+    const plan = detach('<P />');
+    expect(plan.files[0].afterSource).toBe('---\n---\n<div class="px-2"><p>Welcome</p></div>');
+    expect(plan.files[1]).toMatchObject({ beforeSource: source, afterSource: null });
+    expect(detach('<P Label="&copy; Tom &amp; Sue" class="bg-red-500" />').files[0].afterSource)
+      .toContain('<div class="px-2 bg-red-500"><p>© Tom &amp; Sue</p></div>');
+    expect(() => detach('<P />', source.replace("'Welcome'", 'getTitle()'))).toThrow();
+    expect(() => detach('<P />', source.replace('Show = true', 'Show = enabled'))).toThrow();
+    expect(() => detach('<P />', source.replace('{Label}', '{Label.toUpperCase()}'))).toThrow();
+    for (const tag of ['<P {Label} />', '<P {...props} />', '<P>Slot</P>', '<P title="Keep" />', '<P class={styles} />']) {
+      expect(() => detach(tag)).toThrow();
+    }
+  });
+
+  it('keeps marker-like lines in bound text when removing the final main', () => {
+    const text = 'Example:\n// @sq-main P\nEnd';
+    const made = planMakeComponentFromSource({ pageFile: PAGE, pageSource: `---\n---\n<p>${text}</p>\n`, tag: 'p', existingNames: [] });
+    const source = made.files[0].afterSource!;
+    const bound = planBindText({ componentSource: source, componentPath: made.componentPath, importers: [] },
+      { ...locationAt(source, source.indexOf('<p')), file: made.componentPath }, 'Label', true);
+    const plan = planDetachComponent({ pageFile: PAGE, pageSource: made.files[1].afterSource!,
+      componentSource: bound.files[0].afterSource!, componentName: made.componentName, componentPath: made.componentPath, importedElsewhere: false });
+    expect(plan.files[0].afterSource).toBe(`---\n---\n<p>${text}</p>\n`);
+  });
+
+  it.each([
+    '<textarea><script></textarea>', '<title><script></title>', '<textarea is:raw><!--</textarea>',
+    '<pre is:raw><script></pre>', '<div is:raw><!--</div>', '<span>İstanbul İstanbul</span><style></style>',
+    '<textarea>unfinished', '<script>unfinished', '<!-- unfinished',
+  ])('retains the binding and file when another usage follows %s', text => {
+    const pageSource = "---\n// @sq-main P\nimport P from '../components/P.astro';\n---\n<P />" + text + '<P />';
+    const plan = planDetachComponent({ pageFile: PAGE, pageSource, componentName: 'P',
+      componentPath: 'src/components/P.astro', componentSource: '<p>Welcome</p>', importedElsewhere: false });
+    expect(plan.componentDeleted).toBe(false);
+    expect(plan.files).toEqual([{ file: PAGE, beforeSource: pageSource, afterSource: pageSource.replace('<P />', '<p>Welcome</p>') }]);
+  });
+
+  it('never restores positioning classes inside raw examples', () => {
+    const componentSource = '<pre is:raw><p class:list={["px-2", className]}>Example</p></pre>';
+    const detach = (pageSource: string) => planDetachComponent({ pageFile: PAGE, pageSource, componentName: 'P',
+      componentPath: 'src/components/P.astro', componentSource, importedElsewhere: false });
+    expect(detach('<P />').files[0].afterSource).toBe(componentSource);
+    expect(() => detach('<P class="absolute" />')).toThrow(/forward classes/);
+  });
+
+  it('detaches the real main after a text example and leaves the example unchanged', () => {
+    const text = '<textarea><P /></textarea><pre is:raw><P /></pre>';
+    const pageSource = "---\n// @sq-main P\nimport P from '../components/P.astro';\n---\n" + text + '<P />';
+    const plan = planDetachComponent({ pageFile: PAGE, pageSource, componentName: 'P',
+      componentPath: 'src/components/P.astro', componentSource: '<p>Welcome</p>', importedElsewhere: false });
+    expect(plan.files[0].afterSource).toBe('---\n---\n' + text + '<p>Welcome</p>');
+    expect(plan.componentDeleted).toBe(true);
+  });
+
+  it.each(['Script', 'Style'])('keeps the marker, import and nested usage inside a %s component', wrapper => {
+    const pageSource = [
+      '---', '// @sq-main P', "import P from '../components/P.astro';",
+      `import ${wrapper} from '../components/${wrapper}.astro';`, '---', `<P /><${wrapper}><P /></${wrapper}>`,
+    ].join('\n');
+    const plan = planDetachComponent({ pageFile: PAGE, pageSource, componentName: 'P',
+      componentPath: 'src/components/P.astro', componentSource: '<p>Welcome</p>', importedElsewhere: false });
+    expect(plan.componentDeleted).toBe(false);
+    expect(plan.files).toEqual([{ file: PAGE, beforeSource: pageSource, afterSource: pageSource.replace('<P />', '<p>Welcome</p>') }]);
   });
 
   it('detaches one usage of several and keeps the import for the rest', () => {

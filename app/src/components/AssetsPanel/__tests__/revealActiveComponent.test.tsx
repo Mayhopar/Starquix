@@ -4,8 +4,12 @@
  * The Blog section: every card once, no folder per collection; moving a card
  * only reorganizes (folders are notes); Delete swaps the card in its lists.
  */
-import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { render, screen, fireEvent } from '@testing-library/react';
+import 'fake-indexeddb/auto';
+import { existsSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { afterEach, it, expect, vi, beforeEach } from 'vitest';
+import { cleanup, render, screen, fireEvent, waitFor } from '@testing-library/react';
+import { projectFsRuntime } from '@/test/projectFsRuntime';
 import * as Y from 'yjs';
 import { DEFAULT_CARD } from '@/utils/cardFields';
 import { IMPORTED_CARD } from '@/utils/__tests__/fixtures/cards';
@@ -28,7 +32,6 @@ const h = vi.hoisted(() => ({
 
 const comp = (name: string, path: string) => ({ name, path, source: 'user-project', html: '', category: 'Blog', props: [], slots: [], dependencies: [], pageTemplate: null });
 vi.mock('@/hooks/useLocalProjectPath', () => ({ useLocalProjectPath: () => 'wc://browser_abc' }));
-vi.mock('@/hooks/useComponentFileOps', () => ({ useComponentFileOps: () => ({ create: vi.fn(), rename: vi.fn(), remove: vi.fn(), promote: vi.fn() }) }));
 vi.mock('@/hooks/useComponentLibrary', () => ({
   useComponentLibrary: () => ({ builtIn: [], userProject: [comp('Hero', 'src/components/Hero.astro')], isLoading: false, error: null, refresh: () => {} }),
 }));
@@ -53,6 +56,7 @@ vi.mock('@/context/SelectionContext', () => ({
   useSelectedElement: () => ({}),
 }));
 vi.mock('@/components/LayersPanel/ElementsTree', () => ({ ElementsTree: () => <div data-testid="layers" /> }));
+vi.mock('../LocalMediaSection', () => ({ MediaSection: () => null }));
 vi.mock('@/hooks/useFolderManifest', () => ({
   useFolderManifest: () => ({ manifest: { version: 1, roots: ['f_sections'], folders: { f_sections: { name: 'Sections', children: ['comp:src/components/Hero.astro'] } } }, loaded: true, save: h.saveManifest, reload: vi.fn() }),
 }));
@@ -72,15 +76,58 @@ vi.mock('@/assets/icons', async (orig) => {
 
 import { AssetsPanel } from '../AssetsPanel';
 
-it('opening a component reveals its row and layer tree: every folder on its path expands', () => {
+beforeEach(() => {
   Element.prototype.scrollIntoView = vi.fn();
   const store = new Map<string, string>();
   vi.stubGlobal('localStorage', { getItem: (k: string) => store.get(k) ?? null, setItem: (k: string, v: string) => { store.set(k, String(v)); }, removeItem: (k: string) => { store.delete(k); }, clear: () => store.clear() });
+});
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+  vi.clearAllMocks();
+});
+
+it('opening a component reveals its row and layer tree: every folder on its path expands', () => {
   const { rerender } = render(<AssetsPanel activeComponentPath={null} onSelectComponent={vi.fn()} onClearComponent={vi.fn()} />);
   expect(screen.queryByTestId('layers')).toBeNull();
   expect(screen.queryByDisplayValue('Hero')).toBeNull(); // folder collapsed
   rerender(<AssetsPanel activeComponentPath="src/components/Hero.astro" onSelectComponent={vi.fn()} onClearComponent={vi.fn()} />);
   expect(screen.getByDisplayValue('Hero')).toBeTruthy();
   expect(screen.getByTestId('layers')).toBeTruthy();
-  vi.unstubAllGlobals();
+});
+
+it('refuses an imported Assets rename before history or folder changes, then allows retry after removing the import', async () => {
+  const hero = 'src/components/Hero.astro';
+  const banner = 'src/components/Banner.astro';
+  const page = 'src/pages/index.astro';
+  const original = "---\nimport Hero from '../components/Hero.astro';\n---\n<Hero />\n";
+  const component = '<section>Hero</section>\r\n';
+  const runtime = projectFsRuntime('browser_abc', { [hero]: component, [page]: original });
+  try {
+    render(<AssetsPanel activeComponentPath={hero} onSelectComponent={vi.fn()} onClearComponent={vi.fn()} />);
+    const rename = () => {
+      const input = screen.getByDisplayValue('Hero');
+      fireEvent.doubleClick(input);
+      fireEvent.change(input, { target: { value: 'Banner' } });
+      fireEvent.keyDown(input, { key: 'Enter' });
+    };
+    rename();
+    await waitFor(() => expect(h.toast.error).toHaveBeenCalledWith("Can't rename Hero: imported by src/pages/index.astro"));
+    expect(runtime.read(page)).toBe(original);
+    expect(runtime.read(hero)).toBe(component);
+    expect(existsSync(join(runtime.root, banner))).toBe(false);
+    expect(h.takeSnapshot).not.toHaveBeenCalled();
+    expect(h.saveManifest).not.toHaveBeenCalled();
+
+    writeFileSync(join(runtime.root, page), '<main />');
+    rename();
+    await waitFor(() => expect(h.saveManifest).toHaveBeenCalledTimes(1));
+    expect(h.takeSnapshot).toHaveBeenCalledTimes(1);
+    expect(h.saveManifest).toHaveBeenCalledWith({
+      version: 1, roots: ['f_sections'], folders: { f_sections: { name: 'Sections', children: [`comp:${banner}`] } },
+    }, h.snapshot);
+    expect(runtime.read(page)).toBe('<main />');
+    expect(runtime.read(banner)).toBe(component);
+    expect(existsSync(join(runtime.root, hero))).toBe(false);
+  } finally { runtime.close(); }
 });

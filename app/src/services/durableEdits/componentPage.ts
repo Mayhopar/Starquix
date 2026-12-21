@@ -18,12 +18,14 @@ import { getElementSource, readOpeningTag } from '@/vite-plugin/ast-updater';
 import { literalClass, locationAt, readOffset, splitPlace, withOffset } from './componentPageLayout';
 import { generateComponentName } from '@/store/serializeDrawnTree';
 import { COMPONENT_PAGES_DIR, COMPONENTS_DIR, PAGE_NAME_MARKER, componentPageFileName, isComponentFile, isComponentPageFile } from '@/utils/componentPages';
-import { localFetch } from '@/utils/sqLocalBase';
+import { scanTags, scanTemplate, splitFrontmatter } from '@/store/seo/astroScan';
+import { componentBindings, componentImporters, inlineComponentBindings, mayReferenceComponent, projectedComponentImporters } from './componentProperties';
 import { acceptFileChanges, finishAcceptedFiles } from './fileAcceptance';
 import { readProjectedSourceState } from './projectedSource';
 import { prepareSourceGesture } from './sourceGesture';
 import type { MutationSnapshot } from '@/store/documentMutation';
 
+export { componentImporters };
 export { COMPONENT_PAGES_DIR, isComponentPageFile } from '@/utils/componentPages';
 
 export interface MakeComponentPlanInput {
@@ -61,33 +63,25 @@ function frontmatterInsertAt(source: string): number | null {
 }
 
 function firstLocationOf(source: string, tag: string, file: string): SourceLocation {
-  const at = source.indexOf(`<${tag}`);
-  if (at === -1) throw new Error(`No <${tag}> in this component page`);
-  const before = source.slice(0, at);
-  const line = before.split('\n').length;
-  const column = at - (before.lastIndexOf('\n') + 1) + 1;
-  return { file, line, column };
+  const found = scanTags(source, splitFrontmatter(source)?.templateStart).find(t => t.name === tag);
+  if (!found) throw new Error(`No <${tag}> in this component page`);
+  return { ...locationAt(source, found.start), file };
 }
 
 /** Locate the marked main, or the first usage inside a legacy set. */
 export function mainUsageOf(pageSource: string, componentName: string): SourceLocation | null {
   if (!/^[A-Z][A-Za-z0-9]*$/.test(componentName)) return null;
-  const frontmatter = pageSource.match(/^---\n([\s\S]*?)\n?---(?:\n|$)/);
-  const usage = new RegExp(`<${componentName}(?=[\\s/>])`, 'g');
-  const bodyAt = frontmatter?.[0].length ?? 0;
-  if (frontmatter?.[1].split('\n').some(line => line.trim() === `// @sq-main ${componentName}`)) {
-    usage.lastIndex = bodyAt;
-    const match = usage.exec(pageSource);
-    return match ? locationAt(pageSource, match.index) : null;
-  }
-  const frames = /<div\b[^>]*\bdata-sq-set=(["'])([^"']*)\1[^>]*>/g;
-  frames.lastIndex = bodyAt;
-  for (const match of pageSource.matchAll(frames)) {
-    if (match[2] !== componentName) continue;
-    const frame = getElementSource(pageSource, locationAt(pageSource, match.index!));
-    usage.lastIndex = match.index! + match[0].length;
-    const found = usage.exec(pageSource);
-    if (found && found.index < frame.endOffset) return locationAt(pageSource, found.index);
+  const frontmatter = splitFrontmatter(pageSource);
+  const marked = frontmatter?.code.split('\n').some(line => line.trim() === `// @sq-main ${componentName}`);
+  const tags = scanTags(pageSource, frontmatter?.templateStart);
+  for (const tag of tags) {
+    if (tag.name !== componentName) continue;
+    if (marked) return locationAt(pageSource, tag.start);
+    for (let parent = tags[tag.parent]; parent; parent = tags[parent.parent]) {
+      if (parent.attrs.some(a => a.name === 'data-sq-set' && a.kind === 'quoted' && a.value === componentName)) {
+        return locationAt(pageSource, tag.start);
+      }
+    }
   }
   return null;
 }
@@ -129,7 +123,7 @@ export function planMakeComponentFromSource(input: MakeComponentPlanInput): Make
   return {
     componentName,
     componentPath,
-    usageLine: pageAfter.slice(0, pageAfter.indexOf(`<${componentName}`)).split('\n').length,
+    usageLine: firstLocationOf(pageAfter, componentName, pageFile).line,
     files: [
       { file: componentPath, beforeSource: null, afterSource: `---\n${made.frontmatter}---\n${made.markup}\n` },
       { file: pageFile, beforeSource: pageSource, afterSource: pageAfter },
@@ -191,7 +185,7 @@ export interface DetachComponentPlanInput {
   componentSource: string;
   /** True when a file OTHER than this page imports the component. */
   importedElsewhere: boolean;
-  /** Where the usage sits; defaults to its first occurrence in the page. */
+  /** Where the usage sits; defaults to the main, then the first usage. */
   line?: number;
   column?: number;
 }
@@ -204,7 +198,7 @@ export interface DetachComponentPlan {
 
 /** A component file's markup: everything after its frontmatter block. */
 const CLASS_PROP = 'const { class: className } = Astro.props;';
-const FORWARDED = /\sclass:list=\{\[("(?:[^"\\]|\\.)*"), className\]\}/;
+const FORWARDED = /^\sclass:list=\{\[("(?:[^"\\]|\\.)*"), className\]\}$/;
 
 /**
  * A new component's root forwards the `class` prop, so the page can place the
@@ -225,14 +219,37 @@ function forwardClass(markup: string): { markup: string; frontmatter: string; pl
 
 /** The inverse, for detach: the root gets its literal classes back, plus the place it stood at. */
 function unforwardClass(body: string, place: string): string {
-  return body.replace(FORWARDED, (_, own: string) => {
-    const classes = [JSON.parse(own) as string, place].filter(Boolean).join(' ');
-    return classes ? ` class="${classes}"` : '';
-  });
+  // A forwarding example inside raw text is not the root's class attribute.
+  const attr = scanTags(body)[0]?.attrs.find(a => a.name === 'class:list');
+  const forwarded = attr && FORWARDED.exec(body.slice(attr.start - 1, attr.end));
+  if (!attr || !forwarded) {
+    if (place) throw new Error('This component does not forward classes. Detach it in the Source tab');
+    return body;
+  }
+  const classes = [JSON.parse(forwarded[1]) as string, place].filter(Boolean).join(' ');
+  const literal = classes ? ' class="' + classes.replace(/"/g, '&quot;') + '"' : '';
+  return body.slice(0, attr.start - 1) + literal + body.slice(attr.end);
 }
 
 function componentBody(source: string): string {
-  return source.replace(/^---[\s\S]*?---\s*/, '').trim();
+  return source.slice(splitFrontmatter(source)?.templateStart ?? 0).trim();
+}
+
+/** Strip only a stand-alone default import from the expected file. A tag
+ * count alone misses e.g. const widgets = [P], <P.Icon /> and item={P}. */
+function withoutUnusedImport(header: string, template: string, input: DetachComponentPlanInput) {
+  const { componentName, pageFile, componentPath } = input;
+  const binding = componentBindings(header, pageFile, componentPath).find(b => b.name === componentName);
+  if (!binding || header[binding.start - 1] !== '\n') return header;
+  const declaration = header.slice(binding.start, binding.end);
+  const end = /^;?[ \t]*\n/.exec(header.slice(binding.end));
+  if (!end || !/^import[ \t]+[\w$]+[ \t]+from[ \t]*['"]/.test(declaration)) return header;
+
+  const without = header.slice(0, binding.start) + header.slice(binding.end + end[0].length);
+  const reference = new RegExp(`\\b${componentName}\\b`);
+  if (reference.test(without) || /\\u/.test(without + template)) return header;
+  if (template.includes('<' + componentName + '.') || (template.includes('{') && reference.test(template))) return header;
+  return without;
 }
 
 /**
@@ -245,41 +262,53 @@ export function planDetachComponent(input: DetachComponentPlanInput): DetachComp
   const { pageFile, pageSource, componentName, componentPath, componentSource } = input;
   if (!isComponentPageFile(pageFile)) throw new Error('Detach component is only available on a component page');
   if (!isComponentFile(componentPath)) throw new Error('That file is not a component');
-  if (!/^[A-Z]/.test(componentName)) throw new Error('That element is not a component');
+  if (!/^[A-Z][A-Za-z0-9]*$/.test(componentName)) throw new Error('That element is not a component');
   if (pageSource.includes('\r\n')) throw new Error('This component page uses Windows line endings — convert it to LF first');
 
-  const usage = new RegExp(`<${componentName}(?![\\w$])`).exec(pageSource);
+  const tags = scanTags(pageSource, splitFrontmatter(pageSource)?.templateStart);
+  const usage = tags.find(tag => tag.name === componentName);
   if (!usage) throw new Error(`${componentName} is not used on this component page`);
   const location = input.line
     ? { file: pageFile, line: input.line, column: input.column ?? 1 }
-    : firstLocationOf(pageSource, componentName, pageFile);
+    : mainUsageOf(pageSource, componentName) ?? locationAt(pageSource, usage.start);
   const span = getElementSource(pageSource, location);
+  const selected = tags.find(tag => tag.start === span.startOffset && tag.name === componentName);
+  if (!selected) throw new Error('Select the component again before detaching it');
 
-  const usageTag = readOpeningTag(span.source, { file: '', line: 1, column: 1 });
+  const usageClasses = selected.attrs.find(a => a.name === 'class')?.value ?? '';
   // A usage alone in its section: the whole section goes, and the element
   // stands where the section's place plus its own put it. A section in the
   // normal flow holds no place, so the element gets back only its own classes.
   let target = span;
-  let place = splitPlace(literalClass(usageTag) ?? '').place;
-  const frameAt = pageSource.lastIndexOf(`<div data-sq-set="${componentName}"`, span.startOffset);
-  if (frameAt !== -1) {
-    const frame = getElementSource(pageSource, { ...locationAt(pageSource, frameAt), file: pageFile });
+  let place = usageClasses;
+  const parent = tags[selected.parent];
+  if (parent?.attrs.some(a => a.name === 'data-sq-set' && a.kind === 'quoted' && a.value === componentName)) {
+    const frame = getElementSource(pageSource, locationAt(pageSource, parent.start));
     const frameTag = readOpeningTag(frame.source, { file: '', line: 1, column: 1 });
     const alone = frame.source.slice(frameTag.length, frame.source.lastIndexOf('</')).trim() === span.source.trim();
     if (frame.endOffset >= span.endOffset && alone) {
       const f = readOffset(literalClass(frameTag) ?? '');
       const u = readOffset(place);
-      if (f.x !== null || f.y !== null) place = withOffset('', (f.x ?? 0) + (u.x ?? 0), (f.y ?? 0) + (u.y ?? 0));
+      if (f.x !== null || f.y !== null) place = withOffset(place, (f.x ?? 0) + (u.x ?? 0), (f.y ?? 0) + (u.y ?? 0));
       target = frame;
     }
   }
-  let pageAfter = `${pageSource.slice(0, target.startOffset)}${unforwardClass(componentBody(componentSource), place)}${pageSource.slice(target.endOffset)}`;
-  const stillUsed = new RegExp(`<${componentName}(?![\\w$])`).test(pageAfter);
-  if (!stillUsed) {
-    pageAfter = pageAfter.replace(new RegExp(`^// @sq-main ${componentName}\\n`, 'gm'), '');
-    pageAfter = pageAfter.replace(new RegExp(`^import\\s+${componentName}\\s+from\\s+['"][^'"]+['"];\\n`, 'm'), '');
+  const body = componentBody(inlineComponentBindings(componentSource, selected));
+  let pageAfter = `${pageSource.slice(0, target.startOffset)}${unforwardClass(body, place)}${pageSource.slice(target.endOffset)}`;
+  const frontmatter = splitFrontmatter(pageAfter);
+  const remaining = scanTemplate(pageAfter, frontmatter?.templateStart);
+  const stillUsed = !remaining.complete || remaining.tags.some(tag => tag.name === componentName);
+  let removedImport = false;
+  if (!stillUsed && frontmatter) {
+    // Inlined text may itself contain a marker or an example import.
+    const template = pageAfter.slice(frontmatter.templateStart);
+    const header = pageAfter.slice(0, frontmatter.templateStart)
+      .replace(new RegExp(`^// @sq-main ${componentName}\\n`, 'gm'), '');
+    const cleaned = withoutUnusedImport(header, template, input);
+    removedImport = cleaned !== header;
+    pageAfter = cleaned + template;
   }
-  const componentDeleted = !input.importedElsewhere && !stillUsed;
+  const componentDeleted = removedImport && !input.importedElsewhere && !mayReferenceComponent(pageAfter, componentPath);
 
   return {
     componentDeleted,
@@ -288,15 +317,6 @@ export function planDetachComponent(input: DetachComponentPlanInput): DetachComp
       ...(componentDeleted ? [{ file: componentPath, beforeSource: componentSource, afterSource: null }] : []),
     ],
   };
-}
-
-/** Files that import `file` DIRECTLY, from the host's reverse import graph. */
-export async function componentImporters(projectPath: string, file: string): Promise<string[]> {
-  const params = new URLSearchParams({ path: projectPath, file });
-  const response = await localFetch(`/__sq/local/component-usages?${params}`);
-  if (!response.ok) throw new Error('Could not read the project imports');
-  const body = (await response.json()) as { importers?: unknown };
-  return Array.isArray(body.importers) ? body.importers.filter((f): f is string => typeof f === 'string') : [];
 }
 
 export interface DetachComponentGesture {
@@ -316,7 +336,6 @@ export async function detachComponentOnComponentPage(
   args: DetachComponentGesture,
 ): Promise<{ ok: true; componentDeleted: boolean } | { ok: false; reason: string }> {
   try {
-    const importers = await componentImporters(args.projectPath, args.componentPath);
     let plan!: DetachComponentPlan;
     // Read inside the acceptance slot, as make component does: earlier edits not on disk yet are included.
     const accepted = await acceptFileChanges(`wc://${args.projectId}`, async () => {
@@ -324,9 +343,13 @@ export async function detachComponentOnComponentPage(
       if (pageSource === null) throw new Error('This component page has no file yet');
       const componentSource = await readProjectedSourceState(args.projectId, args.componentPath);
       if (componentSource === null) throw new Error('That component has no file');
+      const componentName = args.componentPath.split('/').pop()!.replace(/\.astro$/, '');
+      const main = mainUsageOf(pageSource, componentName);
+      if (!main) throw new Error('Select the main component again before detaching it');
+      const importers = await projectedComponentImporters(args);
       plan = planDetachComponent({
         pageFile: args.pageFile, pageSource,
-        componentName: args.componentPath.split('/').pop()!.replace(/\.astro$/, ''),
+        componentName, line: main.line, column: main.column,
         componentPath: args.componentPath, componentSource,
         importedElsewhere: importers.some(file => file !== args.pageFile),
       });

@@ -158,14 +158,16 @@ function pickScoped(snapshot: UndoSnapshot): Partial<UndoSnapshot> {
   return out;
 }
 
-/**
- * task-133 Task 8: the past/future stacks hold TWO entry kinds —
- * - UndoSnapshot: doc state, restored via applySnapshot (unchanged behavior);
- * - StructuralUndoRecord: local-mode file writes, replayed through
- *   viteStructuralWriter (inverse ops on undo, forward ops on redo). These
- *   never touch the doc — there is no doc state for them.
- */
-export type UndoEntry = UndoSnapshot | StructuralUndoRecord;
+/** A file operation that owns its own acceptance. Reject on refusal. Unlike
+ * asset observers, these operations must finish before history can move. */
+export interface FileReplay {
+  reverse: () => Promise<void>;
+  forward: () => Promise<void>;
+  onSuccess?: () => void;
+}
+
+type FileReplayEntry = { fileReplay: FileReplay };
+export type UndoEntry = UndoSnapshot | StructuralUndoRecord | FileReplayEntry;
 
 interface UndoContextValue {
   canUndo: boolean;
@@ -181,6 +183,7 @@ interface UndoContextValue {
   attachFileRecords: (records: FileUndoRecord[]) => void;
   /** task-133 Task 8: push a local-mode structural file-write entry (mirrors takeSnapshot: clears redo). */
   pushStructuralUndo: PushStructuralUndo;
+  pushFileReplay: (fileReplay: FileReplay) => void;
 }
 
 const UndoContext = stableContext<UndoContextValue | null>('UndoContext', null);
@@ -1044,34 +1047,36 @@ export function UndoProvider({ children }: { children: ReactNode }) {
    */
   const stackGenerationRef = React.useRef(0);
 
+  const pushEntry = useCallback((entry: UndoEntry) => {
+    stackGenerationRef.current++;
+    setPast(prev => [...prev.slice(-(MAX_UNDO_STEPS - 1)), entry]);
+    setFuture([]);
+  }, []);
+
+  const pushFileReplay = useCallback((fileReplay: FileReplay) => pushEntry({ fileReplay }), [pushEntry]);
+
   const takeSnapshot = useCallback((assetSideEffect?: AssetSideEffect, commandType?: string, defer = false) => {
     // task-120 (7.1): known command types capture only the sections they can
     // touch; unknown/absent types capture everything (correctness fallback).
     const scope = commandType ? COMMAND_SNAPSHOT_SCOPES[commandType] : undefined;
     const snapshot = createSnapshot(scope);
     if (assetSideEffect) snapshot.assetSideEffect = assetSideEffect;
-    const commit = (acceptedSnapshot = snapshot) => {
-      stackGenerationRef.current++;
-      setPast(prev => [...prev.slice(-(MAX_UNDO_STEPS - 1)), acceptedSnapshot]);
-      setFuture([]);
-    };
+    const commit = (acceptedSnapshot = snapshot) => pushEntry(acceptedSnapshot);
     if (defer) return () => commit();
     // Calling takeSnapshot is intent to begin a gesture, not evidence that
     // storage accepted it. Dispatch claims this intent before entering the queue.
     pendingSnapshot.current = { snapshot, commit };
-  }, [createSnapshot]);
+  }, [createSnapshot, pushEntry]);
 
   /**
    * task-133 Task 8: push a structural file-write entry onto the SAME past
    * stack (mirrors takeSnapshot semantics: caps depth, clears redo).
    */
   const pushStructuralUndo = useCallback<PushStructuralUndo>((record) => {
-    stackGenerationRef.current++;
     // The page it was made on: its undo replays there from any page.
     const stamped = { ...record, origin: record.origin ?? captureLocalWriteOrigin(), selection: getSelectedKey() };
-    setPast(prev => [...prev.slice(-(MAX_UNDO_STEPS - 1)), stamped]);
-    setFuture([]);
-  }, []);
+    pushEntry(stamped);
+  }, [pushEntry]);
 
   // The next drag must read the bytes left by the preceding drag, even if its save is still pending.
   const priorPressRef = React.useRef<Promise<void> | null>(null);
@@ -1133,7 +1138,7 @@ export function UndoProvider({ children }: { children: ReactNode }) {
     setPast(prev => {
       if (prev.length === 0) return prev;
       // task-133 Task 8: fileRecords belong to doc snapshots only.
-      if (isStructuralUndoEntry(prev[prev.length - 1])) return prev;
+      if (!('sourceClasses' in prev[prev.length - 1])) return prev;
       const last = { ...prev[prev.length - 1], fileRecords: records };
       return [...prev.slice(0, -1), last];
     });
@@ -1150,10 +1155,36 @@ export function UndoProvider({ children }: { children: ReactNode }) {
    *  replay: it leaves the stack, so the next press reaches the one before (#20). */
   const refuseReplay = useCallback((entry: UndoEntry, dir: 'undo' | 'redo', error: unknown) => {
     const detail = error instanceof Error ? error.message : String(error);
-    const stale = /Source changed before acceptance/.test(detail);
+    const stale = !('fileReplay' in entry) && /Source changed before acceptance/.test(detail);
     if (stale) (dir === 'undo' ? setPast : setFuture)(prev => prev.filter(item => item !== entry));
     toast.error(`${dir === 'undo' ? 'Undo' : 'Redo'} was not saved: ${detail}${stale ? ' — the step was removed' : ''}`);
   }, []);
+
+  type Press = { dir: 'undo' | 'redo'; done: () => void; generation: number };
+  const pressesRef = React.useRef<Press[]>([]);
+
+  const replayFile = useCallback(async (entry: FileReplayEntry, dir: 'undo' | 'redo') => {
+    const generation = stackGenerationRef.current;
+    const { fileReplay } = entry;
+    try {
+      await (dir === 'undo' ? fileReplay.reverse() : fileReplay.forward());
+    } catch (error) {
+      refuseReplay(entry, dir, error);
+      return;
+    } finally {
+      // Only a press made after a newer edit should undo it. On refusal
+      // the original entry may still be further down the stack.
+      const queue = pressesRef.current;
+      while (queue.length && queue[0].generation < stackGenerationRef.current) queue.shift()!.done();
+    }
+    (dir === 'undo' ? setPast : setFuture)(entries => entries.filter(item => item !== entry));
+    if (generation === stackGenerationRef.current) {
+      if (dir === 'undo') setFuture(entries => [entry, ...entries]);
+      else setPast(entries => [...entries, entry]);
+    }
+    try { fileReplay.onSuccess?.(); }
+    catch (error) { console.error('[accepted file replay observer]', error); }
+  }, [refuseReplay]);
 
   const beginStructuralReplay = useCallback(async (entry: StructuralUndoRecord, dir: 'undo' | 'redo') => {
     // An intervening accepted edit must not have its cleared redo resurrected
@@ -1296,8 +1327,6 @@ export function UndoProvider({ children }: { children: ReactNode }) {
   // previous one LEFT (read after that render — replaying the same in-flight
   // entry twice would apply its inverse twice). A press resolves when its own
   // replay finished. A replay that did not apply ends the rest of its burst.
-  type Press = { dir: 'undo' | 'redo'; done: () => void };
-  const pressesRef = React.useRef<Press[]>([]);
   const replayingRef = React.useRef(false);
   const lastPressRef = React.useRef<{ dir: 'undo' | 'redo'; entry: unknown } | null>(null);
   const stacksRef = React.useRef({ past, future, generation: stackGenerationRef.current });
@@ -1315,19 +1344,20 @@ export function UndoProvider({ children }: { children: ReactNode }) {
     // it first: the same leave-the-view path the Assets panel uses when the open
     // page goes (requestPageView), so no empty file is written back and the row
     // stops being the active one.
-    if (!isStructuralUndoEntry(entry)) {
+    if ('sourceClasses' in entry) {
       const open = getLocalComponentViewFile();
       if (open && entry.fileChanges?.some(file => file.file === open && file.afterSource === null)) requestPageView();
     }
     // task-133 Task 8: structural entries replay file writes — never applySnapshot.
-    const run = isStructuralUndoEntry(entry) ? beginStructuralReplay(entry, press.dir) : replayClasses(entry, press.dir);
+    const run = 'fileReplay' in entry ? replayFile(entry, press.dir)
+      : isStructuralUndoEntry(entry) ? beginStructuralReplay(entry, press.dir) : replayClasses(entry, press.dir);
     void Promise.resolve(run).catch(() => {}).finally(() => {
       replayingRef.current = false;
       lastPressRef.current = { dir: press.dir, entry };
       press.done();
       setPressTick(t => t + 1);
     });
-  }, [beginStructuralReplay, replayClasses]);
+  }, [beginStructuralReplay, replayFile, replayClasses]);
   React.useEffect(() => {
     const last = lastPressRef.current;
     lastPressRef.current = null;
@@ -1344,7 +1374,7 @@ export function UndoProvider({ children }: { children: ReactNode }) {
     // A save can have resolved just before React renders the step it pushed.
     const rendered = stacksRef.current.generation === stackGenerationRef.current;
     if (rendered && !raw && !hasClassEditsInFlight(projectId)) {
-      pressesRef.current.push({ dir, done });
+      pressesRef.current.push({ dir, done, generation: stackGenerationRef.current });
       runNextPress();
       return;
     }
@@ -1353,7 +1383,7 @@ export function UndoProvider({ children }: { children: ReactNode }) {
       // A failed save, no-op or new file made no step. Never fall through to an unrelated edit.
       // A refused class edit (guard or acceptance) consumes the press for the same reason.
       if (!classSaved || (result && (!result.changed || result.created))) { done(); return; }
-      pressesRef.current.push({ dir, done });
+      pressesRef.current.push({ dir, done, generation: stackGenerationRef.current });
       setPressTick(t => t + 1);
     }, done);
   }), [runNextPress, doc]);
@@ -1374,7 +1404,7 @@ export function UndoProvider({ children }: { children: ReactNode }) {
   }, [past.length, future.length]);
 
   return (
-    <UndoContext.Provider value={{ canUndo, canRedo, undo, redo, takeSnapshot, claimSnapshot, createSnapshot, isUndoingRef, attachFileRecords, pushStructuralUndo }}>
+    <UndoContext.Provider value={{ canUndo, canRedo, undo, redo, takeSnapshot, claimSnapshot, createSnapshot, isUndoingRef, attachFileRecords, pushStructuralUndo, pushFileReplay }}>
       {children}
     </UndoContext.Provider>
   );

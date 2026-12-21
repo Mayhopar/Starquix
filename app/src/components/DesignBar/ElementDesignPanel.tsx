@@ -27,6 +27,8 @@ import { AppearanceBlock } from './blocks/AppearanceBlock';
 import { LayoutAppearanceBlock } from './blocks/LayoutAppearanceBlock';
 import { SpacingBlock } from './blocks/SpacingBlock';
 import { LinkBlock } from './blocks/LinkBlock';
+import { useContext } from 'react';
+import { PropertyControls } from './blocks/ComponentBlock';
 import { TypographyBlock } from './blocks/TypographyBlock';
 import { VideoBlock } from './blocks/VideoBlock';
 import { FillBlock } from './blocks/FillBlock';
@@ -132,6 +134,7 @@ export default function ElementDesignPanel({ design }: { design: ElementDesignBu
   } = design;
   // effectiveTagName comes from the selection descriptor (ledger tension #2 —
   // descriptor exposes the tag, the derived kind bools live in the bundle).
+  const propertyControls = useContext(PropertyControls);
   const { effectiveTagName } = useDesignBarContext()!.descriptor;
   const multi = design.multi?.sections;
   const show = (section: MultiSection) => !multi || multi.has(section);
@@ -259,7 +262,7 @@ export default function ElementDesignPanel({ design }: { design: ElementDesignBu
 
       {/* 5. Typography (only for text elements; in multi only when EVERY member is text — C3) */}
       {isTextElement && show('typography') && (
-        <ExpandableRow title="Typography" tags={<FieldBoundary field="classes">{pills(BLOCK_PATTERNS.typography)}</FieldBoundary>}>
+        <ExpandableRow title="Typography" right={!multi && propertyControls?.text} tags={<FieldBoundary field="classes">{pills(BLOCK_PATTERNS.typography)}</FieldBoundary>}>
           <BlockErrorBoundary blockName="Typography" resetKey={key}>
             {!multi && <FieldBoundary field="text"><ContentFieldPickerPair
               elementKey={key} filterTypes={['text', 'date']} autoFieldType="text"

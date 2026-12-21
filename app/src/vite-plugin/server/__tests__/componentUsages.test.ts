@@ -8,6 +8,7 @@ import { mkdtemp, rm, mkdir, writeFile } from 'fs/promises';
 import { tmpdir } from 'os';
 import * as path from 'path';
 import { findComponentUsages } from '../../project-fs';
+import { importGraph } from '../../../../../preview-template/src/plugins/sq-project-fs.js';
 
 let root: string;
 
@@ -53,6 +54,22 @@ afterAll(async () => {
 });
 
 describe('findComponentUsages', () => {
+  it('tracks direct literal dependencies despite comments, compact spacing, queries or dynamic syntax', async () => {
+    const files = [
+      ['src/pages/a.astro', "import P from /* copy */ '../components/P.astro';"],
+      ['src/pages/b.astro', "import P from'../components/P.astro';"],
+      ['src/pages/c.astro', "import code from '../components/P.astro?raw';"],
+      ['src/pages/d.astro', "{import('../components/P.astro#copy')}"],
+      ['src/pages/e.astro', "import '../components/\\x50.astro'"],
+      ['src/content/example.mdx', "import P from // copy\n '../components/P.astro'"],
+      ['src/components/index.ts', "export { default as P } from './P.astro'"],
+    ];
+    for (const [file, text] of files) await write(file, text);
+    await write('src/components/P.astro', '<p />');
+    await write('src/plugins/example.js', "const example = 'src/components/P.astro'; import P from './P.astro';");
+    expect(importGraph(root).get('src/components/P.astro')?.sort()).toEqual(files.map(([file]) => file).sort());
+  });
+
   it('resolves transitive imports up to the page', () => {
     const { usages } = findComponentUsages(root, 'src/components/FeaturedWork.astro');
     expect(usages).toEqual([

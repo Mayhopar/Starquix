@@ -10,6 +10,7 @@
  *
  * Request/response shapes are the pre-existing contracts, moved verbatim.
  */
+import { renameLocalComponent } from './sq-component-rename.js';
 import { createMutationReceipts } from './sq-mutation-receipts.js';
 import { withSourceFileLock, withSourceFileLocks } from './sq-file-write-lock.js';
 import { writeFileAtomic } from './sq-atomic-write.js';
@@ -22,7 +23,7 @@ import {
   readBinaryBody, createBundledAsset, listLocalAssets, resolveLocalAssetFile, writeLocalAsset, writeLocalContentAsset,
   writeLocalFontFile, mergeLocalFontCss, ensureLocalFontsLink, rebindLocalAsset, rebindToExisting,
   listLocalContentFiles, ensureSqComponent, writeLocalFile,
-  ComponentFileError, createComponentFile, renameComponentFile, deleteComponentFile,
+  ComponentFileError, createComponentFile, deleteComponentFile,
   moveComponentToSystemDir, SQ_INSERTABLE_COMPONENTS, assertLayoutName,
   readFolderManifest, writeFolderManifest, localFoldersFile, scanComponents, scanLayouts,
   extractFrontmatter, extractProps, extractSlots,
@@ -560,13 +561,13 @@ export function registerProjectFsRoutes(server, opts) {
       const dir = resolveRoot(req, body);
       const root = localRoot(dir, 'components');
       const rel = body.componentPath.replace(/^src\/components\//, '');
-      // Nothing repoints imports (#11): a rename would leave every importer pointing at a missing file.
-      const importers = importGraph(dir).get(path.posix.join('src/components', rel));
-      if (importers) throw new ComponentFileError(`Can't rename ${path.posix.basename(rel, '.astro')}: imported by ${importers.join(', ')}`, 409);
-      const nextPath = await renameComponentFile(root, rel, body.newName);
-      changed([unlink(path.posix.join('src/components', rel)), path.posix.join('src/components', nextPath)]);
+      // Only clients retaining file receipts for awaited replay can rewrite importers.
+      const { nextPath, importers, files } = await renameLocalComponent(
+        dir, root, rel, body.newName, body.expectedFiles, body.guardedHistory === true,
+      );
+      changed([unlink(path.posix.join('src/components', rel)), path.posix.join('src/components', nextPath), ...importers]);
       notify('sq:components-changed');
-      json(res, 200, { success: true, path: path.posix.join('src/components', nextPath) });
+      json(res, 200, { success: true, path: path.posix.join('src/components', nextPath), files });
     } catch (error) {
       fail(res, error);
     }

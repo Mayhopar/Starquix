@@ -13,7 +13,10 @@
 import { useCallback, useMemo } from 'react';
 import toast from 'react-hot-toast';
 import { useLocalProjectPath } from '@/hooks/useLocalProjectPath';
-import { layoutAstroSource } from '@/utils/astroAssetPaths';
+import { basenameFromAstroSource, layoutAstroSource } from '@/utils/astroAssetPaths';
+import type { FileReplay } from '@/context/UndoContext';
+import type { DurableFileChange } from '@/services/durableEdits/types';
+import { acquireStructuralWrite, releaseStructuralWrite } from '@/store/structuralWriteGuard';
 import { localFetch } from '../utils/sqLocalBase';
 import { acceptLayoutFileChange, acceptLayoutFileRestore, type LayoutFileSnapshot } from '@/services/durableEdits/layoutFileAcceptance';
 import { invertIdentityMaps } from '@/services/durableEdits/sourceIdentity';
@@ -39,6 +42,8 @@ export interface ComponentFileOps {
    *  keyed by path and must be repointed), or null on failure — a refusal
    *  (name taken, other files import it) toasts its reason. */
   rename: (componentPath: string, newName: string) => Promise<string | null>;
+  /** Local main component. Keep the server's exact file changes for guarded replay. */
+  renameWithHistory: (componentPath: string, newName: string) => Promise<FileReplay | null>;
   /** Delete. Returns the previous file contents for undo, or null on failure. */
   remove: (componentPath: string) => Promise<string | null>;
   /**
@@ -102,6 +107,23 @@ async function postJson(url: string, body: unknown, onRefused?: (reason: string)
   }
 }
 
+async function renameLocal(path: string, componentPath: string, newName: string,
+  onRefused: (reason: string) => void, history?: { guardedHistory: true; expectedFiles?: DurableFileChange[] }) {
+  await acquireStructuralWrite();
+  try {
+    await settleSourceWrites(projectIdFromPath(path));
+    const result = await postJson('/__sq/local/component-rename', { path, componentPath, newName, ...history }, onRefused);
+    if (!result || result.success === false || typeof result.path !== 'string' || !result.path) return null;
+    return { path: result.path, files: result.files };
+  } finally { releaseStructuralWrite(); }
+}
+
+function isRenameReceipt(files: unknown): files is DurableFileChange[] {
+  const valid = (source: unknown) => source === null || typeof source === 'string';
+  return Array.isArray(files) && files.length >= 2 && files.every(change =>
+    typeof change?.file === 'string' && valid(change.beforeSource) && valid(change.afterSource));
+}
+
 export function useComponentFileOps(): ComponentFileOps {
   const localPath = useLocalProjectPath();
 
@@ -115,13 +137,29 @@ export function useComponentFileOps(): ComponentFileOps {
   }, [localPath]);
 
   const rename = useCallback(async (componentPath: string, newName: string) => {
-    if (localPath) await settleSourceWrites(projectIdFromPath(localPath));
-    const r = localPath
-      ? await postJson('/__sq/local/component-rename', { path: localPath, componentPath, newName }, toast.error)
-      : await postJson('/__sq/rename-component', { componentPath, newName }, toast.error);
-    if (!r) return null;
-    const nextPath = typeof r.path === 'string' ? r.path : null;
-    return nextPath;
+    if (localPath) return (await renameLocal(localPath, componentPath, newName, toast.error))?.path ?? null;
+    const r = await postJson('/__sq/rename-component', { componentPath, newName }, toast.error);
+    return typeof r?.path === 'string' ? r.path : null;
+  }, [localPath]);
+
+  const renameWithHistory = useCallback(async (componentPath: string, newName: string) => {
+    const oldName = basenameFromAstroSource(componentPath);
+    if (!localPath || !oldName) return null;
+    const result = await renameLocal(localPath, componentPath, newName, toast.error, { guardedHistory: true });
+    if (!result) return null;
+    const { path, files } = result;
+    const replay = async (undo: boolean) => {
+      // Never fall back to an unguarded inverse on an older project runtime.
+      if (!isRenameReceipt(files)) throw new Error('Missing file changes for this component rename.');
+      const expected = undo ? files.map(({ file, beforeSource, afterSource }) =>
+        ({ file, beforeSource: afterSource, afterSource: beforeSource })) : files;
+      const name = undo ? oldName : newName;
+      let reason = `Could not rename to “${name}”.`;
+      const moved = await renameLocal(localPath, undo ? path : componentPath, name, message => { reason = message; },
+        { guardedHistory: true, expectedFiles: expected });
+      if (!moved) throw new Error(reason);
+    };
+    return { reverse: () => replay(true), forward: () => replay(false) };
   }, [localPath]);
 
   const remove = useCallback(async (componentPath: string) => {
@@ -184,7 +222,7 @@ export function useComponentFileOps(): ComponentFileOps {
   }, [localPath]);
 
   return useMemo(
-    () => ({ create, rename, remove, promote, createLayout, deleteLayout, inlineDeleteLayout, restoreFiles }),
-    [create, rename, remove, promote, createLayout, deleteLayout, inlineDeleteLayout, restoreFiles],
+    () => ({ create, rename, renameWithHistory, remove, promote, createLayout, deleteLayout, inlineDeleteLayout, restoreFiles }),
+    [create, rename, renameWithHistory, remove, promote, createLayout, deleteLayout, inlineDeleteLayout, restoreFiles],
   );
 }

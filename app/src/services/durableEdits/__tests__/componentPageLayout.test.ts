@@ -48,7 +48,7 @@ describe('Make component keeps the place on the page', () => {
     expect(plan.files.find(f => f.file === plan.componentPath)!.afterSource)
       .toBe('---\nconst { class: className } = Astro.props;\n---\n<p class:list={["w-[269px] h-[101px]", className]}>Type here</p>\n');
     expect(plan.files.find(f => f.file === PAGE)!.afterSource)
-      .toBe("---\nimport P from '../components/P.astro';\n---\n<div data-sq-set=\"P\" class=\"absolute left-[24px] top-[44px]\">\n  <P class=\"absolute left-[16px] top-[16px]\" />\n</div>\n");
+      .toBe("---\n// @sq-main P\nimport P from '../components/P.astro';\n---\n<P class=\"absolute left-[40px] top-[60px]\" />\n");
   });
   it('detach returns the page bytes, place included', () => {
     const plan = make();

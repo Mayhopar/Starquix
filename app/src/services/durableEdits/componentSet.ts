@@ -16,9 +16,10 @@
  */
 import type { SourceLocation } from '@/bridge/types';
 import type { DurableFileChange } from './types';
-import { getElementSource, readOpeningTag } from '@/vite-plugin/ast-updater';
+import { applySplices, scanTags, splitFrontmatter, type Splice } from '@/store/seo/astroScan';
+import { getElementSource } from '@/vite-plugin/ast-updater';
 import { isComponentFile, isComponentPageFile } from '@/utils/componentPages';
-import { SET_GAP, literalClass, locationAt, readOffset, rewriteOpeningTag, splitPlace, withOffset } from './componentPageLayout';
+import { SET_GAP, readOffset, withOffset } from './componentPageLayout';
 import { acceptFileChanges, finishAcceptedFiles } from './fileAcceptance';
 import { readProjectedSourceState } from './projectedSource';
 import { prepareSourceGesture } from './sourceGesture';
@@ -47,16 +48,18 @@ function nextVariantName(taken: readonly string[]): string {
   for (let n = 2; ; n++) if (!taken.includes(`Variant${n}`)) return `Variant${n}`;
 }
 
-function splitFile(source: string): { frontmatter: string; body: string } {
-  const fence = source.match(/^---\n([\s\S]*?)\n?---\n?/);
-  return fence ? { frontmatter: fence[1], body: source.slice(fence[0].length) } : { frontmatter: '', body: source };
-}
-
 /** A plain component's source → a set with `Default` and one more variant. Pure. */
 function makeSetSource(componentSource: string): { source: string; added: string } {
-  const { frontmatter, body } = splitFile(componentSource);
+  const fence = splitFrontmatter(componentSource);
+  const frontmatter = fence?.code ?? '';
+  const body = componentSource.slice(fence?.templateStart ?? 0);
   const own = frontmatter.split('\n').filter(line => line.trim() && line.trim() !== CLASS_PROP);
-  if (/\b(?:interface|type)\s+Props\b|Astro\.props/.test(own.join('\n'))) {
+  // A main may already have Boolean or Text fields created by the editor.
+  // Extend only our own scaffold and keep refusing arbitrary authored Props.
+  const editable = /^\/\/ @sq-props\ninterface Props \{$/m.test(frontmatter)
+    && /^const \{ .*class: className \} = Astro\.props;$/m.test(frontmatter)
+    && !/^\s*variant\??:/m.test(frontmatter);
+  if (!editable && /\b(?:interface|type)\s+Props\b|Astro\.props/.test(own.join('\n'))) {
     throw new Error('This component already has its own properties in code. Add its variants in the Source tab for now');
   }
   const root = body.trim();
@@ -64,7 +67,10 @@ function makeSetSource(componentSource: string): { source: string; added: string
     throw new Error('A set needs a component with one top layer. Group its layers first');
   }
   const added = 'Variant2';
-  const head = [
+  const head = editable ? frontmatter
+    .replace('// @sq-props\ninterface Props {', "interface Props {\n  variant?: 'Default' | 'Variant2';")
+    .replace(/^const \{ (?=.*class: className \} = Astro\.props;$)/m, "const { variant = 'Default', ")
+    : [
     ...own,
     'interface Props {',
     `  variant?: 'Default' | '${added}';`,
@@ -77,7 +83,7 @@ function makeSetSource(componentSource: string): { source: string; added: string
 
 /** A set's source with a copy of the variant holding `from`, under a new value
  *  of its first property (`Variant2`, `Variant3`, …). Pure. */
-function addVariantSource(componentSource: string, from: Record<string, string>): { source: string; added: string; values: Record<string, string> } {
+function addVariantSource(componentSource: string, from: Record<string, string>): { source: string; added: string } {
   const [first] = readSetProperties(componentSource);
   const variant = readSetVariants(componentSource).find(v => Object.keys(v.values).every(name => v.values[name] === from[name]));
   if (!variant) throw new Error(`This set has no variant named ${Object.values(from).join(', ')}`);
@@ -87,7 +93,7 @@ function addVariantSource(componentSource: string, from: Record<string, string>)
   const end = element.endOffset + 1;
   const values = { ...variant.values, [first.name]: added };
   const withBranch = `${componentSource.slice(0, end)}\n{${testsText(Object.entries(values))}${element.source}}${componentSource.slice(end)}`;
-  return { source: withUnionValue(withBranch, first.name, added), added, values };
+  return { source: withUnionValue(withBranch, first.name, added), added };
 }
 
 export interface AddVariantPlanInput {
@@ -114,60 +120,80 @@ export function planAddVariant(input: AddVariantPlanInput): AddVariantPlan {
   if (!isComponentPageFile(pageFile)) throw new Error('Variants are added on a component page');
   if (!isComponentFile(componentPath)) throw new Error('That file is not a component');
   if (usage.file !== pageFile) throw new Error('Select the component on its component page to add a variant');
-  const usageSpan = getElementSource(pageSource, usage);
-  const usageTag = readOpeningTag(usageSpan.source, { file: '', line: 1, column: 1 });
-  if (!usageTag.startsWith(`<${componentName}`)) throw new Error('Select the component itself to add a variant');
+  // The AST updater normalizes CRLF offsets. Never apply them to the original bytes.
+  if (pageSource.includes('\r\n') || componentSource.includes('\r\n')) throw new Error('Convert the page and component to LF before adding variants');
+  const span = getElementSource(pageSource, usage);
+  const tags = scanTags(pageSource, splitFrontmatter(pageSource)?.templateStart);
+  const tag = tags.find(t => t.start === span.startOffset && t.name === componentName);
+  if (!tag || (tag.selfClosing ? tag.openEnd : tag.close?.end) !== span.endOffset) {
+    throw new Error('Select the component itself to add a variant');
+  }
+  const properties = readSetProperties(componentSource);
+  const first = !properties.length;
+  const key = properties[0]?.name ?? 'variant';
+  const attr = tag.attrs.find(a => a.name === key);
+  const classes = tag.attrs.find(a => a.name === 'class');
+  const quoted = (a: typeof classes) => a?.kind === 'quoted' && /["']/.test(pageSource[a.end - 1]);
+  if (tag.attrs.some(a => a.kind === 'spread' || a.name === 'class:list' || a.name === 'className')
+    || new Set(tag.attrs.map(a => a.name)).size !== tag.attrs.length
+    || (classes && !quoted(classes)) || (attr && (first || !quoted(attr)))) {
+    throw new Error('This placement has conflicting or dynamic attributes. Add the variant in the Source tab');
+  }
+
+  // Clone the entire usage, including slot content and overrides. Only edit the
+  // selected variant axis and positioning, using offsets relative to the copy.
+  const copy = (value: string, x: number, y: number) => {
+    const edits: Splice[] = [];
+    let extra = '';
+    for (const [field, name, text] of [[attr, key, value], [classes, 'class', withOffset(classes?.value ?? '', x, y)]] as const) {
+      if (field) {
+        const end = field.end - tag.start - 1;
+        edits.push({ start: end - field.value.length, end, text });
+      } else extra += ` ${name}="${text}"`;
+    }
+    const at = componentName.length + 1;
+    return applySplices(span.source, [...edits, { start: at, end: at, text: extra }]);
+  };
   const step = Math.round(rendered.height) + SET_GAP;
-  const place = (x: number, y: number) => withOffset('', x, y);
-  const indent = pageSource.slice(pageSource.lastIndexOf('\n', usageSpan.startOffset - 1) + 1, usageSpan.startOffset).match(/^\s*/)![0];
-  // The section that holds the usage, when it sits in one: it grows by one variant.
-  const frameAt = pageSource.lastIndexOf(`<div data-sq-set="${componentName}"`, usageSpan.startOffset);
-  const growFrame = (pageAfter: string) => frameAt === -1 ? pageAfter
-    : rewriteOpeningTag(pageAfter, { ...locationAt(pageAfter, frameAt), file: pageFile }, tag =>
-      tag.replace(/\bh-\[(\d+)px\]/, (_, h: string) => `h-[${Number(h) + step}px]`));
-
-  if (variantNames(componentSource).length === 0 && frameAt !== -1) {
-    const made = makeSetSource(componentSource);
-    const at = readOffset(literalClass(usageTag) ?? '');
-    const x = at.x ?? Math.round(rendered.x), y = at.y ?? Math.round(rendered.y);
-    const two = `<${componentName} variant="Default" class="${place(x, y)}" />\n${indent}<${componentName} variant="${made.added}" class="${place(x, y + step)}" />`;
-    return {
-      added: made.added,
-      files: [
-        { file: componentPath, beforeSource: componentSource, afterSource: made.source },
-        { file: pageFile, beforeSource: pageSource, afterSource: growFrame(`${pageSource.slice(0, usageSpan.startOffset)}${two}${pageSource.slice(usageSpan.endOffset)}`) },
-      ],
-    };
+  const at = readOffset(classes?.value ?? '');
+  const x = at.x ?? Math.round(rendered.x), y = at.y ?? Math.round(rendered.y);
+  const indent = pageSource.slice(pageSource.lastIndexOf('\n', tag.start - 1) + 1, tag.start).match(/^\s*/)![0];
+  const parent = tags[tag.parent];
+  const framed = parent?.attrs.some(a => a.name === 'data-sq-set' && a.kind === 'quoted' && a.value === componentName);
+  const edits: Splice[] = [];
+  if (framed) {
+    const frameClass = parent.attrs.find(a => a.name === 'class' && a.kind === 'quoted');
+    if (frameClass) edits.push({ ...frameClass, text: pageSource.slice(frameClass.start, frameClass.end)
+      .replace(/\bh-\[(\d+)px\]/, (_, h: string) => `h-[${Number(h) + step}px]`) });
   }
 
-  // A usage with no section around it (a page made before sections): build the section.
-  if (variantNames(componentSource).length === 0) {
+  if (first) {
     const made = makeSetSource(componentSource);
-    const at = readOffset(splitPlace(literalClass(usageTag) ?? '').place);
     const frame = withOffset(`w-[${Math.round(rendered.width) + SET_GAP * 2}px] h-[${Math.round(rendered.height) * 2 + SET_GAP * 3}px]`,
-      (at.x ?? Math.round(rendered.x)) - SET_GAP, (at.y ?? Math.round(rendered.y)) - SET_GAP);
-    const set = [
-      `<div data-sq-set="${componentName}" class="${frame}">`,
-      `${indent}  <${componentName} variant="Default" class="${place(SET_GAP, SET_GAP)}" />`,
-      `${indent}  <${componentName} variant="${made.added}" class="${place(SET_GAP, SET_GAP + step)}" />`,
-      `${indent}</div>`,
-    ].join('\n');
+      x - SET_GAP, y - SET_GAP);
+    const text = framed
+      ? `${copy('Default', x, y)}\n${indent}${copy(made.added, x, y + step)}`
+      : [
+        `<div data-sq-set="${componentName}" class="${frame}">`,
+        `${indent}  ${copy('Default', SET_GAP, SET_GAP)}`,
+        `${indent}  ${copy(made.added, SET_GAP, SET_GAP + step)}`,
+        `${indent}</div>`,
+      ].join('\n');
+    edits.push({ start: tag.start, end: span.endOffset, text });
     return {
       added: made.added,
       files: [
         { file: componentPath, beforeSource: componentSource, afterSource: made.source },
-        { file: pageFile, beforeSource: pageSource, afterSource: `${pageSource.slice(0, usageSpan.startOffset)}${set}${pageSource.slice(usageSpan.endOffset)}` },
+        { file: pageFile, beforeSource: pageSource, afterSource: applySplices(pageSource, edits) },
       ],
     };
   }
 
-  const from = readUsageValues(usageTag, readSetProperties(componentSource));
+  const from = readUsageValues(pageSource.slice(tag.start, tag.openEnd), properties);
   if (!from) throw new Error('This variant gets its values from code. Add the variant in the Source tab');
   const next = addVariantSource(componentSource, from);
-  const at = readOffset(literalClass(usageTag) ?? '');
-  const values = Object.entries(next.values).map(([name, value]) => `${name}="${value}"`).join(' ');
-  const copy = `<${componentName} ${values} class="${place(at.x ?? Math.round(rendered.x), (at.y ?? Math.round(rendered.y)) + step)}" />`;
-  const pageAfter = growFrame(`${pageSource.slice(0, usageSpan.endOffset)}\n${indent}${copy}${pageSource.slice(usageSpan.endOffset)}`);
+  edits.push({ start: span.endOffset, end: span.endOffset, text: `\n${indent}${copy(next.added, x, y + step)}` });
+  const pageAfter = applySplices(pageSource, edits);
   return {
     added: next.added,
     files: [

@@ -8,6 +8,7 @@
     "build": "tsc && vite build",
     "preview": "vite preview",
     "test": "vitest",
+    "test:worktree": "NODE_ENV=test vitest run --configLoader runner",
     "test:run": "vitest run && npm run lint:test-coverage && npm run lint:ui-consistency && npm run lint:durable-mutations",
     "test:coverage": "vitest run --coverage",
     "lint:test-coverage": "node scripts/lint-test-coverage.mjs",

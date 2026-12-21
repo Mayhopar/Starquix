@@ -30,7 +30,7 @@ it('writes the component file and rewrites the page in one accepted revision', a
   expect(result).toMatchObject({ ok: true, componentName: 'Section', componentPath: 'src/components/Section.astro' });
   await flushDurableSourceWritesThrough(projectId, 1);
   expect(runtime.read('src/components/Section.astro')).toBe('---\nconst { class: className } = Astro.props;\n---\n<section class:list={["p-4", className]}>\n  <p>Card</p>\n</section>\n');
-  expect(runtime.read(PAGE)).toBe("---\nimport Section from '../components/Section.astro';\n---\n<div data-sq-set=\"Section\">\n  <Section />\n</div>\n<p>Plain</p>\n");
+  expect(runtime.read(PAGE)).toBe("---\n// @sq-main Section\nimport Section from '../components/Section.astro';\n---\n<Section />\n<p>Plain</p>\n");
   expect(await db.durableEdits.count()).toBe(1);
 });
 
@@ -101,7 +101,14 @@ it('detach after make restores the page bytes and removes the component file', a
   expect(await db.durableEdits.count()).toBe(2);
 });
 
-it('detach keeps the component file when another file imports it', async () => {
+it.each([
+  "import Section from '../components/Section.astro';",
+  "import Section from /* copy */ '../components/Section.astro';",
+  "import Section from'../components/Section.astro';",
+  "import code from '../components/Section.astro?raw';",
+  "const direction = 'from'; import Section from '../components/Section.astro';",
+  "const direction = 'from'; const Section = (await import('../components/Section.astro')).default;",
+])('detach keeps the component file for a site import %s', async declaration => {
   const made = await makeComponentOnComponentPage({
     projectId, pageFile: PAGE, tag: 'section', existingNames: [],
     location: { file: PAGE, line: 3, column: 1 },
@@ -109,7 +116,8 @@ it('detach keeps the component file when another file imports it', async () => {
   expect(made.ok).toBe(true);
   await flushDurableSourceWritesThrough(projectId, 1);
   mkdirSync(join(runtime.root, 'src/pages'), { recursive: true });
-  writeFileSync(join(runtime.root, 'src/pages/index.astro'), "---\nimport Section from '../components/Section.astro';\n---\n<Section />\n");
+  const site = ['---', declaration, '---', declaration.includes('?raw') ? '<pre>{code}</pre>' : '<Section />', ''].join('\n');
+  writeFileSync(join(runtime.root, 'src/pages/index.astro'), site);
 
   const result = await detachComponentOnComponentPage({
     projectId, projectPath: runtime.root, pageFile: PAGE, componentPath: 'src/components/Section.astro',
@@ -117,5 +125,33 @@ it('detach keeps the component file when another file imports it', async () => {
   expect(result).toEqual({ ok: true, componentDeleted: false });
   await flushDurableSourceWritesThrough(projectId, 2);
   expect(runtime.read(PAGE)).toBe(SOURCE);
+  expect(runtime.read('src/pages/index.astro')).toBe(site);
   expect(runtime.read('src/components/Section.astro')).toContain('<section class:list={["p-4", className]}>');
+});
+
+it.each([
+  ["import Copy from /* copy */ '../components/Section.astro';", false],
+  ["import code from'../components/Section.astro?raw';", false],
+  ["const direction = 'from'; import Copy from '../components/Section.astro';", false],
+  ["const direction = 'from'; const Copy = (await import('../components/Section.astro')).default;", false],
+  ["const direction = 'from'; import Copy from '@/components/\\u0053ection.astro';", false],
+  ["import Copy from '../components/Other.astro';", true],
+] as const)('detach checks a pending site edit before accepting deletion for %s', async (declaration, deleted) => {
+  const made = await makeComponentOnComponentPage({
+    projectId, pageFile: PAGE, tag: 'section', existingNames: [], location: { file: PAGE, line: 3, column: 1 },
+  });
+  expect(made.ok).toBe(true);
+  await flushDurableSourceWritesThrough(projectId, 1);
+  const file = 'src/pages/index.astro';
+  const site = ['---', declaration, '---', declaration.includes('?raw') ? '<pre>{code}</pre>' : '<Copy />'].join('\n');
+  await acceptFileChanges(`wc://${projectId}`, [{ file, beforeSource: null, afterSource: site }]);
+  expect(() => runtime.read(file)).toThrow();
+  const componentPath = 'src/components/Section.astro';
+  const result = await detachComponentOnComponentPage({ projectId, projectPath: runtime.root, pageFile: PAGE, componentPath });
+  expect(result).toEqual({ ok: true, componentDeleted: deleted });
+  await flushDurableSourceWritesThrough(projectId, 3);
+  expect(runtime.read(file)).toBe(site);
+  expect(runtime.read(PAGE)).toBe(SOURCE);
+  if (deleted) expect(() => runtime.read(componentPath)).toThrow();
+  else expect(runtime.read(componentPath)).toContain('<section');
 });
