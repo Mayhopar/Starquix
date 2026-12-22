@@ -36,6 +36,12 @@ const rendered = { x: 40, y: 60, width: 100, height: 40 };
 describe('planAddVariant', () => {
   const first = () => planAddVariant({ pageFile: PAGE, pageSource: page, componentName: 'P', componentPath: COMP, componentSource: plain, usage: { file: PAGE, line: 4, column: 1 }, rendered });
 
+  it('keeps existing Default and Variant2 sets on their original naming scheme', () => {
+    const plan = planAddVariant({ pageFile: PAGE, pageSource: page.replace('<P ', '<P variant="Variant2" '),
+      componentName: 'P', componentPath: COMP, componentSource: ONE, usage: { file: PAGE, line: 4, column: 1 }, rendered });
+    expect(plan.added).toBe('Variant3');
+  });
+
   it('keeps editor-created fields and defaults when Variant is added last', () => {
     const source = plain.replace('const { class:', `// @sq-props
 interface Props {
@@ -47,8 +53,8 @@ const { label = 'Hello', show = true, class:`);
     const plan = planAddVariant({ pageFile: PAGE, pageSource: page, componentName: 'P', componentPath: COMP,
       componentSource: source, usage: { file: PAGE, line: 4, column: 1 }, rendered });
     const set = plan.files[0].afterSource!;
-    expect(variantNames(set)).toEqual(['Default', 'Variant2']);
-    expect(set).toContain("variant = 'Default', label = 'Hello', show = true, class: className");
+    expect(variantNames(set)).toEqual(['Version1', 'Version2']);
+    expect(set).toContain("variant = 'Version1', label = 'Hello', show = true, class: className");
     expect(set).toContain('  show?: boolean;\n  label?: string;');
     expect(set.match(/interface Props/g)).toHaveLength(1);
   });
@@ -74,10 +80,10 @@ const { label = 'Hello', show = true, class:`);
     expect(set.afterSource!.match(/\{Show && <span>\{Label\}<\/span>\}/g)).toHaveLength(2);
     const copy = (variant: string, dy: number) =>
       `<P variant="${variant}" Label="Buy" Show={false} class="bg-red-500 absolute left-[${framed ? 3 : 16}px] top-[${(framed ? 60 : 16) + dy}px]">${slot}</P>`;
-    expect(board.afterSource).toContain(copy('Default', 0));
-    expect(board.afterSource).toContain(copy('Variant2', 56));
-    const next = add(board.afterSource!, set.afterSource!, copy('Variant2', 56));
-    expect(next.files[1].afterSource).toContain(copy('Variant3', 112));
+    expect(board.afterSource).toContain(copy('Version1', 0));
+    expect(board.afterSource).toContain(copy('Version2', 56));
+    const next = add(board.afterSource!, set.afterSource!, copy('Version2', 56));
+    expect(next.files[1].afterSource).toContain(copy('Version3', 112));
   });
 
   it.each(['<Panel />', '<P class={classes} />', '<P {...props} />', '<P variant="Other" />',
@@ -94,17 +100,19 @@ const { label = 'Hello', show = true, class:`);
 
   it('makes a set from a plain main component, as Figma does', () => {
     const plan = first();
-    expect(plan.added).toBe('Variant2');
+    expect(plan.added).toBe('Version2');
+    expect(plan.addedUsage).toEqual({ file: PAGE, line: 6, column: 3 });
     expect(plan.files.find(f => f.file === COMP)!.afterSource).toBe([
       '---',
+      '// @sq-versions',
       'interface Props {',
-      "  variant?: 'Default' | 'Variant2';",
+      "  variant?: 'Version1' | 'Version2';",
       '  class?: string;',
       '}',
-      "const { variant = 'Default', class: className } = Astro.props;",
+      "const { variant = 'Version1', class: className } = Astro.props;",
       '---',
-      `{variant === 'Default' && <p class:list={["w-[100px] h-[40px]", className]}>Type here</p>}`,
-      `{variant === 'Variant2' && <p class:list={["w-[100px] h-[40px]", className]}>Type here</p>}`,
+      `{variant === 'Version1' && <p class:list={["w-[100px] h-[40px]", className]}>Type here</p>}`,
+      `{variant === 'Version2' && <p class:list={["w-[100px] h-[40px]", className]}>Type here</p>}`,
       '',
     ].join('\n'));
     expect(plan.files.find(f => f.file === PAGE)!.afterSource).toBe([
@@ -112,8 +120,8 @@ const { label = 'Hello', show = true, class:`);
       "import P from '../components/P.astro';",
       '---',
       '<div data-sq-set="P" class="w-[132px] h-[128px] absolute left-[24px] top-[44px]">',
-      '  <P variant="Default" class="absolute left-[16px] top-[16px]" />',
-      '  <P variant="Variant2" class="absolute left-[16px] top-[72px]" />',
+      '  <P variant="Version1" class="absolute left-[16px] top-[16px]" />',
+      '  <P variant="Version2" class="absolute left-[16px] top-[72px]" />',
       '</div>',
       '<p>Note</p>',
       '',
@@ -126,8 +134,8 @@ const { label = 'Hello', show = true, class:`);
     expect(plan.files.find(f => f.file === PAGE)!.afterSource).toBe([
       '---', "import P from '../components/P.astro';", '---',
       '<div data-sq-set="P" class="w-[132px] h-[128px] absolute left-[24px] top-[44px]">',
-      '  <P variant="Default" class="absolute left-[16px] top-[16px]" />',
-      '  <P variant="Variant2" class="absolute left-[16px] top-[72px]" />',
+      '  <P variant="Version1" class="absolute left-[16px] top-[16px]" />',
+      '  <P variant="Version2" class="absolute left-[16px] top-[72px]" />',
       '</div>', '',
     ].join('\n'));
   });
@@ -138,18 +146,19 @@ const { label = 'Hello', show = true, class:`);
     const pageSource = set.files.find(f => f.file === PAGE)!.afterSource!;
     const plan = planAddVariant({ pageFile: PAGE, pageSource, componentName: 'P', componentPath: COMP, componentSource,
       usage: { file: PAGE, line: 6, column: 3 }, rendered: { x: 16, y: 72, width: 100, height: 40 } });
-    expect(plan.added).toBe('Variant3');
+    expect(plan.added).toBe('Version3');
+    expect(plan.addedUsage).toEqual({ file: PAGE, line: 7, column: 3 });
     const after = plan.files.find(f => f.file === COMP)!.afterSource!;
-    expect(variantNames(after)).toEqual(['Default', 'Variant2', 'Variant3']);
-    expect(after).toContain("  variant?: 'Default' | 'Variant2' | 'Variant3';");
+    expect(variantNames(after)).toEqual(['Version1', 'Version2', 'Version3']);
+    expect(after).toContain("  variant?: 'Version1' | 'Version2' | 'Version3';");
     expect(plan.files.find(f => f.file === PAGE)!.afterSource).toBe([
       '---',
       "import P from '../components/P.astro';",
       '---',
       '<div data-sq-set="P" class="w-[132px] h-[184px] absolute left-[24px] top-[44px]">',
-      '  <P variant="Default" class="absolute left-[16px] top-[16px]" />',
-      '  <P variant="Variant2" class="absolute left-[16px] top-[72px]" />',
-      '  <P variant="Variant3" class="absolute left-[16px] top-[128px]" />',
+      '  <P variant="Version1" class="absolute left-[16px] top-[16px]" />',
+      '  <P variant="Version2" class="absolute left-[16px] top-[72px]" />',
+      '  <P variant="Version3" class="absolute left-[16px] top-[128px]" />',
       '</div>',
       '<p>Note</p>',
       '',
@@ -157,11 +166,11 @@ const { label = 'Hello', show = true, class:`);
   });
 
   it('copies the variant that was selected, edits included', () => {
-    const componentSource = first().files.find(f => f.file === COMP)!.afterSource!.replace("'Variant2' && <p class:list={[\"w-[100px] h-[40px]\"", "'Variant2' && <p class:list={[\"w-[100px] h-[40px] bg-black\"");
+    const componentSource = first().files.find(f => f.file === COMP)!.afterSource!.replace("'Version2' && <p class:list={[\"w-[100px] h-[40px]\"", "'Version2' && <p class:list={[\"w-[100px] h-[40px] bg-black\"");
     const pageSource = first().files.find(f => f.file === PAGE)!.afterSource!;
     const plan = planAddVariant({ pageFile: PAGE, pageSource, componentName: 'P', componentPath: COMP, componentSource,
       usage: { file: PAGE, line: 6, column: 3 }, rendered: { x: 16, y: 72, width: 100, height: 40 } });
-    expect(plan.files.find(f => f.file === COMP)!.afterSource).toContain(`{variant === 'Variant3' && <p class:list={["w-[100px] h-[40px] bg-black", className]}>Type here</p>}`);
+    expect(plan.files.find(f => f.file === COMP)!.afterSource).toContain(`{variant === 'Version3' && <p class:list={["w-[100px] h-[40px] bg-black", className]}>Type here</p>}`);
   });
 
   it('refuses a component with its own props, a site page and a multi-root component', () => {

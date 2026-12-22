@@ -4,8 +4,8 @@
  * A set is ONE component file whose variants are each their own markup, chosen
  * by the typed `variant` prop:
  *
- *   {variant === 'Default' && <button class:list={["…", className]}>…</button>}
- *   {variant === 'Variant2' && <button class:list={["…", className]}>…</button>}
+ *   {variant === 'Version1' && <button class:list={["…", className]}>…</button>}
+ *   {variant === 'Version2' && <button class:list={["…", className]}>…</button>}
  *
  * so every layer of every variant is an ordinary authored element the existing
  * writers edit, and a variant may differ in structure as well as in classes.
@@ -19,11 +19,11 @@ import type { DurableFileChange } from './types';
 import { applySplices, scanTags, splitFrontmatter, type Splice } from '@/store/seo/astroScan';
 import { getElementSource } from '@/vite-plugin/ast-updater';
 import { isComponentFile, isComponentPageFile } from '@/utils/componentPages';
-import { SET_GAP, readOffset, withOffset } from './componentPageLayout';
+import { locationAt, SET_GAP, readOffset, withOffset } from './componentPageLayout';
 import { acceptFileChanges, finishAcceptedFiles } from './fileAcceptance';
 import { readProjectedSourceState } from './projectedSource';
 import { prepareSourceGesture } from './sourceGesture';
-import { readSetProperties, readSetVariants, readUsageValues, testsText, withUnionValue } from './componentSetProperties';
+import { VERSION_SET_MARKER, readSetProperties, readSetVariants, readUsageValues, testsText, withUnionValue } from './componentSetProperties';
 import type { MutationSnapshot } from '@/store/documentMutation';
 
 const CLASS_PROP = 'const { class: className } = Astro.props;';
@@ -44,11 +44,12 @@ export function variantRootNames(componentSource: string): Map<string, string> {
   return new Map(readSetVariants(componentSource).map(v => [`${v.root.line}:${v.root.column}`, v.name]));
 }
 
-function nextVariantName(taken: readonly string[]): string {
-  for (let n = 2; ; n++) if (!taken.includes(`Variant${n}`)) return `Variant${n}`;
+function nextVariantName(taken: readonly string[], versioned: boolean): string {
+  const prefix = versioned ? 'Version' : 'Variant';
+  for (let n = 2; ; n++) if (!taken.includes(`${prefix}${n}`)) return `${prefix}${n}`;
 }
 
-/** A plain component's source → a set with `Default` and one more variant. Pure. */
+/** A plain component's source → a set with `Version1` and one more variant. Pure. */
 function makeSetSource(componentSource: string): { source: string; added: string } {
   const fence = splitFrontmatter(componentSource);
   const frontmatter = fence?.code ?? '';
@@ -66,19 +67,19 @@ function makeSetSource(componentSource: string): { source: string; added: string
   if (getElementSource(root, { file: '', line: 1, column: 1 }).endOffset !== root.length) {
     throw new Error('A set needs a component with one top layer. Group its layers first');
   }
-  const added = 'Variant2';
+  const added = 'Version2';
   const head = editable ? frontmatter
-    .replace('// @sq-props\ninterface Props {', "interface Props {\n  variant?: 'Default' | 'Variant2';")
-    .replace(/^const \{ (?=.*class: className \} = Astro\.props;$)/m, "const { variant = 'Default', ")
+    .replace('// @sq-props\ninterface Props {', "interface Props {\n  variant?: 'Version1' | 'Version2';")
+    .replace(/^const \{ (?=.*class: className \} = Astro\.props;$)/m, "const { variant = 'Version1', ")
     : [
     ...own,
     'interface Props {',
-    `  variant?: 'Default' | '${added}';`,
+    `  variant?: 'Version1' | '${added}';`,
     '  class?: string;',
     '}',
-    "const { variant = 'Default', class: className } = Astro.props;",
+    "const { variant = 'Version1', class: className } = Astro.props;",
   ].join('\n');
-  return { source: `---\n${head}\n---\n{variant === 'Default' && ${root}}\n{variant === '${added}' && ${root}}\n`, added };
+  return { source: `---\n${VERSION_SET_MARKER}\n${head}\n---\n{variant === 'Version1' && ${root}}\n{variant === '${added}' && ${root}}\n`, added };
 }
 
 /** A set's source with a copy of the variant holding `from`, under a new value
@@ -87,7 +88,7 @@ function addVariantSource(componentSource: string, from: Record<string, string>)
   const [first] = readSetProperties(componentSource);
   const variant = readSetVariants(componentSource).find(v => Object.keys(v.values).every(name => v.values[name] === from[name]));
   if (!variant) throw new Error(`This set has no variant named ${Object.values(from).join(', ')}`);
-  const added = nextVariantName(first.values);
+  const added = nextVariantName(first.values, componentSource.startsWith(`---\n${VERSION_SET_MARKER}\n`));
   const element = getElementSource(componentSource, variant.root);
   if (componentSource[element.endOffset] !== '}') throw new Error('This variant is written in a form the editor does not add to. Add the variant in the Source tab');
   const end = element.endOffset + 1;
@@ -108,7 +109,7 @@ export interface AddVariantPlanInput {
   rendered: { x: number; y: number; width: number; height: number };
 }
 
-export interface AddVariantPlan { added: string; files: DurableFileChange[] }
+export interface AddVariantPlan { added: string; addedUsage: SourceLocation; files: DurableFileChange[] }
 
 /**
  * Plan "Add variant". On a plain main component it makes the set (frame plus
@@ -160,6 +161,12 @@ export function planAddVariant(input: AddVariantPlanInput): AddVariantPlan {
   const indent = pageSource.slice(pageSource.lastIndexOf('\n', tag.start - 1) + 1, tag.start).match(/^\s*/)![0];
   const parent = tags[tag.parent];
   const framed = parent?.attrs.some(a => a.name === 'data-sq-set' && a.kind === 'quoted' && a.value === componentName);
+  const addedLocation = (source: string, value: string): SourceLocation => {
+    const addedTag = scanTags(source, splitFrontmatter(source)?.templateStart).find(t =>
+      t.name === componentName && t.attrs.some(a => a.name === key && a.value === value));
+    if (!addedTag) throw new Error('Could not locate the added variant');
+    return { ...locationAt(source, addedTag.start), file: pageFile };
+  };
   const edits: Splice[] = [];
   if (framed) {
     const frameClass = parent.attrs.find(a => a.name === 'class' && a.kind === 'quoted');
@@ -172,19 +179,21 @@ export function planAddVariant(input: AddVariantPlanInput): AddVariantPlan {
     const frame = withOffset(`w-[${Math.round(rendered.width) + SET_GAP * 2}px] h-[${Math.round(rendered.height) * 2 + SET_GAP * 3}px]`,
       x - SET_GAP, y - SET_GAP);
     const text = framed
-      ? `${copy('Default', x, y)}\n${indent}${copy(made.added, x, y + step)}`
+      ? `${copy('Version1', x, y)}\n${indent}${copy(made.added, x, y + step)}`
       : [
         `<div data-sq-set="${componentName}" class="${frame}">`,
-        `${indent}  ${copy('Default', SET_GAP, SET_GAP)}`,
+        `${indent}  ${copy('Version1', SET_GAP, SET_GAP)}`,
         `${indent}  ${copy(made.added, SET_GAP, SET_GAP + step)}`,
         `${indent}</div>`,
       ].join('\n');
     edits.push({ start: tag.start, end: span.endOffset, text });
+    const pageAfter = applySplices(pageSource, edits);
     return {
       added: made.added,
+      addedUsage: addedLocation(pageAfter, made.added),
       files: [
         { file: componentPath, beforeSource: componentSource, afterSource: made.source },
-        { file: pageFile, beforeSource: pageSource, afterSource: applySplices(pageSource, edits) },
+        { file: pageFile, beforeSource: pageSource, afterSource: pageAfter },
       ],
     };
   }
@@ -196,6 +205,7 @@ export function planAddVariant(input: AddVariantPlanInput): AddVariantPlan {
   const pageAfter = applySplices(pageSource, edits);
   return {
     added: next.added,
+    addedUsage: addedLocation(pageAfter, next.added),
     files: [
       { file: componentPath, beforeSource: componentSource, afterSource: next.source },
       { file: pageFile, beforeSource: pageSource, afterSource: pageAfter },
@@ -211,7 +221,7 @@ export interface AddVariantGesture extends Omit<AddVariantPlanInput, 'pageSource
 /** The gesture: both files are ONE accepted revision, so one undo step. */
 export async function addVariantOnComponentPage(
   args: AddVariantGesture,
-): Promise<{ ok: true; added: string } | { ok: false; reason: string }> {
+): Promise<{ ok: true; added: string; addedUsage: SourceLocation } | { ok: false; reason: string }> {
   try {
     // Planned inside the acceptance slot, as make component does: earlier edits
     // not on disk yet are included, and the scanned usage is mapped through them.
@@ -227,7 +237,7 @@ export async function addVariantOnComponentPage(
       return plan.files;
     }, undefined, () => {}, args.snapshot);
     void finishAcceptedFiles(accepted);
-    return { ok: true, added: plan.added };
+    return { ok: true, added: plan.added, addedUsage: plan.addedUsage };
   } catch (error) {
     return { ok: false, reason: error instanceof Error ? error.message : String(error) };
   }

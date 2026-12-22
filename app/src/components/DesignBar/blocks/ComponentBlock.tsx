@@ -75,7 +75,6 @@ interface ComponentBlockProps {
   scan: unknown;
   /** A selected placement creates a set or copies a variant. A frame adds a property. */
   onAddVariant?: () => Promise<void>;
-  openVariant?: boolean;
   /** A root can remount between the source write and the placement rescan. */
   pendingEditor?: string;
   onEditorChange?: (name: string | null) => void;
@@ -132,7 +131,7 @@ function ComponentName({ target: { componentPath }, usage, onRenamed, existingNa
   </>;
 }
 
-export const ComponentBlock: FC<ComponentBlockProps> = ({ target, scan, onAddVariant, openVariant, usage, pendingEditor, onEditorChange, onRenamed, existingNames }) => {
+export const ComponentBlock: FC<ComponentBlockProps> = ({ target, scan, onAddVariant, usage, pendingEditor, onEditorChange, onRenamed, existingNames }) => {
   const [menuOpen, setMenuOpen] = useState(false);
   const trigger = useRef<HTMLButtonElement>(null);
   const { projectId, componentPath } = target;
@@ -142,7 +141,7 @@ export const ComponentBlock: FC<ComponentBlockProps> = ({ target, scan, onAddVar
   }, [projectId, componentPath]);
   const [loaded, reload] = useLoaded(load, scan);
   const change = usePropertyGesture(target, reload, usage);
-  const [localEditor, setLocalEditor] = useState<string | null>(openVariant ? 'variant' : null);
+  const [localEditor, setLocalEditor] = useState<string | null>(null);
   const editing = pendingEditor ?? localEditor;
   const setEditing = (name: string | null) => {
     setLocalEditor(name);
@@ -182,6 +181,11 @@ export const ComponentBlock: FC<ComponentBlockProps> = ({ target, scan, onAddVar
   return (
     <div data-testid="component-block" className="pb-2 border-b border-stroke">
       <ComponentName key={componentPath} target={target} usage={usage} onRenamed={onRenamed} existingNames={existingNames} />
+      {onAddVariant && (
+        <Button variant="ghost" size="md" onClick={() => void onAddVariant()}>
+          <PlusIcon className="w-4 h-4" /> Add variant
+        </Button>
+      )}
       <div data-testid="set-properties">
         <Row title="Properties" hover={false} className="pl-1 pr-0" right={
           <Button variant="ghost" size="md" iconOnly ref={trigger} title="Add property" aria-label="Add property"
@@ -198,7 +202,7 @@ export const ComponentBlock: FC<ComponentBlockProps> = ({ target, scan, onAddVar
         {properties.map(p => (
           <Row key={p.name} ref={p.name === editing ? anchor : undefined} size="sm" selected={p.name === editing}
             left={[{ type: 'icon', icon: propertyIcons[p.kind] }]}
-            title={<>{p.name}<span className="text-text-secondary"> · {propertySummary(p)}</span></>}
+            title={<>{p.kind === 'variant' ? p.displayName ?? p.name : p.name}<span className="text-text-secondary"> · {propertySummary(p)}</span></>}
             onClick={() => setEditing(p.name)}
             right={[
               { type: 'custom', unboxed: true, showOnHover: true, node: (
