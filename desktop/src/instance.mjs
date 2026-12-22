@@ -19,13 +19,15 @@ async function listFiles(root, dir) {
 
 /** OUR files under <project>/.sq/ (the astro wrapper config is written by
  *  wrapper.mjs). Rewritten on every open = self-healing. */
-export async function installSqFiles(templateDir, projectDir) {
+export async function installSqFiles(templateDir, projectDir, { userFiles = true } = {}) {
   const files = [...await listFiles(templateDir, 'src'), ...await listFiles(templateDir, 'public')].filter((f) => SQ_FILES.test(f));
   for (const rel of files) {
     const to = path.join(projectDir, '.sq', rel);
     await fs.mkdir(path.dirname(to), { recursive: true });
     await fs.copyFile(path.join(templateDir, rel), to);
   }
+  // userFiles false (a user's repo, packages/starquix): .sq/ stays out of their git; nothing of theirs is written.
+  if (!userFiles) { await fs.writeFile(path.join(projectDir, '.sq/.gitignore'), '*\n'); return; }
   const names = await fs.readdir(projectDir);
   if (!USER_CONFIG_FILES.some((f) => names.includes(f))) await fs.writeFile(path.join(projectDir, 'astro.config.mjs'), MINIMAL_CONFIG);
   // Astro 6 auto-generates collections from src/content/<dir> only once a content config exists (Astro 4 needed none).

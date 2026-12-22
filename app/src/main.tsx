@@ -12,8 +12,9 @@ import './styles/globals.css';
 
 // The packaged desktop app (starquix://) counts feature use on our own collector; the web demo keeps Plausible page views,
 // with the URL scrubbed before it leaves (utils/analyticsUrl.ts): one editor page, no project ids, paths or pairing codes.
+// Repo mode (npx starquix, services/repoMode.ts) runs on the user's machine against their repo: no analytics at all.
 if (location.protocol === 'starquix:') startNumbers();
-else init({ domain: 'starquix.netlify.app', transformRequest: payload => ({ ...payload, u: analyticsUrl(payload.u) }) });
+else if (import.meta.env.VITE_SQ_REPO !== '1') init({ domain: 'starquix.netlify.app', transformRequest: payload => ({ ...payload, u: analyticsUrl(payload.u) }) });
 
 // `starquix-mcp pair` opens the app with ?mcp=<code>; park it before React mounts.
 adoptCodeFromUrl();

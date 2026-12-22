@@ -116,7 +116,7 @@ export async function bootBudget(projectDir) {
 }
 /** `bootMs`: the startup deadline; without it, as long as a project of this size may take (bootBudget). */
 export function createInstance({ projectId, lease, projectDir, templateDir, depsDir,
-  onState = () => {}, runnerFile = RUNNER, bootMs, spares = false }) {
+  onState = () => {}, runnerFile = RUNNER, bootMs, spares = false, repo = false }) {
   const token = randomBytes(32).toString('hex');
   const abort = new AbortController(); const first = deferred();
   void first.promise.catch(() => {});
@@ -126,19 +126,25 @@ export function createInstance({ projectId, lease, projectDir, templateDir, deps
   const raw = privateFetch(token, abort.signal);
   const loop = (async () => {
     try {
-      // First open of a site that declares more than the shared runtime: install its extras once.
-      const missing = await missingPackages(projectDir, depsDir);
-      if (missing.length) publish({ phase: 'starting', detail: `Installing ${missing.map(([name]) => name).join(', ')}` });
-      const extras = await installPackages(projectDir, missing, { npmCli: path.join(depsDir, 'npm/bin/npm-cli.js'), signal: abort.signal });
-      await linkNodeModules(projectDir, depsDir, extras);
-      await installSqFiles(templateDir, projectDir);
-      // A site on older Astro file shapes moves to the shared Astro once, only when verified (astro-upgrade.mjs).
-      const upgrade = await upgradeSite(projectDir, { depsDir, signal: abort.signal, onDetail: detail => publish({ phase: 'starting', detail }) })
-        .catch(error => ({ status: 'error', reason: String(error?.message ?? error) }));
-      if (upgrade.status !== 'skipped') console.log('[astro upgrade]', projectId, JSON.stringify(upgrade));
-      await ensureContentConfig(projectDir);
+      // repo: the user's own repo (packages/starquix): its own node_modules and Astro, and no file of theirs is
+      // written but by an edit. Only .sq/ (ignored by its own .gitignore) is ours.
+      if (!repo) {
+        // First open of a site that declares more than the shared runtime: install its extras once.
+        const missing = await missingPackages(projectDir, depsDir);
+        if (missing.length) publish({ phase: 'starting', detail: `Installing ${missing.map(([name]) => name).join(', ')}` });
+        const extras = await installPackages(projectDir, missing, { npmCli: path.join(depsDir, 'npm/bin/npm-cli.js'), signal: abort.signal });
+        await linkNodeModules(projectDir, depsDir, extras);
+      }
+      await installSqFiles(templateDir, projectDir, { userFiles: !repo });
+      if (!repo) {
+        // A site on older Astro file shapes moves to the shared Astro once, only when verified (astro-upgrade.mjs).
+        const upgrade = await upgradeSite(projectDir, { depsDir, signal: abort.signal, onDetail: detail => publish({ phase: 'starting', detail }) })
+          .catch(error => ({ status: 'error', reason: String(error?.message ?? error) }));
+        if (upgrade.status !== 'skipped') console.log('[astro upgrade]', projectId, JSON.stringify(upgrade));
+        await ensureContentConfig(projectDir);
+      }
       abort.signal.throwIfAborted();
-      const configs = await installDesktopConfig(projectDir);
+      const configs = await installDesktopConfig(projectDir, { repo });
       // A spare preloaded the SHARED Astro: only a project on the shared deps may take it.
       const sharedDeps = spares && await fs.realpath(path.join(projectDir, 'node_modules/astro')).catch(() => null) === await fs.realpath(path.join(depsDir, 'astro'));
       const budget = bootMs ?? await bootBudget(projectDir); // asked here, not between the child's start and its listeners
