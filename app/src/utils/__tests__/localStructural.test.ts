@@ -10,6 +10,7 @@ import {
   predictSelectionKey,
   matchPredictedKey,
   buildLocalComponentInsert,
+  freeImportName,
 } from '../localStructural';
 
 const PAGE = 'src/pages/index.astro';
@@ -302,6 +303,24 @@ describe('matchPredictedKey', () => {
       expect(matchPredictedKey(pred, [`${PAGE}:4:1`], { exactLineOnly: true })).toBeNull();
       expect(matchPredictedKey(pred, [`${PAGE}:4:1`, `${PAGE}:6:1`], { exactLineOnly: true })).toBeNull();
     });
+  });
+});
+
+describe('freeImportName', () => {
+  const page = (fm: string) => `---\n${fm}\n---\n<main />\n`;
+  it('keeps the name when nothing binds it', () => {
+    expect(freeImportName(page("import Base from '../layouts/Base.astro';"), 'Hero', '../components/Hero.astro')).toBe('Hero');
+    expect(freeImportName('<main />', 'Hero', '../components/Hero.astro')).toBe('Hero');
+  });
+  it('reuses the name an import of the same file already has', () => {
+    expect(freeImportName(page("import MyHero from '../components/Hero.astro';"), 'Hero', '../components/Hero.astro')).toBe('MyHero');
+  });
+  it('steps past a name bound to another file or declared in the frontmatter', () => {
+    expect(freeImportName(page("import Hero from '../sections/Hero.astro';"), 'Hero', '../components/Hero.astro')).toBe('Hero2');
+    expect(freeImportName(page("import Hero from '../sections/Hero.astro';\nimport Hero2 from './x.astro';"), 'Hero', '../components/Hero.astro')).toBe('Hero3');
+    expect(freeImportName(page("import { Hero as H, Card } from './lib';\nimport * as Hero from './all';"), 'Hero', '../components/Hero.astro')).toBe('Hero2');
+    expect(freeImportName(page("import { Card } from './lib';"), 'Card', '../components/Card.astro')).toBe('Card2');
+    expect(freeImportName(page('const Hero = 1;'), 'Hero', '../components/Hero.astro')).toBe('Hero2');
   });
 });
 

@@ -56,9 +56,33 @@ export function themedComponentFile(section: string, theme: string, existing: Ma
   }
 }
 
-/** A project component is a library section's copy: same section + theme (shared parts: the same file name). */
-export function isProjectCopyOf(project: Tags & { path: string }, builtIn: Tags & { path: string }): boolean {
-  if (!builtIn.theme) return fileBase(project.path) === fileBase(builtIn.path);
+/**
+ * The file stem a shared library part (no `@theme`: Media, Video, Embed, Blog*) is inserted as: the first of `<Name>`,
+ * `<Name>Starquix`, `<Name>Starquix2`, … that is free or is already this part's copy, known by its `@name` tag. A
+ * `<Name>.astro` with no `@name` counts as the copy only when `untaggedIsCopy`: in an app-owned project such copies
+ * predate the tag. In a user's repo it is the user's own component, and reusing it inserts their file with none of
+ * the props it needs.
+ */
+export function sharedComponentFile(section: string, existing: Map<string, Tags>, untaggedIsCopy: boolean): string {
+  for (let i = 0; ; i++) {
+    const stem = i === 0 ? section : `${section}Starquix${i === 1 ? '' : i}`;
+    const file = existing.get(`${stem}.astro`);
+    if (!file || file.section === section || (i === 0 && untaggedIsCopy && !file.section)) return stem;
+  }
+}
+
+/**
+ * A project component is a library section's copy: same section + theme. A shared part (no theme) is copied by its
+ * `@name` tag, whatever the file name; an untagged file of the same name counts only when `untaggedIsCopy` (an
+ * app-owned project, whose copies predate the tag; in a user's repo it is the user's own component), as in
+ * sharedComponentFile.
+ */
+export function isProjectCopyOf(project: Tags & { path: string }, builtIn: Tags & { path: string }, untaggedIsCopy = true): boolean {
+  if (!builtIn.theme) {
+    return project.section
+      ? project.section === (builtIn.section ?? fileBase(builtIn.path))
+      : untaggedIsCopy && fileBase(project.path) === fileBase(builtIn.path);
+  }
   return !!project.section && project.section === (builtIn.section ?? fileBase(builtIn.path))
     && copyTheme(project) === builtIn.theme;
 }

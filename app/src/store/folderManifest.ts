@@ -18,6 +18,7 @@
  * Design: docs/plans/2026-08-09-component-folders-redesign-design.md §2.
  */
 import { isProjectCopyOf } from '@/utils/libraryThemes';
+import { isRepoMode } from '@/services/repoFlag';
 import type { ScannedComponent } from '@/hooks/useComponentLibrary';
 import { orderCategories } from './categoryOrder';
 import { isSystemComponentPath } from '@/utils/systemComponents';
@@ -145,7 +146,7 @@ export function mergeScannedComponents(
   // A built-in page template (BlogPost) is never listed: it imports the app's own
   // layout, so it can't be copied into a project and its row only answered with a
   // refusal (HN report 2026-11-09). A project's own post route is its real page.
-  for (const c of builtIn) if (!c.pageTemplate && !userProject.some((u) => isProjectCopyOf(u, c))) byPath.set(c.path, c);
+  for (const c of builtIn) if (!c.pageTemplate && !userProject.some((u) => isProjectCopyOf(u, c, !isRepoMode()))) byPath.set(c.path, c);
   for (const c of layouts) byPath.set(c.path, c);
   return Array.from(byPath.values());
 }
