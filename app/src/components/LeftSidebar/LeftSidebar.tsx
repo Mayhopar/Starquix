@@ -653,7 +653,7 @@ export function LeftSidebar({ previewUrl = null }: { previewUrl?: string | null 
     <div className="relative h-full flex-shrink-0">
       <div
         ref={containerRef}
-        className="bg-bg border-r border-stroke flex flex-col h-full"
+        className="border-r border-stroke flex flex-col h-full bg-bg"
         style={{ width: sidebarWidth }}
       >
       {/* Pages/Assets/Content Section — full height for every tab except the
