@@ -6,6 +6,8 @@ interface ImportMetaEnv {
   readonly VITE_SQ_WEB?: string;
   /** Web demo: the web-host API base (default '/api', the demo Worker). */
   readonly VITE_SQ_WEB_API?: string;
+  /** '1' = repo mode (services/repoFlag.ts): the web build `npx starquix` serves for one user repo. */
+  readonly VITE_SQ_REPO?: string;
 }
 
 interface ImportMeta {

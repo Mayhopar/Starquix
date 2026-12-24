@@ -54,7 +54,7 @@ test('draw creates a component, then immediate style edit creates a variant', as
     await expect.poll(s.readPage, { timeout: 30_000 }).toMatch(/<P class="[^"]*" \/>/);
     await expect(async () => {
       await select(page, s.frame.getByText('Type here', { exact: true }));
-      await expect(page.getByTitle('Add variant', { exact: true })).toBeVisible({ timeout: 3000 });
+      await expect(page.getByRole('button', { name: 'Add variant', exact: true })).toBeVisible({ timeout: 3000 });
     }).toPass({ timeout: 60_000 });
     await page.getByRole('tab', { name: 'Classes', exact: true }).click();
     const classes = page.getByPlaceholder('Enter Tailwind classes...');
@@ -62,10 +62,10 @@ test('draw creates a component, then immediate style edit creates a variant', as
     await page.getByTestId('design-bar').getByRole('button', { name: 'Apply', exact: true }).click();
     const styleAt = Date.now();
     await page.getByRole('tab', { name: 'Design', exact: true }).click();
-    await page.getByTitle('Add variant', { exact: true }).click();
+    await page.getByRole('button', { name: 'Add variant', exact: true }).click();
     console.log(`variant clicked ${Date.now() - styleAt} ms after style Apply`);
-    await expect.poll(s.readComponent, { timeout: 30_000 }).toMatch(/variant\?: 'Default' \| 'Variant2'/);
-    await expect.poll(s.readPage, { timeout: 30_000 }).toContain('variant="Variant2"');
+    await expect.poll(s.readComponent, { timeout: 30_000 }).toMatch(/variant\?: 'Version1' \| 'Version2'/);
+    await expect.poll(s.readPage, { timeout: 30_000 }).toContain('variant="Version2"');
     await expect(s.frame.getByText('Type here', { exact: true })).toHaveCount(2, { timeout: 30_000 });
     expect(await s.readComponent()).toContain('italic');
     expect((await page.evaluate(() => window.__toasts)).filter(t => /Source changed before acceptance/.test(t))).toEqual([]);

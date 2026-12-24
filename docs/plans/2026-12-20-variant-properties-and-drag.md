@@ -1,5 +1,7 @@
 # Variant properties and drag rules: plan
 
+Task numbers: the old codes V1 to V9 are now 3.1 to 3.9, and D1 to D6 are now 1.1 to 1.6.
+
 Written 2026-12-20 for branch `feat/component-variants`, on top of commit `168fc66`.
 Planning and checking: Fable. Execution: MiniMax agents, one task each.
 

@@ -270,6 +270,28 @@ export function importSpecifierFor(fromFile: string, toFile: string): string {
 }
 
 /**
+ * The identifier to import `importPath` under in a page whose source is `source`: the name an existing default import
+ * of that same file already uses, else `name` when nothing in the frontmatter binds it, else `name2`, `name3`, …
+ * A user's page may already import its own `Hero` from another folder (`../sections/Hero.astro`): the import writer
+ * refuses a second binding of the same name, so the insert picks a free one instead.
+ */
+export function freeImportName(source: string, name: string, importPath: string): string {
+  const frontmatter = source.match(/^\s*---\r?\n([\s\S]*?)\r?\n---/)?.[1] ?? '';
+  const bound = new Set<string>();
+  for (const m of frontmatter.matchAll(/\bimport\s+([^'";]+?)\s+from\s+(['"])([^'"]+)\2/g)) {
+    const clause = m[1].trim();
+    if (m[3] === importPath && /^[A-Za-z_$][\w$]*$/.test(clause)) return clause;
+    for (const part of clause.replace(/[{}]/g, ',').split(',')) {
+      const id = part.trim().split(/\s+as\s+/).pop()?.trim();
+      if (id && /^[A-Za-z_$][\w$]*$/.test(id)) bound.add(id);
+    }
+  }
+  for (const m of frontmatter.matchAll(/\b(?:const|let|var|function|class)\s+([A-Za-z_$][\w$]*)/g)) bound.add(m[1]);
+  if (!bound.has(name)) return name;
+  for (let i = 2; ; i++) if (!bound.has(`${name}${i}`)) return `${name}${i}`;
+}
+
+/**
  * Build the markup + import statement pieces for inserting a user component
  * onto a page. importName is the sanitized PascalCase of component.name
  * (throws when nothing valid survives); importPath comes from the shared

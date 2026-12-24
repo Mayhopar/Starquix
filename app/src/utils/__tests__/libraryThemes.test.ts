@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import {
-  builtInsForTheme, isProjectCopyOf, libraryTags, projectComponentsForTheme, resolveProjectTheme, themedComponentFile,
+  builtInsForTheme, isProjectCopyOf, libraryTags, projectComponentsForTheme, resolveProjectTheme, sharedComponentFile, themedComponentFile,
 } from '../libraryThemes';
 
 describe('libraryThemes', () => {
@@ -17,6 +17,26 @@ describe('libraryThemes', () => {
     expect(builtInsForTheme(lib, 'starquix')).toEqual([{ name: 'Media' }, { name: 'Hero', theme: 'starquix' }]);
     expect(builtInsForTheme(lib, 'classic')).toEqual([{ name: 'Media' }, { name: 'Hero', theme: 'classic' }]);
     expect(builtInsForTheme(lib, 'upload:abc')).toEqual([{ name: 'Media' }]);
+  });
+
+  describe('sharedComponentFile (insert naming for parts with no theme)', () => {
+    const existing = (entries: Record<string, { theme?: string | null; section?: string | null }>) =>
+      new Map(Object.entries(entries));
+    it('takes the plain name when it is free or already our copy', () => {
+      expect(sharedComponentFile('Video', existing({}), false)).toBe('Video');
+      expect(sharedComponentFile('Video', existing({ 'Video.astro': { section: 'Video' } }), false)).toBe('Video');
+    });
+    it('steps past a user\'s untagged file in their repo, and past a different part', () => {
+      expect(sharedComponentFile('Video', existing({ 'Video.astro': {} }), false)).toBe('VideoStarquix');
+      expect(sharedComponentFile('Video', existing({ 'Video.astro': {}, 'VideoStarquix.astro': { section: 'Media' } }), false))
+        .toBe('VideoStarquix2');
+      expect(sharedComponentFile('Video', existing({ 'Video.astro': {}, 'VideoStarquix.astro': { section: 'Video' } }), false))
+        .toBe('VideoStarquix');
+    });
+    it('treats an untagged plain-name file as the copy in an app-owned project', () => {
+      expect(sharedComponentFile('Video', existing({ 'Video.astro': {} }), true)).toBe('Video');
+      expect(sharedComponentFile('Video', existing({ 'Video.astro': { section: 'Media' } }), true)).toBe('VideoStarquix');
+    });
   });
 
   describe('themedComponentFile (insert naming)', () => {
@@ -48,6 +68,12 @@ describe('libraryThemes', () => {
     const starquixHero = { path: 'library/Hero.astro', theme: 'starquix', section: 'Hero' };
     it('shared built-ins dedupe by file name, as before themes', () => {
       expect(isProjectCopyOf({ path: 'src/components/Media.astro' }, { path: 'library/Media.astro' })).toBe(true);
+    });
+    it('in a user\'s repo a shared built-in is hidden only by its tagged copy, whatever the file name', () => {
+      const video = { path: 'library/Video.astro', section: 'Video' };
+      expect(isProjectCopyOf({ path: 'src/components/Video.astro' }, video, false)).toBe(false); // the user's own Video
+      expect(isProjectCopyOf({ path: 'src/components/VideoStarquix.astro', section: 'Video' }, video, false)).toBe(true);
+      expect(isProjectCopyOf({ path: 'src/components/Video.astro', section: 'Media' }, video)).toBe(false);
     });
     it('a themed built-in is hidden only by its own copy (section + theme), whatever the file name', () => {
       expect(isProjectCopyOf({ path: 'src/components/Hero.astro', theme: 'starquix', section: 'Hero' }, starquixHero)).toBe(true);

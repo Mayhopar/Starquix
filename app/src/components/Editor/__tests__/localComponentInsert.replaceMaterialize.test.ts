@@ -579,3 +579,66 @@ describe('materializeLibraryComponent', () => {
     expect(r).toEqual({ ok: true, path: 'src/components/cards/CTA.astro', body: '<div>mine</div>', reused: true, created: [] });
   });
 });
+
+describe('repo mode — library inserts beside the user\'s own components', () => {
+  const builtIn = (name: string) => ({ ...heroComponent, name, path: `library/${name}.astro`, source: 'built-in' as const });
+  const tagged = (name: string, body: string) => `---\n/**\n * @category Media\n * @name ${name}\n */\n---\n${body}\n`;
+  beforeEach(() => { vi.stubEnv('VITE_SQ_REPO', '1'); });
+
+  it('a user\'s untagged same-name file is theirs: the shared part lands as <Name>Starquix', async () => {
+    await project.close();
+    await open({ 'src/components/Video.astro': '---\nconst { src } = Astro.props;\n---\n<video src={src} />\n' });
+    librarySources['library/Video.astro'] = tagged('Video', '<video controls></video>');
+    const r = await insertLocalComponent({
+      component: builtIn('Video'), selection: null, scannedElements: [], pageFile: PAGE, localProjectPath: project.folder,
+    });
+    expect(r.ok).toBe(true);
+    const page = await onDisk();
+    expect(project.read('src/components/Video.astro')).toContain('Astro.props');
+    expect(project.read('src/components/VideoStarquix.astro')).toBe(librarySources['library/Video.astro']);
+    expect(page).toContain("import VideoStarquix from '../components/VideoStarquix.astro';");
+    expect(page).toContain('<VideoStarquix />');
+  });
+
+  it('our own copy (its @name tag) is reused, edits and all', async () => {
+    await project.close();
+    await open({ 'src/components/Video.astro': tagged('Video', '<video class="edited"></video>') });
+    librarySources['library/Video.astro'] = tagged('Video', '<video controls></video>');
+    const r = await insertLocalComponent({
+      component: builtIn('Video'), selection: null, scannedElements: [], pageFile: PAGE, localProjectPath: project.folder,
+    });
+    expect(r.ok).toBe(true);
+    expect(await onDisk()).toContain("import Video from '../components/Video.astro';");
+    expect(project.read('src/components/Video.astro')).toContain('edited');
+    expect(exists('src/components/VideoStarquix.astro')).toBe(false);
+  });
+
+  it('a dependency the user has under the same name is not reused: ours is copied beside it', async () => {
+    await project.close();
+    await open({ 'src/components/BlogCard.astro': '---\nconst { post } = Astro.props;\n---\n<a>{post.title}</a>\n' });
+    librarySources['library/BlogSlot.astro'] = "---\nimport BlogCard from './BlogCard.astro';\n---\n<div><BlogCard /></div>\n";
+    librarySources['library/BlogCard.astro'] = tagged('BlogCard', '<article></article>');
+    const r = await insertLocalComponent({
+      component: builtIn('BlogSlot'), selection: null, scannedElements: [], pageFile: PAGE, localProjectPath: project.folder,
+    });
+    expect(r.ok).toBe(true);
+    await onDisk();
+    expect(project.read('src/components/BlogCard.astro')).toContain('post.title');
+    expect(project.read('src/components/BlogCardStarquix.astro')).toBe(librarySources['library/BlogCard.astro']);
+    expect(project.read('src/components/BlogSlot.astro')).toContain("from './BlogCardStarquix.astro'");
+  });
+
+  it('a page that already imports the name from elsewhere gets the component under a free name', async () => {
+    await project.close();
+    await open({ [PAGE]: "---\nimport CTA from '../sections/CTA.astro';\n---\n<main>\n  <CTA />\n</main>\n" });
+    librarySources['library/CTA.astro'] = '<section class="cta"></section>\n';
+    const r = await insertLocalComponent({
+      component: builtIn('CTA'), selection: null, scannedElements: [], pageFile: PAGE, localProjectPath: project.folder,
+    });
+    expect(r.ok).toBe(true);
+    const page = await onDisk();
+    expect(page).toContain("import CTA from '../sections/CTA.astro';");
+    expect(page).toContain("import CTA2 from '../components/CTA.astro';");
+    expect(page).toContain('<CTA2 />');
+  });
+});

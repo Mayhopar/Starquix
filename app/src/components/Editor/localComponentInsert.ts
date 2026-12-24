@@ -1,4 +1,4 @@
-import { fileBase, libraryTags, themedComponentFile } from '@/utils/libraryThemes';
+import { fileBase, libraryTags, sharedComponentFile, themedComponentFile } from '@/utils/libraryThemes';
 import { sourceActionFailure } from '@/utils/sourceActionFeedback';
 /**
  * task-133 Task 5: ⌘K user-component insert for the local (files-truth)
@@ -21,6 +21,7 @@ import {
   resolveInsertTarget,
   resolvePageFileAnchor,
   buildLocalComponentInsert,
+  freeImportName,
   type InsertTargetResult,
   type LocalStructuralResult,
 } from '@/utils/localStructural';
@@ -34,7 +35,8 @@ import {
 import { afterLocalPageArrives, isLocalPageInSync, LOCAL_PAGE_NOT_LOADED_REASON } from '@/utils/localPageSync';
 import { prepareSourceGesture } from '@/services/durableEdits/sourceGesture';
 import { acceptFileChanges, finishAcceptedFiles, projectIdForFolder } from '@/services/durableEdits/fileAcceptance';
-import { projectedSourceFiles } from '@/services/durableEdits/projectedSource';
+import { projectedSourceFiles, readProjectedSourceState } from '@/services/durableEdits/projectedSource';
+import { isRepoMode } from '@/services/repoFlag';
 import { getActiveSaveProjectId } from '@/services/pendingProjectMutations';
 import type { StructuralUndoRecord } from '@/store/structuralUndo';
 import type { DurableFileChange } from '@/services/durableEdits/types';
@@ -323,6 +325,11 @@ async function prepareLocalComponentInsert({
       const reason = `can't derive a component identifier from "${component.name}"`;
       return failInsert(reason, reason);
     }
+    // The page may already bind this name to another file (the user's own `Hero` from ../sections/): import under a
+    // free name rather than have the import writer refuse the clash.
+    const pageSource = await readProjectedSourceState(projectId, targetFile);
+    const importName = pageSource === null ? build.importName : freeImportName(pageSource, build.importName, build.importPath);
+    if (importName !== build.importName) build = { ...build, importName, tagMarkup: `<${importName} />` };
 
     let imp: Awaited<ReturnType<typeof viteStructuralWriter.writeImport>>;
     try {
@@ -596,9 +603,12 @@ async function planLibraryComponent(component: ScannedComponent | ThemeComponent
   // Built-in: root reuse preserves the actual user source and reconciles its assets.
   // A themed section reuses only its own copy (same section + theme); another file of
   // that name sends it to `<Name><Theme>.astro` (utils/libraryThemes.ts).
+  // Shared parts reuse only their own copy too: a user's same-named file is theirs (sharedComponentFile).
+  const untaggedIsCopy = !isRepoMode();
+  const sharedStem = (libPath: string) => sharedComponentFile(fileBase(libPath), existingByBase, untaggedIsCopy);
   const rootStem = component.theme
     ? themedComponentFile(component.section ?? fileBase(component.path), component.theme, existingByBase)
-    : fileBase(component.path);
+    : sharedComponentFile(component.section ?? fileBase(component.path), existingByBase, untaggedIsCopy);
   const rootFile = `${rootStem}.astro`;
   const rootReused = existingByBase.get(rootFile);
   if (rootReused) {
@@ -675,9 +685,9 @@ async function planLibraryComponent(component: ScannedComponent | ThemeComponent
         return { reason: `${component.name} depends on ${spec}, which lives outside the component library` };
       }
       deps.push(resolved);
-      const depBase = baseName(resolved);
-      // The user's own same-named file (possibly foldered) wins for deps too.
-      const depTarget = existingByBase.get(depBase)?.path ?? `src/components/${depBase}`;
+      // Our own copy of the dependency (possibly foldered) is reused; a user's same-named file is not.
+      const depFile = `${sharedStem(resolved)}.astro`;
+      const depTarget = existingByBase.get(depFile)?.path ?? `src/components/${depFile}`;
       const depSpec = `./${depTarget.replace(/^src\/components\//, '')}`;
       fm = fm.split(`'${spec}'`).join(`'${depSpec}'`).split(`"${spec}"`).join(`"${depSpec}"`);
     }
@@ -690,7 +700,7 @@ async function planLibraryComponent(component: ScannedComponent | ThemeComponent
   const copyDep = async (libPath: string): Promise<{ ok: true } | { ok: false; reason: string }> => {
     if (visited.has(libPath)) return { ok: true };
     visited.add(libPath);
-    const file = baseName(libPath);
+    const file = `${sharedStem(libPath)}.astro`;
     const reused = existingByBase.get(file);
     if (reused) {
       try { assetSources.push(...await readProjectAssetSources(projectPath, reused.path)); }

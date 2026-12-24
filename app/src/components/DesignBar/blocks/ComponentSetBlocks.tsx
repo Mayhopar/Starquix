@@ -76,7 +76,7 @@ export const EditPropertyPopover: FC<{
       } />
       <div className="flex items-center gap-2 px-3 py-2 border-t border-stroke">
         <span className="w-16 shrink-0 text-xs text-text-muted">Name</span>
-        <CommitField value={property.name} label="Property name" onCommit={onRename} />
+        <CommitField value={property.displayName ?? property.name} label="Property name" onCommit={onRename} />
       </div>
       <div className="flex flex-col gap-1 px-3 py-2 border-t border-stroke">
         <span className="text-xs text-text-muted">Values</span>
@@ -161,7 +161,7 @@ export const CurrentVariantBlock: FC<{ target: SetTarget; pageFile: string; usag
       {values ? properties.map(p => (
         <div key={p.name} className="flex items-center gap-2 px-2 py-1">
           <div className="w-20 shrink-0 text-xs text-text-muted cursor-text" onClick={() => setRenaming(p.name)}>
-            <InlineEdit value={p.name} editing={renaming === p.name} aria-label={`Rename ${p.name}`}
+            <InlineEdit value={p.displayName ?? p.name} editing={renaming === p.name} aria-label={`Rename ${p.name}`}
               onEditingChange={on => setRenaming(on ? p.name : null)}
               onCommit={to => void change(args => renamePropertyOnSet(args, p.name, to)).then(say)} />
           </div>
