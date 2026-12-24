@@ -48,7 +48,11 @@ const unionText = (values: readonly string[]) => values.map(v => `'${v}'`).join(
 /** A branch's tests as the set writes them: `a === 'x' && b === 'y' && `. */
 export const testsText = (tests: ReadonlyArray<readonly [string, string]>) => tests.map(([name, value]) => `${name} === '${value}' && `).join('');
 
+// Keep the initial label independent of editable values and preserve legacy sets.
+export const VERSION_SET_MARKER = '// @sq-versions';
+
 export interface SetProperty {
+  displayName?: string;
   name: string;
   /** Its values, in the order the `Props` union lists them. */
   values: string[];
@@ -93,7 +97,8 @@ export function readSetProperties(componentSource: string, scanned = branches(co
   const tested = new Set(scanned.flatMap(b => b.tests.map(([name]) => name)));
   return [...componentSource.matchAll(UNION_PROP)].filter(m => tested.has(m[2])).map(m => {
     const values = quoted(m[4]);
-    return { name: m[2], values, defaultValue: String(defaults[m[2]] ?? values[0]) };
+    const alias = m[2] === 'variant' && componentSource.startsWith(`---\n${VERSION_SET_MARKER}\n`);
+    return { ...(alias ? { displayName: 'Property 1' } : {}), name: m[2], values, defaultValue: String(defaults[m[2]] ?? values[0]) };
   });
 }
 

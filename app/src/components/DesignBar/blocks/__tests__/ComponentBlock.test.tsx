@@ -325,3 +325,24 @@ describe('Text properties', () => {
     expect(h.take).toHaveBeenCalledTimes(1);
   });
 });
+
+describe('Assets variants', () => {
+  it('exposes Add variant directly on a main and on an existing variant', async () => {
+    const view = render(<ComponentBlock target={target} scan={1} onAddVariant={h.addVariant} />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Add variant' }));
+    expect(h.addVariant).toHaveBeenCalledTimes(1);
+    view.unmount();
+    showMain();
+    fireEvent.click(await screen.findByRole('button', { name: 'Add variant' }));
+    expect(h.addVariant).toHaveBeenCalledTimes(2);
+  });
+  it('labels the internal variant property Property 1 and renames its internal key', async () => {
+    h.files[BTN] = SET.replace('---', '---\n// @sq-versions').replaceAll('style', 'variant');
+    showSet();
+    fireEvent.click(await screen.findByText('Property 1'));
+    const input = await screen.findByLabelText('Property name');
+    fireEvent.change(input, { target: { value: 'Tone' } });
+    fireEvent.blur(input);
+    await waitFor(() => expect(h.rename).toHaveBeenCalledWith(args, 'variant', 'Tone'));
+  });
+});

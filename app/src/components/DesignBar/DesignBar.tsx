@@ -1,3 +1,4 @@
+import { isComponentPageArtboard } from '@/utils/componentPageArtboard';
 import { capturePropOverride } from '@/services/durableEdits/propOverrideCommands';
 import { EditabilityContext, FieldBoundary } from './EditabilityBoundary';
 import { loadSelectionCapabilities } from '@/services/editability/selectionCapabilities';
@@ -610,7 +611,7 @@ export const DesignBar: React.FC<DesignBarProps> = ({ onClassesChange }) => {
     ? resolveLocalUsageTarget(key, scannedByKey, localComponentViewFile)
     : null, [onComponentPage, key, scannedByKey, localComponentViewFile]);
   const canMakeComponentOnPage = onComponentPage && !isDrawnElement && !!key && !!sourceLocation
-    && sourceLocation.file === localComponentViewFile && !scannedByKey.get(key)?.setName && !pageUsage;
+    && !isComponentPageArtboard(scannedByKey.get(key)) && sourceLocation.file === localComponentViewFile && !scannedByKey.get(key)?.setName && !pageUsage;
   const handleMakeComponentOnPage = useCallback(async () => {
     if (!canMakeComponentOnPage || !localComponentViewFile || !sourceLocation || !projectId || isMakingComponent) return;
     setIsMakingComponent(true);
@@ -703,12 +704,6 @@ export const DesignBar: React.FC<DesignBarProps> = ({ onClassesChange }) => {
   useEffect(() => {
     if (propertyEditor && propertyEditor.key !== key && propertyEditor.placement !== placementId) setPropertyEditor(null);
   }, [key, placementId, propertyEditor]);
-  // Creating a set replaces the selected root with a frame. Pass the editor
-  // request to that next selection only, so returning later won't reopen it.
-  const [newSet, setNewSet] = useState<{ from: string; path: string } | null>(null);
-  useEffect(() => {
-    if (newSet && newSet.from !== key) setNewSet(null);
-  }, [newSet, key]);
   const handleAddVariant = useCallback(async () => {
     if (!key || !variantUsage || !heldComponentPath || !localComponentViewFile || !projectId || isMakingComponent) return;
     setIsMakingComponent(true);
@@ -723,15 +718,11 @@ export const DesignBar: React.FC<DesignBarProps> = ({ onClassesChange }) => {
       snapshot: claimSnapshot(),
     });
     if (result.ok) {
-      if (!hasVariants && selectionEpoch === getSelectionEpoch()) {
-        // The frame starts on the line previously occupied by the plain usage.
-        setLocalPendingSelection(localComponentViewFile, variantUsage.usage.line, selectionEpoch);
-        setNewSet({ from: key, path: heldComponentPath });
-      }
+      setLocalPendingSelection(result.addedUsage.file, result.addedUsage.line, selectionEpoch);
       refreshComponents();
     } else toast.error(`Variant not added. ${result.reason}`);
     setIsMakingComponent(false);
-  }, [key, hasVariants, variantUsage, heldComponentPath, localComponentViewFile, projectId, isMakingComponent, takeSnapshot, claimSnapshot, refreshComponents]);
+  }, [key, variantUsage, heldComponentPath, localComponentViewFile, projectId, isMakingComponent, takeSnapshot, claimSnapshot, refreshComponents]);
 
   // headingLabel / elementDisplayName / effectiveTagName all come from the
   // selection descriptor above (deriveSelectionDescriptor).
@@ -1944,8 +1935,7 @@ export const DesignBar: React.FC<DesignBarProps> = ({ onClassesChange }) => {
                 onRenamed={refreshComponents} existingNames={userProject.map(c => c.name)}
                 pendingEditor={propertyEditor?.placement === placementId ? propertyEditor.name : undefined}
                 onEditorChange={name => setPropertyEditor(name && key && placementId ? { placement: placementId, name, key } : null)}
-                onAddVariant={setTarget ? undefined : handleAddVariant}
-                openVariant={!!newSet && newSet.path === setTarget?.componentPath} />
+                onAddVariant={setTarget ? undefined : handleAddVariant} />
             </BlockErrorBoundary>
           )}
 

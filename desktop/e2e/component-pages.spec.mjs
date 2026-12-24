@@ -335,16 +335,11 @@ test('A2bc: make component, undo, redo, detach, undo', async ({}, info) => {
     expect(mainPage).not.toContain('data-sq-set');
     expect(mainPage).toContain('// @sq-page-name Page 1\n// @sq-main P\n');
     // The text is the component root itself, so it has just one layer row.
-    await expect.poll(() => page.getByTestId('layer-item').allInnerTexts(), { timeout: 30_000 }).toEqual(['div', 'P']);
+    await expect.poll(() => page.getByTestId('layer-item').allInnerTexts(), { timeout: 30_000 }).toEqual(['P']);
     await expect(frame.locator('p[data-sq-source^="src/components/P.astro:"]')).toHaveText('Type here');
 
-    // The new component is visibly a component, the Figma way: the page and
-    // its artboard div are neutral rows, and the purple component row sits
-    // INSIDE the artboard. The canvas selection wears the component colour.
-    const artboardRow = page.getByTestId('layer-item').filter({ hasText: /^\s*div\s*$/ });
     const componentRow = page.locator('.text-stroke-component').filter({ hasText: /^P$/ }).first();
     await expect(componentRow).toBeVisible({ timeout: 30_000 });
-    expect((await componentRow.boundingBox()).y).toBeGreaterThan((await artboardRow.boundingBox()).y);
     await expect(page.locator('input[readonly][value="P"]')).toHaveCount(0);
     await select(page, frame.getByText('Type here', { exact: true }));
     await expect(page.locator('.border-stroke-component').first()).toBeVisible({ timeout: 30_000 });
@@ -690,11 +685,12 @@ test('C1: Component properties create a variant set, open its editor and undo bo
     await screenshot(app, page, info.outputPath('menu.png'));
     await page.getByRole('menuitem', { name: 'Variant', exact: true }).click();
 
-    await expect.poll(readPage, { timeout: 30_000 }).toMatch(/<div data-sq-set="P"[^>]*>\s*<P variant="Default"[^>]*\/>\s*<P variant="Variant2"[^>]*\/>\s*<\/div>/);
-    await expect.poll(readComp, { timeout: 30_000 }).toContain("variant?: 'Default' | 'Variant2';");
-    await expect(block).toContainText('variant · Default, Variant2', { timeout: 30_000 });
+    await expect.poll(readPage, { timeout: 30_000 }).toMatch(/<div data-sq-set="P"[^>]*>\s*<P variant="Version1"[^>]*\/>\s*<P variant="Version2"[^>]*\/>\s*<\/div>/);
+    await expect.poll(readComp, { timeout: 30_000 }).toContain("variant?: 'Version1' | 'Version2';");
+    await expect(block).toContainText('Property 1 · Version1, Version2', { timeout: 30_000 });
+    await block.getByText('Property 1 · Version1, Version2').click();
     const editor = page.getByTestId('edit-variant-property');
-    await expect(editor.getByLabel('Property name')).toHaveValue('variant');
+    await expect(editor.getByLabel('Property name')).toHaveValue('Property 1');
     await screenshot(app, page, info.outputPath('editor.png'));
     await editor.getByRole('button', { name: 'Close' }).click();
     await page.evaluate(() => document.activeElement?.blur?.());
@@ -716,27 +712,25 @@ test('E: Variant makes a set, a second variant, the tree names them, a variant d
     const { frame, readPage, readComp } = await makeTextMain(page, path.join(temp, 'projects', imported.id));
     const plain = { page: await readPage(), comp: await readComp() };
 
-    // First Variant choice: the component becomes a set of two, in a frame that holds only variants.
-    // The preview re-renders after Make component; select again until the row is the component's.
-    await expect(async () => {
-      await select(page, frame.getByText('Type here', { exact: true }).first());
-      await expect(page.getByTitle('Add property', { exact: true })).toBeVisible({ timeout: 3000 });
-    }).toPass({ timeout: 60_000 });
-    await chooseVariant(page);
-    await expect.poll(readPage, { timeout: 30_000 }).toMatch(/<div data-sq-set="P" class="[^"]*">\s*<P variant="Default" class="absolute left-\[16px\] top-\[16px\]" \/>\s*<P variant="Variant2" class="[^"]*" \/>\s*<\/div>/);
-    expect(await readComp()).toMatch(/variant\?: 'Default' \| 'Variant2';/);
+    // Make leaves the main selected. No manual reselection or menu required.
+    const add = page.getByRole('button', { name: 'Add variant', exact: true });
+    await expect(add).toBeVisible({ timeout: 30_000 });
+    await expect.poll(() => page.getByTestId('layer-item').allInnerTexts()).toEqual(['P']);
+    await add.click();
+    await expect.poll(readPage, { timeout: 30_000 }).toMatch(/<div data-sq-set="P" class="[^"]*">\s*<P variant="Version1" class="absolute left-\[16px\] top-\[16px\]" \/>\s*<P variant="Version2" class="[^"]*" \/>\s*<\/div>/);
+    expect(await readComp()).toMatch(/variant\?: 'Version1' \| 'Version2';/);
     await expect(frame.getByText('Type here', { exact: true })).toHaveCount(2, { timeout: 30_000 });
     const two = { page: await readPage(), comp: await readComp() };
 
-    await page.getByTestId('edit-variant-property').getByRole('button', { name: 'Close' }).click();
-    // Second: a copy of the selected variant.
-    await select(page, frame.getByText('Type here', { exact: true }).nth(1));
-    await chooseVariant(page);
-    await expect.poll(readComp, { timeout: 30_000 }).toMatch(/'Default' \| 'Variant2' \| 'Variant3'/);
+    const current = page.getByTestId('current-variant').getByRole('textbox');
+    await expect(current).toHaveValue('Version2', { timeout: 30_000 });
+    await add.click();
+    await expect(current).toHaveValue('Version3', { timeout: 30_000 });
+    await expect.poll(readComp, { timeout: 30_000 }).toMatch(/'Version1' \| 'Version2' \| 'Version3'/);
     await expect(frame.getByText('Type here', { exact: true })).toHaveCount(3, { timeout: 30_000 });
 
-    // The tree: the artboard div, the set, then one row per variant, named by its variant.
-    await expect.poll(() => page.getByTestId('layer-item').allInnerTexts(), { timeout: 30_000 }).toEqual(['div', 'P', 'Default', 'Variant2', 'Variant3']);
+    // The tree: the set, then one row per variant, named by its variant.
+    await expect.poll(() => page.getByTestId('layer-item').allInnerTexts(), { timeout: 30_000 }).toEqual(['P', 'Version1', 'Version2', 'Version3']);
     await expect(page.getByTitle('Detach component', { exact: true })).toHaveCount(0);
     await screenshot(app, page, info.outputPath('set.png'));
 
@@ -755,8 +749,8 @@ test('E: Variant makes a set, a second variant, the tree names them, a variant d
     await staysWhereDropped(page, rectOf, dropped, 'test E (usage tag path)');
     await expect.poll(readPage, { timeout: 30_000 }).not.toBe(before);
     const moved = await readPage();
-    expect(moved.match(/<P variant="Variant3" class="absolute left-\[(\d+)px\]/)?.[1]).not.toBe(before.match(/<P variant="Variant3" class="absolute left-\[(\d+)px\]/)?.[1]);
-    expect(moved.replace(/<P variant="Variant3"[^>]*>/, '')).toBe(before.replace(/<P variant="Variant3"[^>]*>/, ''));
+    expect(moved.match(/<P variant="Version3" class="absolute left-\[(\d+)px\]/)?.[1]).not.toBe(before.match(/<P variant="Version3" class="absolute left-\[(\d+)px\]/)?.[1]);
+    expect(moved.replace(/<P variant="Version3"[^>]*>/, '')).toBe(before.replace(/<P variant="Version3"[^>]*>/, ''));
 
     // Undo: the drag, the third variant, then the set itself. One step each.
     const undo = async () => { await page.evaluate(() => document.activeElement?.blur?.()); await page.keyboard.press('ControlOrMeta+z'); };
@@ -785,31 +779,30 @@ test('V: the selected set lists its properties, a value renamed in the popover r
       await expect(page.getByTitle('Add property', { exact: true })).toBeVisible({ timeout: 3000 });
     }).toPass({ timeout: 60_000 });
     await chooseVariant(page);
-    await expect.poll(readComp, { timeout: 30_000 }).toMatch(/variant\?: 'Default' \| 'Variant2';/);
+    await expect.poll(readComp, { timeout: 30_000 }).toMatch(/variant\?: 'Version1' \| 'Version2';/);
     await expect(frame.getByText('Type here', { exact: true })).toHaveCount(2, { timeout: 30_000 });
     const two = { page: await readPage(), comp: await readComp() };
 
-    await page.getByTestId('edit-variant-property').getByRole('button', { name: 'Close' }).click();
     // The set selected from its layer row: one property row with its values.
     const properties = page.getByTestId('set-properties');
     await expect(async () => {
       await page.getByTestId('layer-item').filter({ hasText: /^\s*P\s*$/ }).first().click();
       await expect(properties).toBeVisible({ timeout: 3000 });
     }).toPass({ timeout: 60_000 });
-    await expect(properties).toContainText('variant · Default, Variant2');
+    await expect(properties).toContainText('Property 1 · Version1, Version2');
     await screenshot(app, page, info.outputPath('properties.png'));
 
     // The row opens "Edit variant property"; a value renamed there (Enter) is one gesture.
-    await properties.getByText('variant · Default, Variant2').click();
+    await properties.getByText('Property 1 · Version1, Version2').click();
     const popover = page.getByTestId('edit-variant-property');
     await expect(popover).toBeVisible({ timeout: 5000 });
-    await popover.getByLabel('Value Variant2', { exact: true }).fill('Large');
-    await popover.getByLabel('Value Variant2', { exact: true }).press('Enter');
+    await popover.getByLabel('Value Version1', { exact: true }).fill('Large');
+    await popover.getByLabel('Value Version1', { exact: true }).press('Enter');
     await screenshot(app, page, info.outputPath('popover.png'));
-    await expect.poll(readComp, { timeout: 30_000 }).toMatch(/variant\?: 'Default' \| 'Large';/);
+    await expect.poll(readComp, { timeout: 30_000 }).toMatch(/variant\?: 'Large' \| 'Version2';/);
     expect(await readComp()).toContain("{variant === 'Large' && ");
     await expect.poll(readPage, { timeout: 30_000 }).toMatch(/<P variant="Large" class="[^"]*" \/>/);
-    await expect(properties).toContainText('variant · Default, Large', { timeout: 30_000 });
+    await expect(properties).toContainText('Property 1 · Large, Version2', { timeout: 30_000 });
 
     // One ⌘Z returns both files to their bytes.
     await page.keyboard.press('Escape');
@@ -826,10 +819,10 @@ test('V: the selected set lists its properties, a value renamed in the popover r
     if (await expand.isVisible()) await expand.click();
     const current = page.getByTestId('current-variant');
     await expect(async () => {
-      await page.getByTestId('layer-item').filter({ hasText: /^\s*Variant2\s*$/ }).first().click();
-      await expect(current.getByRole('textbox', { name: 'variant', exact: true })).toHaveValue('Variant2', { timeout: 3000 });
+      await page.getByTestId('layer-item').filter({ hasText: /^\s*Version2\s*$/ }).first().click();
+      await expect(current.getByRole('textbox', { name: 'variant', exact: true })).toHaveValue('Version2', { timeout: 3000 });
     }).toPass({ timeout: 60_000 });
-    await expect(properties).toContainText('variant · Default, Variant2');
+    await expect(properties).toContainText('Property 1 · Version1, Version2');
     await expect(page.getByTestId('instance-settings')).toHaveCount(0);
     await screenshot(app, page, info.outputPath('current-variant.png'));
   } finally {
@@ -1660,7 +1653,7 @@ test('N1: rename the main in the panel, update the tree and undo every file in o
     expect(await fs.readFile(card, 'utf8')).toBe(component);
     expect(await missing(original)).toBe(true);
     const layers = () => page.getByTestId('layer-item').allInnerTexts();
-    await expect.poll(layers, { timeout: 30_000 }).toEqual(['div', 'Card']);
+    await expect.poll(layers, { timeout: 30_000 }).toEqual(['Card']);
     await screenshot(app, page, info.outputPath('renamed.png'));
 
     await page.evaluate(() => document.activeElement?.blur?.());
@@ -1668,7 +1661,7 @@ test('N1: rename the main in the panel, update the tree and undo every file in o
     await expect.poll(readPage, { timeout: 30_000 }).toBe(before);
     expect(await readComp()).toBe(component);
     expect(await missing(card)).toBe(true);
-    await expect.poll(layers, { timeout: 30_000 }).toEqual(['div', 'P']);
+    await expect.poll(layers, { timeout: 30_000 }).toEqual(['P']);
   } catch (error) { await fail(app, temp, info, error); }
   finally { await app?.close().catch(() => {}); await fs.rm(temp, { recursive: true, force: true, maxRetries: 10 }); }
 });

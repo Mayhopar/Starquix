@@ -1,3 +1,5 @@
+import { isComponentPageFile } from '@/utils/componentPages';
+import { omitComponentPageArtboards } from '@/utils/componentPageArtboard';
 import { PenPathIcon as SharedPenPathIcon, SlotIcon as SharedSlotIcon } from '@/assets/icons';
 // src/components/LayersPanel/ElementsTree.tsx
 /**
@@ -884,7 +886,7 @@ export function ElementsTree({ baseDepth = 0, viewedComponentFile = null, dynami
   // row reads like the Fields panel and the canvas (owner 2026-10-11).
   const cardVersion = useCardTitleLockVersion();
   const nodes = useMemo(() => {
-    const base = buildTreeFromScannedElements(scannedElements, (el) => (el.sourceLocation ? cardFieldAt(el.sourceLocation) : null));
+    const base = buildTreeFromScannedElements(isComponentPageFile(viewedComponentFile) ? omitComponentPageArtboards(scannedElements) : scannedElements, (el) => (el.sourceLocation ? cardFieldAt(el.sourceLocation) : null));
     // The scanned body row is the Layout node — label it and skip the
     // synthetic wrapper entirely.
     if (layoutBodyRoot) {
