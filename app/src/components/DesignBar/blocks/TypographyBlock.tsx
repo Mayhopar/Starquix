@@ -6,11 +6,12 @@ import { MoreIcon as SharedMoreIcon } from '@/assets/icons';
  * Includes a three-dots menu for: text transform, decoration, overflow, whitespace.
  */
 
-import React, { useState, useCallback, useRef, useMemo, useEffect } from 'react';
+import React, { useState, useCallback, useContext, useRef, useMemo, useEffect } from 'react';
 import { findClass, setClass, parseClasses, cssColorToHex, splitLength } from '../utils';
 import { getClassesByGroup, removeClassesByGroup } from '@/core/classes/properties';
 import { ColorPicker } from '../ColorPicker';
 import { arrowStep, Field, FieldChevron, IconButton, Popover, Menu, MenuItem, OperationNotice, cx, type SelectOption } from '@/components/ui';
+import { GestureHostContext, useValueGesture } from '@/components/ui/valueGesture';
 import { resolveToClass, FONT_SIZE_SCALE } from '@/core/classes/vocabulary';
 import { familyToClass, classesToFamily, stripFontFamilyClasses, isSystemFontValue, firstFamilyName } from './fontFamilyClass';
 import { FontFamilySelect } from './FontFamilySelect';
@@ -307,7 +308,8 @@ const FIELDS: Record<string, {
   letterSpacing: { presets: LETTER_SPACINGS, write: typed('tracking', /^(-?\d*\.?\d+)(px|rem|em)?$/, 'px'), units: ['px', 'em', 'rem'] },
 };
 
-/** Pick a preset from the menu, or type any value: Enter / blur commits, Esc reverts, empty clears. */
+/** Pick a preset from the menu, or type any value: Enter / blur commits, Esc reverts, empty clears. ↑/↓ run the value gesture
+ *  kit: each step paints, the burst is one commit. */
 const PresetField: React.FC<{
   field: (typeof FIELDS)[string];
   /** The token's suffix ('snug', '[1.35]'), '' for none. */
@@ -318,17 +320,19 @@ const PresetField: React.FC<{
   icon?: React.ReactNode;
   placeholder?: string;
 }> = ({ field, value, onChange, mixed, icon, placeholder, 'aria-label': ariaLabel }) => {
-  const [draft, setDraft] = useState<string | null>(null); // non-null while focused
+  const [draft, setDraft] = useState<string | null>(null); // the typed text, until it commits
   const [open, setOpen] = useState(false);
   const menuRef = useRef<HTMLButtonElement>(null);
   const revert = useRef(false); // Esc: the blur it causes must not commit
+  const host = useContext(GestureHostContext);
+  const gesture = useValueGesture({ value, onChange, host, enabled: !!host });
   // A number shows apart from its unit, which the unit dropdown holds: "1.5" + rem. A preset name has no unit.
   const parts = (v: string) => {
     const text = field.read?.(v) ?? presetText(field.presets, v);
     const l = field.units && splitLength(text, field.units[0]);
     return l ? { text: l.num, unit: l.unit } : { text, unit: undefined };
   };
-  const read = parts(value);
+  const read = parts(gesture.text);
   const shown = read.text;
   const unit = mixed ? undefined : read.unit; // several selected: no one unit
   /** A bare typed number takes the field's current unit ("×" writes none). */
@@ -349,23 +353,26 @@ const PresetField: React.FC<{
         value={draft ?? shown}
         placeholder={placeholder}
         onChange={setDraft}
-        onFocus={() => setDraft(mixed ? '' : shown)}
         onKeyDown={(e) => {
           // ↑/↓ step what the field shows (empty: its placeholder): a number keeps its unit, a preset name moves to its neighbour.
-          const text = mixed && !draft ? '' : (draft ?? shown) || placeholder || '';
+          const from = gesture.pending() ?? value;
+          const now = parts(from);
+          const text = mixed && !draft && from === value ? '' : (draft ?? now.text) || placeholder || '';
           const num = parseFloat(text);
           const at = Number.isFinite(num) ? -1 : field.presets.findIndex(p => p.label.toLowerCase() === text.toLowerCase());
           const n = at >= 0 ? arrowStep(e, at, 0, field.presets.length - 1) : arrowStep(e, num);
           if (n !== null) {
-            const next = at >= 0 ? field.presets[n].value : field.write(withUnit(`${n}${text.replace(/^-?\d*\.?\d+/, '')}`));
-            if (next !== null && next !== value) { onChange(next); setDraft(parts(next).text); }
+            const next = at >= 0 ? field.presets[n].value : field.write(withUnit(`${n}${text.replace(/^-?\d*\.?\d+/, '')}`, now.unit));
+            if (next !== null && next !== from) { setDraft(null); gesture.stepTo(next); }
             return;
           }
+          if (draft === null && gesture.onKeyDown(e)) return; // Esc puts a stepped value back, ⌘Z is the editor's undo
           if (e.key !== 'Enter' && e.key !== 'Escape') return;
           revert.current = e.key === 'Escape';
           e.currentTarget.blur(); // the blur commits
         }}
         onBlur={() => {
+          gesture.onBlur();
           if (!revert.current && draft !== null) commit(draft);
           revert.current = false;
           setDraft(null);

@@ -21,7 +21,7 @@ import { selectionVariantForKey, selectionVariantOf } from './selectionVariant';
 import { ImageUploadOverlay } from './ImageUploadOverlay';
 import { MultiSelectionRects } from './MultiSelectionRects';
 import { useScannedElements, useScannedElementsRef, useSelectionContext, useRectActions, useTextSelection, type ScannedElement } from '@/context/SelectionContext';
-import { useClassStore } from '@/context';
+import { useClassStore, useElementClasses } from '@/context';
 import { setClass } from '@/components/DesignBar/utils';
 import { viteClassWriter } from '@/services/ViteClassWriter';
 import { useAgentCanvasKeys } from '@/services/agentCanvasActivity';
@@ -108,6 +108,7 @@ const GRID_TOKEN_RE = /^(col|row)-(start|end|span)-(\d+)$/;
 const WEST_HANDLES = new Set(['w', 'nw', 'sw']);
 const NORTH_HANDLES = new Set(['n', 'nw', 'ne']);
 const ZERO_OFFSET = { x: 0, y: 0 } as const;
+const IS_POSITIONED = /(^|\s)(relative|absolute|fixed|sticky)(\s|$)/;
 const IS_ABSOLUTE_OR_FIXED = /(^|\s)(absolute|fixed)(\s|$)/;
 /** Shift an element's `left-[Npx]` / `top-[Npx]` classes by a pixel delta (drag, and west/north resize). */
 const shiftOffsetClasses = (classes: string, dx: number, dy: number) => classes
@@ -354,7 +355,7 @@ export function ViewportFrame({ breakpoint, scale = 1, isDragging = false, isDra
   // High-frequency rect/hover from focused context (avoids re-rendering other consumers)
   const { updateSelectionRect } = useRectActions();
   // ClassStore for registering elements
-  const { registerElement, getClassesFromYjs, setClasses } = useClassStore();
+  const { registerElement, getClassesFromYjs, getStoredClasses, setClasses } = useClassStore();
   // Text selection for link editing
   const { setTextSelection, clearTextSelection, isLinkInteractingRef } = useTextSelection();
   // Undo context for taking snapshots before edits and detecting undo/redo
@@ -1765,9 +1766,6 @@ export function ViewportFrame({ breakpoint, scale = 1, isDragging = false, isDra
     return () => overlay.removeEventListener('wheel', wheelHandler);
   }, [onZoom, onPan, isPreview]);
 
-  // Layout context for move behavior
-  const [selectedPosition, setSelectedPosition] = useState<string>('static');
-
   // Grid geometry state for overlay and snap
   const [gridGeometry, setGridGeometry] = useState<GridGeometry | null>(null);
   const [highlightedGridCell, setHighlightedGridCell] = useState<{ col: number; row: number } | null>(null);
@@ -1839,8 +1837,9 @@ export function ViewportFrame({ breakpoint, scale = 1, isDragging = false, isDra
   gridGeometryRef.current = gridGeometry;
   highlightedGridCellRef.current = highlightedGridCell;
 
-  // Relative offsets move within the existing flow slot. Absolute/fixed keep
-  // their existing positioned-parent eligibility. Both page kinds use this canvas.
+  // Relative offsets move within the existing flow slot. Absolute resolves against the nearest positioned ancestor
+  // (the page when there is none), fixed against the viewport. Both page kinds use this canvas.
+  const storedClasses = useElementClasses(selectedKey);
   const pageLayer = useMemo(() => {
     // R3: the move rule itself needs no page file — only the usage tag lookup below does. Without one (boot before
     // discovery, a page id discovery does not list) an absolute element still moves by free drag.
@@ -1849,19 +1848,18 @@ export function ViewportFrame({ breakpoint, scale = 1, isDragging = false, isDra
     const el = scannedByKey.get(selectedKey);
     // The artboard (the page's root) stays put: its move overlay covered every layer on it and took their clicks.
     if (!el?.parentKey) return null;
-    const parent = scannedByKey.get(el.parentKey);
-    const tokens = el.classes.split(/\s+/);
-    const relative = tokens.includes('relative');
-    const placed = relative || tokens.includes('absolute') || tokens.includes('fixed');
-    if (!placed) return null;
-    const positionedParent = (parent?.classes ?? '').split(/\s+/).some(t => t === 'relative' || t === 'absolute' || t === 'fixed' || t === 'sticky');
-    const { x: offsetX, y: offsetY } = readOffset(el.classes);
-    if (!relative && !positionedParent && offsetX === null && offsetY === null) return null;
+    // The class store, not the scan: a position just set in the panel reaches the scan only after the file write.
+    const classes = getStoredClasses(selectedKey) ?? el.classes;
+    if (!/(^|\s)(relative|absolute|fixed)(\s|$)/.test(classes)) return null;
+    let container = /(^|\s)fixed(\s|$)/.test(classes) ? undefined : scannedByKey.get(el.parentKey);
+    while (container && !IS_POSITIONED.test(getStoredClasses(container.key) ?? container.classes)) {
+      container = container.parentKey ? scannedByKey.get(container.parentKey) : undefined;
+    }
     // D3: only a component root placed by a usage tag on the open page keeps the file write — its offset lives on
     // that tag. Every other element writes through the class store (handleMove).
     const location = resolveLocalUsageTarget(selectedKey, scannedByKey, pageFile);
-    return { pageFile, location, classes: el.classes, rendered: { x: el.rect.left - (parent?.rect.left ?? 0), y: el.rect.top - (parent?.rect.top ?? 0) } };
-  }, [selectedKey, scannedByKey]);
+    return { pageFile, location, classes, rendered: { x: el.rect.left - (container?.rect.left ?? 0), y: el.rect.top - (container?.rect.top ?? 0) } };
+  }, [selectedKey, scannedByKey, getStoredClasses, storedClasses]);
   const isSelectedMovable = !!pageLayer;
 
   // A handle drag previews on the ELEMENT itself (the bridge's SET_ELEMENT_STYLE), so it follows the
@@ -1871,58 +1869,54 @@ export function ViewportFrame({ breakpoint, scale = 1, isDragging = false, isDra
     sendToIframeBridge('SET_ELEMENT_STYLE', { key: selectedKey, styles, isLiveResize: true });
   }, [selectedKey, sendToIframeBridge]);
 
+  /** The drag preview moves the element's own left/top. The bridge holds the dropped place until the written classes
+   *  render there, so nothing shows between the two; 'cancel' puts the element back. */
+  const moveElement = useCallback((x: number, y: number, phase: 'live' | 'drop' | 'cancel') => {
+    if (!selectedKey) return;
+    const classes = pageLayer?.classes ?? '';
+    // Held by right/bottom alone: the drop re-anchors that side to left/top (moveOffsetClasses), so the preview does too.
+    const anchored = IS_ABSOLUTE_OR_FIXED.test(classes);
+    sendToIframeBridge('MOVE_ELEMENT', { key: selectedKey, x, y, phase,
+      freeRight: anchored && !/(^|\s)-?left-/.test(classes), freeBottom: anchored && !/(^|\s)-?top-/.test(classes) });
+  }, [selectedKey, pageLayer, sendToIframeBridge]);
+
   // Handle move — positioned elements change top/left; static flow uses handleFlowDrag*.
   const handleMove = useCallback((deltaX: number, deltaY: number) => {
     if (!selectedKey) return;
+    // D5: the drop ends the live offset — the Position block shows the written classes again.
+    dragOffsetStore.set(null);
+    if (!deltaX && !deltaY) { moveElement(0, 0, 'cancel'); return; }   // back where it started: nothing to write
     const current = getClassesFromYjs(selectedKey) ?? '';
     let next: string;
     try {
       next = moveOffsetClasses(pageLayer?.location ? pageLayer.classes : current, deltaX, deltaY, pageLayer?.rendered ?? { x: 0, y: 0 });
     } catch (error) {
-      dragOffsetStore.set(null);
-      previewElementStyles({ transform: '' });
+      moveElement(0, 0, 'cancel');
       toast.error(`Not moved. ${error instanceof Error ? error.message : String(error)}`);
       return;
     }
 
     takeSnapshot();
-    // D5: the drop ends the live offset — the Position block shows the written classes again.
-    dragOffsetStore.set(null);
-    // The live preview ends when the committed write has landed (both page kinds).
-    const settle = () => previewElementStyles({ transform: '' });
+    moveElement(deltaX, deltaY, 'drop');
 
     const layerLocation = pageLayer?.location;
     if (layerLocation && projectId) {
-      const key = selectedKey;
-      const written = next.split(/\s+/).filter(token => /^(left|top)-/.test(token));
       void moveLayerOnComponentPage({ projectId, ...pageLayer, effectiveClasses: pageLayer.classes, pageFile: layerLocation.file, location: layerLocation, dx: deltaX, dy: deltaY, snapshot: claimSnapshot() })
-        .then(result => {
-          if (!result.ok) { toast.error(`Not moved. ${result.reason}`); settle(); return; }
-          // D4: the preview stays until the next scan shows the written offset in that element's classes, so the element
-          // never goes back and jumps when the file lands. 10 seconds at the latest.
-          const started = Date.now();
-          const timer = setInterval(() => {
-            const now = (scannedElementsRef.current.find(el => el.key === key)?.classes ?? '').split(/\s+/);
-            if (written.every(token => now.includes(token)) || Date.now() - started > 10_000) { clearInterval(timer); settle(); }
-          }, 50);
-        });
+        .then(result => { if (!result.ok) { toast.error(`Not moved. ${result.reason}`); moveElement(0, 0, 'cancel'); } });
       return;
     }
 
     // Every other element writes through the class store — the writer the Position inputs and handleResize use.
     // Relative offsets start at zero per missing axis; absolute/fixed retain rendered fallback.
-    // D4: the class store shows the new classes on the canvas at once — the preview has to be gone before they land,
-    // or the element renders at twice its offset for a frame.
-    settle();
-    if (next !== current) void setClasses(selectedKey, next);
-  }, [selectedKey, takeSnapshot, getClassesFromYjs, setClasses, pageLayer, projectId, claimSnapshot, previewElementStyles, scannedElementsRef]);
+    if (next !== current) void setClasses(selectedKey, next).then(ok => { if (!ok) moveElement(0, 0, 'cancel'); });
+  }, [selectedKey, takeSnapshot, getClassesFromYjs, setClasses, pageLayer, projectId, claimSnapshot, moveElement]);
 
   // The drag preview: ONE path for both page kinds — the element itself follows the pointer.
   const handleMoveLive = useCallback((deltaX: number, deltaY: number) => {
-    previewElementStyles({ transform: `translate(${deltaX}px, ${deltaY}px)` });
+    moveElement(deltaX, deltaY, 'live');
     // D5: the Position block shows the dragged place while the pointer moves. Display only — no class write reads it.
     if (selectedKey) dragOffsetStore.set({ key: selectedKey, dx: deltaX, dy: deltaY });
-  }, [previewElementStyles, selectedKey]);
+  }, [moveElement, selectedKey]);
 
   // D5: a drag that ends without a drop (the pointer released with no travel, the overlay gone) must not leave a live
   // offset behind — the document mouseup ends every drag session, dropped or not.
@@ -2189,7 +2183,6 @@ export function ViewportFrame({ breakpoint, scale = 1, isDragging = false, isDra
       clearSelection,
       updateBgImagePreview,
       updateImagePreview,
-      setSelectedPosition,
       persistGridClasses,
       claimSnapshot,
       syncClassToIframe,
@@ -2261,7 +2254,7 @@ export function ViewportFrame({ breakpoint, scale = 1, isDragging = false, isDra
   // Flow-draggable: any selected element that isn't absolute/fixed positioned.
   // This includes normal source elements and drawn elements changed to static.
   const isFlowDraggable = !!selectedKey &&
-    selectedPosition !== 'absolute' && selectedPosition !== 'fixed' &&
+    !IS_ABSOLUTE_OR_FIXED.test(storedClasses ?? scannedByKey.get(selectedKey)?.classes ?? '') &&
     !isSelectedMovable; // Don't conflict with absolute move handler
 
   // Grid snapping only for a direct child of the measured grid — asked of the

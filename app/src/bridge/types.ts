@@ -777,6 +777,12 @@ export interface SetElementStyleMessage {
   payload: { key: string; styles: Record<string, string> };
 }
 
+/** Canvas drag of a positioned element: x/y is the travel since the press. */
+export interface MoveElementMessage {
+  type: 'MOVE_ELEMENT';
+  payload: { key: string; x: number; y: number; phase: 'live' | 'drop' | 'cancel'; freeRight?: boolean; freeBottom?: boolean };
+}
+
 /** Motion tab: play or pause the element's entrance (Web Animations); `from` is the start keyframe. */
 export interface MotionPreviewMessage {
   type: 'MOTION_PREVIEW';

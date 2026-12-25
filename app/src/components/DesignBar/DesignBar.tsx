@@ -2,7 +2,7 @@ import { isComponentPageArtboard } from '@/utils/componentPageArtboard';
 import { capturePropOverride } from '@/services/durableEdits/propOverrideCommands';
 import { EditabilityContext, FieldBoundary } from './EditabilityBoundary';
 import { loadSelectionCapabilities } from '@/services/editability/selectionCapabilities';
-import { unavailableCapabilities, type TagCapabilities } from '../../../../preview-template/src/plugins/sq-editable-capabilities.js';
+import type { TagCapabilities } from '../../../../preview-template/src/plugins/sq-editable-capabilities.js';
 /**
  * DesignBar Component
  *
@@ -1274,7 +1274,10 @@ export const DesignBar: React.FC<DesignBarProps> = ({ onClassesChange }) => {
   const getClassesFromYjs = useCallback((k: string) => (overlay !== undefined && k === key ? overlay : classStore.getClassesFromYjs(k)),
     [overlay, key, classStore.getClassesFromYjs]);
   const fullClasses = overlay ?? baseClasses;
-  const [capabilityState, setCapabilityState] = useState<{ target: string; value: TagCapabilities | null } | null>(null);
+  // Only a definite refusal locks a control. While a check runs, and when it cannot tell yet ('stale-source': the scan and the
+  // file are moving), the last answer for this selection stays; none yet = usable, and acceptance still refuses an unsafe
+  // write. Locking on every check threw the user out of the field each time a file write landed (owner 2026-12-25).
+  const [capabilityState, setCapabilityState] = useState<{ selection: string; value: TagCapabilities | null } | null>(null);
   const scannedRow = scannedByKey.get(key ?? '');
   const capabilityBaseClasses = scannedRow?.classes ?? selectedClasses ?? baseClasses;
   // The selection keeps the location from the click. After its own write the scan holds the new source version of the same tag.
@@ -1283,7 +1286,8 @@ export const DesignBar: React.FC<DesignBarProps> = ({ onClassesChange }) => {
     && scannedLocation.file === sourceLocation.file && scannedLocation.line === sourceLocation.line && scannedLocation.column === sourceLocation.column;
   const capabilityLocation = sameTag ? scannedLocation : sourceLocation;
   const capabilityTarget = JSON.stringify([key, capabilityLocation, capabilityBaseClasses, additionalSelections.map(e => [e.key, scannedByKey.get(e.key)?.sourceLocation])]);
-  const currentCapabilities = sourceLocation ? (capabilityState?.target === capabilityTarget ? capabilityState.value : unavailableCapabilities('stale-source', 'Checking current source…')) : null;
+  const capabilitySelection = JSON.stringify([key, ...additionalSelections.map(e => e.key)]);
+  const currentCapabilities = sourceLocation && capabilityState?.selection === capabilitySelection ? capabilityState.value : null;
   useEffect(() => {
     let cancelled = false;
     if (capabilityLocation) void loadSelectionCapabilities({ ...capabilityLocation, start: -1, baseClasses: capabilityBaseClasses, instanceOverride: key ? capturePropOverride(key, capabilityLocation, captureLocalWriteOrigin()) : null, sourceVersion: capabilityLocation.sourceVersion ?? '' })
@@ -1295,10 +1299,11 @@ export const DesignBar: React.FC<DesignBarProps> = ({ onClassesChange }) => {
             sourceVersion: row.sourceLocation.sourceVersion ?? '', instanceOverride: capturePropOverride(member.key, row.sourceLocation, captureLocalWriteOrigin()) });
           if (!next.fields.classes?.writable) value.fields.classes = next.fields.classes;
         }
-        if (!cancelled) setCapabilityState({ target: capabilityTarget, value });
+        const classes = value.fields.classes;
+        if (!cancelled && !(classes?.writable === false && classes.code === 'stale-source')) setCapabilityState({ selection: capabilitySelection, value });
       })
       // A failed check is our bug, never the user's: log it and leave the controls usable (acceptance still refuses an unsafe write).
-      .catch(error => { console.error('[editability] capability check failed', error); if (!cancelled) setCapabilityState({ target: capabilityTarget, value: null }); });
+      .catch(error => { console.error('[editability] capability check failed', error); if (!cancelled) setCapabilityState({ selection: capabilitySelection, value: null }); });
     return () => { cancelled = true; };
   }, [capabilityTarget, projectId]);
 
@@ -1804,9 +1809,7 @@ export const DesignBar: React.FC<DesignBarProps> = ({ onClassesChange }) => {
         // ≥2 selected: the editable multi panel (design docs/plans/2026-11-16-multi-select-edit-design.md).
         // The gate sits ABOVE the descriptor consumers; the tab strip is hidden while multi and
         // activeTab survives, so the previous tab returns after collapse (C2).
-        // No value gesture host here: the multi sink (useMultiStyleEdit → setClassesMany) does not read the gesture scope, so a
-        // 'stash' keystroke or a 'preview' tick would reach it as a real group edit and the settled commit would repeat it.
-        // The number fields fall back to per-event commits, exactly as before the gesture kit.
+        // Not this host: its abort and pin are the primary element's. MultiDesignPanel supplies the group's own.
         <GestureHostContext.Provider value={null}>
           <FieldBoundary field="classes"><MultiDesignPanel
             memberKeys={[key!, ...additionalSelections.map(e => e.key)]}

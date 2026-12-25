@@ -258,6 +258,57 @@ export const BRIDGE_GEOMETRY = `
     }
   };
 
+  /** Canvas drag of a positioned element. It moves by its OWN inline left/top, the properties the drop writes as classes:
+   *  after the drop both name the same place, so holding the inline ones until the class rules exist (the in-page Tailwind
+   *  writes them a frame or more after the class) shows no other place in between. A transform would add to the classes. */
+  IFrameBridge.prototype.handleMoveElement = function(payload) {
+    if (!payload || !payload.key) return;
+    var props = ['left', 'top', 'right', 'bottom', 'transition'];
+    var move = this._move;
+    if (move && move.key !== payload.key) { this._endMove(move); move = null; }
+    if (move && !move.el.isConnected) move = this._move = null;   // the page was refreshed under the drag
+    if (payload.phase === 'cancel') { if (move) this._endMove(move); return; }
+    if (!move || move.dropped) {
+      var el = move ? move.el : this.findElementByKey(payload.key);
+      if (!el) return;
+      var authored = move ? move.authored : {};
+      if (!move) props.forEach(function(p) { authored[p] = el.style[p]; });
+      var style = window.getComputedStyle(el);   // the USED offsets, a place still held from the last drop included
+      move = this._move = { key: payload.key, el: el, authored: authored,
+        left: parseFloat(style.left) || 0, top: parseFloat(style.top) || 0 };
+    }
+    var inline = move.el.style;
+    inline.transition = 'none';
+    if (payload.freeRight) inline.right = 'auto';
+    if (payload.freeBottom) inline.bottom = 'auto';
+    inline.left = (move.left + payload.x) + 'px';
+    inline.top = (move.top + payload.y) + 'px';
+    if (payload.phase !== 'drop') return;
+
+    move.dropped = true;
+    this.resumeHeldRefresh();   // a file write that landed during the drag
+    var self = this, deadline = performance.now() + 10000;
+    var release = function() {
+      if (self._move !== move || !move.el.isConnected) return;
+      var held = {}, before = move.el.getBoundingClientRect();
+      props.forEach(function(p) { held[p] = inline[p]; if (p !== 'transition') inline[p] = move.authored[p]; });
+      var after = move.el.getBoundingClientRect();
+      if (Math.abs(after.left - before.left) <= 1 && Math.abs(after.top - before.top) <= 1 || performance.now() > deadline) {
+        self._endMove(move);
+        return;
+      }
+      props.forEach(function(p) { inline[p] = held[p]; });   // same frame: never painted
+      requestAnimationFrame(release);
+    };
+    requestAnimationFrame(release);
+  };
+
+  IFrameBridge.prototype._endMove = function(move) {
+    if (this._move === move) this._move = null;
+    for (var p in move.authored) move.el.style[p] = move.authored[p];
+    this.resumeHeldRefresh();
+  };
+
   IFrameBridge.prototype.handleRequestGridGeometry = function(payload) {
     if (!payload || !payload.key) return;
     var element = this.findElementByKey(payload.key);

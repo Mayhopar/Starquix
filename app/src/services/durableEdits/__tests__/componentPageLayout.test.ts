@@ -91,3 +91,8 @@ it('accumulates scale, decimal, opposite and non-pixel offsets without conflicti
   expect(first).toBe('relative left-[calc(2rem_+_5px)] top-[calc(10%_+_-8px)]');
   expect(moveOffsetClasses(first, -2, 4, { x: 90, y: 90 })).toBe('relative left-[calc(calc(2rem_+_5px)_+_-2px)] top-[calc(calc(10%_+_-8px)_+_4px)]');
 });
+
+it('re-anchors an absolute layer held by right/bottom to left/top, and keeps right/bottom beside an authored left/top', () => {
+  expect(moveOffsetClasses('absolute right-4 bottom-4 bg-red-500', 5, -8, { x: 90, y: 60 })).toBe('bg-red-500 absolute left-[95px] top-[52px]');
+  expect(moveOffsetClasses('absolute left-4 right-4 top-2', 5, -8, { x: 90, y: 60 })).toBe('right-4 absolute left-[21px] top-[0px]');
+});

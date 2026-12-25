@@ -47,7 +47,8 @@ const SIDE_ICONS: Record<Side, React.FC<{ className?: string }>> = {
 // Helpers
 // ============================================================================
 
-const parseBorderWidth = (classes: string, side?: Side): number => {
+/** The width token's value; null = no token (an explicit 0 is a value: it overrides the all-sides width). */
+const parseBorderWidth = (classes: string, side?: Side): number | null => {
   const sidePrefix = side ? `-${side}` : '';
 
   // border-0 or border-t-0, etc.
@@ -74,7 +75,7 @@ const parseBorderWidth = (classes: string, side?: Side): number => {
     if (findClass(classes, /^border$/)) return 1;
   }
 
-  return 0;
+  return null;
 };
 
 // Standard Tailwind color names
@@ -117,7 +118,7 @@ const parseBorderStyle = (classes: string): string => {
 };
 
 /** A side as the fields show it: its own token, else the all-sides one. */
-const sideWidth = (classes: string, side: Side): number => parseBorderWidth(classes, side) || parseBorderWidth(classes);
+const sideWidth = (classes: string, side: Side): number => parseBorderWidth(classes, side) ?? parseBorderWidth(classes) ?? 0;
 const sideColor = (classes: string, side: Side): string => parseBorderColor(classes, side) || parseBorderColor(classes);
 
 // ============================================================================
@@ -150,7 +151,7 @@ const SIDE_NAMES: Record<Side, string> = { t: 'Top', r: 'Right', b: 'Bottom', l:
 
 // Check if sides have different values
 const sidesAreDifferent = (classes: string): boolean => {
-  const widths = SIDES.map(s => parseBorderWidth(classes, s));
+  const widths = SIDES.map(s => sideWidth(classes, s));
   const allSame = widths.every(w => w === widths[0]);
   if (!allSame) return true;
 
@@ -174,7 +175,6 @@ export const StrokeBlock: React.FC<StrokeBlockProps> = ({
 }) => {
   // Parse all values using useMemo
   const {
-    borderWidth,
     borderColorClass,
     borderStyle,
     sideWidths,
@@ -185,7 +185,6 @@ export const StrokeBlock: React.FC<StrokeBlockProps> = ({
     hasDifferentWidths,
     hasDifferentColors
   } = useMemo(() => {
-    const width = parseBorderWidth(classes);
     const color = parseBorderColor(classes);
     const style = parseBorderStyle(classes) || 'solid';
 
@@ -214,7 +213,6 @@ export const StrokeBlock: React.FC<StrokeBlockProps> = ({
       : '';
 
     return {
-      borderWidth: width,
       borderColorClass: color,
       borderStyle: style,
       sideWidths: sideW,
@@ -248,12 +246,12 @@ export const StrokeBlock: React.FC<StrokeBlockProps> = ({
     const width = parseInt(value, 10);
     const sidePrefix = side ? `-${side}` : '';
 
-    // Remove old border width classes for this side
+    // Remove old border width classes for this side; all sides: the side overrides go too
     let newClasses = classes;
     if (side) {
       newClasses = setClass(newClasses, new RegExp(`^border-${side}(-0|-2|-4|-8|-\\[\\d+px\\])?$`), null);
     } else {
-      newClasses = setClass(newClasses, /^border(-0|-2|-4|-8|-\[\d+px\])?$/, null);
+      newClasses = setClass(newClasses, /^border(-[trbl])?(-0|-2|-4|-8|-\[\d+px\])?$/, null);
     }
 
     if (!isNaN(width) && width > 0) {
@@ -281,6 +279,9 @@ export const StrokeBlock: React.FC<StrokeBlockProps> = ({
           newClasses = newClasses + ' border-black';
         }
       }
+    } else if (side) {
+      // Without its own 0 the side falls back to the all-sides width (or the base breakpoint's)
+      newClasses = newClasses + ` border-${side}-0`;
     }
 
     onClassesChange(newClasses.trim(), side ? OWNS.sideWidth(side) : OWNS.width);
@@ -356,7 +357,7 @@ export const StrokeBlock: React.FC<StrokeBlockProps> = ({
                 icon={<StrokeWidthIcon className="w-4 h-4" />}
                 aria-label="Stroke width"
                 mixed={mixed.width}
-                value={hasDifferentWidths ? collapsedWidthDisplay : String(borderWidth)}
+                value={collapsedWidthDisplay}
                 onChange={(val) => handleBorderWidthChange(val)}
                 type={hasDifferentWidths ? 'text' : 'number'}
                 placeholder="0"

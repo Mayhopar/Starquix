@@ -577,10 +577,23 @@ test('G2: an absolute layer of a reopened page drags and the file takes the new 
     await page.getByText('Page 2', { exact: true }).or(page.locator('input[value="Page 2"]')).first().click();
     const layer = frame.locator('div.bg-red-600');
     await expect(layer).toBeVisible({ timeout: BOOT });
-    await select(page, layer);
-    const box = await layer.boundingBox();
-    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2); await page.mouse.down();
-    await page.mouse.move(box.x + box.width / 2 + 50, box.y + box.height / 2 + 50, { steps: 6 }); await page.mouse.up();
+    // The point comes from the layer's own rect and the canvas zoom: Playwright's boundingBox() ignores the zoom.
+    const pointOf = async () => {
+      const r = await layer.evaluate(e => { const b = e.getBoundingClientRect(); return { x: b.left + b.width / 2, y: b.top + b.height / 2 }; });
+      const f = await page.locator('iframe[data-viewport]').first().evaluate(e => { const b = e.getBoundingClientRect(); return { x: b.left, y: b.top, w: b.width }; });
+      const zoom = f.w / await frame.locator('body').evaluate(() => innerWidth);
+      return { zoom, x: f.x + r.x * zoom, y: f.y + r.y * zoom };
+    };
+    await expect(page.locator('iframe[data-viewport]').first()).toHaveCSS('opacity', '1', { timeout: BOOT });
+    let at = await pointOf();
+    await expect.poll(async () => { const last = at; at = await pointOf(); return last.x === at.x && last.y === at.y; }, { intervals: [500], timeout: 30_000 }).toBe(true); // the canvas fits itself first
+    await page.mouse.click(at.x, at.y);
+    // Selected: the outline stands on the layer (its resize handles exist and frame the clicked point).
+    await expect.poll(() => page.evaluate(p => [...document.querySelectorAll('[data-handle="se"]')].some(h => {
+      const b = h.parentElement.getBoundingClientRect(); return Math.abs(b.x + b.width / 2 - p.x) < 3 && Math.abs(b.y + b.height / 2 - p.y) < 3;
+    }), at), { timeout: 30_000 }).toBe(true);
+    await page.mouse.move(at.x, at.y); await page.mouse.down();
+    await page.mouse.move(at.x + 50 * at.zoom, at.y + 50 * at.zoom, { steps: 6 }); await page.mouse.up();
     // The class write is deferred 5 s by design (classCommands), so the poll outlasts it.
     await expect.poll(async () => {
       const m = (await fs.readFile(pageFile, 'utf8')).match(/left-\[(\d+)px\] top-\[(\d+)px\]/);

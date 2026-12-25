@@ -419,8 +419,8 @@ const getIndexFromAlignment = (justify: string, align: string, isColumn: boolean
 
 /** Grid placement input: draft while focused, commit on blur/Enter, Escape
  * reverts (task-094 B2 — a per-keystroke commit deleted spans mid-typing).
- * Mirrors SizeInput's isFocused/inputValue pattern below. Arrow keys
- * step-commit complete values immediately (they can't form partial numbers). */
+ * Mirrors SizeInput's isFocused/inputValue pattern below. Arrow keys run the
+ * value gesture kit: each step paints, the burst is one commit. */
 const GridPlacementField: React.FC<{
   icon: React.ReactNode;
   ariaLabel: string;
@@ -436,6 +436,14 @@ const GridPlacementField: React.FC<{
   // Enter/Escape blur the input themselves — the follow-up blur event must not
   // commit again (Enter) or commit the reverted draft (Escape).
   const skipCommitRef = useRef(false);
+  const host = useContext(GestureHostContext);
+  const gesture = useValueGesture({ value, onChange: onCommit, host, enabled: !!host });
+  /** The typed text; a value the arrows reached is the gesture's to commit. */
+  const commitDraft = () => {
+    const stepped = gesture.pending();
+    gesture.onBlur();
+    if (draft !== stepped) onCommit(draft);
+  };
   return (
     <Field
       icon={icon}
@@ -446,20 +454,21 @@ const GridPlacementField: React.FC<{
       onKeyDown={(e) => {
         if (e.key === 'Enter') {
           skipCommitRef.current = true;
-          onCommit(draft);
+          commitDraft();
           (e.target as HTMLInputElement).blur();
         } else if (e.key === 'Escape') {
           skipCommitRef.current = true;
+          gesture.onKeyDown(e); // puts a stepped value back
           setDraft(value);
           (e.target as HTMLInputElement).blur();
         } else {
-          handleArrowKeys(e, isFocused ? draft : value, (v) => { setDraft(v); onCommit(v); }, min, max);
+          handleArrowKeys(e, isFocused ? draft : value, (v) => { setDraft(v); gesture.stepTo(v); }, min, max);
         }
       }}
       onBlur={() => {
         setIsFocused(false);
         if (skipCommitRef.current) { skipCommitRef.current = false; return; }
-        if (draft !== value) onCommit(draft);
+        if (draft !== value || gesture.pending() !== null) commitDraft();
       }}
       onFocus={() => { setIsFocused(true); setDraft(value); }}
       placeholder="auto"
@@ -760,6 +769,12 @@ const ConstraintInput: React.FC<ConstraintInputProps> = ({
   const name = `${type === 'min' ? 'Min' : 'Max'} ${dimension === 'w' ? 'width' : 'height'}`;
 
   const Icon = type === 'min' ? MinWidthIcon : MaxWidthIcon;
+  const host = useContext(GestureHostContext);
+  const gesture = useValueGesture({ value: inputValue, host, enabled: !!host, min: 1, onChange: (text) => {
+    if (getGestureScope() === 'commit') setInputValue(text);
+    const n = parseFloat(text);
+    if (n > 0) onChange(Math.round(n), unit);
+  } });
 
   useEffect(() => {
     setInputValue(value === -1 ? '' : value.toString());
@@ -775,18 +790,17 @@ const ConstraintInput: React.FC<ConstraintInputProps> = ({
           type={isSpecialValue ? 'text' : 'number'}
           aria-label={name}
           className="flex-1 min-w-0 px-2 text-xs bg-transparent text-text outline-none"
-          value={mixed ? '' : isSpecialValue ? 'auto' : inputValue}
+          value={isSpecialValue ? 'auto' : mixed && gesture.pending() === null ? '' : gesture.text}
           onChange={(e) => {
             if (isSpecialValue) return; // Don't allow editing special values
-            const val = e.target.value;
-            setInputValue(val);
-            const numValue = parseFloat(val);
-            if (!isNaN(numValue) && numValue > 0) {
-              onChange(Math.round(numValue), unit);
-            }
+            gesture.onText(e.target.value);
           }}
+          onCompositionStart={gesture.onCompositionStart}
+          onCompositionEnd={gesture.onCompositionEnd}
+          onBlur={gesture.onBlur}
           onKeyDown={(e) => {
-            if (mixed || isSpecialValue) return; // no number to step from
+            if (isSpecialValue || (mixed && gesture.pending() === null)) return; // no number to step from
+            if (gesture.onKeyDown(e)) return;
             const next = arrowStep(e, parseFloat(inputValue), 1);
             if (next !== null) { setInputValue(String(next)); onChange(next, unit); }
           }}
@@ -1101,6 +1115,9 @@ export const LayoutAppearanceBlock: React.FC<LayoutAppearanceBlockProps> = ({
   }, [classes, onClassesChange, onGridTemplateChange]);
   const handleGridColsChange = useCallback((value: string) => editGridTemplate('col', value), [editGridTemplate]);
   const handleGridRowsChange = useCallback((value: string) => editGridTemplate('row', value), [editGridTemplate]);
+  const gestureHost = useContext(GestureHostContext);
+  const colsGesture = useValueGesture({ value: gridCols, onChange: handleGridColsChange, host: gestureHost, enabled: !!gestureHost });
+  const rowsGesture = useValueGesture({ value: gridRows, onChange: handleGridRowsChange, host: gestureHost, enabled: !!gestureHost });
 
   // Grid child placement handlers — Start + Span model. axisEditTokens holds
   // the rules (validation, span preservation, column-first strip); a null
@@ -1346,7 +1363,8 @@ export const LayoutAppearanceBlock: React.FC<LayoutAppearanceBlockProps> = ({
             mixed={mixed.gridCols}
             value={gridCols}
             onChange={handleGridColsChange}
-            onKeyDown={(e) => handleArrowKeys(e, gridCols, handleGridColsChange)}
+            onKeyDown={(e) => handleArrowKeys(e, colsGesture.pending() ?? gridCols, colsGesture.stepTo)}
+            onBlur={colsGesture.onBlur}
             placeholder="0"
           />
           <Field
@@ -1355,7 +1373,8 @@ export const LayoutAppearanceBlock: React.FC<LayoutAppearanceBlockProps> = ({
             mixed={mixed.gridRows}
             value={gridRows}
             onChange={handleGridRowsChange}
-            onKeyDown={(e) => handleArrowKeys(e, gridRows, handleGridRowsChange)}
+            onKeyDown={(e) => handleArrowKeys(e, rowsGesture.pending() ?? gridRows, rowsGesture.stepTo)}
+            onBlur={rowsGesture.onBlur}
             placeholder="0"
           />
         </div>

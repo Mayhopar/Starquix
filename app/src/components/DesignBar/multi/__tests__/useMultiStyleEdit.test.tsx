@@ -6,11 +6,15 @@ const h = vi.hoisted(() => ({
   stored: new Map<string, string>(),
   scanned: new Map<string, { key: string; tagName: string; classes: string }>(),
   setClassesMany: vi.fn(async (_edits: Array<{ key: string; classes: string }>) => true),
+  // As the store: a painted preview is what every reader sees until it is saved or aborted.
+  previewClasses: vi.fn((key: string, classes: string) => { h.stored.set(key, classes); }),
+  abortClassesPreview: vi.fn(),
 }));
 vi.mock('@/context/ClassStoreContext', () => ({
-  useClassStore: () => ({ getStoredClasses: (k: string) => h.stored.get(k) ?? null, setClassesMany: h.setClassesMany }),
+  useClassStore: () => ({ getStoredClasses: (k: string) => h.stored.get(k) ?? null, setClassesMany: h.setClassesMany, previewClasses: h.previewClasses, abortClassesPreview: h.abortClassesPreview }),
 }));
 vi.mock('@/context/SelectionContext', () => ({ useScannedElements: () => ({ scannedByKey: h.scanned }) }));
+import { runInGestureScope } from '@/components/ui/valueGesture';
 import { useMultiStyleEdit } from '../useMultiStyleEdit';
 
 const base = { breakpoint: 'xs', theme: 'light', state: 'default' } as const;
@@ -78,5 +82,29 @@ describe('useMultiStyleEdit (design §2)', () => {
     const { result } = renderHook(() => useMultiStyleEdit(['a', 'b'], base));
     act(() => result.current.addDefault('bg-white'));
     expect(lastEdits()).toEqual([{ key: 'b', classes: 'p-2 bg-white' }]);
+  });
+
+  // Owner 2026-12-25: each arrow press was its own save.
+  it('steps paint every member; the burst is ONE batch, though the members already read the painted value', () => {
+    seed([['a', 'p', 'p-4 text-lg'], ['b', 'p', 'p-2 text-lg']]);
+    const { result, rerender } = renderHook(() => useMultiStyleEdit(['a', 'b'], base));
+    const size = (t: string) => /^text-(lg|\[\d+px\])$/.test(t);
+    for (const px of [19, 20, 21]) { act(() => runInGestureScope('preview', () => result.current.handleClassesChange(`text-[${px}px]`, size))); rerender(); }
+    expect(h.setClassesMany).not.toHaveBeenCalled();
+    act(() => result.current.handleClassesChange('text-[21px]', size));
+    expect(h.setClassesMany).toHaveBeenCalledTimes(1);
+    expect(lastEdits().map(e => [e.key, sorted(e.classes)])).toEqual([['a', sorted('p-4 text-[21px]')], ['b', sorted('p-2 text-[21px]')]]);
+  });
+
+  it('a half-typed value writes nothing; an abort puts every painted member back', () => {
+    seed([['a', 'p', 'p-4'], ['b', 'p', 'p-2']]);
+    h.previewClasses.mockClear(); h.abortClassesPreview.mockClear();
+    const { result } = renderHook(() => useMultiStyleEdit(['a', 'b'], base));
+    act(() => runInGestureScope('stash', () => result.current.handleClassesChange('w-[3px]')));
+    expect(h.previewClasses).not.toHaveBeenCalled();
+    act(() => runInGestureScope('preview', () => result.current.handleClassesChange('w-[30px]')));
+    act(() => result.current.abortPreview());
+    expect(h.abortClassesPreview.mock.calls.map(c => c[0])).toEqual(['a', 'b']);
+    expect(h.setClassesMany).not.toHaveBeenCalled();
   });
 });

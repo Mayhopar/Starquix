@@ -112,7 +112,6 @@ export interface ViewportMessageContext {
     clearSelection: SelectionAPI['clearSelection'];
     updateBgImagePreview: SelectionAPI['updateBgImagePreview'];
     updateImagePreview: SelectionAPI['updateImagePreview'];
-    setSelectedPosition: Dispatch<SetStateAction<string>>;
     persistGridClasses: (key: string) => void;
     syncClassToIframe: (key: string) => void;
     refreshGridState: (key: string) => void;
