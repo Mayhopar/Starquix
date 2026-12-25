@@ -3064,6 +3064,7 @@ IFrameBridge.prototype.toggleDesignModeListeners = function(add) {
     this._handlers['SIMULATE_HOVER'] = function(p) { self.handleSimulateHover(p); };
     this._handlers['PICK_ELEMENT_AT_POINT'] = function(p) { self.handlePickElementAtPoint(p); };
     this._handlers['FIND_ELEMENT'] = function(p) { self.handleFindElement(p); };
+    this._handlers['MOVE_ELEMENT'] = function(p) { self.handleMoveElement(p); };
     this._handlers['SET_ELEMENT_STYLE'] = function(p) { self.handleSetElementStyle(p); };
     this._handlers['MOTION_PREVIEW'] = function(p) { self.handleMotionPreview(p); };
     this._handlers['MOTION_QUERY'] = function(p) { self.handleMotionQuery(p); };
@@ -3668,6 +3669,57 @@ IFrameBridge.prototype.toggleDesignModeListeners = function(add) {
     if (!payload.isLiveResize) {
       this.reportRectUpdate(payload.key, element);
     }
+  };
+
+  /** Canvas drag of a positioned element. It moves by its OWN inline left/top, the properties the drop writes as classes:
+   *  after the drop both name the same place, so holding the inline ones until the class rules exist (the in-page Tailwind
+   *  writes them a frame or more after the class) shows no other place in between. A transform would add to the classes. */
+  IFrameBridge.prototype.handleMoveElement = function(payload) {
+    if (!payload || !payload.key) return;
+    var props = ['left', 'top', 'right', 'bottom', 'transition'];
+    var move = this._move;
+    if (move && move.key !== payload.key) { this._endMove(move); move = null; }
+    if (move && !move.el.isConnected) move = this._move = null;   // the page was refreshed under the drag
+    if (payload.phase === 'cancel') { if (move) this._endMove(move); return; }
+    if (!move || move.dropped) {
+      var el = move ? move.el : this.findElementByKey(payload.key);
+      if (!el) return;
+      var authored = move ? move.authored : {};
+      if (!move) props.forEach(function(p) { authored[p] = el.style[p]; });
+      var style = window.getComputedStyle(el);   // the USED offsets, a place still held from the last drop included
+      move = this._move = { key: payload.key, el: el, authored: authored,
+        left: parseFloat(style.left) || 0, top: parseFloat(style.top) || 0 };
+    }
+    var inline = move.el.style;
+    inline.transition = 'none';
+    if (payload.freeRight) inline.right = 'auto';
+    if (payload.freeBottom) inline.bottom = 'auto';
+    inline.left = (move.left + payload.x) + 'px';
+    inline.top = (move.top + payload.y) + 'px';
+    if (payload.phase !== 'drop') return;
+
+    move.dropped = true;
+    this.resumeHeldRefresh();   // a file write that landed during the drag
+    var self = this, deadline = performance.now() + 10000;
+    var release = function() {
+      if (self._move !== move || !move.el.isConnected) return;
+      var held = {}, before = move.el.getBoundingClientRect();
+      props.forEach(function(p) { held[p] = inline[p]; if (p !== 'transition') inline[p] = move.authored[p]; });
+      var after = move.el.getBoundingClientRect();
+      if (Math.abs(after.left - before.left) <= 1 && Math.abs(after.top - before.top) <= 1 || performance.now() > deadline) {
+        self._endMove(move);
+        return;
+      }
+      props.forEach(function(p) { inline[p] = held[p]; });   // same frame: never painted
+      requestAnimationFrame(release);
+    };
+    requestAnimationFrame(release);
+  };
+
+  IFrameBridge.prototype._endMove = function(move) {
+    if (this._move === move) this._move = null;
+    for (var p in move.authored) move.el.style[p] = move.authored[p];
+    this.resumeHeldRefresh();
   };
 
   IFrameBridge.prototype.handleRequestGridGeometry = function(payload) {
@@ -7259,7 +7311,8 @@ IFrameBridge.prototype.handleRestoreOriginalImageAttributes = function(payload) 
     var now = Date.now();
     return (this._gestureSince && now - this._gestureSince < SQ_HOLD_MAX_MS)
       || (this._composingSince && now - this._composingSince < SQ_HOLD_MAX_MS)
-      || !!(this._flowDrag && this._flowDrag._state);
+      || !!(this._flowDrag && this._flowDrag._state)
+      || !!(this._move && !this._move.dropped && this._move.el.isConnected);   // a canvas drag: the pointer is held in the editor
   };
 
   IFrameBridge.prototype.holdRefresh = function() {
@@ -7335,6 +7388,7 @@ IFrameBridge.prototype.handleRestoreOriginalImageAttributes = function(payload) 
       head.insertLinks();
       await Promise.race([Promise.all(head.loads), new Promise(function(r) { setTimeout(r, 2000); })]);
       if (this._refreshDirty) return;                       // a newer change is queued; it re-plans
+      if (this.refreshHeld()) { this.holdRefresh(); return; }  // a gesture began while they loaded
       if (this.refreshBlockedByEdit(next)) { this._refreshDeferred = true; return; }
     }
     var plan = [];
@@ -7616,6 +7670,7 @@ IFrameBridge.prototype.handleRestoreOriginalImageAttributes = function(payload) 
       if (x.tagName === 'LINK' && at.name === 'href' && this.hmrHref(x.getAttribute('href') || '') === this.hmrHref(at.value)) continue;
       // instant-edit P0b: a held class is not the file's to overwrite until the file carries it (dom-updates.ts);
       // the verification of a settled hold happens here too, whether or not the fresh class differs.
+      if (at.name === 'style' && this._move && this._move.el === x) continue;   // the dropped place is held until its classes render
       if (at.name === 'class' || at.name === 'style') {
         var held = this.classHoldFor(x);
         if (held && at.name === 'class' && this.holdSkipsClassPatch(held, at.value)) continue;
@@ -7643,6 +7698,7 @@ IFrameBridge.prototype.handleRestoreOriginalImageAttributes = function(payload) 
     for (var j = x.attributes.length - 1; j >= 0; j--) {
       var name = x.attributes[j].name;
       if (!y.hasAttribute(name) && !SQ_EDITOR_ATTR.test(name)) {
+        if (name === 'style' && this._move && this._move.el === x) continue;
         if (name === 'class' || name === 'style') {
           var heldGone = this.classHoldFor(x);
           if (heldGone && name === 'class' && this.holdSkipsClassPatch(heldGone, '')) continue;

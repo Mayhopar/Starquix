@@ -173,6 +173,7 @@ vi.mock('@/context/SelectionContext', async (importOriginal) => {
 
 vi.mock('@/context', () => ({
   useClassStore: () => ({ registerElement: vi.fn() }),
+  useElementClasses: () => null,
 }));
 
 vi.mock('@/context/UndoContext', () => ({

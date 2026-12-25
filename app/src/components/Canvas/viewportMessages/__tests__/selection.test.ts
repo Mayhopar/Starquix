@@ -127,12 +127,6 @@ describe('ELEMENT_CLICK', () => {
     expect(spy).not.toHaveBeenCalled();
     expect(ctx.refs.selectInContext.current).toHaveBeenCalledWith(basePayload.key, expect.anything());
   });
-
-  it('detects position from classes for move behavior', () => {
-    const ctx = makeFakeCtx();
-    handleElementClick(ctx, { ...basePayload, classes: 'absolute top-0', parentDisplay: 'flex' });
-    expect(ctx.actions.setSelectedPosition).toHaveBeenCalledWith('absolute');
-  });
 });
 
 // db-bound edit blocking is guarded inside the real sendEnterEditMode funnel —

@@ -16,6 +16,7 @@ vi.mock('@/context/SelectionContext', () => ({
   useScannedElements: () => ({ scannedByKey: h.scanned }),
   useSelectedElement: () => ({ sourceLocation: null, boundAssetPath: null }),
 }));
+vi.mock('@/context/UndoContext', () => ({ useUndoContext: () => ({ undo: vi.fn() }) }));
 vi.mock('@/hooks/useLocalProjectPath', () => ({ useLocalProjectPath: () => null }));
 vi.mock('@/assets/icons', async (importOriginal) => {
   const actual = await importOriginal<Record<string, unknown>>();

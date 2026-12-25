@@ -62,6 +62,11 @@ export interface ValueGesture {
   /** True when the key was handled (the caller must not run its own stepping). */
   onKeyDown(event: React.KeyboardEvent<HTMLInputElement>): boolean;
   onBlur(): void;
+  /** A field that computes its own next value (a preset's neighbour, a clamped count) steps through this: same preview, same one
+   *  commit. No host = the field's onChange at once. */
+  stepTo(next: string): void;
+  /** The value a gesture holds now, null when none does. Read at event time: key repeat outruns React. */
+  pending(): string | null;
 }
 
 export function useValueGesture(options: ValueGestureOptions): ValueGesture {
@@ -128,20 +133,25 @@ export function useValueGesture(options: ValueGestureOptions): ValueGesture {
     let next = base + delta;
     if (current.min !== undefined && next < current.min) next = current.min;
     if (current.max !== undefined && next > current.max) next = current.max;
+    stepTo(String(next));
+  };
+  const stepTo = useCallback((next: string) => {
+    const current = latest.current;
+    if (!current.enabled) { current.onChange(next); return; }
     begin();
     // A typed draft that was pending when an arrow arrived is replaced by the stepping value.
-    modeRef.current = 'step'; runningRef.current = next;
-    draftRef.current = String(next); setDraft(String(next));
-    runInGestureScope('preview', () => current.onChange(String(next)));
+    modeRef.current = 'step'; runningRef.current = Number.isFinite(Number(next)) ? Number(next) : null;
+    draftRef.current = next; setDraft(next);
+    runInGestureScope('preview', () => current.onChange(next));
     // A hold longer than MAX_HOLD_MS commits a checkpoint (one more undo step) and keeps stepping.
     if (beganRef.current && Date.now() - beganRef.current.at > MAX_HOLD_MS) {
       const running = runningRef.current;
       commit();
       runningRef.current = running; modeRef.current = 'step';
-      begin(); draftRef.current = String(running); setDraft(String(running));
+      begin(); draftRef.current = next; setDraft(next);
     }
     arm(STEP_COMMIT_IDLE_MS);
-  };
+  }, [commit]);
 
   const onKeyDown = useCallback((event: React.KeyboardEvent<HTMLInputElement>): boolean => {
     if (!latest.current.enabled) return false;
@@ -175,5 +185,7 @@ export function useValueGesture(options: ValueGestureOptions): ValueGesture {
     onCompositionEnd: () => { composingRef.current = false; if (draftRef.current !== null && modeRef.current === 'typed') arm(TYPED_SETTLE_MS); },
     onKeyDown,
     onBlur: () => { if (enabled) commit(); },
-  }), [enabled, draft, value, onText, onKeyDown, commit]);
+    stepTo,
+    pending: () => draftRef.current,
+  }), [enabled, draft, value, onText, onKeyDown, commit, stepTo]);
 }

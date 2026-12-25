@@ -1,10 +1,11 @@
 import { createContext, useContext, useId, type ReactNode } from 'react';
 import type { Capability, Field, TagCapabilities } from '../../../../preview-template/src/plugins/sq-editable-capabilities.js';
 export const EditabilityContext = createContext<TagCapabilities | null>(null);
+const OPEN: Capability = { writable: true, writer: 'literal', spans: [], grammar: 'unchecked' };
 export function FieldBoundary({ field, children }: { field: Field; children: ReactNode }) {
   const capabilities = useContext(EditabilityContext);
-  const capability = capabilities?.fields[field];
-  return capability ? <EditabilityBoundary capability={capability}>{children}</EditabilityBoundary> : <>{children}</>;
+  // One tree whether the answer is there or not: a check that lands must not remount the field the user is in.
+  return <EditabilityBoundary capability={capabilities?.fields[field] ?? OPEN}>{children}</EditabilityBoundary>;
 }
 export function EditabilityBoundary({ capability, children }: { capability: Capability; children: ReactNode }) {
   const id = useId();

@@ -66,7 +66,8 @@ export const BRIDGE_SOURCE_REFRESH = `
     var now = Date.now();
     return (this._gestureSince && now - this._gestureSince < SQ_HOLD_MAX_MS)
       || (this._composingSince && now - this._composingSince < SQ_HOLD_MAX_MS)
-      || !!(this._flowDrag && this._flowDrag._state);
+      || !!(this._flowDrag && this._flowDrag._state)
+      || !!(this._move && !this._move.dropped && this._move.el.isConnected);   // a canvas drag: the pointer is held in the editor
   };
 
   IFrameBridge.prototype.holdRefresh = function() {
@@ -142,6 +143,7 @@ export const BRIDGE_SOURCE_REFRESH = `
       head.insertLinks();
       await Promise.race([Promise.all(head.loads), new Promise(function(r) { setTimeout(r, 2000); })]);
       if (this._refreshDirty) return;                       // a newer change is queued; it re-plans
+      if (this.refreshHeld()) { this.holdRefresh(); return; }  // a gesture began while they loaded
       if (this.refreshBlockedByEdit(next)) { this._refreshDeferred = true; return; }
     }
     var plan = [];
@@ -423,6 +425,7 @@ export const BRIDGE_SOURCE_REFRESH = `
       if (x.tagName === 'LINK' && at.name === 'href' && this.hmrHref(x.getAttribute('href') || '') === this.hmrHref(at.value)) continue;
       // instant-edit P0b: a held class is not the file's to overwrite until the file carries it (dom-updates.ts);
       // the verification of a settled hold happens here too, whether or not the fresh class differs.
+      if (at.name === 'style' && this._move && this._move.el === x) continue;   // the dropped place is held until its classes render
       if (at.name === 'class' || at.name === 'style') {
         var held = this.classHoldFor(x);
         if (held && at.name === 'class' && this.holdSkipsClassPatch(held, at.value)) continue;
@@ -450,6 +453,7 @@ export const BRIDGE_SOURCE_REFRESH = `
     for (var j = x.attributes.length - 1; j >= 0; j--) {
       var name = x.attributes[j].name;
       if (!y.hasAttribute(name) && !SQ_EDITOR_ATTR.test(name)) {
+        if (name === 'style' && this._move && this._move.el === x) continue;
         if (name === 'class' || name === 'style') {
           var heldGone = this.classHoldFor(x);
           if (heldGone && name === 'class' && this.holdSkipsClassPatch(heldGone, '')) continue;

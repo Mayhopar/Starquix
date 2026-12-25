@@ -160,11 +160,6 @@ export function handleElementClick(ctx: ViewportMessageContext, rawPayload: unkn
     }
   }
 
-  // Detect position from classes (move behavior)
-  const positionClasses = ['absolute', 'fixed', 'relative', 'sticky'];
-  const detectedPosition = positionClasses.find(p => payload.classes?.split(/\s+/).includes(p)) || 'static';
-  ctx.actions.setSelectedPosition(detectedPosition);
-
   // Request grid geometry — bridge traverses up to find grid ancestor.
   // Clear the selected-cell store too; it is repopulated by the response when
   // the new selection is a grid child, else stays null (non-grid element).

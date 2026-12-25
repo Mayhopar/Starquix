@@ -4,6 +4,11 @@
  * "Mixed"; every write goes through useMultiStyleEdit (one save, one ⌘Z, all-or-nothing).
  */
 import { useMemo } from 'react';
+import { GestureHostContext, type GestureHost } from '@/components/ui/valueGesture';
+import { useUndoContext } from '@/context/UndoContext';
+import { useYjsValue } from '@/store/hooks';
+import { selectProjectId } from '@/store/selectors';
+import { holdProjectInput } from '@/services/durableEdits/acceptance';
 import ElementDesignPanel, { type ElementDesignBundle, type MultiSection } from '../ElementDesignPanel';
 import { DesignBarProvider, useDesignBarContext } from '../DesignBarContext';
 import { DesignBarHeader } from '../DesignBarHeader';
@@ -19,6 +24,15 @@ export function MultiDesignPanel({ memberKeys, slot }: { memberKeys: readonly st
   const outer = useDesignBarContext()!;
   const m = useMultiStyleEdit(memberKeys, slot);
   const value = useMemo(() => ({ ...outer, multi: { memberClasses: m.memberClasses } }), [outer, m.memberClasses]);
+  // The group's value gesture host (DesignBar's is the primary element's): an arrow burst paints every member and saves once.
+  const { undo } = useUndoContext();
+  const projectId = useYjsValue(selectProjectId);
+  const { abortPreview } = m;
+  const pin = JSON.stringify([memberKeys, slot]);
+  const gestureHost = useMemo<GestureHost>(() => ({
+    pin, abort: abortPreview, undo: () => { void undo(); },
+    hold: push => (projectId ? holdProjectInput(projectId, push, { user: true }) : () => {}),
+  }), [pin, abortPreview, undo, projectId]);
   const design: ElementDesignBundle = {
     key: null, fillVariant: '', getCurrentClasses: m.getCurrentClasses,
     currentClasses: m.currentClasses, fullClasses: m.unionClasses,
@@ -39,7 +53,7 @@ export function MultiDesignPanel({ memberKeys, slot }: { memberKeys: readonly st
       <div data-testid="multi-select-panel" className="p-2">
         <DesignBarHeader heading={`${m.count} element${m.count === 1 ? '' : 's'}`} />
         {/* The panel's first section (Position) carries the gap under the header. */}
-        {m.count > 0 && <ElementDesignPanel design={design} />}
+        {m.count > 0 && <GestureHostContext.Provider value={gestureHost}><ElementDesignPanel design={design} /></GestureHostContext.Provider>}
       </div>
     </DesignBarProvider>
   );

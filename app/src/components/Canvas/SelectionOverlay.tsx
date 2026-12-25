@@ -428,6 +428,7 @@ export const SelectionOverlay = memo(function SelectionOverlay({
 
       const startX = e.clientX;
       const startY = e.clientY;
+      let previewed = false;
 
       startDragSession({
         cursor: 'default',
@@ -446,6 +447,7 @@ export const SelectionOverlay = memo(function SelectionOverlay({
           if (moveRafRef.current) cancelAnimationFrame(moveRafRef.current);
           moveRafRef.current = requestAnimationFrame(() => {
             moveRafRef.current = 0;
+            previewed = true;
             propsRef.current.onMoveLive?.(deltaX, deltaY);
           });
         },
@@ -457,12 +459,20 @@ export const SelectionOverlay = memo(function SelectionOverlay({
 
           if (p.onMove && (Math.abs(deltaX) > 1 || Math.abs(deltaY) > 1)) {
             p.onMove(Math.round(deltaX), Math.round(deltaY));
+          } else if (previewed) {
+            p.onMove?.(0, 0); // dragged and brought back: the preview ends, nothing is written
           } else if (p.isMovable && Math.abs(deltaX) <= 1 && Math.abs(deltaY) <= 1) {
             // A selected positioned wrapper must still let clicks select its children.
             forwardClick(upEvent, p.scale);
           }
         },
       });
+      // Unmounted mid-drag: the preview must end too — the canvas holds its refreshes while it runs.
+      const stopListening = cleanupRef.current;
+      cleanupRef.current = () => {
+        stopListening?.();
+        if (previewed) propsRef.current.onMove?.(0, 0);
+      };
     },
     [startDragSession],
   );

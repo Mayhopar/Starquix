@@ -75,7 +75,6 @@ export function makeFakeCtx(overrides: FakeCtxOverrides = {}): ViewportMessageCo
       clearSelection: vi.fn(),
       updateBgImagePreview: vi.fn(),
       updateImagePreview: vi.fn(),
-      setSelectedPosition: vi.fn(),
       persistGridClasses: vi.fn(),
       syncClassToIframe: vi.fn(),
       refreshGridState: vi.fn(),

@@ -88,7 +88,10 @@ export function moveOffsetClasses(classes: string, dx: number, dy: number, rende
     base ??= fallback;
     return typeof base === 'number' ? `${side}-[${Math.round(base + delta)}px]` : `${side}-[calc(${base}_+_${Math.round(delta)}px)]`;
   };
-  return [...own.filter(t => !POSITION.test(t) && !/^-?(?:left|top)-/.test(t)), position,
+  // An absolute layer anchored by right/bottom alone is re-anchored to left/top: with both sides set it would stretch.
+  const reanchored = (t: string) => !relative
+    && ((inset('left') === null && /^-?right-/.test(t)) || (inset('top') === null && /^-?bottom-/.test(t)));
+  return [...own.filter(t => !POSITION.test(t) && !/^-?(?:left|top)-/.test(t) && !reanchored(t)), position,
     axis('left', 'right', dx, rendered.x), axis('top', 'bottom', dy, rendered.y)].join(' ');
 }
 

@@ -136,3 +136,55 @@ for (const c of cases) test(`relative drag: ${c.name}, live position, persistenc
   } catch (error) { console.error(error); await fail(app, temp, info, error); }
   finally { await app?.close().catch(() => {}); await fs.rm(temp, { recursive: true, force: true, maxRetries: 10 }); }
 });
+
+// An absolute/fixed layer whose DIRECT parent is static resolves against a farther ancestor (or the page). It must drag
+// like any other: follow the pointer, stay where it is dropped, keep its size, and undo in one step.
+const staticParentCases = [
+  { name: 'right/top scale offsets, positioned grandparent', classes: 'absolute right-4 top-4', outer: 'relative' },
+  { name: 'no offsets, no positioned ancestor', classes: 'absolute', outer: '' },
+  { name: 'fixed, right offset, inside a relative parent', classes: 'fixed right-4 top-4', outer: 'relative' },
+];
+for (const c of staticParentCases) test(`positioned drag under a static parent: ${c.name}`, async ({}, info) => {
+  const temp = await fs.mkdtemp(path.join(os.tmpdir(), 'sq-static-parent-'));
+  let app;
+  try {
+    const dir = path.join(temp, 'fixture');
+    await fs.cp(fixture, dir, { recursive: true, filter: f => !f.includes('node_modules') });
+    const pageFile = 'src/pages/index.astro';
+    await fs.writeFile(path.join(dir, pageFile), `---\n---\n<main class="${c.outer} m-[24px] min-h-screen"><div class="p-[40px]"><div class="${c.classes} h-[80px] bg-red-500">Drag me</div></div></main>\n`);
+    let page; ({ app, page } = await launch(setupEnv(temp)));
+    const imported = await importProjectFixture(page, 'Static parent drag', dir); page = imported.page;
+    const read = () => fs.readFile(path.join(temp, 'projects', imported.id, pageFile), 'utf8');
+    const el = preview(page).locator('div.bg-red-500');
+    await expect(el).toBeVisible({ timeout: BOOT });
+    await page.waitForTimeout(5000);
+    const rectOf = () => el.evaluate(e => { const r = e.getBoundingClientRect(); return { x: r.x, y: r.y, w: r.width, h: r.height }; });
+    const point = async () => {
+      const r = await rectOf();
+      const f = await page.locator('iframe[data-viewport]').first().evaluate(e => { const b = e.getBoundingClientRect(); return { x: b.left, y: b.top, w: b.width }; });
+      const zoom = f.w / await preview(page).locator('body').evaluate(() => innerWidth);
+      return { zoom, x: f.x + (r.x + r.w / 2) * zoom, y: f.y + (r.y + r.h / 2) * zoom };
+    };
+    const before = await read();
+    const start = await rectOf();
+    const g = await point();
+    await page.keyboard.down('ControlOrMeta');
+    try { await page.mouse.click(g.x, g.y); } finally { await page.keyboard.up('ControlOrMeta'); }
+    await expect.poll(() => page.getByTestId('design-bar-heading').first().textContent(), { timeout: 30_000 }).toBe('Div');
+    await page.waitForTimeout(800); // past the double-click window
+    await page.mouse.move(g.x, g.y); await page.mouse.down();
+    await page.mouse.move(g.x - 20 * g.zoom, g.y + 60 * g.zoom, { steps: 8 });
+    await page.waitForTimeout(500);
+    const live = await rectOf();
+    await page.mouse.up();
+    expect(Math.abs(live.x - (start.x - 20)), 'x did not follow the pointer').toBeLessThanOrEqual(1.5);
+    expect(Math.abs(live.y - (start.y + 60)), 'y did not follow the pointer').toBeLessThanOrEqual(1.5);
+    await expect.poll(async () => (await read()) !== before, { timeout: 30_000 }).toBe(true);
+    await page.waitForTimeout(1000);
+    const settled = await rectOf();
+    for (const k of ['x', 'y', 'w', 'h']) expect(Math.abs(settled[k] - live[k]), `${k} jumped on drop: ${JSON.stringify({ live, settled })} ${await read()}`).toBeLessThanOrEqual(1.5);
+    await page.keyboard.press('ControlOrMeta+z');
+    await expect.poll(read, { timeout: 30_000 }).toBe(before);
+  } catch (error) { await fail(app, temp, info, error); }
+  finally { await app?.close().catch(() => {}); await fs.rm(temp, { recursive: true, force: true, maxRetries: 10 }); }
+});
