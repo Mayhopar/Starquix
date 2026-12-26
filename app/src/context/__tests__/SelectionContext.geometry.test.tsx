@@ -1,6 +1,7 @@
 import { act, renderHook } from '@testing-library/react';
 import { expect, it } from 'vitest';
 import type { ReactNode } from 'react';
+import { getSelectionEpoch } from '@/utils/localPendingSelection';
 import { SelectionProvider, useScannedElements, useScannedElementsRef, useSelectionContext, useRectHover, type ScannedElement } from '../SelectionContext';
 const wrapper = ({ children }: { children: ReactNode }) => <SelectionProvider>{children}</SelectionProvider>;
 const makeElement = (key: string, parentKey: string | null = null): ScannedElement => ({ key, parentKey, tagName: 'div', classes: '', rect: { top: 0, left: 0, width: 100, height: 100 }, hasSourceTracking: true });
@@ -50,4 +51,13 @@ it('keeps tree layout icons in sync with a layout-only scan change', () => {
   expect(result.current.treeNodes[0].layout).toBe('flex-column');
   act(() => result.current.setScannedElements([makeElement('a')]));
   expect(result.current.treeNodes[0].layout).toBeUndefined();
+});
+// ⌘D ⌘D ⌘D (2026-12-26): the first copy being selected cancelled the selection of the next two.
+it('the canvas selecting a gesture’s result is no choice of the user’s; a click is', () => {
+  const { result } = renderHook(useState, { wrapper });
+  const before = getSelectionEpoch();
+  act(() => result.current.select('a', { byCanvas: true }));
+  expect([result.current.selectedKey, getSelectionEpoch()]).toEqual(['a', before]);
+  act(() => result.current.select('b', {}));
+  expect(getSelectionEpoch()).toBe(before + 1);
 });

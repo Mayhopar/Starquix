@@ -1449,6 +1449,18 @@ describe('ViewportFrame', () => {
       expect((classUpdates()[0].payload as { intent: { hold: boolean } }).intent.hold).toBe(false);
     });
 
+    // ⌘Z right after a variant pick (2026-12-26): the undo's message still carried the look of the last scan. The refresh
+    // painted the restored one, then the replay put the old look back on top of it, for good.
+    it('a value the canvas got in order is not replayed over what a later refresh shows', async () => {
+      renderViewportFrame();
+      await act(async () => { simulateMessage('IFRAME_READY', { documentHeight: 1, documentWidth: 1, classIntentV: 1 }); });
+      await sync({ classes: 'h-8' });                                 // filed: it has no order number
+      await sync({ classes: 'h-12', intent: intent(5, false) });      // newer, and ordered
+      mockContentWindow.postMessage.mockClear();
+      await act(async () => { simulateMessage('ELEMENTS_SCANNED', { elements: [{ key: KEY, tagName: 'div', classes: 'h-10 italic', parentKey: null, sourceLocation: LOC }] }); });
+      expect(classUpdates()).toEqual([]);
+    });
+
     it('an older bridge gets the observer value as before: no intent field, no draft, painted values applied', async () => {
       renderViewportFrame();
       await act(async () => { simulateMessage('IFRAME_READY', { documentHeight: 1, documentWidth: 1 }); });

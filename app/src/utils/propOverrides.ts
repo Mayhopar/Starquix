@@ -22,7 +22,7 @@ import { readOpeningTag, readElementContent, updateAttribute, updateAttributeExp
 import { openingTagAttributes } from '../../../preview-template/src/plugins/sq-image-fill.js';
 import { parseValueForm, parseMarkupForm, valueExpr, markupForm, hasMarkup, collectImportSpecifiers, literalValue, decodeInnerHtmlEntities } from '../../../preview-template/src/plugins/sq-prop-fallback.js';
 import { sameTokenSet } from '@/core/classes';
-import { resolveImportPath } from './blogBinding';
+import { importTarget } from '@/services/durableEdits/templateScope';
 import { createSourceIdentityMap, spliceSourceSpans } from '@/vite-plugin/source-transform-identity';
 import type { SourceIdentityMap } from '@/services/durableEdits/types';
 
@@ -237,16 +237,14 @@ export function placementsIn(source: string, file: string, component: string): S
   const fm = FRONTMATTER.exec(source);
   if (!fm) return [];
   const start = fm.index + fm[0].length;
-  return [...collectImportSpecifiers(source)].filter(([, spec]) => resolveSpec(file, spec) === component)
+  return [...collectImportSpecifiers(source)].filter(([, spec]) => importTarget(file, spec) === component)
     .flatMap(([name]) => [...source.slice(start).matchAll(new RegExp(`<${name.replace(/\$/g, '\\$')}(?=[\\s/>])`, 'g'))].map(m => {
       const before = source.slice(0, start + m.index!).split('\n');
       return { file, line: before.length, column: before[before.length - 1].length + 1 };
     }));
 }
-// ponytail: relative imports + the `@/`/`~/` → src/ convention; other aliases stay editor-only.
-const resolveSpec = (file: string, spec: string) => /^\.\.?\//.test(spec) ? resolveImportPath(file, spec) : spec.replace(/^[@~]\//, 'src/');
 const astroImports = (source: string, file: string) =>
-  [...collectImportSpecifiers(source).values()].filter(spec => spec.endsWith('.astro')).map(spec => resolveSpec(file, spec));
+  [...collectImportSpecifiers(source).values()].filter(spec => spec.endsWith('.astro')).map(spec => importTarget(file, spec));
 
 /**
  * Where `component` sits under `page` when the scan cannot see it: the unique

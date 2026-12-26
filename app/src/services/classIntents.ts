@@ -75,6 +75,8 @@ export interface IntentEntry {
   settledAt?: number;
   /** The accepted-but-unlanded entry this paint replaced: a rejected paint reinstates it. */
   previous?: IntentEntry;
+  /** Other copies of the same component line, painted along: they are held, re-posted and settled with this key. */
+  copies?: ReadonlyArray<{ key: string; classes: string | null }>;
 }
 const entries = new Map<string, Map<string, IntentEntry>>();
 const SETTLED_KEEP_MS = 30_000;
@@ -89,8 +91,26 @@ export function noteClassIntent(projectId: string, entry: IntentEntry, hold: boo
   // Binding the revision of an already painted entry keeps what it replaced; a NEW paint keeps the accepted one under it.
   // One level deep: only a rejected paint's direct predecessor is ever reinstated.
   if (known && known.seq !== entry.seq && Number.isFinite(known.rev)) entry = { ...entry, previous: { ...known, previous: undefined } };
-  else if (known && known.seq === entry.seq) entry = { ...entry, previous: known.previous };
+  else if (known && known.seq === entry.seq) entry = { ...entry, previous: known.previous, copies: known.copies };
   map.set(entry.key, entry);
+}
+
+/** The canvas painted these copies along with `key`: they share its seq, and its row carries them all. */
+export function noteIntentCopies(projectId: string, key: string, seq: number, copies: NonNullable<IntentEntry['copies']>): void {
+  const entry = entries.get(projectId)?.get(key);
+  if (entry?.seq === seq) entry.copies = copies;
+}
+
+/** Every key the canvas was told to hold, once, with its newest value: two copies edited in a row each carry the other. */
+function withCopies(list: readonly IntentEntry[]): IntentEntry[] {
+  const byKey = new Map<string, IntentEntry>();
+  for (const { copies = [], ...entry } of list) {
+    for (const item of [entry, ...copies.map(copy => ({ ...entry, ...copy }))]) {
+      const known = byKey.get(item.key);
+      if (!known || known.epoch !== item.epoch || known.seq < item.seq) byKey.set(item.key, item);
+    }
+  }
+  return [...byKey.values()];
 }
 
 /** The painted write was rejected. `current` = it is still the newest intent of the key (nothing newer was painted
@@ -117,7 +137,7 @@ export function settledIntents(projectId: string, materializedRevision: number, 
     settled.push(entry);
   }
   if (!map.size) entries.delete(projectId);
-  return settled;
+  return withCopies(settled);
 }
 
 /** What one canvas should be told now: the entries whose row landed that it has not been told yet (a key+seq once) and,
@@ -134,7 +154,7 @@ export function planSettleMessage(projectId: string, materializedRevision: numbe
 
 /** Entries still waiting for their row (the bridge keeps them held; `alive` tells it the parent is there). */
 export function unlandedIntents(projectId: string, materializedRevision: number): IntentEntry[] {
-  return [...(entries.get(projectId)?.values() ?? [])].filter(entry => entry.rev > materializedRevision);
+  return withCopies([...(entries.get(projectId)?.values() ?? [])].filter(entry => entry.rev > materializedRevision));
 }
 
 /** Provider teardown / project switch: nothing of project A may outlive it and paint onto B's same-keyed element. */

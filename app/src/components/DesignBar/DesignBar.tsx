@@ -1,4 +1,3 @@
-import { isComponentPageArtboard } from '@/utils/componentPageArtboard';
 import { capturePropOverride } from '@/services/durableEdits/propOverrideCommands';
 import { EditabilityContext, FieldBoundary } from './EditabilityBoundary';
 import { loadSelectionCapabilities } from '@/services/editability/selectionCapabilities';
@@ -30,7 +29,9 @@ import { parseKey } from '@/store/types';
 import { addDataKeysToHtml, stripDataKeys, extractClassByTagIndex } from '@/store/constants';
 import { sanitizeUrl } from '@/utils/sanitizeUrl';
 import { resetInstanceToOriginal, makeComponentFromDrawn, pushInstanceToSource, selectInstanceDivergence, collectInstanceDivergence } from '@/store/instanceLifecycle';
-import { makeComponentOnComponentPage, detachComponentOnComponentPage } from '@/services/durableEdits/componentPage';
+import { detachComponentOnComponentPage } from '@/services/durableEdits/componentPage';
+import { canCreateComponent, createLocalComponent } from '@/components/Editor/localStructuralOps';
+import { useWrapSelection } from '@/hooks/useWrapSelection';
 import { getSelectionEpoch, setLocalPendingSelection } from '@/utils/localPendingSelection';
 import { useMainUsage } from './useMainUsage';
 import { useVariantNames } from '../LayersPanel/useVariantNames';
@@ -602,40 +603,14 @@ export const DesignBar: React.FC<DesignBarProps> = ({ onClassesChange }) => {
     setIsMakingComponent(false);
   }, [doc, key, isMakingComponent, currentPageId, builtIn, takeSnapshot, refreshComponents, select]);
 
-  // Component page (2026-12-18): "Make component" on an element of the page's
-  // OWN markup turns it into a component file and leaves the page holding it.
-  // Elements inside a component are that component's masters — they are edited
-  // in place, so the action is offered only for the page's own elements.
+  // "Create component", as in Figma: any layer of the page (or of a component a
+  // component page holds) becomes a component where it stands.
   const onComponentPage = isLocalProject && isComponentPageFile(localComponentViewFile);
   const pageUsage = useMemo(() => onComponentPage
     ? resolveLocalUsageTarget(key, scannedByKey, localComponentViewFile)
     : null, [onComponentPage, key, scannedByKey, localComponentViewFile]);
-  const canMakeComponentOnPage = onComponentPage && !isDrawnElement && !!key && !!sourceLocation
-    && !isComponentPageArtboard(scannedByKey.get(key)) && sourceLocation.file === localComponentViewFile && !scannedByKey.get(key)?.setName && !pageUsage;
-  const handleMakeComponentOnPage = useCallback(async () => {
-    if (!canMakeComponentOnPage || !localComponentViewFile || !sourceLocation || !projectId || isMakingComponent) return;
-    setIsMakingComponent(true);
-    takeSnapshot();
-    const selectionEpoch = getSelectionEpoch();
-    const result = await makeComponentOnComponentPage({
-      projectId,
-      pageFile: localComponentViewFile,
-      location: sourceLocation,
-      tag: tagName ?? 'div',
-      existingNames: userProject.map(c => c.name),
-      rendered: scannedByKey.get(key!)?.rect,
-      snapshot: claimSnapshot(),
-    });
-    if (result.ok) {
-      // As in Figma, the new component stays selected (the next scan selects its usage tag).
-      setLocalPendingSelection(localComponentViewFile, result.usageLine, selectionEpoch);
-      refreshComponents();
-      toast.success(`Component '${result.componentName}' created`);
-    } else {
-      toast.error(result.reason);
-    }
-    setIsMakingComponent(false);
-  }, [canMakeComponentOnPage, localComponentViewFile, sourceLocation, projectId, isMakingComponent, takeSnapshot, claimSnapshot, tagName, userProject, refreshComponents, scannedByKey, key]);
+  const createComponent = useWrapSelection(createLocalComponent);
+  const canCreate = isLocalProject && !isDrawnElement && canCreateComponent(key, scannedByKey, getLocalPageFile());
 
   // …and the same control DETACHES the main component the page holds: the
   // selected element belongs to a component file this page imports, so the
@@ -756,6 +731,8 @@ export const DesignBar: React.FC<DesignBarProps> = ({ onClassesChange }) => {
     [key, scannedByKey],
   );
   const localComponentSource = localComponentFile && isLocalPlacementRoot ? localComponentFile : null;
+  // A placed component is headed by its name, everything else by its layer name.
+  const headingSource = localComponentSource ?? (pageUsage && !hasVariants ? heldComponentPath : null);
   // Files-truth blog binding (task-240): the BlogSlot on a PAGE is a scanned
   // source element (no Yjs instance, so `isBlogSlot` never fires for it); its
   // binding is the page's own code. Gate = the slot's placement ROOT on a page.
@@ -1814,6 +1791,7 @@ export const DesignBar: React.FC<DesignBarProps> = ({ onClassesChange }) => {
           <FieldBoundary field="classes"><MultiDesignPanel
             memberKeys={[key!, ...additionalSelections.map(e => e.key)]}
             slot={{ breakpoint: currentBreakpoint, theme: currentTheme, state: currentState }}
+            onCreateComponent={isLocalProject ? createComponent : undefined}
           /></FieldBoundary>
         </GestureHostContext.Provider>
       ) : (
@@ -1864,7 +1842,7 @@ export const DesignBar: React.FC<DesignBarProps> = ({ onClassesChange }) => {
         <>
           {/* Unified element header */}
           <DesignBarHeader
-            heading={<>{keyElementInfo.hasPenPath ? 'Shape' : localComponentSource ? basenameFromAstroSource(localComponentSource) : headingLabel}<DivergenceMarker self={showAsterisk} contained={containedChangeCount} /><OrphanedOverridesBadge astroSource={astroSource ?? null} /><ComponentUsageBadge source={masterViewSource} onOpenPage={openUsagePage} /></>}
+            heading={<>{keyElementInfo.hasPenPath ? 'Shape' : headingSource ? basenameFromAstroSource(headingSource) : headingLabel}<DivergenceMarker self={showAsterisk} contained={containedChangeCount} /><OrphanedOverridesBadge astroSource={astroSource ?? null} /><ComponentUsageBadge source={masterViewSource} onOpenPage={openUsagePage} /></>}
             tags={
               !isSlotElement && key
                 ? <FieldBoundary field="classes"><HeaderTags classes={fullClasses} onDeleteCell={deleteVariantCell} /></FieldBoundary>
@@ -1892,7 +1870,7 @@ export const DesignBar: React.FC<DesignBarProps> = ({ onClassesChange }) => {
                 canResetFromMenu={canResetFromMenu}
                 isDrawnElement={isDrawnElement}
                 onMakeComponent={handleMakeComponent}
-                onMakeComponentFromSource={canMakeComponentOnPage ? handleMakeComponentOnPage : undefined}
+                onCreateComponent={canCreate ? createComponent : undefined}
                 onDetachComponentFromSource={heldComponentPath && isMainUsage && !hasVariants ? handleDetachComponentOnPage : undefined}
                 isMakingComponent={isMakingComponent}
                 localComponentSource={localComponentSource}

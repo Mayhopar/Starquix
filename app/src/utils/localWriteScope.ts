@@ -174,6 +174,10 @@ export function allowsStructuralWrite(file: string | null | undefined, pageFile:
     || (isComponentPageFile(pageFile) && isComponentFile(file));
 }
 
+/** The refusal side of that rule for a gesture made at `origin` (nothing is foreign off the local runtime). */
+export const isForeignStructuralWrite = (origin: LocalWriteOrigin, file: string): boolean =>
+  origin.armed && !allowsStructuralWrite(file, origin.pageFile);
+
 /** `src/components/Header.astro` → `Header.astro` (user-facing copy only). */
 export function localFileLabel(file: string): string {
   return file.split('/').pop() || file;

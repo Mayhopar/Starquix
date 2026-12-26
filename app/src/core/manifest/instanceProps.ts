@@ -3,7 +3,7 @@
  * class lists a setting decides. Pure source readers — the writes live in
  * services/durableEdits/propOverrideCommands.ts (acceptComponentProp).
  */
-import { maskSourceText } from './sourceText';
+import { astroPropsRead, identifiersRead, maskSourceText } from './sourceText';
 import type { SourceLocation } from '@/store/types';
 import { readOpeningTag } from '@/vite-plugin/ast-updater';
 import { openingTagAttributes } from '../../../../preview-template/src/plugins/sq-image-fill.js';
@@ -40,23 +40,8 @@ export function readTagProps(source: string, usage: SourceLocation): TagProps {
   return out;
 }
 
-const mentions = (code: string, names: Iterable<string>, prop: string) => {
-  const bare = maskSourceText(code, true);
-  const wanted = new Set(names);
-  for (const match of bare.matchAll(/[A-Za-z_$][\w$]*/g)) {
-    const before = bare.slice(0, match.index).trimEnd();
-    const after = bare.slice(match.index + match[0].length).trimStart();
-    // Named object keys are labels; shorthand and computed keys are reads.
-    if (after.startsWith(':') && /[{,]$/.test(before)) continue;
-    // Member names on unrelated objects are not references to this prop.
-    if (before.endsWith('.') && !before.endsWith('...')) {
-      if (match[0] === prop && /(?:^|[^\w$.])Astro\s*\.\s*props\s*\.$/.test(before)) return true;
-      continue;
-    }
-    if (wanted.has(match[0])) return true;
-  }
-  return false;
-};
+const mentions = (code: string, names: ReadonlySet<string>, prop: string) =>
+  astroPropsRead(code).names.includes(prop) || identifiersRead(code).some(name => names.has(name));
 
 /**
  * Does the class list of the element at `loc` depend on `prop`? Reads the

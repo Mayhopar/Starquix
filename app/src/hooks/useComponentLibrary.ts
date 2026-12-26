@@ -1,6 +1,7 @@
 import { useCallback, useMemo, useSyncExternalStore } from 'react';
 import builtInFallback from 'virtual:built-in-components';
 import { useLocalProjectPath } from './useLocalProjectPath';
+import { findLocalProjectEntry } from '@/utils/localMode';
 import { localFetch } from '../utils/sqLocalBase';
 import { readJsonResponse } from '@/utils/readJsonResponse';
 import { issueCopy } from '@/utils/operationIssue';
@@ -103,6 +104,11 @@ const projectComponents = createLibraryStore<ScannedComponent>({
   affects: affectsComponentScan,
   watch: (_path, revalidate) => onHotEvent('sq:components-changed', revalidate),
 });
+
+/** The project's component names as last scanned, for a gesture that names a new one. */
+export function projectComponentNames(projectId: string): string[] {
+  return (projectComponents.get(findLocalProjectEntry(projectId)?.path ?? null).data ?? []).map(c => c.name);
+}
 
 export function useComponentLibrary(): ComponentLibrary {
   const localPath = useLocalProjectPath();

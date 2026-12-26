@@ -190,10 +190,11 @@ describe('AssetsPanel — single-row selection highlight', () => {
   });
 });
 
-// Make component on an open component page: the new row must be in Assets
-// while that page is still the active one.
-describe('AssetsPanel — component made on the open page', () => {
-  it('lists the new component row while its page is active', () => {
+// Figma shows a component once. The open page lists its layers, the component
+// among them, so an asset row for it above them read as a duplicated layer
+// (owner 2026-12-25). Closed, the page has no layers to show: it lists its components.
+describe('AssetsPanel — components of a component page', () => {
+  const rows = (activeComponentPath: string | null) => {
     h.selectedKey = null;
     h.localPath = '/tmp/their-site';
     h.builtIn = h.pageWithComponent as typeof h.builtIn;
@@ -205,10 +206,12 @@ describe('AssetsPanel — component made on the open page', () => {
       removeItem: (k: string) => { store.delete(k); },
       clear: () => store.clear(),
     });
-    render(<AssetsPanel activeComponentPath="src/component-pages/Page1.astro" onSelectComponent={vi.fn()} onClearComponent={vi.fn()} />);
-    expect(screen.getByDisplayValue('P')).toBeTruthy();
+    render(<AssetsPanel activeComponentPath={activeComponentPath} onSelectComponent={vi.fn()} onClearComponent={vi.fn()} />);
     h.builtIn = h.defaultBuiltIn;
-  });
+    return screen.queryAllByDisplayValue('P');
+  };
+  it('open: no asset row beside the layer row', () => { expect(rows('src/component-pages/Page1.astro')).toHaveLength(0); });
+  it('closed: the component is listed under its page', () => { expect(rows(null)).toHaveLength(1); });
 });
 
 // The folder manifest is a sidecar dotfile — it never touches a file the user

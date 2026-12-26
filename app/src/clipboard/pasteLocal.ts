@@ -2,14 +2,15 @@
 // task-133 structural-write channel. Gesture order is the law (from
 // localComponentInsert): sync gate → guard → resolve target → ONE write →
 // stale-mark → undo push → pending selection → release.
-// ponytail: instance→local pastes frozen markup; component-file recreation when someone asks
+// A layer that is, or holds, a component pastes its page source instead (rootSource.ts):
+// the copy is an instance, as in Figma.
 import toast from 'react-hot-toast';
 import type { ScannedElement } from '@/context/SelectionContext';
 import {
   resolveInsertTarget,
   resolvePageFileAnchor,
 } from '@/utils/localStructural';
-import { viteStructuralWriter } from '@/services/ViteStructuralWriter';
+import type { StructuralInsertResult } from '@/services/ViteStructuralWriter';
 import { setLocalPendingSelection, getSelectionEpoch } from '@/utils/localPendingSelection';
 import {
   acquireStructuralWrite,
@@ -18,8 +19,14 @@ import {
 } from '@/components/Editor/localStructuralOps';
 import { afterLocalPageArrives, isLocalPageInSync, markLocalScanStaleAfterWrite } from '@/utils/localPageSync';
 import { notifyLocalCrossFileWrite, captureLocalWriteOrigin } from '@/utils/localWriteScope';
-import { insertRegionInverseOp, type PushStructuralUndo, type StructuralUndoRecord } from '@/store/structuralUndo';
+import { insertRegionInverseOp, type PushStructuralUndo, type StructuralOp, type StructuralUndoRecord } from '@/store/structuralUndo';
 import { collectAssetRefs } from './collectAssets';
+import { acceptStructuralOperations } from '@/services/durableEdits/structuralAcceptance';
+import { readProjectedSourceState } from '@/services/durableEdits/projectedSource';
+import { getActiveSaveProjectId } from '@/services/pendingProjectMutations';
+import { isComponentPageFile } from '@/utils/componentPages';
+import { resolveLocalUsageTarget } from '@/utils/localUsageTarget';
+import { besideOthers, placedFor, SOURCE, sourceMarkupFor } from './rootSource';
 import type { ClipboardEnvelope } from './envelope';
 import { escapeAstroBraces } from '../../../preview-template/src/plugins/sq-prop-fallback.js';
 
@@ -58,7 +65,6 @@ export interface PasteLocalDeps {
   scannedByKey: Map<string, ScannedElement>;
   selectedKey: string | null;
   pageFile: string;                     // current page file (getLocalPageFile())
-  writer?: typeof viteStructuralWriter; // injectable
   pushUndo: PushStructuralUndo;
   toast?: (msg: string) => void;
   /** ⌘D: the element being duplicated — its copy is painted at acceptance. */
@@ -68,9 +74,8 @@ export interface PasteLocalDeps {
 }
 
 export async function pasteEnvelopeIntoLocal(env: ClipboardEnvelope, deps: PasteLocalDeps): Promise<boolean> {
-  const writer = deps.writer ?? viteStructuralWriter;
   const notify = deps.toast ?? ((msg: string) => toast(msg));
-  const roots = env.roots.filter((r) => r.html);
+  const roots = env.roots.filter((r) => r.html || r[SOURCE]);
   if (roots.length === 0) return false;
 
   // Owner 2026-11-10 ("it must just SWITCH"): ⌘V while the page switches
@@ -92,7 +97,7 @@ export async function pasteEnvelopeIntoLocal(env: ClipboardEnvelope, deps: Paste
   try {
     const selection = deps.selectedKey ? deps.scannedByKey.get(deps.selectedKey) ?? null : null;
     const anchor = resolvePageFileAnchor(selection, deps.scannedElements, deps.pageFile);
-    const target = resolveInsertTarget(anchor, deps.scannedElements, deps.pageFile);
+    let target = resolveInsertTarget(anchor, deps.scannedElements, deps.pageFile);
     if ('error' in target) {
       notify(target.error === 'component-instance'
         ? "Loop copies / component internals can't take inserts — select a page element"
@@ -102,45 +107,61 @@ export async function pasteEnvelopeIntoLocal(env: ClipboardEnvelope, deps: Paste
     // ⌘D anchored on its original: the copy is its next sibling, never its
     // child (li-in-li, a-in-a — deleting the original took the copy along).
     if (anchor && anchor.key === deps.duplicateOf && 'loc' in target) target.position = 'after';
-    const pageBody = 'pageBody' in target;
-    const targetFile = pageBody ? deps.pageFile : target.loc.file;
+    // A placed component stands on the page as its tag: the copy goes next to it.
+    const sourced = roots.some(r => r[SOURCE]);
+    const usage = sourced ? resolveLocalUsageTarget(deps.selectedKey, deps.scannedByKey, deps.pageFile) : null;
+    if (usage) target = { loc: usage, position: 'after' };
+    const at = target;
+    const pageBody = 'pageBody' in at;
+    const targetFile = pageBody ? deps.pageFile : at.loc.file;
     if (classifyStructuralTarget(targetFile, deps.pageFile) === 'cross-file') {
       notifyLocalCrossFileWrite(targetFile);
       return false;
     }
 
     // ONE combined write: one inverse, one undo entry (multi-root markup is legal).
-    const markup = roots.map((r) => neutralizeAstroMarkup(r.html)).join('\n');
-    let res: Awaited<ReturnType<typeof writer.writeInsert>>;
+    let markup = '';
+    let moved = false;
+    let res: StructuralInsertResult | undefined;
+    const pasteOp = (): StructuralOp => pageBody ? { kind: 'append-page', pageFile: targetFile, markup } : { kind: 'insert', loc: at.loc, markup, position: at.position };
     try {
-      res = pageBody
-        ? await writer.writeAppendPage(targetFile, markup, origin)
-        : await writer.writeInsert(target.loc, markup, target.position, origin);
-    } catch {
-      res = false as never;
+      res = (await acceptStructuralOperations(async () => {
+        const text = sourced ? await readProjectedSourceState(getActiveSaveProjectId()!, targetFile) ?? '' : '';
+        const parts = roots.map(r => r[SOURCE] ? sourceMarkupFor(r[SOURCE], targetFile, text, !!deps.duplicateOf) : null);
+        if (roots.some((r, i) => !parts[i] && !r.html)) throw new Error('This layer changed while it was copied');
+        const markups = roots.map((r, i) => parts[i] ? placedFor(parts[i].markup, r[SOURCE]!.file, targetFile, deps.scannedElements) : neutralizeAstroMarkup(r.html));
+        const sources = roots.flatMap(r => r[SOURCE] ?? []);
+        const apart = isComponentPageFile(targetFile) && sources.length === roots.length ? besideOthers(markups, sources, text, deps.scannedElements) : markups;
+        moved = apart !== markups;
+        markup = apart.join('\n');
+        return [
+          ...parts.flatMap(p => p?.imports ?? []).map(({ name, importPath }) => ({ kind: 'import' as const, pageFile: targetFile, name, importPath, remove: false })),
+          pasteOp(),
+        ];
+      }, { origin })).pop() as unknown as StructuralInsertResult;
+    } catch (error) {
+      console.error('Paste failed:', error);
     }
-    if (!res || !res.success) {
+    if (!res?.success) {
       notify('Paste failed — the file was not changed');
       return false;
     }
 
     // ⌘D paints its copy now (unkeyed until the refresh's morph adopts it); a
-    // paste of other content waits for the refresh — that markup isn't on the canvas.
-    if (deps.duplicateOf && anchor && roots.length === 1 && !pageBody
-        && (target.position === 'after' || target.position === 'inside-end')) {
+    // paste of other content waits for the refresh — that markup isn't on the
+    // canvas — and so does a copy that lands beside its original.
+    const anchorKey = usage ? deps.duplicateOf : anchor?.key;
+    if (deps.duplicateOf && anchorKey && roots.length === 1 && !pageBody && !moved
+        && (at.position === 'after' || at.position === 'inside-end')) {
       window.postMessage({ type: 'SYNC_CLONE_ELEMENT_IN_DOM',
-        payload: { key: deps.duplicateOf, anchorKey: anchor.key, position: target.position } }, '*');
+        payload: { key: deps.duplicateOf, anchorKey, position: at.position } }, '*');
     }
 
     markLocalScanStaleAfterWrite();
     const record: StructuralUndoRecord = {
       structuralOp: {
         sourceFiles: res.sourceFiles,
-        forward: [
-          pageBody
-            ? { kind: 'append-page', pageFile: targetFile, markup }
-            : { kind: 'insert', loc: target.loc, markup, position: target.position },
-        ],
+        forward: [pasteOp()],
         inverse: [
           insertRegionInverseOp(res)
             ?? { kind: 'remove', loc: { file: res.file, line: res.insertedLine, column: 1 }, allowRootRemoval: true },

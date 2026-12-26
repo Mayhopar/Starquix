@@ -74,6 +74,7 @@ vi.mock('@/assets/icons', () => {
   const Stub = () => null;
   return {
     ComponentIcon: Stub,
+    InstanceIcon: Stub,
     ContainerIcon: Stub,
     LayerTextIcon: Stub,
     LayerImageIcon: Stub,

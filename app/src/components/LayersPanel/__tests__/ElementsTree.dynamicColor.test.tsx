@@ -82,6 +82,7 @@ vi.mock('@/assets/icons', () => {
   const Stub = ({ className }: { className?: string }) => <span className={className} />;
   return {
     ComponentIcon: Stub,
+    InstanceIcon: Stub,
     ContainerIcon: Stub,
     LayerTextIcon: Stub,
     LayerImageIcon: Stub,

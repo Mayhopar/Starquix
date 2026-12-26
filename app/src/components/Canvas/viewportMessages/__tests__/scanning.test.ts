@@ -414,7 +414,7 @@ describe('local pending selection (task-133)', () => {
     setLocalPendingSelection(FILE, 12);
     const ctx = makeFakeCtx();
     handleElementsScanned(ctx, { elements: [el(`${FILE}:3:1`), el(`${FILE}:12:5`)] });
-    expect(ctx.refs.selectInContext.current).toHaveBeenCalledWith(`${FILE}:12:5`, expect.anything());
+    expect(ctx.refs.selectInContext.current).toHaveBeenCalledWith(`${FILE}:12:5`, expect.objectContaining({ byCanvas: true }));
     expect(peekLocalPendingSelection()).toBeNull();
     // task-075: no command dispatch — selectInContext is the single write
     expect(ctx.actions.dispatch).not.toHaveBeenCalled();

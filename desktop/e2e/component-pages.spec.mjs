@@ -132,11 +132,11 @@ test('A: component page, make component, master edit, one undo, export without t
     }, { timeout: 30_000 }).toBe(true);
     const drawn = await readPage();
 
-    // Select the text element and "Make component": it becomes a component file
+    // Select the text element and "Create component": it becomes a component file
     // and the page holds it; the drawn frame stays plain markup.
     const text = frame.getByText('Type here', { exact: true });
     await select(page, text);
-    await page.getByTitle('Make component', { exact: true }).click();
+    await page.getByTitle('Create component', { exact: true }).click();
     await expect.poll(async () => (await components()).includes('P.astro'), { timeout: 30_000 }).toBe(true);
     const afterMake = await readPage();
     expect(afterMake).toContain("import P from '../components/P.astro';");
@@ -304,7 +304,7 @@ test('A2bc: make component, undo, redo, detach, undo', async ({}, info) => {
     await expect(page.getByTestId('component-page-hint')).toBeVisible({ timeout: BOOT });
     await page.keyboard.press('Escape');
 
-    // One element, then "Make component".
+    // One element, then "Create component".
     const canvas = await page.locator('iframe[data-viewport]').first().boundingBox();
     await page.evaluate(() => document.activeElement?.blur?.());
     await page.keyboard.press('t');
@@ -320,7 +320,7 @@ test('A2bc: make component, undo, redo, detach, undo', async ({}, info) => {
     for (let attempt = 0; attempt < 5 && !made; attempt++) {
       await select(page, frame.getByText('Type here', { exact: true }));
       await page.waitForTimeout(700);
-      const button = page.getByTitle('Make component', { exact: true });
+      const button = page.getByTitle('Create component', { exact: true });
       if (await button.isVisible().catch(() => false)) await button.click();
       await page.waitForTimeout(1200);
       for (let i = 0; i < 10 && !made; i++) {
@@ -328,7 +328,7 @@ test('A2bc: make component, undo, redo, detach, undo', async ({}, info) => {
         if (!made) await page.waitForTimeout(700);
       }
     }
-    expect(made, 'Make component never wrote the component file').toBe(true);
+    expect(made, 'Create component never wrote the component file').toBe(true);
     await expect.poll(readComponent, { timeout: 30_000 }).toContain('Type here');
     await expect.poll(readPageSoon, { timeout: 30_000 }).toMatch(/<div class="relative w-full min-h-screen">\s*<P class="absolute left-\[\d+px\] top-\[\d+px\]" \/>\s*<\/div>/);
     const mainPage = await readPage();
@@ -340,8 +340,8 @@ test('A2bc: make component, undo, redo, detach, undo', async ({}, info) => {
 
     const componentRow = page.locator('.text-stroke-component').filter({ hasText: /^P$/ }).first();
     await expect(componentRow).toBeVisible({ timeout: 30_000 });
-    // 2026-12-20: the new component also has its own Assets row at once, while its page is open.
-    await expect(page.locator('input[readonly][value="P"]')).toHaveCount(1);
+    // One row per component, as in Figma: no asset row above the layer row while its page is open.
+    await expect(page.locator('input[readonly][value="P"]')).toHaveCount(0);
     await select(page, frame.getByText('Type here', { exact: true }));
     await expect(page.locator('.border-stroke-component').first()).toBeVisible({ timeout: 30_000 });
 
@@ -363,7 +363,7 @@ test('A2bc: make component, undo, redo, detach, undo', async ({}, info) => {
       await select(page, frame.getByText('Type here', { exact: true }));
       await expect(page.getByTitle('Detach component', { exact: true })).toBeVisible({ timeout: 3000 });
     }).toPass({ timeout: 30_000 });
-    await expect(page.getByTitle('Make component', { exact: true })).toHaveCount(0);
+    await expect(page.getByTitle('Create component', { exact: true })).toHaveCount(0);
     // Detach: the page holds the plain markup again and the component file is gone.
     await page.getByTitle('Detach component', { exact: true }).click();
     await expect.poll(readPageSoon, { timeout: 30_000 }).toBe(drawn);
@@ -430,7 +430,7 @@ test('D: a drawn layer lands where it was drawn, a drag moves it, one undo puts 
   }
 });
 
-// 2026-12-20: "Make component" right after a drag goes through at once — the toast "Source changed before
+// 2026-12-20: "Create component" right after a drag goes through at once — the toast "Source changed before
 // acceptance" is gone — and the component's section stands where the drag put the element.
 test('D1: make component right after a drag keeps the drag and shows no refusal', async () => {
   const temp = await fs.mkdtemp(path.join(os.tmpdir(), 'sq-component-pages-'));
@@ -467,10 +467,10 @@ test('D1: make component right after a drag keeps the drag and shows no refusal'
     const drawn = await readPage();
     const [, x0, y0] = drawn.match(place).map(Number);
 
-    // Drag, then "Make component" at once: the drag is accepted but not on disk yet.
+    // Drag, then "Create component" at once: the drag is accepted but not on disk yet.
     const text = frame.getByText('Type here', { exact: true });
     await select(page, text);
-    const make = page.getByTitle('Make component', { exact: true });
+    const make = page.getByTitle('Create component', { exact: true });
     await expect(make).toBeVisible({ timeout: 30_000 });
     const box = await text.boundingBox();
     await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2); await page.mouse.down();
@@ -649,7 +649,7 @@ async function makeTextMain(page, root) {
   await expect.poll(readPage, { timeout: 30_000 }).toMatch(/Type here<\/p>/);
 
   await select(page, frame.getByText('Type here', { exact: true }));
-  await page.getByTitle('Make component', { exact: true }).click();
+  await page.getByTitle('Create component', { exact: true }).click();
   await expect.poll(readComp, { timeout: 30_000 }).toMatch(/Type here/);
   const main = frame.locator('p[data-sq-source^="src/components/P.astro:"]');
   await expect(main).toHaveText('Type here', { timeout: 30_000 });

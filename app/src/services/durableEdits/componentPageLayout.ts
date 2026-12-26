@@ -16,6 +16,9 @@ import { readProjectedSourceState } from './projectedSource';
 import { prepareSourceGesture } from './sourceGesture';
 import type { MutationSnapshot } from '@/store/documentMutation';
 
+/** A component made here takes its place on the page from the usage tag's `class`. */
+export const CLASS_PROP = 'const { class: className } = Astro.props;';
+
 /** Room between a section and its variants, and between two variants. */
 export const SET_GAP = 16;
 
@@ -27,7 +30,9 @@ export function locationAt(source: string, offset: number): SourceLocation {
 
 const POSITION = /^(?:static|relative|absolute|fixed|sticky)$/;
 const OFFSET = /^(left|top)-\[(-?\d+)px\]$/;
-const isPlace = (token: string) => POSITION.test(token) || OFFSET.test(token);
+/** Any side a layer is pinned to (`right-4`, `-top-2`, `inset-x-0`), not Tailwind's `inset-shadow-…` / `inset-ring-…`. */
+const INSET = /^-?(?:inset(?:-[xy])?|left|right|top|bottom)-(?!shadow|ring)/;
+const isPlace = (token: string) => POSITION.test(token) || INSET.test(token);
 const tokens = (classes: string) => classes.split(/\s+/).filter(Boolean);
 
 /** The place classes of a class list, and the rest of it. */
@@ -35,6 +40,9 @@ export function splitPlace(classes: string): { place: string; rest: string } {
   const all = tokens(classes);
   return { place: all.filter(isPlace).join(' '), rest: all.filter(t => !isPlace(t)).join(' ') };
 }
+
+/** The class list standing at `place` (its place classes) instead of its own. */
+export const atPlace = (classes: string, place: string) => [splitPlace(classes).rest, place].filter(Boolean).join(' ');
 
 /** The offset a class list holds, null per axis when it holds none. */
 export function readOffset(classes: string): { x: number | null; y: number | null } {
@@ -95,10 +103,13 @@ export function moveOffsetClasses(classes: string, dx: number, dy: number, rende
     axis('left', 'right', dx, rendered.x), axis('top', 'bottom', dy, rendered.y)].join(' ');
 }
 
+/** A tag's literal class attribute, the space before it included. */
+export const LITERAL_CLASS = /\sclass(?:Name)?\s*=\s*(["'])([\s\S]*?)\1/;
+
 /** The literal class value of an opening tag: '' when it has none, null when code builds it. */
 export function literalClass(tag: string): string | null {
   if (/\sclass:list\s*=|\sclass(?:Name)?\s*=\s*\{/.test(tag)) return null;
-  return tag.match(/\sclass(?:Name)?\s*=\s*(["'])([\s\S]*?)\1/)?.[2] ?? '';
+  return tag.match(LITERAL_CLASS)?.[2] ?? '';
 }
 
 const offsetOf = (source: string, loc: Pick<SourceLocation, 'line' | 'column'>) =>
@@ -112,6 +123,14 @@ export function rewriteOpeningTag(source: string, location: SourceLocation, next
   if (at === -1 || near - at > tag.length) at = source.indexOf(tag, Math.max(0, near - 1));
   if (at === -1) throw new Error('Could not find that layer in the page file');
   return `${source.slice(0, at)}${next(tag)}${source.slice(at + tag.length)}`;
+}
+
+/** Replace the literal classes of the tag at `location`; without any left the attribute goes. Null when code builds them. Pure. */
+export function rewriteClasses(source: string, location: SourceLocation, next: (classes: string) => string): string | null {
+  const classes = literalClass(readOpeningTag(source, location));
+  if (classes === null) return null;
+  const value = next(classes);
+  return rewriteOpeningTag(source, location, tag => value ? replaceOrAddClassAttribute(tag, location.file, value, classes) : tag.replace(LITERAL_CLASS, ''));
 }
 
 export interface MoveLayerPlanInput {
@@ -130,11 +149,8 @@ export interface MoveLayerPlanInput {
 export function planMoveLayer(input: MoveLayerPlanInput): DurableFileChange[] {
   const { pageFile, pageSource, location, dx, dy, rendered } = input;
   if (location.file !== pageFile) throw new Error('That layer belongs to another file');
-  const afterSource = rewriteOpeningTag(pageSource, location, (tag) => {
-    const classes = literalClass(tag);
-    if (classes === null) throw new Error("This layer's classes are built in code, so it cannot be dragged");
-    return replaceOrAddClassAttribute(tag, pageFile, moveOffsetClasses(classes, dx, dy, rendered, input.effectiveClasses), classes);
-  });
+  const afterSource = rewriteClasses(pageSource, location, classes => moveOffsetClasses(classes, dx, dy, rendered, input.effectiveClasses));
+  if (afterSource === null) throw new Error("This layer's classes are built in code, so it cannot be dragged");
   return afterSource === pageSource ? [] : [{ file: pageFile, beforeSource: pageSource, afterSource }];
 }
 

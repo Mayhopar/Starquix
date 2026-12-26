@@ -1,4 +1,4 @@
-// Repro: "Make component" right after an edit toasts "Source changed before acceptance".
+// Repro: "Create component" right after an edit toasts "Source changed before acceptance".
 import { test, expect } from '@playwright/test';
 import fs from 'node:fs/promises';
 import os from 'node:os';
@@ -45,7 +45,7 @@ test('draw creates a component, then immediate style edit creates a variant', as
     await page.keyboard.press('v');
     // No manual selection: an immediate Make must wait for the drawn P,
     // never convert the previously selected artboard Div.
-    const button = page.getByTitle('Make component', { exact: true });
+    const button = page.getByTitle('Create component', { exact: true });
     await expect(button).toBeVisible({ timeout: 30_000 });
     await button.click();
     console.log(`make clicked ${Date.now() - t0} ms after draw`);
@@ -74,7 +74,7 @@ test('draw creates a component, then immediate style edit creates a variant', as
   finally { await app?.close().catch(() => {}); await fs.rm(temp, { recursive: true, force: true, maxRetries: 10 }); }
 });
 
-test('immediate style Apply then Make component retains the edit', async ({}, info) => {
+test('immediate style Apply then Create component retains the edit', async ({}, info) => {
   const temp = await fs.mkdtemp(path.join(os.tmpdir(), 'sq-style-make-'));
   let app;
   try {
@@ -93,7 +93,7 @@ test('immediate style Apply then Make component retains the edit', async ({}, in
     await page.getByTestId('design-bar').getByRole('button', { name: 'Apply', exact: true }).click();
     const t0 = Date.now();
     await page.getByRole('tab', { name: 'Design', exact: true }).click();
-    await page.getByTitle('Make component', { exact: true }).click();
+    await page.getByTitle('Create component', { exact: true }).click();
     console.log(`make clicked ${Date.now() - t0} ms after style Apply`);
     await expect.poll(s.readComponent, { timeout: 30_000 }).toContain('italic');
     expect(await s.readComponent()).toContain('Type here');

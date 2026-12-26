@@ -11,7 +11,7 @@ import { useSelectionContext, useScannedElementsRef } from '@/context/SelectionC
 import { findNode, findSiblings } from '@/utils/treeUtils';
 import { getModifierKey, isMac } from '@/utils/platform';
 import { useWrapSelection } from '@/hooks/useWrapSelection';
-import { unwrapLocalElement } from '@/components/Editor/localStructuralOps';
+import { createLocalComponent, unwrapLocalElement } from '@/components/Editor/localStructuralOps';
 import { dispatchZoomCommand, type ZoomCommandAction } from '@/components/Canvas/zoomCommands';
 import { toggleGrid } from '@/components/Canvas/gridPreferences';
 import { isDrawnKey, parseKey } from '@/store/types';
@@ -24,6 +24,7 @@ import {
   releaseStructuralWrite,
   pruneUnusedImports } from '@/components/Editor/localStructuralOps';
 import { captureLocalElementOrigin } from '@/utils/localWriteScope';
+import { localSelectionSettled, peekLocalPendingSelection } from '@/utils/localPendingSelection';
 import { resolveLocalUsageTarget, type UsageTargetNode } from '@/utils/localUsageTarget';
 import toast from 'react-hot-toast';
 import { recoverStaleCanvas, sourceActionFailure } from '@/utils/sourceActionFeedback';
@@ -299,6 +300,7 @@ export function useKeyboardShortcuts(designSurface = true): void {
 
   const wrapSelection = useWrapSelection();
   const unwrapSelection = useWrapSelection(unwrapLocalElement);
+  const createComponent = useWrapSelection(createLocalComponent);
 
   // Helper to select an element with full metadata from scannedElements
   const selectElement = useCallback((key: string) => {
@@ -308,8 +310,9 @@ export function useKeyboardShortcuts(designSurface = true): void {
     }
   }, [select, scannedByKeyRef]);
 
+  const handlerRef = useRef<(e: KeyboardEvent) => Promise<void>>(async () => {});
   const handleKeyDown = useCallback(
-    async (e: KeyboardEvent) => {
+    async (e: KeyboardEvent): Promise<void> => {
       const cmdOrCtrl = getModifierKey(e);
       const key = shortcutKey(e); // the same key on every layout, Shift and Caps Lock
 
@@ -404,9 +407,29 @@ export function useKeyboardShortcuts(designSurface = true): void {
       // Create / Remove container: ⌘G / ⇧⌘G on a Mac; Ctrl+Alt+G / Ctrl+Shift+G
       // elsewhere (Ctrl+G is the grid there). `code`, not `key`: ⌥ and AltGr change the letter.
       const groupCombo = isMac() ? e.metaKey && !e.ctrlKey && !e.altKey : e.ctrlKey && !e.metaKey && e.altKey !== e.shiftKey;
+      // Create component: ⌥⌘K on a Mac, Ctrl+Alt+K elsewhere (as in Figma).
+      const createCombo = e.altKey && !e.shiftKey && (isMac() ? e.metaKey && !e.ctrlKey : e.ctrlKey && !e.metaKey) && e.code === 'KeyK';
+
+      // What the last gesture made is selected once the canvas shows it. A key that acts on the
+      // selection waits for that moment (⌘D ⌘D ⌘D, ⌘G then ⌥⌘K): it never falls on nothing.
+      const actsOnSelection = createCombo || (groupCombo && e.code === 'KeyG') || e.key === 'Backspace' || e.key === 'Delete'
+        || (cmdOrCtrl && !e.altKey && !e.shiftKey && ['c', 'x', 'v', 'd'].includes(key));
+      if (canvasKeys && actsOnSelection && peekLocalPendingSelection() && !scannedByKeyRef.current.has(currentSelectedKey ?? '')) {
+        e.preventDefault();
+        if (e.repeat) return;
+        await localSelectionSettled();
+        return handlerRef.current(e); // the handler of the render that shows the new selection
+      }
+
       if (canvasKeys && groupCombo && e.code === 'KeyG') {
         e.preventDefault();
         if (!e.repeat) (e.shiftKey ? unwrapSelection : wrapSelection)();
+        return;
+      }
+
+      if (canvasKeys && createCombo) {
+        e.preventDefault();
+        if (!e.repeat) createComponent();
         return;
       }
 
@@ -733,9 +756,11 @@ export function useKeyboardShortcuts(designSurface = true): void {
       dispatch, doc, selectedElementId,
       setActiveTool, setPreview, toggleSidebars,
       clearSelection, clearAdditionalSelections, enterContext, exitContext, selectElement,
-      scannedElementsRef, treeNodesRef, wrapSelection, unwrapSelection
+      scannedElementsRef, treeNodesRef, wrapSelection, unwrapSelection, createComponent
     ]
   );
+
+  handlerRef.current = handleKeyDown;
 
   useEffect(() => {
     const handleCapture = (event: KeyboardEvent) => {

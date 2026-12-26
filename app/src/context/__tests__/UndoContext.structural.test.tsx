@@ -369,6 +369,26 @@ describe('UndoContext structural entries', () => {
   // review minor (Task 10 sweep): a new gesture while a structural replay is in
   // flight clears `future` — the replay's success resolution must NOT re-add its
   // entry afterwards (stale-redo resurrection).
+  // Found by mashing ⌘Z (2026-12-26): the press that landed between a replay's end and React's next render read the
+  // old stack — it replayed the same step again ("Source changed… the step was removed") and lost the one after.
+  it('a ⌘Z pressed the moment one finishes undoes the step before it, never the same step twice', async () => {
+    await boot({ [PAGE]: '---\n---\n<main>\n</main>\n' });
+    const { result } = mount();
+    act(() => result.current.pushStructuralUndo(deleteRecord()));
+    act(() => result.current.pushStructuralUndo({ structuralOp: {
+      forward: [{ kind: 'remove', loc: { file: PAGE, line: 4, column: 3 } }],
+      inverse: [{ kind: 'restore', loc: { file: PAGE, line: 4, column: 1 }, text: '  <p>keep</p>\n' }],
+    } }));
+    let second!: Promise<unknown>;
+    await act(async () => {
+      await result.current.undo();
+      second = Promise.resolve(result.current.undo()); // nothing rendered in between
+    });
+    await act(async () => { await second; });
+    expect(result.current.canUndo).toBe(false);
+    expect(await disk()).toBe(ORIGINAL);
+  });
+
   it('a doc gesture during an in-flight undo replay kills the stale redo (generation guard)', async () => {
     await boot({ [PAGE]: DELETED });
     const { result } = mount();

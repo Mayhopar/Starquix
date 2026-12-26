@@ -1,6 +1,6 @@
 import type * as Y from 'yjs';
 import type { StructuralOp, StructuralUndoStep } from '@/store/structuralUndo';
-import { captureLocalWriteOrigin, isCrossFileAtOrigin, type LocalWriteOrigin } from '@/utils/localWriteScope';
+import { captureLocalWriteOrigin, isForeignStructuralWrite, type LocalWriteOrigin } from '@/utils/localWriteScope';
 import { structuralFile, applyStructuralTransform } from './structuralTransform';
 import type { DurableFileChange } from './types';
 import { stripStamps } from '@/utils/stampAttr';
@@ -18,11 +18,13 @@ import { prepareSourceGesture } from './sourceGesture';
 /** `origin`: the page the edit was made on — its replay belongs there, from
  *  whatever page the user is on now (default: the current surface). */
 export async function acceptStructuralReplay(doc: Y.Doc, input: StructuralOp[], sourceFiles?: DurableFileChange[], direction: 'before' | 'after' = 'before', sourceSteps?: StructuralUndoStep[], masterWrite = false, origin: LocalWriteOrigin = captureLocalWriteOrigin()) {
+  // The rule the edit was made under: a component page edits the components it holds, and undoes it.
+  const foreign = (file: string) => isForeignStructuralWrite(origin, file);
   if (sourceFiles?.length) {
     const projectId = doc.getMap('meta').get('projectId') as string;
     // masterWrite: the gesture crossed surfaces on purpose (a Fill-kind
     // conversion inside a component); its undo/redo crosses the same way.
-    if (!masterWrite && sourceFiles.some(file => file.identityMaps?.length && isCrossFileAtOrigin(origin, file.file))) throw new Error('Structural replay belongs to another surface');
+    if (!masterWrite && sourceFiles.some(file => file.identityMaps?.length && foreign(file.file))) throw new Error('Structural replay belongs to another surface');
     return acceptFileChanges(`wc://${projectId}`, sourceFiles.map(file => direction === 'before'
       ? { ...file, beforeSource: file.afterSource, afterSource: file.beforeSource, identityMaps: invertIdentityMaps(file.identityMaps ?? []) } : file), doc);
   }
@@ -47,7 +49,7 @@ export async function acceptStructuralReplay(doc: Y.Doc, input: StructuralOp[], 
       const stepOperations = direction === 'before' ? step.inverse : step.forward;
       if (step.sourceFiles?.length) {
         for (const original of step.sourceFiles) {
-          if (!(masterWrite || step.masterWrite) && original.identityMaps?.length && isCrossFileAtOrigin(origin, original.file)) throw new Error('Structural replay belongs to another surface');
+          if (!(masterWrite || step.masterWrite) && original.identityMaps?.length && foreign(original.file)) throw new Error('Structural replay belongs to another surface');
           const change = direction === 'before' ? { ...original, beforeSource: original.afterSource, afterSource: original.beforeSource,
             identityMaps: invertIdentityMaps(original.identityMaps ?? []) } : original;
           const current = await load(change.file);
@@ -89,7 +91,7 @@ export async function acceptStructuralReplay(doc: Y.Doc, input: StructuralOp[], 
       } else {
         if (op.kind === 'insert' || op.kind === 'append-page') op.markup = stripStamps(op.markup);
         const name = structuralFile(op);
-        if (isCrossFileAtOrigin(origin, name)) throw new Error('Structural edits cannot change another surface file');
+        if (foreign(name)) throw new Error('Structural edits cannot change another surface file');
         const file = await load(name);
         if (file.afterSource === null) throw new Error('Structural file does not exist');
         const result = applyStructuralTransform(file.afterSource, op);

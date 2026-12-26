@@ -19,14 +19,12 @@ import type { DurableFileChange } from './types';
 import { applySplices, scanTags, splitFrontmatter, type Splice } from '@/store/seo/astroScan';
 import { getElementSource } from '@/vite-plugin/ast-updater';
 import { isComponentFile, isComponentPageFile } from '@/utils/componentPages';
-import { locationAt, SET_GAP, readOffset, withOffset } from './componentPageLayout';
+import { CLASS_PROP, locationAt, SET_GAP, readOffset, withOffset } from './componentPageLayout';
 import { acceptFileChanges, finishAcceptedFiles } from './fileAcceptance';
 import { readProjectedSourceState } from './projectedSource';
 import { prepareSourceGesture } from './sourceGesture';
 import { VERSION_SET_MARKER, readSetProperties, readSetVariants, readUsageValues, testsText, withUnionValue } from './componentSetProperties';
 import type { MutationSnapshot } from '@/store/documentMutation';
-
-const CLASS_PROP = 'const { class: className } = Astro.props;';
 
 /** The variant names of a set's source, in file order; empty when it is not a
  *  set. With several properties a name is its values joined by ", ". */

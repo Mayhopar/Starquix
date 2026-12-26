@@ -256,7 +256,7 @@ export function cardTagsOf(src: string): string[] {
 }
 
 /** `t` renamed to `name`: its open tag and its close tag. */
-const renameTag = (src: string, t: Tag, name: string): Splice[] => {
+export const renameTag = (src: string, t: Tag, name: string): Splice[] => {
   const at = (start: number): Splice => ({ start, end: start + t.name.length, text: name });
   return t.close ? [at(t.start + 1), at(src.indexOf(t.name, t.close.start))] : [at(t.start + 1)];
 };

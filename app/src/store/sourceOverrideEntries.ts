@@ -12,7 +12,7 @@
  */
 import * as Y from 'yjs';
 import { sameTokenSet } from '@/core/classes/index';
-import { getObservedFileValue, notePendingWrite } from '@/services/classWriteBaseline';
+import { classesAtOwnPlace, getObservedFileValue, notePendingWrite } from '@/services/classWriteBaseline';
 import { parseKey } from './types';
 import { decodeInnerHtmlEntities, encodeInnerHtmlEntities } from '../../../preview-template/src/plugins/sq-prop-fallback.js';
 
@@ -224,13 +224,12 @@ export function stampFileValueForLine(
   map.forEach((_v, k) => { if (sourceLineOf(k) === line) targets.push(k); });
   // Arm the frame-liveness guard even when NO entry matched: an element with no
   // override still renders from this file and the frame can be just as behind.
-  notePendingWrite('classes', line, fileValue);
+  notePendingWrite('classes', writtenKey, fileValue);
   doc.transact(() => {
     for (const k of targets) {
       const entry = doc.getMap(mapName).get(k) as Y.Map<unknown> | undefined;
-      if (entry && entry.get(FILE_FIELD[mapName]) !== fileValue) {
-        entry.set(FILE_FIELD[mapName], fileValue);
-      }
+      const value = classesAtOwnPlace(k, fileValue);
+      if (entry && entry.get(FILE_FIELD[mapName]) !== value) entry.set(FILE_FIELD[mapName], value);
     }
   }, 'sync');
 }

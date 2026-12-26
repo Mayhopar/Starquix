@@ -17,7 +17,7 @@
 import { matchPredictedKey, predictSelectionKey } from './localStructural';
 import type { SourceLocation } from '@/bridge';
 import { getActiveSaveProjectGeneration, getActiveSaveProjectId } from '@/services/pendingProjectMutations';
-import { getLocalAcceptedSourceLocation, getLocalSurfaceGeneration } from './localPageSync';
+import { getLocalAcceptedSourceLocation, getLocalSurfaceGeneration, rendersSupersededSource } from './localPageSync';
 
 export interface LocalPendingSelection {
   /** Project-relative file the insert landed in. */
@@ -75,6 +75,13 @@ export function peekLocalPendingSelection(): LocalPendingSelection | null {
   return pending;
 }
 
+/** Resolves once no gesture's result is still waiting to be selected — at most
+ *  2 s: a canvas that never refreshes must not hold the keyboard. */
+export async function localSelectionSettled(): Promise<void> {
+  const until = Date.now() + 2000;
+  do await new Promise(resolve => setTimeout(resolve, 16)); while (peekLocalPendingSelection() && Date.now() < until);
+}
+
 export function clearLocalPendingSelection(): void {
   pending = null;
 }
@@ -100,6 +107,10 @@ export async function resolveOwnedLocalPendingMatch(p: LocalPendingSelection,
   elements: Array<{ key: string; sourceLocation?: SourceLocation; usageLocation?: SourceLocation }>,
   projectId: string | undefined, scanRevision: number): Promise<{ key: string | null; consumed: boolean }> {
   if (p.projectId && (p.projectId !== projectId || p.projectGeneration !== getActiveSaveProjectGeneration() || p.surfaceGeneration !== getLocalSurfaceGeneration())) return { key: null, consumed: true };
+  // The canvas still shows the file as it was before the gesture: its lines name other layers. The next scan answers.
+  // (Nothing on it is current: a refresh may leave an old stamp on one element, as on a layout's body.)
+  const shown = elements.flatMap(el => [el.sourceLocation, el.usageLocation]).filter(loc => loc?.file === p.file);
+  if (shown.length && shown.every(loc => rendersSupersededSource(projectId, loc))) return { key: null, consumed: false };
   if (!p.sourceLocation || !p.projectId) {
     const byKey = resolveLocalPendingMatch(p, elements.map(el => el.key));
     if (byKey.key || !byKey.consumed || p.exact !== undefined) return byKey;

@@ -21,6 +21,7 @@ import {
   setFileValue,
   getObservedFileValue,
   observeScannedValue,
+  noteOwnPlace,
   pendingWriteValue,
 } from '@/services/classWriteBaseline';
 import { MAP_NAME, BASE_FIELD, type LocalOverrideKind } from '@/store/localMasterOverrides';
@@ -173,6 +174,7 @@ export function handleElementsScanned(ctx: ViewportMessageContext, payload: unkn
       for (const [kind, scanned] of SCANNED_KINDS) {
         const now = scanned(el);
         if (now === undefined) continue; // carries nothing for this kind
+        if (kind === 'classes') noteOwnPlace(el.key, now);
 
         // ONE staleness verdict, before the branch split: the frame may be
         // serving bytes older than a write we dispatched. Believing them would
@@ -265,7 +267,7 @@ export function handleElementsScanned(ctx: ViewportMessageContext, payload: unkn
     } else {
       const el = p.elements.find(e => e.key === ctx.refs.selectedKey.current);
       const moved = linkElementAfterScan(ctx.refs.selectedKey.current, p.elements);
-      if (moved) ctx.refs.selectInContext.current(moved.key, selectOptionsFor(moved));
+      if (moved) ctx.refs.selectInContext.current(moved.key, { ...selectOptionsFor(moved), byCanvas: true });
       else if (el || p.predicted) ctx.actions.updateSelectionRect(el?.rect ?? null);
       else ctx.actions.clearSelection();
       // The selection's facts are post-scan truth too: after a write that
@@ -305,7 +307,7 @@ export function handleElementsScanned(ctx: ViewportMessageContext, payload: unkn
       // reached the scanned list: read the element there, or the box keeps its scan-time place.
       const live = (k: string) => ctx.refs.scannedElements.current?.find(el => el.key === k) ?? p.elements.find(el => el.key === k);
       const match = key ? live(key) : undefined;
-      if (match) ctx.refs.selectInContext.current(match.key, selectOptionsFor(match));
+      if (match) ctx.refs.selectInContext.current(match.key, { ...selectOptionsFor(match), byCanvas: true });
       // An undo / redo restore found nothing to select: its old key may name another element now (#18).
       else if (localPending.exact !== undefined) ctx.actions.clearSelection();
       // No match: the selection keeps its key; give the box that key's rect now.
@@ -321,7 +323,7 @@ export function handleElementsScanned(ctx: ViewportMessageContext, payload: unkn
     if (match) {
       // SelectionContext is the ONLY selection owner — same write the
       // pendingSelect (replace flow) block above uses.
-      ctx.refs.selectInContext.current(match.key, selectOptionsFor(match));
+      ctx.refs.selectInContext.current(match.key, { ...selectOptionsFor(match), byCanvas: true });
     }
   }
 

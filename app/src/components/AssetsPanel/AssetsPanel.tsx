@@ -472,8 +472,8 @@ function TreeNode({ id, depth, ctx }: { id: string; depth: number; ctx: TreeCtx 
         onStartEditing={() => ctx.onStartEditing(item.id)}
         onFinishEditing={(newName) => ctx.onFinishEditing(item.id, newName)}
       />
-      {/* Always listed, open or not: a component made on the open page must show up at once. */}
-      {nested.map((child) => {
+      {/* Open, the page lists its layers below, components among them: one row per component, as in Figma. */}
+      {!isActive && nested.map((child) => {
         const childItem: AssetTreeItem = { id: componentItemId(child.path), kind: 'component', name: child.name, children: [], component: child };
         const childActive = ctx.activeComponentPath === child.path;
         return (
@@ -1046,7 +1046,7 @@ export function AssetsPanel({ activeComponentPath, onSelectComponent, onClearCom
    * Assets "+" makes a COMPONENT PAGE (2026-12-18): an editor workspace under
    * src/component-pages, which Astro never routes and never builds. It opens
    * as an EMPTY artboard at the desktop breakpoint; components are made on it
-   * with "Make component". It never touches an existing component file.
+   * with "Create component". It never touches an existing component file.
    */
   const handleCreateComponent = useCallback(async () => {
     const projectId = doc.getMap('meta').get('projectId');

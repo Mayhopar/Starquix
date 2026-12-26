@@ -303,6 +303,9 @@ interface SelectionContextValue extends SelectionState {
       imageComponentIndex?: number | null;
       /** task-142: owning component file for prop-driven imgs */
       ownerComponentFile?: string | null;
+      /** The canvas selects what a gesture made, or the same layer under its new key. No choice of the user's: the
+       *  gestures begun meanwhile still get their own result selected (⌘D ⌘D ⌘D left nothing selected). */
+      byCanvas?: boolean;
     }
   ) => void;
   selectArtboard: () => void;
@@ -662,6 +665,7 @@ export const SelectionProvider: React.FC<SelectionProviderProps> = ({
         boundAssetPath?: string | null;
         imageComponentIndex?: number | null;
         ownerComponentFile?: string | null;
+        byCanvas?: boolean;
       }
     ) => {
       // Infrastructure (the #sq-components wrapper) is never a meaningful
@@ -672,7 +676,7 @@ export const SelectionProvider: React.FC<SelectionProviderProps> = ({
       // Exit edit mode when selecting different element
       if (key !== selectedKeyRef.current) {
         setIsEditingText(false);
-        noteSelectionChanged();
+        if (!options?.byCanvas) noteSelectionChanged();
       }
       // Mirrors the updater's own rule below: re-anchoring the same primary
       // without a payload keeps the extension set; anything else collapses it.

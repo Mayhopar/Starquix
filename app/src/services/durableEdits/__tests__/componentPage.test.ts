@@ -4,6 +4,10 @@ import { planAddTextProperty, planBindBoolean, planBindText } from '../component
 import { locationAt } from '../componentPageLayout';
 import { componentPageDisplayName, componentPageFileName } from '@/utils/componentPages';
 
+/** Plan for the first `tag` of the page (or the one at line / column), as a user's selection names it. */
+const planByTag = ({ tag, ...input }: { pageFile: string; pageSource: string; existingNames: string[]; tag: string; line?: number; column?: number }) =>
+  planMakeComponentFromSource({ ...locationAt(input.pageSource, input.pageSource.search(new RegExp(`<${tag}[\\s>/]`))), ...input });
+
 const PAGE = 'src/component-pages/ComponentPage1.astro';
 
 describe('component page storage', () => {
@@ -36,7 +40,7 @@ describe('planDetachComponent', () => {
   const source = '---\n---\n<section class="p-4">\n  <p>Card</p>\n</section>\n<p>Plain</p>\n';
 
   const made = () => {
-    const plan = planMakeComponentFromSource({ pageFile: PAGE, pageSource: source, tag: 'section', existingNames: [] });
+    const plan = planByTag({ pageFile: PAGE, pageSource: source, tag: 'section', existingNames: [] });
     return {
       pageSource: plan.files.find(f => f.file === PAGE)!.afterSource!,
       componentSource: plan.files.find(f => f.file === plan.componentPath)!.afterSource!,
@@ -73,7 +77,7 @@ describe('planDetachComponent', () => {
     ['second binding', "import P from '../components/P.astro';", "import Copy from '../components/P.astro';", '<Copy />', false],
     ['dynamic dependency', "import P from '../components/P.astro';", '', "{import('../components/P.astro?raw')}", false],
   ] as const)('protects remaining dependencies after binding Text and detaching with a %s', (_, declaration, code, tail, deleted) => {
-    const made = planMakeComponentFromSource({ pageFile: PAGE, pageSource: '---\n---\n<p>Welcome</p>\n', tag: 'p', existingNames: [] });
+    const made = planByTag({ pageFile: PAGE, pageSource: '---\n---\n<p>Welcome</p>\n', tag: 'p', existingNames: [] });
     const source = made.files[0].afterSource!;
     const bound = planBindText({ componentSource: source, componentPath: made.componentPath, importers: [] },
       { ...locationAt(source, source.indexOf('<p')), file: made.componentPath }, 'Label', true);
@@ -105,7 +109,7 @@ describe('planDetachComponent', () => {
 
   it('detaches the exact marked main, ignoring tag examples and longer component names', () => {
     const source = '---\n// @sq-page-name Board\n---\n<Panel /><!-- <P /> --><p>Hello</p>\n';
-    const made = planMakeComponentFromSource({ pageFile: PAGE, pageSource: source, tag: 'p', existingNames: [] });
+    const made = planByTag({ pageFile: PAGE, pageSource: source, tag: 'p', existingNames: [] });
     const pageSource = made.files[1].afterSource!;
     expect(mainUsageOf(pageSource, 'P')).toMatchObject({ line: 6, column: 24 });
     const plan = planDetachComponent({ pageFile: PAGE, pageSource, componentName: 'P',
@@ -150,7 +154,7 @@ describe('planDetachComponent', () => {
 
   it('detaches the last usage after Make, seeded Text and Boolean without losing the visible content', () => {
     const pageSource = '---\n---\n<p class="text-xl absolute left-[3px]">Welcome &copy; --- &mdash; Sue</p>\n';
-    const made = planMakeComponentFromSource({ pageFile: PAGE, pageSource, tag: 'p', existingNames: [] });
+    const made = planByTag({ pageFile: PAGE, pageSource, tag: 'p', existingNames: [] });
     const input = (componentSource: string) => ({ componentSource, componentPath: made.componentPath, importers: [] });
     const at = (source: string) => ({ ...locationAt(source, source.indexOf('<p')), file: made.componentPath });
     const added = planAddTextProperty(input(made.files[0].afterSource!), 'Label').files[0].afterSource!;
@@ -187,7 +191,7 @@ describe('planDetachComponent', () => {
 
   it('keeps marker-like lines in bound text when removing the final main', () => {
     const text = 'Example:\n// @sq-main P\nEnd';
-    const made = planMakeComponentFromSource({ pageFile: PAGE, pageSource: `---\n---\n<p>${text}</p>\n`, tag: 'p', existingNames: [] });
+    const made = planByTag({ pageFile: PAGE, pageSource: `---\n---\n<p>${text}</p>\n`, tag: 'p', existingNames: [] });
     const source = made.files[0].afterSource!;
     const bound = planBindText({ componentSource: source, componentPath: made.componentPath, importers: [] },
       { ...locationAt(source, source.indexOf('<p')), file: made.componentPath }, 'Label', true);
@@ -266,7 +270,7 @@ describe('planDetachComponent', () => {
 describe('planMakeComponentFromSource', () => {
   it('moves one element into a new component file and leaves the rest of the page alone', () => {
     const source = '---\n---\n<section class="p-4">\n  <p>Card</p>\n</section>\n<p>Plain</p>\n';
-    const plan = planMakeComponentFromSource({
+    const plan = planByTag({
       pageFile: PAGE, pageSource: source, tag: 'section', existingNames: [],
     });
     expect(plan.componentName).toBe('Section');
@@ -282,14 +286,14 @@ describe('planMakeComponentFromSource', () => {
 
   it('adds the import inside an existing frontmatter block', () => {
     const source = '---\nconst x = 1;\n---\n<div><span>Hi</span></div>\n';
-    const plan = planMakeComponentFromSource({ pageFile: PAGE, pageSource: source, tag: 'div', existingNames: [] });
+    const plan = planByTag({ pageFile: PAGE, pageSource: source, tag: 'div', existingNames: [] });
     const page = plan.files.find(f => f.file === PAGE)!;
     expect(page.afterSource).toBe("---\n// @sq-main Div\nimport Div from '../components/Div.astro';\nconst x = 1;\n---\n<Div />\n");
   });
 
   it('keeps siblings before and after the extracted element', () => {
     const source = '<p>Before</p>\n<div id="a">Mid</div>\n<p>After</p>\n';
-    const plan = planMakeComponentFromSource({
+    const plan = planByTag({
       pageFile: PAGE, pageSource: source, tag: 'div', existingNames: [], line: 2, column: 1,
     });
     const page = plan.files.find(f => f.file === PAGE)!;
@@ -298,15 +302,15 @@ describe('planMakeComponentFromSource', () => {
 
   it('marks a drawn main after the page name and writes it directly in the artboard', () => {
     const source = '---\n// @sq-page-name Page 1\n---\n<div>\n  <p class="w-4 absolute left-[473px] top-[301px]">Hi</p>\n</div>\n';
-    const made = planMakeComponentFromSource({ pageFile: PAGE, pageSource: source, tag: 'p', existingNames: [] });
+    const made = planByTag({ pageFile: PAGE, pageSource: source, tag: 'p', existingNames: [] });
     const page = made.files[1].afterSource!;
     expect(page).toBe('---\nimport P from \'../components/P.astro\';\n// @sq-page-name Page 1\n// @sq-main P\n---\n<div>\n  <P class="absolute left-[473px] top-[301px]" />\n</div>\n');
     expect(planDetachComponent({ pageFile: PAGE, pageSource: page, componentName: 'P', componentPath: made.componentPath, componentSource: made.files[0].afterSource!, importedElsewhere: false }).files[0].afterSource).toBe(source);
   });
 
-  it('Make component leaves a frameless usage at the same place', () => {
+  it('Create component leaves a frameless usage at the same place', () => {
     const page = '---\n---\n<p class="w-[100px] absolute left-[40px] top-[60px]">Hi</p>\n';
-    const plan = planMakeComponentFromSource({ pageFile: PAGE, pageSource: page, tag: 'p', existingNames: [], rendered: { width: 100, height: 40 } });
+    const plan = planByTag({ pageFile: PAGE, pageSource: page, tag: 'p', existingNames: [] });
     const name = plan.componentName;
     expect(plan.files.find(f => f.file === PAGE)!.afterSource).toBe([
       '---', `// @sq-main ${name}`, `import ${name} from '../components/${name}.astro';`, '---',
@@ -316,7 +320,7 @@ describe('planMakeComponentFromSource', () => {
 
   it('a flow element gets a frameless usage without class', () => {
     const page = '---\n---\n<div class="flex">\n  <p class="w-[100px]">Hi</p>\n</div>\n';
-    const plan = planMakeComponentFromSource({ pageFile: PAGE, pageSource: page, tag: 'p', existingNames: [], line: 4, column: 3, rendered: { width: 100, height: 40 } });
+    const plan = planByTag({ pageFile: PAGE, pageSource: page, tag: 'p', existingNames: [], line: 4, column: 3 });
     expect(plan.files.find(f => f.file === PAGE)!.afterSource).toBe(
       "---\n// @sq-main P\nimport P from '../components/P.astro';\n---\n<div class=\"flex\">\n  <P />\n</div>\n");
     const comp = plan.files.find(f => f.file !== PAGE)!;
@@ -325,7 +329,7 @@ describe('planMakeComponentFromSource', () => {
   });
 
   it('Detach removes the section and puts the element back where it stood', () => {
-    const made = planMakeComponentFromSource({ pageFile: PAGE, pageSource: '---\n---\n<p class="w-[100px] absolute left-[40px] top-[60px]">Hi</p>\n', tag: 'p', existingNames: [], rendered: { width: 100, height: 40 } });
+    const made = planByTag({ pageFile: PAGE, pageSource: '---\n---\n<p class="w-[100px] absolute left-[40px] top-[60px]">Hi</p>\n', tag: 'p', existingNames: [] });
     const page = made.files.find(f => f.file === PAGE)!.afterSource!;
     const comp = made.files.find(f => f.file !== PAGE)!;
     const plan = planDetachComponent({ pageFile: PAGE, pageSource: page, componentName: made.componentName, componentPath: comp.file, componentSource: comp.afterSource!, importedElsewhere: false });
@@ -339,17 +343,14 @@ describe('planMakeComponentFromSource', () => {
   });
 
   it('names around existing components', () => {
-    const plan = planMakeComponentFromSource({
+    const plan = planByTag({
       pageFile: PAGE, pageSource: '<div />\n', tag: 'div', existingNames: ['Div', 'Div2'],
     });
     expect(plan.componentName).toBe('Div3');
   });
 
-  it('refuses a location in another file and a component usage tag', () => {
-    expect(() => planMakeComponentFromSource({
-      pageFile: PAGE, pageSource: '<div />\n', tag: 'div', existingNames: [], file: 'src/components/Card.astro',
-    })).toThrow(/another file/);
-    expect(() => planMakeComponentFromSource({
+  it('refuses a component usage tag', () => {
+    expect(() => planByTag({
       pageFile: PAGE, pageSource: '<Card />\n', tag: 'Card', existingNames: [],
     })).toThrow(/already a component/);
   });

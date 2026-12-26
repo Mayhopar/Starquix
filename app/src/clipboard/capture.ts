@@ -15,6 +15,7 @@ import { selectMasterMarkup } from '@/store/masters';
 import { isLocalProjectId } from '@/utils/localMode';
 import { readBlogSlotBinding } from '@/core/collections/yjsAccessors';
 import { cleanCopiedHtml } from './cleanCopiedHtml';
+import { SOURCE, type RootSource } from './rootSource';
 import { collectAssetRefs, collectAssets } from './collectAssets';
 import { fetchElementCopyHtml } from './fetchElementCopyHtml';
 import {
@@ -28,6 +29,8 @@ export interface CaptureDeps {
   scannedByKey: Map<string, ScannedElement>;
   fetchHtml?: (key: string) => Promise<string | null>;
   toast?: (msg: string) => void;
+  /** The page source of the layers that are, or hold, a component. */
+  readSources?: (keys: string[]) => Promise<Map<string, RootSource>>;
 }
 
 const PLAIN_SCALAR_KEYS = new Set([
@@ -119,6 +122,8 @@ export async function captureSelection(
   const assetStrings: string[] = [];
   let skipped = 0;
 
+  const sources = deps.readSources?.(pruned.map(entry => entry.key));
+
   for (const entry of pruned) {
     const { key, elementId } = entry;
     if (isWrapperKey(key) || isLayoutChromeKey(key) || isContentSlotKey(doc, key)) {
@@ -168,8 +173,11 @@ export async function captureSelection(
     }
 
     // Source / instance-child / anything else scanned: html-only.
-    if (!html) { skipped++; continue; }
-    roots.push({ label: tagName ?? 'Element', html });
+    // A component's copy is its source: it stands even while the canvas is
+    // refreshing and has no such layer to show (⌘D right after a change).
+    const source = (await sources)?.get(key);
+    if (!html && !source) { skipped++; continue; }
+    roots.push({ label: tagName ?? 'Element', html, ...(source ? { [SOURCE]: source } : {}) });
     assetStrings.push(html);
   }
 

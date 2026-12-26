@@ -21,7 +21,6 @@ import {
   resolveInsertTarget,
   resolvePageFileAnchor,
   buildLocalComponentInsert,
-  freeImportName,
   type InsertTargetResult,
   type LocalStructuralResult,
 } from '@/utils/localStructural';
@@ -37,6 +36,9 @@ import { prepareSourceGesture } from '@/services/durableEdits/sourceGesture';
 import { acceptFileChanges, finishAcceptedFiles, projectIdForFolder } from '@/services/durableEdits/fileAcceptance';
 import { projectedSourceFiles, readProjectedSourceState } from '@/services/durableEdits/projectedSource';
 import { isRepoMode } from '@/services/repoFlag';
+import { withOffset } from '@/services/durableEdits/componentPageLayout';
+import { freeImportName } from '@/services/durableEdits/templateScope';
+import { freeArtboardSpot, isComponentPageArtboard } from '@/utils/componentPageArtboard';
 import { getActiveSaveProjectId } from '@/services/pendingProjectMutations';
 import type { StructuralUndoRecord } from '@/store/structuralUndo';
 import type { DurableFileChange } from '@/services/durableEdits/types';
@@ -46,7 +48,7 @@ import { localFetch } from '../../utils/sqLocalBase';
 import { loadSnapshot } from '@/services/snapshotLoader';
 import { createLibraryAssets, planLibraryAssets, readProjectAssetSources, reconcileProjectComponentAssets, type AssetSource } from './libraryComponentAssets';
 import { projectIdFromPath } from '@/utils/localMode';
-import { beginInsertPlaceholder } from './insertPlaceholder';
+import { beginInsertPlaceholder, sameLoc } from './insertPlaceholder';
 
 export interface LocalInsertArgs {
   validateFiles?: (files: readonly DurableFileChange[]) => Promise<void>;
@@ -293,6 +295,7 @@ async function prepareLocalComponentInsert({
       };
     }
     const target = targetOrError;
+    const into = 'pageBody' in target ? undefined : scannedElements.find(el => sameLoc(el.sourceLocation, target.loc));
     if (!('pageBody' in target)) {
       target.loc = await gesture.resolve(target.loc);
       if (replaceTarget) replaceTarget = target.loc;
@@ -329,7 +332,11 @@ async function prepareLocalComponentInsert({
     // free name rather than have the import writer refuse the clash.
     const pageSource = await readProjectedSourceState(projectId, targetFile);
     const importName = pageSource === null ? build.importName : freeImportName(pageSource, build.importName, build.importPath);
-    if (importName !== build.importName) build = { ...build, importName, tagMarkup: `<${importName} />` };
+    // On an artboard a component stands where it is put (Figma): it gets a free spot, so it can be dragged.
+    const spot = isComponentPageArtboard(into) ? freeArtboardSpot(scannedElements) : null;
+    const placed = spot && /\bclass\s*:\s*className\b/.test(await readProjectedSourceState(projectId, insertable.path) ?? '')
+      ? ` class="${withOffset('', spot.x, spot.y)}"` : '';
+    build = { ...build, importName, tagMarkup: `<${importName}${placed} />` };
 
     let imp: Awaited<ReturnType<typeof viteStructuralWriter.writeImport>>;
     try {

@@ -4,8 +4,9 @@ import { SelectionProvider, useSelectionContext } from '@/context/SelectionConte
 import { LayerContextMenu } from '../LayerContextMenu';
 import { layerMenu } from '../layerMenuStore';
 
-const { wrap } = vi.hoisted(() => ({ wrap: vi.fn() }));
-vi.mock('@/hooks/useWrapSelection', () => ({ useWrapSelection: () => wrap }));
+const { wrap, create, can } = vi.hoisted(() => ({ wrap: vi.fn(), create: vi.fn(), can: { create: false } }));
+vi.mock('@/hooks/useWrapSelection', () => ({ useWrapSelection: (run?: unknown) => run ?? wrap }));
+vi.mock('../localStructuralOps', () => ({ canCreateComponent: () => can.create, createLocalComponent: create }));
 
 let selection: ReturnType<typeof useSelectionContext>;
 function Grab() { selection = useSelectionContext(); return null; }
@@ -18,6 +19,8 @@ describe('LayerContextMenu', () => {
   beforeEach(() => {
     Object.defineProperty(navigator, 'platform', { value: 'MacIntel', configurable: true });
     wrap.mockClear();
+    create.mockClear();
+    can.create = false;
   });
   afterEach(() => { act(() => layerMenu.open(null)); });
 
@@ -30,6 +33,26 @@ describe('LayerContextMenu', () => {
     expect(wrap).toHaveBeenCalledTimes(1);
     expect(layerMenu.get()).toBeNull();
     expect(screen.queryByRole('menuitem')).toBeNull();
+  });
+
+  it('"Create component" for a layer that can become one, with its shortcut', () => {
+    can.create = true;
+    mount();
+    act(() => { selection.select('a:1:1'); layerMenu.open({ x: 40, y: 50 }); });
+    const item = screen.getByRole('menuitem', { name: /Create component/ });
+    expect(item.textContent).toContain('⌥⌘K');
+    fireEvent.click(item);
+    expect(create).toHaveBeenCalledTimes(1);
+    expect(wrap).not.toHaveBeenCalled();
+    expect(layerMenu.get()).toBeNull();
+  });
+
+  it('a component is not offered to become one again; several layers together are', () => {
+    mount();
+    act(() => { selection.select('a:1:1'); layerMenu.open({ x: 1, y: 1 }); });
+    expect(screen.queryByRole('menuitem', { name: /Create component/ })).toBeNull();
+    act(() => { selection.addAdditionalSelection({ key: 'a:2:1', elementId: null }); });
+    expect(screen.getByRole('menuitem', { name: /Create component/ })).toBeTruthy();
   });
 
   it('names Ctrl+Alt+G off a Mac', () => {

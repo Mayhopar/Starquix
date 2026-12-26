@@ -108,7 +108,7 @@ describe('REPRO: undo of instance edits', () => {
     expect(docClass(K(1))).toBe('grid gap-2');
   });
 
-  it.fails('undo of an instance edit is not refused because an unrelated page element was clicked', async () => {
+  it('undo of an instance edit is not refused because an unrelated page element was clicked', async () => {
     await mount();
     admit(scan4('flex flex-col'));
     act(() => { storeApi.registerElement(K(0), 'flex flex-col', LOC); });
@@ -116,7 +116,7 @@ describe('REPRO: undo of instance edits', () => {
     // The user clicks the page's own <h1> for the first time (a registration-only entry, not in the undo snapshot).
     act(() => { storeApi.registerElement(H1_KEY, 'm-0 text-center', { file: PAGE, line: 4, column: 1 }); });
     await undo();
-    expect(toast.error).not.toHaveBeenCalled(); // Today: "original file value is unknown", and the step stays on top forever.
+    expect(toast.error).not.toHaveBeenCalled();
     expect(docClass(K(0))).toBe('flex flex-col');
   });
 

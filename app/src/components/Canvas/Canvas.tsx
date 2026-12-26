@@ -660,7 +660,7 @@ export function Canvas({ activeDragId, isReorderPending, localInstance, runtimeF
     // the pending-selection singleton. No dispatch, no snapshot.
     if (localInstance) {
       // The gesture now targets the new element. Retiring the old selection
-      // before acceptance also retires its actions (notably Make component).
+      // before acceptance also retires its actions (notably Create component).
       // insertLocalDrawnElement captures the resulting selection epoch and the
       // existing source rescan selects the inserted element when it is ready.
       clearSelection();

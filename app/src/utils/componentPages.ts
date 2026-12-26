@@ -11,7 +11,7 @@ export const COMPONENTS_DIR = 'src/components';
 
 /** The one quiet hint an EMPTY component page shows. Editor scenery: it is
  *  rendered by the canvas and never written into the page file. */
-export const COMPONENT_PAGE_HINT = 'Add elements, then select one and click Make component.';
+export const COMPONENT_PAGE_HINT = 'Add elements, then select one and click Create component.';
 
 /** Frontmatter marker carrying a component page's DISPLAY name. The file name
  *  itself stays space-free: a space in the viewer route is percent-encoded and

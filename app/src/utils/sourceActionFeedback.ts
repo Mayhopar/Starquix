@@ -11,6 +11,7 @@ const copy = {
   'move-element': "Couldn't move the element",
   'wrap-elements': "Couldn't create the container",
   'unwrap-element': "Couldn't remove the container",
+  'create-component': "Couldn't create the component",
   draw: "Couldn't add the shape",
   insert: "Couldn't add the component",
   'prepare-insert': "Couldn't prepare the component for insertion",

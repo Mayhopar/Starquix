@@ -11,6 +11,10 @@ import {
   noteSelectionChanged,
 } from '../localPendingSelection';
 
+import { noteLocalAcceptedSourceRevision } from '../localPageSync';
+import { setActiveSaveProjectId } from '@/services/pendingProjectMutations';
+import { sourceVersion } from '@/vite-plugin/source-transform-identity';
+
 const FILE = 'src/pages/index.astro';
 
 describe('localPendingSelection store', () => {
@@ -69,8 +73,27 @@ describe('resolveLocalPendingMatch', () => {
   });
 });
 
-// Make component on a component page: the page file is rewritten as a plain file batch, so the pending carries
+// Create component on a component page: the page file is rewritten as a plain file batch, so the pending carries
 // no accepted source point. The new component's root has its key in the component file and names the page by its usage tag.
+// ⌥⌘K ⌘D ⌘D ⌘D (2026-12-26): a scan of the file as it was before the copies put the selection on whatever stood on that
+// line then (the text "Two"); the next scan had no such layer, and nothing was selected.
+describe('resolveOwnedLocalPendingMatch on a canvas that still shows the old file', () => {
+  it('waits for the scan of the new file instead of taking the old layer on that line', async () => {
+    const PAGE = 'src/component-pages/Page1.astro', project = `browser_pending_${crypto.randomUUID()}`;
+    const [before, after] = ['<p>Two</p>\n', '<P />\n<p>Two</p>\n'];
+    noteLocalAcceptedSourceRevision(project, 1, [{ kind: 'file-batch', payload: { files: [{ file: PAGE, beforeSource: before, afterSource: after }] } }] as never);
+    setActiveSaveProjectId(project);
+    setLocalPendingSelection(PAGE, 1);
+    const pending = peekLocalPendingSelection()!;
+    const scan = (key: string, source: string) => [{ key, sourceLocation: { file: PAGE, line: 1, column: 1, sourceVersion: sourceVersion(source) } }];
+    expect(await resolveOwnedLocalPendingMatch(pending, scan(`${PAGE}:1:1`, before), project, 0)).toEqual({ key: null, consumed: false });
+    expect(await resolveOwnedLocalPendingMatch(pending, scan(`${PAGE}:1:1`, after), project, 1)).toMatchObject({ consumed: true });
+    // One element left with its old stamp (a layout's body after a refresh) does not hold it back.
+    expect(await resolveOwnedLocalPendingMatch(pending, [...scan('body', before), ...scan(`${PAGE}:1:1`, after)], project, 1)).toMatchObject({ consumed: true });
+    setActiveSaveProjectId(null);
+  });
+});
+
 describe('resolveOwnedLocalPendingMatch without an accepted source point', () => {
   beforeEach(() => clearLocalPendingSelection());
   const PAGE = 'src/component-pages/Page1.astro';

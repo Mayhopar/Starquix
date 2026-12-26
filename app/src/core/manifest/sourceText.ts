@@ -1,3 +1,25 @@
+/** A JS identifier, as the source of a pattern. */
+export const IDENTIFIER = '[A-Za-z_$][\\w$]*';
+/** An identifier that is not a member (`a.b`), spreads included (`...rest`). */
+const READ = new RegExp(`(?<![\\w$])(?<!(?<!\\.\\.)\\.)${IDENTIFIER}`, 'g');
+const ASTRO_PROPS = new RegExp(`\\bAstro\\s*\\.\\s*props\\b(?:\\s*\\??\\.\\s*(${IDENTIFIER}))?`, 'g');
+
+/** The identifiers a code fragment reads: no strings, members, object keys or type casts. */
+export function identifiersRead(code: string): string[] {
+  const masked = maskSourceText(code, true);
+  return [...masked.matchAll(READ)].filter(m => {
+    const before = masked.slice(0, m.index).trimEnd();
+    const after = masked.slice(m.index + m[0].length).trimStart();
+    return !(/[{,]$/.test(before) && after.startsWith(':')) && !/\b(?:as|satisfies)$/.test(before);
+  }).map(m => m[0]);
+}
+
+/** What a code fragment reads as `Astro.props.name`; `all`: the whole `Astro.props`. */
+export function astroPropsRead(code: string): { names: string[]; all: boolean } {
+  const reads = [...maskSourceText(code, true).matchAll(ASTRO_PROPS)].map(m => m[1] as string | undefined);
+  return { names: reads.filter(name => name !== undefined), all: reads.includes(undefined) };
+}
+
 /** Mask non-code text without moving source offsets. Template substitutions remain code. */
 export function maskSourceText(source: string, strings = false): string {
   const out = source.split('');

@@ -6,7 +6,7 @@ import { PROPERTY_NAME, isReservedPropertyName } from './componentPropertyName';
 import { isHidden } from '@/core/manifest/parseManifest';
 import { maskSourceText } from '@/core/manifest/sourceText';
 import { isComponentFile } from '@/utils/componentPages';
-import { resolveImportPath } from '@/utils/blogBinding';
+import { importedNames, importTarget } from './templateScope';
 import {
   applySplices as apply, isRawText, jsStringValue, removeAttr, scanTemplate, splitFrontmatter, splitTopLevel,
   type Splice as Edit, type Tag,
@@ -393,23 +393,11 @@ export function mayReferenceComponent(source: string, component: string) {
   return false;
 }
 
-/** Identify editable default bindings in Astro frontmatter. Mask comments
- * without shifting offsets and reject matches inside strings or examples.
- * Leave mixed declarations intact so editUsages refuses the whole edit. */
+/** Identify editable default bindings in Astro frontmatter. Leave mixed
+ * declarations intact so editUsages refuses the whole edit. */
 export function componentBindings(source: string, file: string, component: string) {
-  const fm = splitFrontmatter(source);
-  if (!fm) return [];
-  const code = maskSourceText(fm.code, true);
-  const bindings = [];
-  for (const m of maskSourceText(fm.code).matchAll(/\bimport\s+([\w$]+)\s+from\s*(['"])([^'"\r\n]+)\2/g)) {
-    if (!code.startsWith('import', m.index)) continue;
-    const spec = m[3];
-    const path = spec.startsWith('.') ? resolveImportPath(file, spec) : spec.replace(/^[@~]\//, 'src/').replace(/^\//, '');
-    if (path !== component) continue;
-    const start = fm.codeStart + m.index!;
-    bindings.push({ name: m[1], start, end: start + m[0].length });
-  }
-  return bindings;
+  return importedNames(source).filter(i => i.only && i.clause === i.name && importTarget(file, i.spec) === component)
+    .map(i => ({ name: i.name, ...i.statement }));
 }
 
 function editUsages(source: string, file: string, component: string, name: string, rename?: string) {

@@ -74,6 +74,21 @@ describe('copySelection', () => {
     expect(deps.toast).toHaveBeenCalledWith('Copied 1 element');
   });
 
+  it('⌘V pressed while the copy is still being made pastes that copy', async () => {
+    let written = '';
+    let finish!: () => void;
+    capture.mockImplementation(() => new Promise(resolve => { finish = () => resolve(env()); }));
+    writeHtml.mockImplementation(async (html: string) => { written = html; return true; });
+    readHtml.mockImplementation(async () => written || null);
+    const deps = makeDeps();
+    const copy = copySelection(deps);
+    const paste = pasteClipboard(deps);
+    finish();
+    await Promise.all([copy, paste]);
+    expect(deps.toast).not.toHaveBeenCalledWith('Nothing to paste');
+    expect(pasteDocFn.mock.calls.length + pasteLocalFn.mock.calls.length + deps.toast.mock.calls.filter(([m]) => /source file/.test(m)).length).toBe(1);
+  });
+
   it('returns false without writing when capture yields null', async () => {
     capture.mockResolvedValue(null);
     await expect(copySelection(makeDeps())).resolves.toBe(false);

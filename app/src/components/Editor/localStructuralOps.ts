@@ -34,6 +34,17 @@ import { isContainerNode, type DropPosition } from '@/store/planLayersDrop';
 import { insertRegionInverseOp, type PushStructuralUndo } from '@/store/structuralUndo';
 import { markLocalScanStaleAfterWrite } from '@/utils/localPageSync';
 import { pruneDescendants } from '@/store/multiSelect';
+import { planMakeComponentFromSource, type MakeComponentPlan } from '@/services/durableEdits/componentPage';
+import { readOffset, rewriteClasses, withOffset } from '@/services/durableEdits/componentPageLayout';
+import { projectComponentNames } from '@/hooks/useComponentLibrary';
+import { readProjectedSourceState } from '@/services/durableEdits/projectedSource';
+import { isComponentPageArtboard } from '@/utils/componentPageArtboard';
+import { isComponentFile } from '@/utils/componentPages';
+import { isPlacementRoot } from '@/components/DesignBar/placementRoot';
+import { unionRect } from '@/utils/boundsUnion';
+import { sameLoc } from './insertPlaceholder';
+import type { ScannedElement } from '@/context/SelectionContext';
+import { readOpeningTag } from '@/vite-plugin/ast-updater';
 import { isContainerTag } from '@/utils/localStructural';
 import type { SourceLocation } from '@/bridge/types';
 import { resolveLocalUsageTarget, type UsageTargetNode } from '@/utils/localUsageTarget';
@@ -448,7 +459,7 @@ export const UNWRAP_EMPTY = 'This layer holds no layers — select a container';
 export const UNWRAP_TEXT_OR_CODE = 'Text or code sits in or around this container — select a container that holds only layers';
 export const UNWRAP_COMPONENT = "A component can't be removed like a container — select an element";
 
-type WrapNode = UsageTargetNode & { tagName?: string };
+type WrapNode = UsageTargetNode & Partial<Pick<ScannedElement, 'tagName' | 'classes' | 'rect' | 'setName'>>;
 
 export interface LocalWrapArgs {
   /** The selected keys, primary first: the wrap takes them all in source order; the unwrap takes the primary. */
@@ -500,39 +511,46 @@ function onlySiblingsBetween(between: string): boolean {
 }
 
 type SourceGesture = ReturnType<typeof prepareSourceGesture>;
-/** A refusal found while the gesture reads the source: a toast, nothing written. */
+/** A refusal found while the gesture reads the source: a toast (when there is something to say), nothing written. */
 class Refusal extends Error {}
 
+type RegroupBody = (gesture: SourceGesture, targets: SourceLocation[], step: (fwd: StructuralOp, inv: StructuralOp[]) => void, projectId: string) => Promise<SourceLocation & {
+  /** The selected layer is still that layer: it stays selected until the next scan gives its new key. */
+  sameLayer?: boolean;
+}>;
+
 /**
- * Create / Remove container: ONE gesture of existing ops (`body` applies them
- * and records each one's inverse through `step`), ONE accepted write, ONE undo
- * record. `body` returns where the selection goes on the next scan.
+ * Create / Remove container, Create component: ONE gesture of existing ops
+ * (`body` applies them and records each one's inverse through `step`), ONE
+ * accepted write, ONE undo record. `body` returns where the selection goes on
+ * the next scan.
  */
 async function regroupLocal(
   { keys, scannedByKey, pushUndo, deselect }: LocalWrapArgs,
   failure: SourceAction,
-  body: (gesture: SourceGesture, targets: SourceLocation[], step: (fwd: StructuralOp, inv: StructuralOp[]) => void) => Promise<SourceLocation>,
+  body: RegroupBody,
+  plan = planLocalWrap,
 ): Promise<boolean> {
   const origin = captureLocalElementOrigin();
   const selectionEpoch = getSelectionEpoch();
-  const targets = planLocalWrap(keys, scannedByKey, origin.pageFile);
+  const targets = plan(keys, scannedByKey, origin.pageFile);
   if (!targets?.length) return false;
   await acquireStructuralWrite();
   try {
     const forward: StructuralOp[] = [];
     const inverse: StructuralOp[] = [];
-    let next!: SourceLocation;
+    let next!: Awaited<ReturnType<RegroupBody>>;
     let accepted;
     try {
       const projectId = getActiveSaveProjectId();
       if (!projectId) throw new Error('Project storage is not ready');
       const gesture = prepareSourceGesture(projectId, [], origin);
       accepted = await acceptFileChanges(`wc://${projectId}`, async () => {
-        next = await body(gesture, targets, (fwd, inv) => { forward.push(fwd); inverse.unshift(...inv); });
+        next = await body(gesture, targets, (fwd, inv) => { forward.push(fwd); inverse.unshift(...inv); }, projectId);
         return [...gesture.files.values()];
       });
     } catch (err) {
-      if (err instanceof Refusal) { toast(err.message); return false; }
+      if (err instanceof Refusal) { if (err.message) toast(err.message); return false; }
       if (recoverStaleCanvas(err)) return false;
       console.error(`${failure} failed:`, err);
       toast.error(sourceActionFailure(failure, err));
@@ -542,7 +560,7 @@ async function regroupLocal(
     pushUndo?.({ origin, structuralOp: { sourceFiles: accepted.files, forward, inverse } });
     // Keys are positional: the old ones now name other elements.
     if (getSelectionEpoch() === selectionEpoch) {
-      deselect();
+      if (!next.sameLayer) deselect();
       setLocalPendingSelection(next.file, next.line, getSelectionEpoch());
     }
     void finishAcceptedFiles(accepted);
@@ -562,7 +580,7 @@ const gestureSource = (gesture: SourceGesture, file: string) => gesture.files.ge
  * keep element identity, so queued edits follow), then a tidy of the blank
  * lines the moves left.
  */
-export const wrapLocalElements = (args: LocalWrapArgs) => regroupLocal(args, 'wrap-elements', async (gesture, targets, step) => {
+const wrapTargets: RegroupBody = async (gesture, targets, step) => {
   const resolved: Array<{ target: SourceLocation; loc: SourceLocation }> = [];
   for (const target of targets) resolved.push({ target, loc: await gesture.resolve(target) });
   resolved.sort((a, b) => a.loc.line - b.loc.line || a.loc.column - b.loc.column);
@@ -597,7 +615,104 @@ export const wrapLocalElements = (args: LocalWrapArgs) => regroupLocal(args, 'wr
     }
   }
   return container;
-});
+};
+export const wrapLocalElements = (args: LocalWrapArgs) => regroupLocal(args, 'wrap-elements', wrapTargets);
+
+/** A loop's copies are one element in the file: the copy selected stands for it. */
+const withoutCopy = (key: string) => key.replace(INSTANCE_SUFFIX_RE, '');
+
+/**
+ * Can this layer become a component? Not one that already is (a placed
+ * component, or the root of the component that is open), not a set, not the
+ * artboard or the page body, and not a layer of a component another page owns.
+ */
+export function canCreateComponent(key: string | null | undefined, scannedByKey: ReadonlyMap<string, WrapNode>, pageFile: string | null): boolean {
+  const node = key ? scannedByKey.get(withoutCopy(key)) ?? scannedByKey.get(key) : undefined;
+  const file = node?.sourceLocation?.file;
+  if (!key || !node || !file || !allowsStructuralWrite(file, pageFile)) return false;
+  if (/^(html|head|body|slot)$/i.test(node.tagName ?? '') || node.setName || isComponentPageArtboard(node as ScannedElement)) return false;
+  return !isComponentFile(file) || !isPlacementRoot(key, scannedByKey);
+}
+
+/** One layer becomes the component itself; several go into it together, so
+ *  they must be able to stand in one container. */
+function planLocalCreate(keys: string[], scannedByKey: ReadonlyMap<string, WrapNode>, pageFile: string | null): SourceLocation[] | null {
+  const members = pruneDescendants([...new Set(keys.map(withoutCopy))].map(key => ({ key, elementId: null })), k => scannedByKey.get(k)?.parentKey).map(e => e.key);
+  if (members.length > 1) return planLocalWrap(members, scannedByKey, pageFile);
+  const [key] = members;
+  const node = scannedByKey.get(key);
+  if (canCreateComponent(key, scannedByKey, pageFile)) return [node!.sourceLocation!];
+  // Already a component, a set, the artboard: nothing to do, nothing to explain (as in Figma).
+  const file = node?.sourceLocation?.file;
+  if (file && pageFile && !allowsStructuralWrite(file, pageFile) && !resolveLocalUsageTarget(key, scannedByKey, pageFile)) refuseCrossFileEdit(file);
+  return null;
+}
+
+const isPlaced = (node: WrapNode | undefined) => /(^|\s)absolute(\s|$)/.test(node?.classes ?? '') && !!node?.rect;
+
+/**
+ * Freely placed layers keep their places when a new component takes them in:
+ * the container gets the box around them, and each layer an offset inside it.
+ * Null when a layer's classes are built in code: the plain container stays.
+ */
+function boxAround(source: string, container: SourceLocation, members: Array<{ node: WrapNode; loc: SourceLocation }>, parent?: WrapNode): string | null {
+  const rects = members.map(m => m.node.rect!);
+  const { left, top, width, height } = unionRect(rects) ?? rects[0];
+  // Where the box stands: a layer's own offset less its distance to the box, or as rendered in the parent.
+  const own = members.map(({ node }, i) => ({ ...readOffset(node.classes ?? ''), rect: rects[i] })).find(o => o.x !== null && o.y !== null);
+  const x = own ? own.x! - (own.rect.left - left) : left - (parent?.rect?.left ?? 0);
+  const y = own ? own.y! - (own.rect.top - top) : top - (parent?.rect?.top ?? 0);
+  let out: string | null = source;
+  for (const { node, loc } of members) out &&= rewriteClasses(out, loc, classes => {
+    const at = readOffset(classes);
+    if (at.x !== null && at.y !== null) return withOffset(classes, at.x - x, at.y - y);
+    // Placed another way (`inset-0`, `right-4`): the spot it stands at now.
+    return withOffset(classes, node.rect!.left - left, node.rect!.top - top);
+  });
+  return out && rewriteClasses(out, container, () => withOffset(`w-[${Math.round(width)}px] h-[${Math.round(height)}px]`, x, y));
+}
+
+/**
+ * Create component (⌥⌘K), as in Figma: the selected layer becomes a component
+ * where it stands, named after the layer, and stays selected. Several layers
+ * become one component that holds them. The component is a new file; the page
+ * keeps a tag that places it. One write, one undo step.
+ */
+export const createLocalComponent = async (args: LocalWrapArgs): Promise<boolean> => {
+  let created!: MakeComponentPlan;
+  const ok = await regroupLocal(args, 'create-component', async (gesture, targets, step, projectId) => {
+    let at: SourceLocation;
+    if (targets.length > 1) {
+      const nodes = targets.map(t => [...args.scannedByKey.values()].find(n => sameLoc(n.usageLocation, t) || sameLoc(n.sourceLocation, t)));
+      at = await wrapTargets(gesture, targets, step, projectId);
+      if (nodes.every(isPlaced)) {
+        const members: Array<{ node: WrapNode; loc: SourceLocation }> = [];
+        for (const [i, target] of targets.entries()) members.push({ node: nodes[i]!, loc: await gesture.resolve(target) });
+        const parentKey = nodes[0]!.parentKey;
+        const boxed = boxAround(gestureSource(gesture, at.file), at, members, parentKey ? args.scannedByKey.get(parentKey) : undefined);
+        if (boxed) gesture.rewrite(at.file, boxed);
+      }
+    } else at = await gesture.resolve(targets[0]);
+
+    const { file } = at;
+    const pageSource = gesture.files.get(file)!.afterSource!;
+    // Pressed twice before the canvas refreshed: the layer is the component already.
+    if (/^<[A-Z]/.test(readOpeningTag(pageSource, at))) throw new Refusal();
+    // Asked of the files too: a component made a moment ago is not in the library yet.
+    const taken = projectComponentNames(projectId);
+    for (;;) {
+      created = planMakeComponentFromSource({ pageFile: file, pageSource, existingNames: taken, line: at.line, column: at.column });
+      if (await readProjectedSourceState(projectId, created.componentPath) === null) break;
+      taken.push(created.componentName);
+    }
+    const [component, page] = created.files;
+    gesture.rewrite(file, page.afterSource!, page.identityMaps);
+    gesture.files.set(component.file, component);
+    return { file, line: created.usageLine, column: 1, sameLayer: targets.length === 1 };
+  }, planLocalCreate);
+  if (ok) toast.success(`Component '${created.componentName}' created`);
+  return ok;
+};
 
 /**
  * Remove container (⇧⌘G), the inverse of the wrap, on the PRIMARY selected

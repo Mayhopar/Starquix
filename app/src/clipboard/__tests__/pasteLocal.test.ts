@@ -1,12 +1,15 @@
-// Local-runtime paste: real file writes through viteStructuralWriter, gesture
+// Local-runtime paste: one structural write per paste, gesture
 // order per task-133 (sync gate → guard → resolve → write → stale-mark → undo).
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import type { ScannedElement } from '@/context/SelectionContext';
 
-vi.mock('@/services/ViteStructuralWriter', () => ({
-  viteStructuralWriter: {
-    writeInsert: vi.fn(),
-    writeAppendPage: vi.fn(),
+// One spy per kind of write; the paste plans its op inside the acceptance.
+const { writeInsert, writeAppendPage } = vi.hoisted(() => ({ writeInsert: vi.fn(), writeAppendPage: vi.fn() }));
+vi.mock('@/services/durableEdits/structuralAcceptance', () => ({
+  acceptStructuralOperations: async (plan: () => Promise<StructuralOp[]>, { origin }: { origin: unknown }) => {
+    const [op] = await plan();
+    return [op.kind === 'insert' ? await writeInsert(op.loc, op.markup, op.position, origin)
+      : op.kind === 'append-page' ? await writeAppendPage(op.pageFile, op.markup, origin) : null];
   },
 }));
 
@@ -15,7 +18,7 @@ vi.mock('react-hot-toast', () => {
   return { default: toast };
 });
 
-import { viteStructuralWriter } from '@/services/ViteStructuralWriter';
+import type { StructuralOp } from '@/store/structuralUndo';
 import { _resetStructuralWriteInFlightForTests, releaseStructuralWrite, tryAcquireStructuralWrite } from '@/store/structuralWriteGuard';
 import {
   setLocalExpectedRoute,
@@ -29,9 +32,6 @@ import toast from 'react-hot-toast';
 import { clearLocalPendingSelection, peekLocalPendingSelection, getSelectionEpoch, noteSelectionChanged } from '@/utils/localPendingSelection';
 import { CLIPBOARD_VERSION, type ClipboardEnvelope } from '../envelope';
 import { pasteEnvelopeIntoLocal, type PasteLocalDeps } from '../pasteLocal';
-
-const writeInsert = viteStructuralWriter.writeInsert as ReturnType<typeof vi.fn>;
-const writeAppendPage = viteStructuralWriter.writeAppendPage as ReturnType<typeof vi.fn>;
 
 const PAGE = 'src/pages/index.astro';
 

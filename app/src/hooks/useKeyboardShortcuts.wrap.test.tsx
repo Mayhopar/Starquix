@@ -6,14 +6,17 @@ import type { ReactNode } from 'react';
 import { SelectionProvider } from '@/context/SelectionContext';
 import { getGrid, _resetGridCacheForTests } from '@/components/Canvas/gridPreferences';
 import { useKeyboardShortcuts } from './useKeyboardShortcuts';
+import { useComponentsModal } from './useComponentsModal';
+import { clearLocalPendingSelection, setLocalPendingSelection } from '@/utils/localPendingSelection';
+import { createLocalComponent } from '@/components/Editor/localStructuralOps';
 
 // "Create container" (issue #5): ⌘G on a Mac, Ctrl+Alt+G on Windows / Linux (Ctrl+G is the grid).
 // "Remove container": ⇧⌘G on a Mac, Ctrl+Shift+G on Windows / Linux.
 
 const mockDoc = new Y.Doc();
-const { tool, wrap, unwrap } = vi.hoisted(() => ({ tool: { isPreview: false }, wrap: vi.fn(), unwrap: vi.fn() }));
+const { tool, wrap, unwrap, create } = vi.hoisted(() => ({ tool: { isPreview: false }, wrap: vi.fn(), unwrap: vi.fn(), create: vi.fn() }));
 
-vi.mock('@/hooks/useWrapSelection', () => ({ useWrapSelection: (run?: unknown) => (run ? unwrap : wrap) }));
+vi.mock('@/hooks/useWrapSelection', () => ({ useWrapSelection: (run?: unknown) => (run === createLocalComponent ? create : run ? unwrap : wrap) }));
 vi.mock('@/store/hooks', () => ({
   useDispatch: () => vi.fn(() => true),
   useYjsValue: () => null,
@@ -122,5 +125,54 @@ describe.each([
     press(unwrapCombo);
     expect(wrap).not.toHaveBeenCalled();
     expect(unwrap).not.toHaveBeenCalled();
+  });
+});
+
+// Create component: ⌥⌘K on a Mac, Ctrl+Alt+K elsewhere. ⌥ changes the letter typed, so the key's place counts.
+describe.each([
+  ['macOS', 'MacIntel', { key: '˚', code: 'KeyK', metaKey: true, altKey: true }, [
+    ['⌘K (component picker)', { key: 'k', code: 'KeyK', metaKey: true }],
+    ['Ctrl+Alt+K', { key: '˚', code: 'KeyK', ctrlKey: true, altKey: true }],
+    ['⌥⇧⌘K', { key: 'K', code: 'KeyK', metaKey: true, altKey: true, shiftKey: true }],
+  ]],
+  ['Windows', 'Win32', { key: 'k', code: 'KeyK', ctrlKey: true, altKey: true }, [
+    ['Ctrl+K (component picker)', { key: 'k', code: 'KeyK', ctrlKey: true }],
+    ['Win+Alt+K', { key: 'k', code: 'KeyK', metaKey: true, altKey: true }],
+  ]],
+] as const)('Create component shortcut on %s', (_, platform, combo, others) => {
+  let hook: ReturnType<typeof renderHook>;
+  beforeEach(() => {
+    setPlatform(platform);
+    create.mockClear();
+    tool.isPreview = false;
+    hook = renderHook(() => { useKeyboardShortcuts(); return useComponentsModal(); }, { wrapper: Wrapper });
+  });
+  afterEach(() => { hook.unmount(); document.body.innerHTML = ''; });
+
+  it('creates once, also while the key is held, and leaves the component picker closed', () => {
+    const e = press(combo);
+    press({ ...combo, repeat: true });
+    expect(create).toHaveBeenCalledTimes(1);
+    expect(e.defaultPrevented).toBe(true);
+    expect((hook.result.current as ReturnType<typeof useComponentsModal>).isModalOpen).toBe(false);
+  });
+
+  it.each(others)('%s does not', (_name, init) => {
+    press(init);
+    expect(create).not.toHaveBeenCalled();
+  });
+
+  it('waits for the layer the last gesture made to be selected, then acts on it once', async () => {
+    setLocalPendingSelection('src/pages/index.astro', 4); // Create container just landed: the canvas has not shown it yet
+    press(combo);
+    expect(create).not.toHaveBeenCalled();
+    clearLocalPendingSelection(); // the scan selected it
+    await vi.waitFor(() => expect(create).toHaveBeenCalledTimes(1));
+  });
+
+  it('typing in a field keeps its keys', () => {
+    const input = document.body.appendChild(document.createElement('input'));
+    press(combo, input);
+    expect(create).not.toHaveBeenCalled();
   });
 });

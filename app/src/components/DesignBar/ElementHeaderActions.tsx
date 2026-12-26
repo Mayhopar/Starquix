@@ -7,7 +7,7 @@ import { InstanceMenu } from './InstanceMenu';
 /**
  * The right-hand action cluster of the element Design header: go-to-post / swap-
  * component context buttons, plus the instance lifecycle (pull / go-to-source /
- * push-reset menu) or the drawn-element "Make component" button. Extracted from
+ * push-reset menu) or the "Create component" button. Extracted from
  * DesignBar's render so the header reads as one line there.
  *
  * In the editor (isComponentEditor) there are NO lifecycle actions AND no status
@@ -37,9 +37,8 @@ interface ElementHeaderActionsProps {
   isDrawnElement: boolean;
   onMakeComponent: () => void;
   isMakingComponent: boolean;
-  /** Component page (2026-12-18): the selected element is this page's own
-   *  markup — "Make component" turns it into a component file. */
-  onMakeComponentFromSource?: () => void;
+  /** The selected layer can become a component (hooks/useWrapSelection). */
+  onCreateComponent?: () => void;
   /** Component page: the selected element belongs to a component this page
    *  holds — the same control "Detaches" it back into plain markup. */
   onDetachComponentFromSource?: () => void;
@@ -59,12 +58,19 @@ interface ElementHeaderActionsProps {
   systemMaster?: { path: string; name: string };
 }
 
+/** ❖ in the header of one layer or of several, as in Figma. */
+export const CreateComponentButton: FC<{ onClick: () => void; disabled?: boolean }> = ({ onClick, disabled }) => (
+  <Button variant="ghost" size="sm" iconOnly onClick={onClick} disabled={disabled} title="Create component">
+    <SharedComponentIcon className="w-4 h-4" />
+  </Button>
+);
+
 export const ElementHeaderActions: FC<ElementHeaderActionsProps> = ({
   goToPostTarget, onOpenPost, slotType, slotComponentName, slotKey,
   isComponentEditor, canResetInstance, showReload, onReset,
   isInstanceRoot, isBlogSlot, isPostRoot, astroSource, goToSourceComponentName,
   isDiverged, isPushingToSource, onPush, canResetFromMenu,
-  isDrawnElement, onMakeComponent, isMakingComponent, onMakeComponentFromSource, onDetachComponentFromSource,
+  isDrawnElement, onMakeComponent, isMakingComponent, onCreateComponent, onDetachComponentFromSource,
   localComponentSource,
   localMasterDiverged = false, isPushingLocalMaster = false, onLocalPush, onLocalReset,
   systemMaster,
@@ -138,15 +144,8 @@ export const ElementHeaderActions: FC<ElementHeaderActionsProps> = ({
         >
           <SharedComponentIcon className="w-4 h-4" />
         </Button>
-      ) : onMakeComponentFromSource ? (
-        <Button
-          variant="ghost" size="sm" iconOnly
-          onClick={onMakeComponentFromSource}
-          disabled={isMakingComponent}
-          title="Make component"
-        >
-          <SharedComponentIcon className="w-4 h-4" />
-        </Button>
+      ) : onCreateComponent ? (
+        <CreateComponentButton onClick={onCreateComponent} />
       ) : noChrome || isComponentEditor ? null : canResetInstance ? (
         <>
           {showReload && <PullFromSourceButton onClick={onReset} />}
@@ -165,14 +164,7 @@ export const ElementHeaderActions: FC<ElementHeaderActionsProps> = ({
           )}
         </>
       ) : isDrawnElement ? (
-        <Button
-          variant="ghost" size="sm" iconOnly
-          onClick={onMakeComponent}
-          disabled={isMakingComponent}
-          title="Make component"
-        >
-          <SharedComponentIcon className="w-4 h-4" />
-        </Button>
+        <CreateComponentButton onClick={onMakeComponent} disabled={isMakingComponent} />
       ) : null}
     </>
   );
