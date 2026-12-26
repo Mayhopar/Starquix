@@ -86,3 +86,21 @@ it('runs only the listed calls', async () => {
   expect(await call('exists', [id])).toEqual({ ok: true, result: true });
   expect(await call('exists', ['other'])).toEqual({ ok: true, result: false });
 });
+
+it('stays up after malformed addresses, with or without the token', async () => {
+  expect((await request('//')).status).toBe(400);
+  expect((await request('/%', { headers: { cookie: cookie() } })).status).toBe(400);
+  expect((await request('/%E0%A4%A', { headers: { cookie: cookie() } })).status).toBe(400);
+  expect((await request('/api/repo', { headers: { cookie: cookie() } })).status).toBe(200);
+});
+
+it('never hands the browser env files or build output', async () => {
+  const repo = path.join(root, 'site');
+  await fs.writeFile(path.join(repo, '.env'), 'SECRET=1');
+  await fs.writeFile(path.join(repo, '.env.production'), 'SECRET=2');
+  await fs.mkdir(path.join(repo, '.vercel'), { recursive: true });
+  await fs.writeFile(path.join(repo, '.vercel/project.json'), '{}');
+  const res = await request('/api/repo/files', { headers: { cookie: cookie() } });
+  expect(res.status).toBe(200);
+  expect(Object.keys(JSON.parse(res.text)).sort()).toEqual(['astro.config.mjs', 'src/pages/index.astro']);
+});

@@ -96,7 +96,16 @@ export async function createHost({ project, templateDir, editorDir, port = 0, to
 
   let origin = '';
   const cookie = () => `sq_token_${new URL(origin).port}`;
-  const server = http.createServer(async (req, res) => {
+  // Nothing a request carries may end the process: a malformed address (`//`, `/%`) throws in new URL or
+  // decodeURIComponent, and an unhandled rejection here would stop the host for every tab.
+  const server = http.createServer((req, res) => {
+    handle(req, res).catch(error => {
+      if (!res.headersSent) res.writeHead(400, { 'content-type': 'text/plain; charset=utf-8' }).end('Bad request');
+      else res.end();
+      if (!(error instanceof URIError || error?.code === 'ERR_INVALID_URL')) console.error('[starquix] request failed:', error);
+    });
+  });
+  async function handle(req, res) {
     // DNS rebinding: only our own loopback names reach the host.
     const host = req.headers.host ?? '';
     if (host !== new URL(origin).host && host !== `localhost:${new URL(origin).port}`) { res.writeHead(403).end('Forbidden host'); return; }
@@ -147,13 +156,18 @@ export async function createHost({ project, templateDir, editorDir, port = 0, to
     }
     // The repo's files for the editor's first run in a browser (app/src/services/repoMode.ts), before any lease.
     if (req.method === 'GET' && url.pathname === '/api/repo/files') {
-      res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify(encode(await project.snapshot(project.id))));
+      let files;
+      try { files = await project.snapshot(project.id); } catch (error) {
+        if (error?.code !== 'SQ_TOO_LARGE') throw error;
+        res.writeHead(413, { 'content-type': 'text/plain; charset=utf-8' }).end(error.message); return;
+      }
+      res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify(encode(files)));
       return;
     }
     if (url.pathname.startsWith('/api/')) { res.writeHead(404).end(); return; }
     if (req.method !== 'GET' && req.method !== 'HEAD') { res.writeHead(405).end(); return; }
     await serveEditor(url.pathname, res);
-  });
+  }
 
   await new Promise((resolve, reject) => { server.once('error', reject); server.listen(port, '127.0.0.1', resolve); });
   origin = `http://127.0.0.1:${server.address().port}`;

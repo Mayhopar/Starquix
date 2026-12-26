@@ -224,8 +224,14 @@ Found along the way:
      `{}`, because it used to import `@astrojs/mdx` and `@astrojs/tailwind`.
 - **Tailwind 4 is the biggest unknown.** The desktop runtime and its scaffold are Tailwind 3 (`@astrojs/tailwind`), but
   most current Astro repos use Tailwind 4 (`@tailwindcss/vite`). The next fixture to run.
-- **Large repos:** the first open reads the whole repo into IndexedDB, skipping only `SKIP` in `projects.mjs`. Repo
-  mode needs more skips (`.astro`, `.vercel`, `.netlify`, `.wrangler`, `coverage`) and a size cap.
+- **Large repos and secrets (done in #195 review):** the browser copy outlives the run, so `snapshotRepo`
+  (`src/repo-project.mjs`) lists a git repo with `git ls-files --cached --others --exclude-standard` (its `.gitignore`),
+  and always skips `.env*`, `.dev.vars`, `*.pem`/`*.key`, `.astro`, `.vercel`, `.netlify`, `.wrangler`, `.output` and
+  `coverage` on top of `SKIP`. Files over 20 MB stay on disk only; over 200 MB in all, the first open answers 413 with a
+  message. Outside edits (`read`) use the same name filter.
+- **Stable port (done in #195 review):** IndexedDB is per origin, port included, so a random port lost the editor's
+  state each run. The default is now `repoPort(dir)` (4800–4999 from the path), falling back to a free port with a
+  printed note; an explicit `--port` that's taken is an error.
 - **Package size:** the editor build is 28 MB, 5 MB of it `astro-snapshot.json`.
 
 To try it: `cd packages/starquix && npm run build:editor`, then `node <path>/packages/starquix/bin/starquix.mjs` inside

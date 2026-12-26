@@ -22,7 +22,7 @@ async function check(args) {
 
 async function openEditor() {
   const { values, positionals } = parseArgs({ allowPositionals: true, options: {
-    port: { type: 'string', default: '0' }, 'no-open': { type: 'boolean', default: false }, help: { type: 'boolean', short: 'h' } } });
+    port: { type: 'string' }, 'no-open': { type: 'boolean', default: false }, help: { type: 'boolean', short: 'h' } } });
   if (values.help) {
     console.log('Usage: starquix [dir] [--port N] [--no-open]\n       starquix check [--json] <files>\n\n'
       + 'Opens the Starquix visual editor on the Astro project in dir (default: here).\n'
@@ -32,7 +32,7 @@ async function openEditor() {
   // Loaded here, not at the top: `check` needs none of the host.
   const { createHost } = await import('../src/host.mjs');
   const { editorDir, templateDir } = await import('../src/paths.mjs');
-  const { createRepoProject, findAstroRoot } = await import('../src/repo-project.mjs');
+  const { createRepoProject, findAstroRoot, repoPort } = await import('../src/repo-project.mjs');
 
   const dir = await findAstroRoot(positionals[0] ?? process.cwd());
   if (!dir) fail('no astro.config.* here or in a parent folder. Run it inside an Astro project.');
@@ -45,7 +45,21 @@ async function openEditor() {
   if (major < 5) fail(`Astro ${astroVersion} is too old: Starquix needs Astro 5 or newer.`);
   if (!existsSync(path.join(editorDir, 'index.html'))) fail('the editor build is missing (npm run build:editor in packages/starquix).');
 
-  const host = await createHost({ project: createRepoProject(dir), templateDir, editorDir, port: Number(values.port) || 0 });
+  // The editor keeps its copy of the repo in browser storage, which is per origin (port included): the same port
+  // each run finds it again. An explicit --port that's taken is an error; the derived one falls back to a free port.
+  const explicit = values.port !== undefined;
+  if (explicit && !(Number.isInteger(Number(values.port)) && Number(values.port) > 0 && Number(values.port) < 65536)) fail(`--port ${values.port} is not a port number.`);
+  const port = explicit ? Number(values.port) : repoPort(dir);
+  const start = p => createHost({ project: createRepoProject(dir), templateDir, editorDir, port: p });
+  let host;
+  try { host = await start(port); } catch (error) {
+    if (error?.code !== 'EADDRINUSE') throw error;
+    if (explicit) fail(`port ${port} is in use. Pick another with --port, or leave it out.`);
+    host = await start(0);
+    console.log(`\n  Port ${port} (this project's usual one) is in use, so this run is on ${new URL(host.origin).port}:`
+      + " the editor's browser data from earlier runs (its copy of your files, local history) isn't on this port."
+      + ' Your files on disk are not affected.');
+  }
   console.log(`\n  Starquix on ${dir} (Astro ${astroVersion})\n\n  ${host.url}\n\n  Edits are written to your files. Ctrl+C to stop.\n`);
 
   if (!values['no-open']) {

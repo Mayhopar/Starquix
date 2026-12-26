@@ -28,7 +28,7 @@ export async function openRepoProject(base = import.meta.env.VITE_SQ_WEB_API || 
   }
   if (!(await listProjectFilePaths(id)).length) {
     const files = await fetch(`${base}/repo/files`, { credentials: 'same-origin' });
-    if (!files.ok) throw new Error(`starquix host answered ${files.status}`);
+    if (!files.ok) throw new Error(`starquix host answered ${files.status}: ${await files.text().catch(() => '')}`);
     const tree = decode(await files.json()) as Record<string, Uint8Array>;
     await putProjectFiles(id, Object.entries(tree).map(([path, content]) => ({ path, content })));
   }

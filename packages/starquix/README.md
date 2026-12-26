@@ -12,6 +12,12 @@ npm i -D starquix
 npx starquix            # or: npx starquix path/to/site --port 4800 --no-open
 ```
 
+Each project gets its own port (4800–4999, from its path), the same on every run: the editor keeps a copy of your
+files and its history in browser storage, which is per port. If that port is taken, it uses a free one for that run
+and says so. The browser copy never includes `.env*` files, files your `.gitignore` excludes, build folders
+(`dist`, `.astro`, `.vercel`, `.netlify`, …) or files over 20 MB; a project with over 200 MB left after that is
+refused.
+
 `npx starquix check [--json] <files>` reports markup in `.astro` files the editor can't edit. Coding agents run it
 after writing Astro files (exit 0: all editable, 1: see the report).
 
