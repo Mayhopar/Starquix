@@ -9,7 +9,7 @@ export const SKIP = new Set(['node_modules', '.sq', '.git', 'dist', '.claude', '
 export const skipped = rel => rel.split('/').some(p => SKIP.has(p));
 /** A live shell can delete anything between two calls: null, never a throw that loses the whole burst. */
 const bytesOf = async full => { const bytes = await fs.readFile(full).catch(absent); return bytes && new Uint8Array(bytes); };
-async function readTree(dir, rel, files) {
+export async function readTree(dir, rel, files) {
   for (const entry of (await fs.readdir(path.join(dir, rel), { withFileTypes: true }).catch(absent)) ?? []) {
     if (SKIP.has(entry.name)) continue;
     const name = rel ? `${rel}/${entry.name}` : entry.name;
@@ -92,20 +92,22 @@ export function createProjects(root, { writeFile = fs.writeFile } = {}) {
     return readTree(projectDirFor(root, id), '', {});
   }
   /** Outside edits: current bytes under the changed paths; a missing path is `gone` (its rows go). */
-  async function read(id, rels) {
-    const dir = projectDirFor(root, id); const real = await fs.realpath(dir); const files = {}; const gone = [];
-    for (const rel of new Set(rels)) {
-      if (typeof rel !== 'string' || /[\\\0]/.test(rel) || rel.split('/').some(p => !p || p === '.' || p === '..') || skipped(rel)) continue;
-      const full = path.join(dir, rel);
-      const parent = await fs.realpath(path.dirname(full)).catch(absent);
-      if (parent && parent !== real && !parent.startsWith(real + path.sep)) continue; // under a symlinked folder
-      const stat = await fs.lstat(full).catch(absent);
-      if (stat?.isDirectory()) { await readTree(dir, rel, files); continue; }
-      if (stat && !stat.isFile()) continue; // a symlink: never followed
-      const bytes = stat && await bytesOf(full);
-      if (bytes) files[rel] = bytes; else gone.push(rel);
-    }
-    return { files, gone };
-  }
+  const read = (id, rels) => readChanged(projectDirFor(root, id), rels);
   return { exists, seed, snapshot, read, serial };
+}
+/** Outside edits in `dir`: current bytes under the changed paths; a missing path is `gone`. */
+export async function readChanged(dir, rels) {
+  const real = await fs.realpath(dir); const files = {}; const gone = [];
+  for (const rel of new Set(rels)) {
+    if (typeof rel !== 'string' || /[\\\0]/.test(rel) || rel.split('/').some(p => !p || p === '.' || p === '..') || skipped(rel)) continue;
+    const full = path.join(dir, rel);
+    const parent = await fs.realpath(path.dirname(full)).catch(absent);
+    if (parent && parent !== real && !parent.startsWith(real + path.sep)) continue; // under a symlinked folder
+    const stat = await fs.lstat(full).catch(absent);
+    if (stat?.isDirectory()) { await readTree(dir, rel, files); continue; }
+    if (stat && !stat.isFile()) continue; // a symlink: never followed
+    const bytes = stat && await bytesOf(full);
+    if (bytes) files[rel] = bytes; else gone.push(rel);
+  }
+  return { files, gone };
 }

@@ -20,6 +20,6 @@ export type DemoEvent =
 
 /** Sends a demo event, in the demo build only. Analytics never breaks the editor (not initialised in tests, blocked). */
 export function trackDemo(event: DemoEvent, props?: Record<string, string>): void {
-  if (import.meta.env.VITE_SQ_WEB !== '1') return; // webDesktop.ts isWebDemo; not imported (it imports this, via the gate)
+  if (import.meta.env.VITE_SQ_WEB !== '1' || import.meta.env.VITE_SQ_REPO === '1') return; // webDesktop.ts isWebDemo; not imported (it imports this, via the gate)
   try { track(event, props ? { props } : {}); } catch { /* not initialised (tests) or blocked */ }
 }

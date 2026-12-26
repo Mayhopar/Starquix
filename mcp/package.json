@@ -9,7 +9,7 @@
   "repository": { "type": "git", "url": "git+https://github.com/Mayhopar/Starquix.git", "directory": "mcp" },
   "bugs": "https://github.com/Mayhopar/Starquix/issues",
   "type": "module",
-  "bin": { "starquix-mcp": "./dist/cli.js", "starquix": "./dist/check-cli.js" },
+  "bin": { "starquix-mcp": "./dist/cli.js" },
   "files": ["dist"],
   "scripts": {
     "build": "node scripts/copy-editability.mjs --declarations && tsc -p tsconfig.json && node scripts/copy-editability.mjs",

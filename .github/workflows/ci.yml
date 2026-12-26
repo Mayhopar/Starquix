@@ -50,3 +50,7 @@ jobs:
         run: |
           npm run deps --prefix desktop
           npm test --prefix desktop
+      - name: npm package (packages/starquix) unit tests
+        run: |
+          npm run build --workspace=starquix-mcp
+          npm test --workspace=starquix

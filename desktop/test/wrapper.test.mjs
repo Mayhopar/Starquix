@@ -35,3 +35,17 @@ it('allows only the editor origin cross-origin', async () => {
     expect(config).toContain('cors: { origin: [process.env.SQ_EDITOR_ORIGIN].filter(Boolean) }');
   }
 });
+// Repo mode (packages/starquix): a user's own repo, its own node_modules (pnpm symlinks included), and maybe no
+// @astrojs/mdx, tailwind or markdown-remark.
+it('repo mode: a fallback of Astro alone, symlinks resolved as their dev server does, markdown hook only when supported', async () => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'sq-repo-')); roots.push(root);
+  const configs = await installDesktopConfig(root, { repo: true });
+  expect(await fs.readFile(path.join(root, '.sq/fallback.config.mjs'), 'utf8')).toBe('export default {};\n');
+  expect(await fs.readFile(configs.fallback, 'utf8')).not.toMatch(/from '@astrojs\/(mdx|tailwind)'/);
+  const normal = await fs.readFile(configs.normal, 'utf8');
+  expect(normal).not.toContain('preserveSymlinks');
+  expect(normal).toContain("resolve('@astrojs/markdown-remark')");
+  const desktop = await fs.readFile((await installDesktopConfig(root)).normal, 'utf8');
+  expect(desktop).toContain('preserveSymlinks: true');
+  expect(desktop).not.toContain('markdown-remark');
+});

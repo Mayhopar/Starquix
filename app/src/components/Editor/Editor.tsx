@@ -124,6 +124,7 @@ import { VariablesProvider, useVariables } from '@/context/VariablesContext';
 import { setupTestHelper, cleanupTestHelper } from '@/utils/testHelper';
 import { generateId } from '@/utils/generateId';
 import { materializeIconComponent } from '@/utils/iconLibrary';
+import { isRepoMode } from '@/services/repoMode';
 
 /** Send the new element order to the iframe for immediate visual update. */
 function sendReorderToIframe(elementKeys: string[]): void {
@@ -854,7 +855,10 @@ function EditorContent({ projectId, onProjectMissing }: EditorContentProps) {
       // Fresh doc → seed default collection. The doc is the only variables
       // store; the old disk-JSON hydration leaked tokens across projects.
       const collections = doc.getMap('variableCollections');
-      if (collections.size === 0) {
+      // A user's own repo (repoMode.ts): the doc only. The durable seed writes src/styles/sq-variables.css, with
+      // Starquix's base layer, and imports it into their layout: that waits for the first variable they add.
+      if (collections.size === 0 && isRepoMode()) applyCommand(doc, { type: 'ADD_VARIABLE_COLLECTION', collection: createDefaultCollection() });
+      else if (collections.size === 0) {
         // Background: it regenerates the variables CSS off the instance, so it
         // settles only after the preview boots — "Back to projects" must not
         // wait for it. A seed lost to leaving mid-boot is re-seeded next open.

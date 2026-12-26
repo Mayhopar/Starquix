@@ -187,3 +187,18 @@ it('Windows: taskkill on a child that already exited is a finished kill, not a f
   const live = { pid: process.pid, exitCode: null, signalCode: null, connected: false };
   await expect(killTree(live, new Promise(() => {}), { platform: 'win32', run })).rejects.toThrow(/not found/);
 });
+// Repo mode (packages/starquix): the user's own node_modules; nothing installed, linked, upgraded or written but .sq/.
+it('repo mode boots on the project\'s own node_modules and writes nothing outside .sq/', async () => {
+  const projectDir = await fixture();
+  await fs.symlink(depsDir, path.join(projectDir, 'node_modules'), 'junction');
+  const before = (await fs.readdir(projectDir)).sort();
+  const config = await fs.readFile(path.join(projectDir, 'astro.config.mjs'), 'utf8');
+  const inst = start(projectDir, { depsDir: path.join(projectDir, 'node_modules'), repo: true });
+  const { url } = await inst.ready;
+  expect(await (await fetch(url + '/')).text()).toContain('Real child');
+  // .astro/ is Astro's own (generated types), as under their own `astro dev`.
+  expect((await fs.readdir(projectDir)).filter(f => f !== '.sq' && f !== '.astro').sort()).toEqual(before);
+  expect(await fs.readFile(path.join(projectDir, 'astro.config.mjs'), 'utf8')).toBe(config);
+  expect(await fs.readlink(path.join(projectDir, 'node_modules'))).toBe(depsDir);
+  expect(await fs.readFile(path.join(projectDir, '.sq/.gitignore'), 'utf8')).toBe('*\n');
+}, 150_000);

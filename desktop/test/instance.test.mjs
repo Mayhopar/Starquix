@@ -18,6 +18,15 @@ describe('installSqFiles', () => {
     await fs.access(path.join(project, '.sq/src/components/SqComponentView.astro'));
   });
 
+  it('repo mode (userFiles false): .sq/ ignores itself and no file of the user is written', async () => {
+    const project = await tmp();
+    await fs.mkdir(path.join(project, 'src/content/blog'), { recursive: true });
+    await installSqFiles(TEMPLATE, project, { userFiles: false });
+    expect(await fs.readFile(path.join(project, '.sq/.gitignore'), 'utf8')).toBe('*\n');
+    expect((await fs.readdir(project)).sort()).toEqual(['.sq', 'src']);
+    expect(await fs.readdir(path.join(project, 'src/content'))).toEqual(['blog']);
+  });
+
   it('writes a minimal astro.config.mjs when the project has none', async () => {
     const project = await tmp();
     await installSqFiles(TEMPLATE, project);

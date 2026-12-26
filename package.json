@@ -5,7 +5,8 @@
   "private": true,
   "workspaces": [
     "app",
-    "mcp"
+    "mcp",
+    "packages/*"
   ],
   "scripts": {
     "dev": "npm run dev --workspace=app",
