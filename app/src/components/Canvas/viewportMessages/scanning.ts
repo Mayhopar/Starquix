@@ -13,6 +13,7 @@ import {
   editedSourceClassValue,
   noteSourceBaseValue,
   noteSourceFileValue,
+  noteFromFiles,
   SOURCE_OWNED_FIELD,
   HYDRATE_ORIGIN,
 } from '@/store/sourceOverrideEntries';
@@ -98,12 +99,14 @@ function seedFileOverride(doc: ViewportMessageContext['env']['doc'], kind: Local
     pm('v2:seed', () => ({ key: el.key.slice(-14), now: (el.classes ?? '').slice(-60), master: master.slice(-60) })); // runtime probe: the scan is a live-doc class writer
     applyCommand(doc, { type: 'REGISTER_SOURCE_ELEMENT', sourceKey: el.key, classes: master, sourceLocation: el.sourceLocation });
     applyCommand(doc, { type: 'UPDATE_SOURCE_CLASSES', sourceKey: el.key, classes: el.classes ?? '', sourceLocation: el.sourceLocation });
+    noteFromFiles(doc, MAP_NAME.classes, el.key);
     return true;
   }
   if (kind === 'image') {
     const src = el.imageSrc ?? '';
     if (src.length >= 200) return false;
     applyCommand(doc, { type: 'UPDATE_IMAGE_ATTRIBUTE', elementId: el.key, attribute: 'src', value: src });
+    noteFromFiles(doc, MAP_NAME.image, el.key, 'src');
     return true;
   }
   // The scan caps text at 200 chars — a capped value would repaint truncated.
@@ -111,6 +114,7 @@ function seedFileOverride(doc: ViewportMessageContext['env']['doc'], kind: Local
   if (text.length >= 200) return false;
   applyCommand(doc, { type: 'UPDATE_SOURCE_TEXT', sourceKey: el.key, textContent: text, originalText: master });
   noteSourceBaseValue(doc, MAP_NAME.text, BASE_FIELD.text, el.key, master);
+  noteFromFiles(doc, MAP_NAME.text, el.key);
   return true;
 }
 

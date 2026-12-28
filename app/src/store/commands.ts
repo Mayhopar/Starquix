@@ -21,7 +21,7 @@ import { ensureSqIdInMasters } from './sqId';
 import { computeSelectorRemap, stripSqIds, type SelectorRemap } from './selectorRemap';
 import { recordOrphans, remapElementOverrides, remapMasterChildOverrides, ORPHANS_MAP } from './overrideOrphans';
 import { getClassWriteBaseline, getFileValue } from '@/services/classWriteBaseline';
-import { IMAGE_BASE_FIELD, isImageBookkeepingField, sourceOwnedImageValues, LINK_MARKUP_FIELD, LINK_MARKUP_OWNER_FIELD, SOURCE_OWNED_FIELD, linkMarkupFlatText, spliceLinkMarkupText } from './sourceOverrideEntries';
+import { IMAGE_BASE_FIELD, isImageBookkeepingField, sourceOwnedImageValues, LINK_MARKUP_FIELD, LINK_MARKUP_OWNER_FIELD, SOURCE_OWNED_FIELD, FROM_FILES_FIELD, forgetImageFromFiles, linkMarkupFlatText, spliceLinkMarkupText } from './sourceOverrideEntries';
 
 /** Get an existing Y.Map child, or create and insert a new one. */
 function getOrCreateYMap<T = unknown>(parent: Y.Map<any>, key: string): Y.Map<T> {
@@ -871,6 +871,7 @@ export function applyCommand(doc: Y.Doc, command: EditorCommand): boolean {
         }
         yEntry.set('classes', command.classes);
         yEntry.set('edited', true);
+        yEntry.delete(FROM_FILES_FIELD); // an editor edit; whoever writes the files marks it again
       } else {
         const newEntry = new Y.Map();
         newEntry.set('classes', command.classes);
@@ -932,6 +933,7 @@ export function applyCommand(doc: Y.Doc, command: EditorCommand): boolean {
       const textBase = command.sourceLocation?.sourceVersion ? command.originalText : getFileValue('text', command.sourceKey);
       if (yEntry) {
         yEntry.delete(SOURCE_OWNED_FIELD);
+        yEntry.delete(FROM_FILES_FIELD);
         if (!yEntry.has('baseText') && textBase !== undefined) yEntry.set('baseText', textBase);
         yEntry.set('textContent', command.textContent);
       } else {
@@ -1461,6 +1463,7 @@ export function applyCommand(doc: Y.Doc, command: EditorCommand): boolean {
         delete owned[command.attribute];
         if (Object.keys(owned).length) attrs.set(SOURCE_OWNED_FIELD, JSON.stringify(owned));
         else attrs.delete(SOURCE_OWNED_FIELD);
+        forgetImageFromFiles(attrs, command.attribute);
 
         // '' is a VALUE for src / alt on a source key ("no image", "decorative")
         // — never "drop the override": deleting it made the bridge restore the
@@ -2072,6 +2075,7 @@ export function applyCommand(doc: Y.Doc, command: EditorCommand): boolean {
       if (!yEntry) break;
 
       yEntry.set('classes', gridCommandClasses((yEntry.get('classes') as string) || '', command));
+      yEntry.delete(FROM_FILES_FIELD); // see UPDATE_SOURCE_CLASSES
       break;
     }
 
