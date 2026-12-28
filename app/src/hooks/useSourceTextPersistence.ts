@@ -17,13 +17,14 @@
 import * as Y from 'yjs';
 import { parseKey } from '@/store/types';
 import { forEachSourceTextEntry } from '@/store/sourceTextEntries';
-import { sourceBaseValue } from '@/store/sourceOverrideEntries';
+import { sourceBaseValue, isFromFiles, FROM_FILES_FIELD } from '@/store/sourceOverrideEntries';
 import { readOverrideBlob, useMapPersistence, warnSetAside } from './useSourceOverridesPersistence';
 
 export interface PersistedSourceText {
   /** `baseText` = the task-184 ↻ anchor (what the file rendered before the
-   *  first edit). Absent on pre-anchor payloads; the scan repairs those. */
-  [key: string]: { textContent: string; baseText?: string };
+   *  first edit). Absent on pre-anchor payloads; the scan repairs those.
+   *  `fromFiles` = the files mark (FROM_FILES_FIELD), saved only while valid. */
+  [key: string]: { textContent: string; baseText?: string; fromFiles?: string };
 }
 
 const storageKey = (projectId: string) => `sq:source-text:${projectId}`;
@@ -33,7 +34,11 @@ export function serializeSourceText(doc: Y.Doc): PersistedSourceText {
   const out: PersistedSourceText = {};
   forEachSourceTextEntry(doc, ({ key, textContent }) => {
     const baseText = sourceBaseValue(doc, 'sourceText', 'baseText', key);
-    out[key] = baseText === undefined ? { textContent } : { textContent, baseText };
+    out[key] = {
+      textContent,
+      ...(baseText === undefined ? {} : { baseText }),
+      ...(isFromFiles(doc, 'sourceText', key) ? { fromFiles: textContent } : {}),
+    };
   });
   return out;
 }
@@ -63,6 +68,7 @@ export function restoreSourceText(doc: Y.Doc, projectId: string): number {
       const yEntry = new Y.Map();
       yEntry.set('textContent', entry.textContent);
       if (typeof entry.baseText === 'string') yEntry.set('baseText', entry.baseText);
+      if (entry.fromFiles === entry.textContent) yEntry.set(FROM_FILES_FIELD, entry.textContent);
       sourceText.set(key, yEntry);
     }
   }, 'sync');

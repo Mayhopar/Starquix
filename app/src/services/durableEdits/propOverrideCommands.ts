@@ -3,7 +3,7 @@ import type { SourceLocation } from '@/store/types';
 import { isCrossFileAtOrigin, allowsCrossFileOverrideWrite, captureLocalWriteOrigin, localFileLabel, type LocalWriteOrigin } from '@/utils/localWriteScope';
 import { overrideChain, sharedChain, planOverride, setTagProp, identityMapOf, settleOverrides, latestScan, type OverrideHop, type OverrideKind, type PropFileChange } from '@/utils/propOverrides';
 import { parseSourceLocationFromKey } from '@/utils/sourceLocationKey';
-import { forEachEditedSourceClassEntry, editedSourceClassValue, sourceClassBaseValue, FILE_FIELD } from '@/store/sourceOverrideEntries';
+import { forEachEditedSourceClassEntry, editedSourceClassValue, sourceClassBaseValue, forEachSourceImageAttrsEntry, noteFromFiles, isFromFiles, FILE_FIELD } from '@/store/sourceOverrideEntries';
 import { forEachSourceTextEntry } from '@/store/sourceTextEntries';
 import { getObservedFileValue } from '@/services/classWriteBaseline';
 import { getActiveSaveProjectId } from '@/services/pendingProjectMutations';
@@ -15,7 +15,8 @@ import type { MutationSnapshot } from '@/store/documentMutation';
 import type { LocalMasterOverride } from '@/store/localMasterOverrides';
 import { classReadsProp, readTagProps } from '@/core/manifest/instanceProps';
 import { readOpeningTag } from '@/vite-plugin/ast-updater';
-import { projectCoordinate } from '@/vite-plugin/source-transform-identity';
+import { projectCoordinate, sourceVersion } from '@/vite-plugin/source-transform-identity';
+import { encodeInnerHtmlEntities } from '../../../../preview-template/src/plugins/sq-prop-fallback.js';
 
 /** `refused`: no file can carry the edit — the reason preparePropOverrides refuses it with. */
 export interface PropOverrideTarget { hops: OverrideHop[]; element: SourceLocation; tagName: string; kind: OverrideKind; refused?: string }
@@ -251,6 +252,97 @@ function saveMigratedRecord(projectId: string, record: Map<string, string>): voi
 export async function migrateEditorOverrides(doc: Y.Doc, scannedKeys: ReadonlySet<string>): Promise<void> {
   const projectId = getActiveSaveProjectId();
   if (!projectId) return;
+  const unmarked = unmarkedOverrides(doc, projectId, scannedKeys); // targets of THIS scan, before anything awaits
+  await writeEditorOverrides(doc, projectId, scannedKeys);
+  await noteCarriedOverrides(doc, projectId, unmarked);
+}
+
+type UnmarkedOverride = { id: string; mapName: string; key: string; attribute?: 'src' | 'alt'; value: string; item: Item };
+/** Values the sources did NOT carry when compared this session (project, key, kind, value). */
+const compared = new Set<string>();
+/** The files a check read for an override: its component and every file passing it on. */
+const checkedFiles = new Map<string, Set<string>>();
+export const filesCheckedFor = (projectId: string, key: string): ReadonlySet<string> | undefined => checkedFiles.get(`${projectId}|${key}`);
+
+/** When a migration last planned a write of an override into the files, as a running count (a write that then fails counts too: a mark less is safe).
+ *  No undo step owns that write: undo brings the old value back, not the old files. */
+const moved = new Map<string, number>();
+let moves = 0;
+export const overrideMoves = (): number => moves;
+/** An undo step refused and removed is on the same count: what it wrote stays in the files too. */
+export const noteRefusedStep = (): number => ++moves;
+export const overrideMovedSince = (projectId: string, kind: OverrideKind, key: string, since: number): boolean =>
+  (moved.get(writtenKey(projectId, kind, key)) ?? 0) > since;
+
+/** Overrides no files mark vouches for: made or restored before marks existed. */
+function unmarkedOverrides(doc: Y.Doc, projectId: string, scannedKeys: ReadonlySet<string>): UnmarkedOverride[] {
+  const origin = captureLocalWriteOrigin();
+  const out: UnmarkedOverride[] = [];
+  const consider = (mapName: string, key: string, kind: OverrideKind, value: string, attribute?: 'src' | 'alt') => {
+    const id = JSON.stringify([projectId, kind, key, value]);
+    if (!scannedKeys.has(key) || compared.has(id) || isFromFiles(doc, mapName, key, attribute)) return;
+    const target = captureForKey(key, kind, origin);
+    // A text prop is planned as element content: typed text goes in encoded.
+    if (!target) return;
+    const files = checkedFiles.get(`${projectId}|${key}`) ?? new Set<string>();
+    for (const file of [target.element.file, ...target.hops.flatMap(hop => [hop.component, hop.usage.file])]) files.add(file);
+    checkedFiles.set(`${projectId}|${key}`, files);
+    out.push({ id, mapName, key, attribute, value, item: { target, value: kind === 'text' ? encodeInnerHtmlEntities(value) : value } });
+  };
+  forEachEditedSourceClassEntry(doc, ({ key, classes }) => consider('sourceClasses', key, 'class', classes));
+  forEachSourceTextEntry(doc, ({ key, textContent }) => consider('sourceText', key, 'text', textContent));
+  forEachSourceImageAttrsEntry(doc, ({ key, attributes }) => {
+    for (const attribute of ['src', 'alt'] as const) if (attributes[attribute] !== undefined) consider('sourceImageAttributes', key, attribute, attributes[attribute], attribute);
+  });
+  return out;
+}
+
+/** Mark the ones the files already carry. Read only: plans, never writes a file
+ *  or the migrated record. */
+async function noteCarriedOverrides(doc: Y.Doc, projectId: string, entries: readonly UnmarkedOverride[]): Promise<void> {
+  if (!entries.length) return;
+  const { inspectAcceptedProject } = await import('./acceptance');
+  const carried = await inspectAcceptedProject(projectId, revision => withProjectedSource(projectId, revision, async () => {
+    const found: UnmarkedOverride[] = [];
+    for (const entry of entries) {
+      if (compared.has(entry.id) || !await scanStillDescribes(projectId, entry.item.target)) continue; // the next scan compares it
+      // One that lost its mark since (an undo) is compared again.
+      if (await filesCarry(projectId, entry.item)) found.push(entry);
+      else compared.add(entry.id);
+    }
+    return found;
+  }));
+  for (const { mapName, key, attribute, value } of carried) {
+    const entry = doc.getMap<Y.Map<unknown>>(mapName).get(key);
+    if (entry?.get(attribute ?? (mapName === 'sourceClasses' ? 'classes' : 'textContent')) === value) noteFromFiles(doc, mapName, key, attribute);
+  }
+}
+
+/** The scan's coordinates name elements of these bytes (a write since then can put a neighbour there). */
+async function scanStillDescribes(projectId: string, target: PropOverrideTarget): Promise<boolean> {
+  for (const loc of [target.element, ...target.hops.map(hop => hop.usage)]) {
+    if (!loc.sourceVersion) continue;
+    const source = await readProjectedSourceState(projectId, loc.file);
+    if (source === null || sourceVersion(source) !== loc.sourceVersion) return false;
+  }
+  return true;
+}
+
+/** Would writing this override change nothing? Then the files render it. */
+async function filesCarry(projectId: string, item: Item): Promise<boolean> {
+  const plan = await planAll(projectId, [item]);
+  if (plan.refused || plan.files.length) return false;
+  // The page passes it: dropping it would change the page.
+  if ((await planAll(projectId, [{ ...item, value: null }])).files.length) return true;
+  // Nothing on the page: the value is the master's own literal. A file between
+  // them, or a spread, may still pass another value the planner does not see.
+  const [hop, outer] = item.target.hops;
+  if (outer || !hop?.usage.line) return false;
+  const page = await readProjectedSourceState(projectId, hop.usage.file);
+  return page !== null && !readTagProps(page, hop.usage).spread;
+}
+
+async function writeEditorOverrides(doc: Y.Doc, projectId: string, scannedKeys: ReadonlySet<string>): Promise<void> {
   const fresh: { key: string; kind: OverrideKind; value: string }[] = [];
   const done = migratedRecord(projectId);
   const consider = (key: string, kind: OverrideKind, value: string) => {
@@ -274,7 +366,11 @@ export async function migrateEditorOverrides(doc: Y.Doc, scannedKeys: ReadonlySe
   const { inspectAcceptedProject } = await import('./acceptance');
   // Dry run first: a page that already carries the value must not cost a journal entry.
   const needed = await inspectAcceptedProject(projectId, revision => withProjectedSource(projectId, revision, () => planAll(projectId, live())));
-  if (needed.files.length) await acceptPlanned(projectId, async () => (await planAll(projectId, live())).files);
+  if (needed.files.length) await acceptPlanned(projectId, async () => {
+    const items = live();
+    for (const i of items) if ((await planAll(projectId, [i])).files.length) moved.set(writtenKey(projectId, i.kind, i.key), ++moves);
+    return (await planAll(projectId, items)).files;
+  });
 }
 
 /**
@@ -285,6 +381,7 @@ export async function migrateEditorOverrides(doc: Y.Doc, scannedKeys: ReadonlySe
  * would otherwise take the override for the file and retire it.
  */
 export function stampMasterFileValue(staged: Y.Doc, key: string): void {
+  noteFromFiles(staged, 'sourceClasses', key); // called only once preparePropOverrides accepted this value
   const entry = staged.getMap<Y.Map<unknown>>('sourceClasses').get(key);
   if (!entry || entry.has(FILE_FIELD.sourceClasses)) return;
   const master = getObservedFileValue('classes', key) ?? sourceClassBaseValue(staged, key);

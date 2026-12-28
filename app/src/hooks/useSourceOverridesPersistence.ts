@@ -14,6 +14,8 @@ import {
   forEachSourceImageAttrsEntry,
   sourceClassBaseValue,
   sourceFileValue,
+  isFromFiles,
+  FROM_FILES_FIELD,
   HYDRATE_ORIGIN,
 } from '@/store/sourceOverrideEntries';
 import { containsBlobUrl, stripBlobUrlTokens } from '@/utils/classSanitize';
@@ -22,12 +24,15 @@ import { plural, verb } from '@/utils/plural';
 export interface PersistedSourceClasses {
   /** `baseClasses` = the task-184 ↻ anchor (what the file rendered before the
    *  first edit). Optional: entries written before task-184 have none, and an
-   *  absent anchor means "no ↻ for this key", never a wrong one. */
-  [key: string]: { classes: string; baseClasses?: string; fileClasses?: string };
+   *  absent anchor means "no ↻ for this key", never a wrong one.
+   *  `fromFiles` = the files mark (FROM_FILES_FIELD), saved only while valid. */
+  [key: string]: { classes: string; baseClasses?: string; fileClasses?: string; fromFiles?: string };
 }
 
 export interface PersistedSourceImageAttrs {
-  [key: string]: Record<string, string>;
+  /** Attributes, plus the files mark under FROM_FILES_FIELD as an OBJECT:
+   *  v0.0.2 restores every string here as a real <img> attribute. */
+  [key: string]: Record<string, string | Record<string, string>>;
 }
 
 const classesStorageKey = (projectId: string) => `sq:source-classes:${projectId}`;
@@ -45,6 +50,7 @@ export function serializeSourceClasses(doc: Y.Doc): PersistedSourceClasses {
       classes,
       ...(baseClasses === undefined ? {} : { baseClasses }),
       ...(fileClasses === undefined ? {} : { fileClasses }),
+      ...(isFromFiles(doc, 'sourceClasses', key) ? { fromFiles: classes } : {}),
     };
   });
   return out;
@@ -54,7 +60,8 @@ export function serializeSourceClasses(doc: Y.Doc): PersistedSourceClasses {
 export function serializeSourceImageAttrs(doc: Y.Doc): PersistedSourceImageAttrs {
   const out: PersistedSourceImageAttrs = {};
   forEachSourceImageAttrsEntry(doc, ({ key, attributes }) => {
-    out[key] = attributes;
+    const marked = Object.entries(attributes).filter(([attr]) => isFromFiles(doc, 'sourceImageAttributes', key, attr));
+    out[key] = marked.length ? { ...attributes, [FROM_FILES_FIELD]: Object.fromEntries(marked) } : attributes;
   });
   return out;
 }
@@ -287,6 +294,7 @@ export function restoreSourceClasses(doc: Y.Doc, projectId: string): number {
       // edited while the editor was closed must still announce itself.
       if (typeof entry.baseClasses === 'string') yEntry.set('baseClasses', entry.baseClasses);
       if (typeof entry.fileClasses === 'string') yEntry.set('fileClasses', entry.fileClasses);
+      if (entry.fromFiles === classes) yEntry.set(FROM_FILES_FIELD, classes);
       // file:line:col keys ARE the location — rebuild it so downstream
       // consumers (pending-update tracking, legacy persist paths) see one.
       yEntry.set('sourceLocation', sourceLocationYMap(p.file, p.line, p.col));
@@ -312,11 +320,14 @@ export function restoreSourceImageAttrs(doc: Y.Doc, projectId: string): number {
       // Note: .size on an unintegrated Y.Map is always 0 (prelim content),
       // so count string values ourselves before deciding to attach.
       const stringAttrs = Object.entries(attrs).filter(
-        (pair): pair is [string, string] => typeof pair[1] === 'string',
+        (pair): pair is [string, string] => typeof pair[1] === 'string' && pair[0] !== FROM_FILES_FIELD,
       );
       if (stringAttrs.length === 0) continue;
       const yAttrs = new Y.Map();
       for (const [attr, value] of stringAttrs) yAttrs.set(attr, value);
+      const mark = attrs[FROM_FILES_FIELD];
+      const marked = mark && typeof mark === 'object' ? stringAttrs.filter(([attr, value]) => mark[attr] === value) : [];
+      if (marked.length) yAttrs.set(FROM_FILES_FIELD, JSON.stringify(Object.fromEntries(marked)));
       map.set(key, yAttrs);
     }
   }, HYDRATE_ORIGIN); // the cached value is painted, never re-written over the files

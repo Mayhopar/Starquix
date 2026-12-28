@@ -2,7 +2,8 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { renderHook, act } from '@testing-library/react';
 import * as Y from 'yjs';
 import { useSourceImageSync } from './useSourceImageSync';
-import { admitLocalSourceScan, setLocalExpectedRoute, _resetLocalPageSyncForTests } from '@/utils/localPageSync';
+import { isFromFiles, noteFromFiles } from '@/store/sourceOverrideEntries';
+import { admitLocalSourceScan, setLocalExpectedRoute, setLocalPageFile, _resetLocalPageSyncForTests } from '@/utils/localPageSync';
 
 const writeImageUpdate = vi.fn().mockResolvedValue(true);
 const isAvailable = vi.fn().mockReturnValue(true);
@@ -248,5 +249,79 @@ describe('useSourceImageSync', () => {
     expect(writeImageUpdate).toHaveBeenCalledTimes(1);
     expect(writeImageUpdate.mock.calls[0][0]).toMatchObject({ file: 'src/pages/index.astro', line: 10, column: 5, sourceVersion: 'sNEW:792' });
     _resetLocalPageSyncForTests();
+  });
+
+  describe('files mark (M6)', () => {
+    const key = 'src/Hero.astro:5:1';
+    const marked = (attribute = 'src') => isFromFiles(doc, 'sourceImageAttributes', key, attribute);
+    const settle = () => act(async () => { for (let i = 0; i < 6; i++) await Promise.resolve(); });
+
+    it('an accepted write marks that attribute, and marking writes nothing more', async () => {
+      renderTheHook();
+      act(() => { setAttr(key, 'src', '/new.png'); });
+      expect(marked()).toBe(false); // not before the write is accepted
+      await settle();
+      expect(marked()).toBe(true);
+      expect(marked('alt')).toBe(false);
+      expect(writeImageUpdate).toHaveBeenCalledTimes(1);
+    });
+
+    it('a refused write marks nothing, and takes back a mark undo restored', async () => {
+      const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+      writeImageUpdate.mockResolvedValueOnce(false);
+      renderTheHook();
+      act(() => { setAttr(key, 'src', '/refused.png'); });
+      await settle();
+      expect(marked()).toBe(false);
+      writeImageUpdate.mockResolvedValueOnce(false);
+      isUndoing = true;
+      act(() => { doc.transact(() => { setAttr(key, 'src', '/before.png'); noteFromFiles(doc, 'sourceImageAttributes', key, 'src'); }); });
+      expect(marked()).toBe(true);
+      await settle();
+      expect(marked()).toBe(false);
+      error.mockRestore();
+    });
+
+    it('a restored value refused at mount (nothing scanned yet) keeps its mark', async () => {
+      const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+      writeImageUpdate.mockResolvedValueOnce(false);
+      doc.transact(() => { setAttr(key, 'src', '/files.png'); noteFromFiles(doc, 'sourceImageAttributes', key, 'src'); });
+      renderTheHook();
+      await settle();
+      expect(writeImageUpdate).toHaveBeenCalledTimes(1);
+      expect(marked()).toBe(true);
+      error.mockRestore();
+    });
+
+    it('a copy on a page is marked only when the write came from the page, not from a component view', async () => {
+      const copy = `${key}~s1111111111111111`, copyMarked = () => isFromFiles(doc, 'sourceImageAttributes', copy, 'src');
+      renderTheHook();
+      setLocalPageFile('src/pages/index.astro'); setLocalExpectedRoute('/');
+      act(() => { setAttr(copy, 'src', '/page.png'); });
+      await settle();
+      expect(copyMarked()).toBe(true);
+      setLocalPageFile('src/Note.astro'); setLocalExpectedRoute('/__sq_component_view/Note');
+      isUndoing = true;
+      act(() => { doc.transact(() => { setAttr(copy, 'src', '/before.png'); noteFromFiles(doc, 'sourceImageAttributes', copy, 'src'); }); });
+      await settle();
+      expect(writeImageUpdate).toHaveBeenCalledTimes(2);
+      expect(copyMarked()).toBe(false);
+      _resetLocalPageSyncForTests();
+    });
+
+    it('a value replaced while its write was in flight is marked only for the value written last', async () => {
+      const done: Array<(ok: boolean) => void> = [];
+      const pending = () => new Promise<boolean>(resolve => { done.push(resolve); });
+      writeImageUpdate.mockImplementationOnce(pending).mockImplementationOnce(pending);
+      renderTheHook();
+      act(() => { setAttr(key, 'src', '/first.png'); });
+      act(() => { setAttr(key, 'src', '/second.png'); });
+      done[0](true);
+      await settle();
+      expect(marked()).toBe(false);
+      done[1](true);
+      await settle();
+      expect(marked()).toBe(true);
+    });
   });
 });

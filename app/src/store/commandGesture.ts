@@ -8,7 +8,7 @@ import { isGridCommand, gridCommandClasses } from '@/utils/gridGeometry';
 import { textCommands } from '@/services/durableEdits/textCommands';
 import { capturePropOverride, preparePropOverrides, stampMasterFileValue } from '@/services/durableEdits/propOverrideCommands';
 import type { DurableFileChange, MaterializationCommand } from '@/services/durableEdits/types';
-import { LINK_MARKUP_FIELD, LINK_MARKUP_OWNER_FIELD, SOURCE_OWNED_FIELD, sourceOwnedImageValues, linkMarkupOwner, spliceLinkMarkupText, type LinkMarkupOwner } from './sourceOverrideEntries';
+import { LINK_MARKUP_FIELD, LINK_MARKUP_OWNER_FIELD, SOURCE_OWNED_FIELD, sourceOwnedImageValues, linkMarkupOwner, linkMarkupFlatText, noteFromFiles, spliceLinkMarkupText, type LinkMarkupOwner } from './sourceOverrideEntries';
 import { prepareSourceImageChanges } from '@/services/durableEdits/sourceAttributeAcceptance';
 import { withProjectedSource } from '@/services/durableEdits/projectedSource';
 import { captureLocalWriteOrigin } from '@/utils/localWriteScope';
@@ -203,6 +203,10 @@ export async function acceptEditorCommands(doc: Y.Doc, input: EditorCommand[], s
           stampAcceptedSourceClass(staged, loc, action.classes, baseline, acceptedRevision, preparedClassTargets.get(action));
         }
       }
+      // The page passes this text now (preparePropOverrides refuses otherwise).
+      if ((action.type === 'UPDATE_SOURCE_TEXT' || (action.type === 'UPDATE_SOURCE_MARKUP'
+        && staged.getMap<Y.Map<unknown>>('sourceText').get(action.sourceKey)?.get('textContent') === linkMarkupFlatText(action.markup)))
+        && propTargets.some(p => p.action === action)) noteFromFiles(staged, 'sourceText', action.sourceKey);
       if ((action.type === 'UPDATE_SOURCE_TEXT' || action.type === 'UPDATE_SOURCE_MARKUP') && isLocalProjectId(projectId)) {
         const parsed = parseKey(action.sourceKey);
         if (parsed?.type === 'source') {
