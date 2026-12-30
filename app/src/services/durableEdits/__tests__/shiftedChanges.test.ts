@@ -30,6 +30,7 @@ import { KEY_SCHEME, restoreSourceClasses, restoreSourceImageAttrs, serializeSou
 import { unlandedIntents } from '@/services/classIntents';
 import { getFileValue, resetClassWriteBaselines } from '@/services/classWriteBaseline';
 import type { MutationSnapshot } from '@/store/documentMutation';
+import { assertNoUnpushedInstanceOverlays } from '@/export/instanceOverlayGuard';
 import { localOverridesForPlacement, resetLocalOverrides, type LocalMasterOverride } from '@/store/localMasterOverrides';
 import { forEachEditedSourceClassEntry, forEachSourceImageAttrsEntry } from '@/store/sourceOverrideEntries';
 import { forEachSourceTextEntry } from '@/store/sourceTextEntries';
@@ -247,6 +248,8 @@ async function settled(before: ScannedElement[]) {
   for (const el of now) if (el.masterText !== undefined) expect(getFileValue('text', el.key), 'what the file says there').toBe(el.masterText);
   if (open === PAGE) expect(stored()).toEqual(want); else expect(want).toMatchObject(stored());
   expect(disk()).toEqual(bytes);
+  // All of it is in the files: publishing is not refused.
+  if (open === PAGE) expect(() => assertNoUnpushedInstanceOverlays(h.doc, new Map(Object.entries(bytes).flatMap(([file, text]) => text === null ? [] : [[file, text] as const])))).not.toThrow();
 }
 /** The project is closed and opened: the document comes back from the browser's storage, nothing else does. */
 async function reopen(check?: () => Promise<void>, keepsRecord = !!check) {
@@ -307,6 +310,7 @@ const bodies: Array<[string, string, (text: string) => string]> = [
   ['two instances', `${tag(EVERY)}\n${tag({ h2Text: 'Other', pClass: 'text-base' })}`, t => t],
   ['Windows line ends', `${tag(EVERY)}\n${tag(PARAGRAPH)}`, crlf],
   ['a list', '{[1, 2, 3].map(() => <B pText="Mine" pClass="text-lg" />)}', t => t],
+  ['a list with classes on two layers in a row', '{[1, 2, 3].map(() => <B h2Class="text-xl italic" pClass="text-lg" />)}', t => t],
 ];
 describe.each(bodies)('A: the component gets or loses its mark (%s)', (_name, body, ends) => {
   const project = (component = card()) => ({ [B]: ends(component), [PAGE]: ends(page(body)), [LAB]: ends(lab) });

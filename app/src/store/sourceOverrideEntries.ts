@@ -297,7 +297,8 @@ export const IMAGE_BASE_FIELD = 'baseAttributes';
  * five; missing one leaks `baseAttributes="…"` into the user's real markup.
  */
 export function isImageBookkeepingField(attr: string): boolean {
-  return attr === IMAGE_BASE_FIELD || attr === FILE_FIELD.sourceImageAttributes || attr === SOURCE_OWNED_FIELD;
+  return attr === IMAGE_BASE_FIELD || attr === FILE_FIELD.sourceImageAttributes || attr === SOURCE_OWNED_FIELD
+    || attr === FROM_FILES_FIELD;
 }
 
 export interface SourceClassOverrideEntry {
@@ -383,10 +384,10 @@ export const SOURCE_OWNED_FIELD = 'sqSourceOwned';
  *  observers paint it, never write it back as an edit. */
 export const HYDRATE_ORIGIN = 'hydrate';
 
-/** Image ownership is per attribute/value: a later legacy edit must still run
- * through its observer writer. String metadata survives existing undo snapshots. */
-export function sourceOwnedImageValues(entry: Y.Map<unknown> | undefined): Record<string, string> {
-  const raw = entry?.get(SOURCE_OWNED_FIELD);
+/** Per-attribute image bookkeeping, stored as a JSON string so it survives the
+ *  string-only undo snapshots. Malformed = none. */
+function imageValues(entry: Y.Map<unknown> | undefined, field: string): Record<string, string> {
+  const raw = entry?.get(field);
   if (typeof raw !== 'string') return {};
   try {
     const values: unknown = JSON.parse(raw);
@@ -395,8 +396,50 @@ export function sourceOwnedImageValues(entry: Y.Map<unknown> | undefined): Recor
   }
   catch { return {}; }
 }
+/** Image ownership is per attribute/value: a later legacy edit must still run
+ * through its observer writer. */
+export function sourceOwnedImageValues(entry: Y.Map<unknown> | undefined): Record<string, string> {
+  return imageValues(entry, SOURCE_OWNED_FIELD);
+}
 export function isSourceOwnedImageValue(entry: Y.Map<unknown> | undefined, attribute: string, value: string): boolean {
   return sourceOwnedImageValues(entry)[attribute] === value;
+}
+
+/**
+ * The FILES MARK: the value the files are known to carry for this override (a
+ * page prop), written only where that is known — a scan seed, an accepted prop
+ * write, a check of the sources. Valid only while it equals the entry's current
+ * value. Text and classes hold the value; images a JSON string per attribute.
+ * Unlike SOURCE_OWNED_FIELD it hides nothing: `*`, outdated, Push and Reset
+ * never read it. Every editor edit deletes it (store/commands.ts).
+ */
+export const FROM_FILES_FIELD = 'sqFromFiles';
+const VALUE_FIELD: Record<string, string> = { sourceClasses: 'classes', sourceText: 'textContent' };
+
+export function isFromFiles(doc: Y.Doc, mapName: string, key: string, attribute?: string): boolean {
+  const entry = doc.getMap(mapName).get(key) as Y.Map<unknown> | undefined;
+  const value = entry?.get(attribute ?? VALUE_FIELD[mapName]);
+  if (typeof value !== 'string') return false;
+  return (attribute === undefined ? entry!.get(FROM_FILES_FIELD) : imageValues(entry, FROM_FILES_FIELD)[attribute]) === value;
+}
+
+/** The files carry this entry's CURRENT value. */
+export function noteFromFiles(doc: Y.Doc, mapName: string, key: string, attribute?: string): void {
+  const entry = doc.getMap(mapName).get(key) as Y.Map<unknown> | undefined;
+  const value = entry?.get(attribute ?? VALUE_FIELD[mapName]);
+  if (!entry || typeof value !== 'string' || isFromFiles(doc, mapName, key, attribute)) return;
+  const mark = attribute === undefined ? value : JSON.stringify({ ...imageValues(entry, FROM_FILES_FIELD), [attribute]: value });
+  doc.transact(() => entry.set(FROM_FILES_FIELD, mark), HYDRATE_ORIGIN);
+}
+
+/** One image attribute is no longer known to be in the files. */
+export function forgetImageFromFiles(entry: Y.Map<unknown> | undefined, attribute: string): void {
+  if (!entry?.has(FROM_FILES_FIELD)) return;
+  const { [attribute]: _gone, ...rest } = imageValues(entry, FROM_FILES_FIELD);
+  entry.doc?.transact(() => {
+    if (Object.keys(rest).length) entry.set(FROM_FILES_FIELD, JSON.stringify(rest));
+    else entry.delete(FROM_FILES_FIELD);
+  }, HYDRATE_ORIGIN);
 }
 
 

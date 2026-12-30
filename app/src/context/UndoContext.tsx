@@ -15,7 +15,7 @@
  */
 import type { RawFileSnapshot, FileWriteResult } from '@/utils/localElementSource';
 import { awaitClassEditsInFlight, hasClassEditsInFlight } from '@/services/inFlightClassEdits';
-import React, { useContext, useState, useCallback, type ReactNode } from 'react';
+import React, { useContext, useState, useCallback, useRef, type ReactNode } from 'react';
 import * as Y from 'yjs';
 import toast from 'react-hot-toast';
 import { useEditorDoc } from '@/store/EditorContext';
@@ -46,6 +46,8 @@ import { ySlotToPlain } from '@/core/collections/schemas';
 import { plainSlotToYMap } from '@/core/collections/yjsAccessors';
 import { getOrphansMap, type OverrideOrphan } from '@/store/overrideOrphans';
 import { stableContext } from '@/utils/stableContext';
+import { db } from '@/db';
+import { filesCheckedFor, noteRefusedStep, overrideMoves, overrideMovedSince } from '@/services/durableEdits/propOverrideCommands';
 import { acceptProjectEdit } from '@/services/durableEdits/acceptance';
 import { noteEditorDoc, replayedShifts, replayShifts, unshownOf } from '@/services/durableEdits/shiftedChanges';
 import { classCommands, writesSourceClasses } from '@/services/durableEdits/classCommands';
@@ -55,7 +57,7 @@ import { captureLocalWriteOrigin } from '@/utils/localWriteScope';
 import { getLocalComponentViewFile, requestPageView } from '@/services/localComponentView';
 import { getSelectedKey, getSelectionEpoch, setLocalPendingRestore } from '@/utils/localPendingSelection';
 import { parseSourceLocationFromKey } from '@/utils/sourceLocationKey';
-import { SOURCE_OWNED_FIELD } from '@/store/sourceOverrideEntries';
+import { SOURCE_OWNED_FIELD, FROM_FILES_FIELD, isFromFiles, noteFromFiles, forgetImageFromFiles } from '@/store/sourceOverrideEntries';
 import { SOURCE_CLASS_CARRIERS, prepareSourceClassReplay, type SourceClassCarrier } from '@/services/durableEdits/sourceClassIdentity';
 
 export interface AssetSideEffect {
@@ -70,6 +72,8 @@ export interface SourceClassEntry {
   /** User-edited marker (UPDATE_SOURCE_CLASSES stamps it; persistence keys off it). */
   edited?: boolean;
   sourceOwned?: boolean;
+  /** The files mark (FROM_FILES_FIELD) travels with the value it describes. */
+  fromFiles?: string;
 }
 
 /** File undo record for tracking file changes made during AI batch operations */
@@ -83,6 +87,7 @@ export interface UndoSnapshot {
   sourceClassCarriers?: Record<string, string>;
   sourceText: Record<string, string>;  // Text content by source key
   sourceOwnedText?: string[];
+  sourceTextFromFiles?: Record<string, string>;
   sourceTextLocations?: Record<string, import('@/bridge').SourceLocation>;
   sourceImageAttributes: Record<string, Record<string, string>>;  // Image attributes by source key
   sourceLinkAttributes: Record<string, Record<string, string>>;  // Link attributes by source key
@@ -105,6 +110,11 @@ export interface UndoSnapshot {
   /** Exact source inverse belonging to this same document gesture. */
   fileChanges?: import('@/services/durableEdits/types').DurableFileChange[];
   sourceReplay?: import('@/services/durableEdits/types').DurableReceiptReplay;
+  /** Files marks right after this step. A mark that differs later was changed by
+   *  something else (a scan's check, an image write), which this step's undo keeps. */
+  marksAfter?: FilesMarks;
+  /** overrideMoves() right after this step: a scan can move an edit into the files later. */
+  movesAfter?: number;
   /** task-120 (7.1): which sections were CAPTURED. undefined = full snapshot.
    *  applySnapshot fills uncaptured sections from the live doc at apply time
    *  (a no-op under diff-on-apply), so partial snapshots never resurrect or
@@ -154,6 +164,7 @@ function pickScoped(snapshot: UndoSnapshot): Partial<UndoSnapshot> {
     (out as Record<string, unknown>)[field] = snapshot[field];
     if (field === 'sourceText') {
       out.sourceOwnedText = snapshot.sourceOwnedText;
+      out.sourceTextFromFiles = snapshot.sourceTextFromFiles;
       out.sourceTextLocations = snapshot.sourceTextLocations;
     }
   }
@@ -191,6 +202,54 @@ interface UndoContextValue {
 const UndoContext = stableContext<UndoContextValue | null>('UndoContext', null);
 
 const MAX_UNDO_STEPS = 20;
+
+const filesMark = (entry: Y.Map<unknown>): string | undefined => {
+  const mark = entry.get(FROM_FILES_FIELD);
+  return typeof mark === 'string' ? mark : undefined;
+};
+/** Only the mark differs: change it in place, so the entry keeps its anchors. */
+function restoreFilesMark(entry: Y.Map<unknown>, mark: string | undefined): void {
+  if (filesMark(entry) === mark) return;
+  if (mark === undefined) entry.delete(FROM_FILES_FIELD);
+  else entry.set(FROM_FILES_FIELD, mark);
+}
+
+/** Marked value by JSON [map, key, attribute?] — valid marks only. */
+type FilesMarks = Record<string, string>;
+const MARKED_FIELDS = { sourceClasses: ['classes'], sourceText: ['textContent'], sourceImageAttributes: ['src', 'alt', 'loading'] };
+type MarkPlace = [map: keyof typeof MARKED_FIELDS, key: string, field: string];
+const valueAt = (doc: Y.Doc, [map, key, field]: MarkPlace) => doc.getMap<Y.Map<unknown>>(map).get(key)?.get(field);
+const markAttribute = ([map, , field]: MarkPlace) => map === 'sourceImageAttributes' ? field : undefined;
+function filesMarks(doc: Y.Doc): FilesMarks {
+  const marks: FilesMarks = {};
+  for (const map of Object.keys(MARKED_FIELDS) as MarkPlace[0][]) doc.getMap(map).forEach((_entry, key) => {
+    for (const field of MARKED_FIELDS[map]) {
+      const place: MarkPlace = [map, key, field];
+      if (isFromFiles(doc, map, key, markAttribute(place))) marks[JSON.stringify(place)] = valueAt(doc, place) as string;
+    }
+  });
+  return marks;
+}
+function forgetMark(doc: Y.Doc, [map, key, field]: MarkPlace): void {
+  const entry = doc.getMap<Y.Map<unknown>>(map).get(key);
+  if (map === 'sourceImageAttributes') forgetImageFromFiles(entry, field);
+  else entry?.delete(FROM_FILES_FIELD);
+}
+
+/** Every file an undo step rewrites through receipts; null = not known. */
+async function receiptFiles(projectId: string, commandIds: readonly string[]): Promise<string[] | null> {
+  const files: string[] = [];
+  for (const id of commandIds) {
+    let operationId: string, index: number;
+    try { [operationId, index] = JSON.parse(id) as [string, number]; } catch { return null; }
+    const payload = (await db.durableEdits.get(`${projectId}:${operationId}`))?.commands[index]?.payload;
+    const prepared = payload && 'preparedFiles' in payload ? payload.preparedFiles
+      : (await db.durableCommandReceipts.get([projectId, id]))?.prepared.files;
+    if (!prepared) return null;
+    files.push(...prepared.map(change => change.file));
+  }
+  return files;
+}
 
 /** Convert a Y.Map<unknown> to a plain Record<string, string>, or undefined if empty/null. */
 function yMapToStringRecord(yMap: Y.Map<unknown> | undefined): Record<string, string> | undefined {
@@ -357,6 +416,7 @@ export function UndoProvider({ children }: { children: ReactNode }) {
     const sourceClasses: Record<string, SourceClassEntry> = {};
     const sourceText: Record<string, string> = {};
     const sourceOwnedText: string[] = [];
+    const sourceTextFromFiles: Record<string, string> = {};
     const sourceTextLocations: Record<string, import('@/bridge').SourceLocation> = {};
     const pageOrder: Record<string, string[]> = {};
     const pages: Record<string, PageData> = {};
@@ -381,6 +441,7 @@ export function UndoProvider({ children }: { children: ReactNode }) {
         } : undefined,
         edited: entry.get('edited') === true ? true : undefined,
         sourceOwned: entry.get(SOURCE_OWNED_FIELD) === '1' ? true : undefined,
+        fromFiles: filesMark(entry),
       };
     });
 
@@ -391,6 +452,8 @@ export function UndoProvider({ children }: { children: ReactNode }) {
       const textContent = entry.get('textContent') as string || '';
       sourceText[key] = textContent;
       if (entry.get(SOURCE_OWNED_FIELD) === '1') sourceOwnedText.push(key);
+      const mark = filesMark(entry);
+      if (mark !== undefined) sourceTextFromFiles[key] = mark;
       const location = entry.get('sourceLocation') as Y.Map<unknown> | undefined;
       if (location) sourceTextLocations[key] = location.toJSON() as import('@/bridge').SourceLocation;
     });
@@ -611,7 +674,7 @@ export function UndoProvider({ children }: { children: ReactNode }) {
     });
 
     return { sourceClasses, sourceClassCarriers: want('sourceClasses') ? doc.getMap<string>(SOURCE_CLASS_CARRIERS).toJSON() : undefined,
-      sourceText, sourceOwnedText, sourceTextLocations, sourceImageAttributes, sourceLinkAttributes, pageOrder, pages, rootPages, elements, unifiedOverrides, variableCollections, contentCollections, postPageBindings, blogSlotBindings, overrideOrphans, scope };
+      sourceText, sourceOwnedText, sourceTextFromFiles, sourceTextLocations, sourceImageAttributes, sourceLinkAttributes, pageOrder, pages, rootPages, elements, unifiedOverrides, variableCollections, contentCollections, postPageBindings, blogSlotBindings, overrideOrphans, scope };
   }, [doc]);
 
   const applySnapshot = useCallback((input: UndoSnapshot, targetDoc: Y.Doc = doc) => {
@@ -660,6 +723,7 @@ export function UndoProvider({ children }: { children: ReactNode }) {
               JSON.stringify(existingLoc) === JSON.stringify(entry.sourceLocation) &&
               (existing.get(SOURCE_OWNED_FIELD) === '1') === (entry.sourceOwned === true) &&
               (existing.get('edited') === true) === (entry.edited === true)) {
+            restoreFilesMark(existing, entry.fromFiles);
             continue;
           }
         }
@@ -668,6 +732,7 @@ export function UndoProvider({ children }: { children: ReactNode }) {
         if (entry.baseClasses !== undefined) yEntry.set('baseClasses', entry.baseClasses);
         if (entry.edited) yEntry.set('edited', true);
         if (entry.sourceOwned) yEntry.set(SOURCE_OWNED_FIELD, '1');
+        if (entry.fromFiles !== undefined) yEntry.set(FROM_FILES_FIELD, entry.fromFiles);
         if (entry.sourceLocation) {
           const yLoc = new Y.Map(Object.entries(entry.sourceLocation));
           yEntry.set('sourceLocation', yLoc);
@@ -682,12 +747,17 @@ export function UndoProvider({ children }: { children: ReactNode }) {
         const existing = ySourceText.get(key) as Y.Map<unknown> | undefined;
         const sourceOwned = snapshot.sourceOwnedText?.includes(key) ?? false;
         const sourceLocation = snapshot.sourceTextLocations?.[key];
+        const mark = snapshot.sourceTextFromFiles?.[key];
         const existingLocation = existing?.get('sourceLocation') as Y.Map<unknown> | undefined;
         if (existing && existing.get('textContent') === textContent && (existing.get(SOURCE_OWNED_FIELD) === '1') === sourceOwned
-          && JSON.stringify(existingLocation?.toJSON()) === JSON.stringify(sourceLocation)) continue;
+          && JSON.stringify(existingLocation?.toJSON()) === JSON.stringify(sourceLocation)) {
+          restoreFilesMark(existing, mark);
+          continue;
+        }
         const yEntry = new Y.Map();
         yEntry.set('textContent', textContent);
         if (sourceOwned) yEntry.set(SOURCE_OWNED_FIELD, '1');
+        if (mark !== undefined) yEntry.set(FROM_FILES_FIELD, mark);
         if (sourceLocation) yEntry.set('sourceLocation', new Y.Map(Object.entries(sourceLocation)));
         ySourceText.set(key, yEntry);
       }
@@ -1075,12 +1145,13 @@ export function UndoProvider({ children }: { children: ReactNode }) {
     const scope = commandType ? COMMAND_SNAPSHOT_SCOPES[commandType] : undefined;
     const snapshot = createSnapshot(scope);
     if (assetSideEffect) snapshot.assetSideEffect = assetSideEffect;
-    const commit = (acceptedSnapshot = snapshot) => pushEntry(acceptedSnapshot);
+    const commit = (acceptedSnapshot = snapshot) => pushEntry({ ...acceptedSnapshot,
+      marksAfter: acceptedSnapshot.marksAfter ?? filesMarks(doc), movesAfter: acceptedSnapshot.movesAfter ?? overrideMoves() });
     if (defer) return () => commit();
     // Calling takeSnapshot is intent to begin a gesture, not evidence that
     // storage accepted it. Dispatch claims this intent before entering the queue.
     pendingSnapshot.current = { snapshot, commit };
-  }, [createSnapshot, pushEntry]);
+  }, [doc, createSnapshot, pushEntry]);
 
   /**
    * task-133 Task 8: push a structural file-write entry onto the SAME past
@@ -1112,14 +1183,19 @@ export function UndoProvider({ children }: { children: ReactNode }) {
     if (!pending) return undefined;
     let captured = pending.snapshot;
     let fileChanges: UndoSnapshot['fileChanges'];
+    let marksAfter: FilesMarks | undefined, movesAfter: number | undefined;
     return {
       attachSourceReceipts: (sourceReplay: NonNullable<UndoSnapshot['sourceReplay']>) => { captured = { ...captured, sourceReplay: structuredClone(sourceReplay) }; },
       attachFiles: (files: NonNullable<UndoSnapshot['fileChanges']>) => {
         fileChanges = files.map(file => ({ ...file, beforeSource: file.afterSource, afterSource: file.beforeSource, identityMaps: invertIdentityMaps(file.identityMaps ?? []) }));
         captured = { ...captured, fileChanges };
       },
-      stage: (staged: Y.Doc) => { captured = { ...createSnapshot(pending.snapshot.scope, staged), assetSideEffect: pending.snapshot.assetSideEffect, fileChanges }; },
-      commit: () => pending.commit(captured),
+      stage: (staged: Y.Doc) => {
+        captured = { ...createSnapshot(pending.snapshot.scope, staged), assetSideEffect: pending.snapshot.assetSideEffect, fileChanges };
+        // Read on the staged doc: the live one may gain a scan's mark before commit.
+        staged.once('afterTransaction', () => { marksAfter = filesMarks(staged); movesAfter = overrideMoves(); });
+      },
+      commit: () => pending.commit({ ...captured, marksAfter, movesAfter }),
       runRawFile,
       rawFile: ({ file, before, after }: { file: string; before: string | null; after: string }) => {
         // A created file has nothing to put back on undo (the tools that make files own their removal).
@@ -1165,13 +1241,18 @@ export function UndoProvider({ children }: { children: ReactNode }) {
    * busy/rejected replay leaves the entry untouched. Page/content operations
    * still use legacy replay and only transfer after its successful outcome.
    */
+  /** When the last refused step was removed, on the count of overrideMoves. */
+  const refusedStepRef = useRef(0);
   /** A refused replay keeps its step for a retry (87a0781c) — unless its file
    *  changed since (an outside edit: the AI, a terminal). That step can never
    *  replay: it leaves the stack, so the next press reaches the one before (#20). */
   const refuseReplay = useCallback((entry: UndoEntry, dir: 'undo' | 'redo', error: unknown) => {
     const detail = error instanceof Error ? error.message : String(error);
     const stale = !('fileReplay' in entry) && /Source changed before acceptance/.test(detail);
-    if (stale) (dir === 'undo' ? setPast : setFuture)(prev => prev.filter(item => item !== entry));
+    if (stale) {
+      refusedStepRef.current = noteRefusedStep();
+      (dir === 'undo' ? setPast : setFuture)(prev => prev.filter(item => item !== entry));
+    }
     toast.error(`${dir === 'undo' ? 'Undo' : 'Redo'} was not saved: ${detail}${stale ? ' — the step was removed' : ''}`);
   }, []);
 
@@ -1258,6 +1339,7 @@ export function UndoProvider({ children }: { children: ReactNode }) {
     const commands: MaterializationCommand[] = [];
     let reverse: UndoSnapshot | undefined;
     let classCarriers = new Map<string, SourceClassCarrier>();
+    let replayedFiles: string[] | null = [];
     let accepted: import('@/services/durableEdits/types').AcceptedEdit | undefined;
     try {
       if (!projectId) throw new Error('Project storage is not ready');
@@ -1270,6 +1352,7 @@ export function UndoProvider({ children }: { children: ReactNode }) {
       accepted = await acceptProjectEdit(doc, { projectId, operationId: `${direction}:${crypto.randomUUID()}`, commands, holdKeys, unshown,
         prepare: async precedingRevision => {
           classCarriers = await prepareSourceClassReplay(projectId, doc, snapshot.sourceClassCarriers, precedingRevision);
+          if (snapshot.sourceReplay) replayedFiles = await receiptFiles(projectId, snapshot.sourceReplay.commandIds);
           if (snapshot.fileChanges?.length) {
             const { readProjectedSourceState, withProjectedSource } = await import('@/services/durableEdits/projectedSource');
             await withProjectedSource(projectId, precedingRevision, async () => {
@@ -1283,6 +1366,8 @@ export function UndoProvider({ children }: { children: ReactNode }) {
           reverse.fileChanges = snapshot.fileChanges?.map(file => ({ ...file, beforeSource: file.afterSource, afterSource: file.beforeSource, identityMaps: invertIdentityMaps(file.identityMaps ?? []) }));
           reverse.sourceReplay = snapshot.sourceReplay ? { ...snapshot.sourceReplay, direction: snapshot.sourceReplay.direction === 'before' ? 'after' : 'before' } : undefined;
           const before = reverse.sourceClasses;
+          const known = snapshot.marksAfter, live = filesMarks(staged);
+          const found = known ? Object.keys(live).filter(id => live[id] !== known[id]) : [];
           const putShifted = replayShifts(staged, shifts);
           applySnapshot(snapshot, staged);
           putShifted();
@@ -1312,6 +1397,27 @@ export function UndoProvider({ children }: { children: ReactNode }) {
             if (!snapshot.fileChanges?.some(file => file.file === loc.file)) { commands.push(...writes); if (writes.length) holdKeys.add(key); }
             if (writes.length) staged.getMap<string>('acceptedSourceClassTargets').set(key, restored);
           }
+          // The step never knew these marks: they stand while the value and the files they were read from do.
+          const touched = replayedFiles && new Set([...replayedFiles, ...(snapshot.fileChanges ?? []).map(change => change.file),
+            ...commands.flatMap(command => command.kind === 'class-write' ? [command.payload.sourceLocation.file] : [])]);
+          for (const id of found) {
+            const place: MarkPlace = JSON.parse(id), files = filesCheckedFor(projectId, place[1]);
+            const untouched = touched && (!touched.size || (files && ![...files].some(file => touched.has(file))));
+            if (!untouched) continue;
+            if (valueAt(staged, place) === live[id]) noteFromFiles(staged, place[0], place[1], markAttribute(place));
+            else forgetMark(staged, place); // the files still hold the value this step takes back
+          }
+          // The step's own mark counts only if the files are still those it knew: no write was refused, no later step was
+          // refused and removed (its files stay), and no scan has moved an edit into them.
+          for (const [id, value] of Object.entries(filesMarks(staged))) {
+            const place: MarkPlace = JSON.parse(id), kind = place[0] === 'sourceClasses' ? 'class' : 'text';
+            // Not where the step moved the stored changes: under that key another layer's mark stood before.
+            const isMoved = shifts.steps.some(step => step.touches(place[1]));
+            if (live[id] !== value && ((known && known[id] !== live[id] && !isMoved) || refusedStepRef.current > (snapshot.movesAfter ?? 0)
+              || (place[0] !== 'sourceImageAttributes' && overrideMovedSince(projectId, kind, place[1], snapshot.movesAfter ?? 0)))) forgetMark(staged, place);
+          }
+          reverse.marksAfter = filesMarks(staged);
+          reverse.movesAfter = overrideMoves();
         },
       });
     } catch (error) {

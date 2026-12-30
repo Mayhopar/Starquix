@@ -3,7 +3,7 @@ import type { SourceLocation } from '@/bridge';
 import type { MutationSnapshot } from '@/store/documentMutation';
 import { captureLocalSourceScanClasses } from '@/utils/localPageSync';
 import { sameProjectedSourceIdentity, sourceIdentityViews, type SourceIdentityView } from './sourceIdentity';
-import { SOURCE_OWNED_FIELD } from '@/store/sourceOverrideEntries';
+import { SOURCE_OWNED_FIELD, FROM_FILES_FIELD } from '@/store/sourceOverrideEntries';
 import { pm } from '@/utils/probeMark';
 
 type ClassTarget = { sourceLocation: SourceLocation; classes?: string };
@@ -124,7 +124,7 @@ export function applySourceClassTarget(doc: Y.Doc, key: string, target: Prepared
   let entry = entries.get(key);
   if (!entry) { entry = new Y.Map<unknown>(); entries.set(key, entry); }
   if (target.reset) {
-    for (const field of ['baseClasses', 'fileClasses', 'edited', SOURCE_OWNED_FIELD]) entry.delete(field);
+    for (const field of ['baseClasses', 'fileClasses', 'edited', SOURCE_OWNED_FIELD, FROM_FILES_FIELD]) entry.delete(field);
     doc.getMap('acceptedSourceClassTargets').delete(key);
   }
   if (target.carrier?.baseClasses !== undefined) entry.set('baseClasses', target.carrier.baseClasses);

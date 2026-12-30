@@ -16,21 +16,27 @@ import type { SourceLocation } from '@/bridge';
 import { isLocalProjectId } from '@/utils/localMode';
 import { isPublishedUnshown } from '@/utils/propOverrides';
 import { requestImageAttrRestore } from '@/components/Canvas/restoreOverrides';
-import { isImageBookkeepingField, isSourceOwnedImageValue, HYDRATE_ORIGIN } from '@/store/sourceOverrideEntries';
+import { isImageBookkeepingField, isSourceOwnedImageValue, noteFromFiles, forgetImageFromFiles, HYDRATE_ORIGIN } from '@/store/sourceOverrideEntries';
 
 import { overrideWritten } from '@/services/durableEdits/propOverrideCommands';
 import { allowsCrossFileOverrideWrite, captureLocalWriteOrigin, isCrossFileAtOrigin, type LocalWriteOrigin } from '@/utils/localWriteScope';
+import { parseKey } from '@/store/types';
 import { getActiveSaveProjectId } from '@/services/pendingProjectMutations';
 
 type AttrMap = Map<string, string>;
 
-interface PendingImage { key: string; sourceLocation: SourceLocation; attribute: string; value: string; origin: LocalWriteOrigin }
+interface PendingImage { key: string; sourceLocation: SourceLocation; attribute: string; value: string; origin: LocalWriteOrigin; restored: boolean }
 // A project queue outlives its disposable doc/hook while a refused edit remains.
 const queues = new Map<string | Y.Doc, ReturnType<typeof createImageQueue>>();
 function createImageQueue(projectId: string | null, queueKey: string | Y.Doc) {
   const dirty = new Map<string, PendingImage>();
   let inFlight: Promise<void> | null = null;
   let mounts = 0;
+  let doc: Y.Doc | null = null; // the live doc: a retained edit outlives the one it was made in
+  const entryOf = (edit: PendingImage) => {
+    const entry = doc?.getMap<Y.Map<unknown>>('sourceImageAttributes').get(edit.key);
+    return entry?.get(edit.attribute) === edit.value ? entry : undefined;
+  };
   const cleanup = () => { if (!mounts && !dirty.size && !inFlight) queues.delete(queueKey); };
   // Every edit dispatches at once: the local writer accepts it durably before
   // resolving. A refusal keeps the edit here and the next edit/mount retries it.
@@ -40,10 +46,24 @@ function createImageQueue(projectId: string | null, queueKey: string | Y.Doc) {
       while (dirty.size) {
         if (projectId !== null && getActiveSaveProjectId() !== projectId) throw new Error('Image destination project is not active');
         const results = await Promise.allSettled([...dirty].map(async ([id, edit]) => {
-          if (!(projectId && isLocalProjectId(projectId)) && !viteImageWriter.isAvailable()) throw new Error('Image writer is not ready');
-          const ok = await viteImageWriter.writeImageUpdate(edit.sourceLocation, edit.attribute as 'src' | 'alt' | 'loading', edit.value, false, edit.origin, true, edit.key);
-          if (!ok) throw new Error('Image source write was refused');
-          if (dirty.get(id) === edit) dirty.delete(id);
+          try {
+            if (!(projectId && isLocalProjectId(projectId)) && !viteImageWriter.isAvailable()) throw new Error('Image writer is not ready');
+            const ok = await viteImageWriter.writeImageUpdate(edit.sourceLocation, edit.attribute as 'src' | 'alt' | 'loading', edit.value, false, edit.origin, true, edit.key);
+            if (!ok) throw new Error('Image source write was refused');
+          } catch (error) {
+            // Undo restores the files mark with its value; without the write the files do not carry it.
+            // A mark restored from storage never waited for this write: a refusal at boot says nothing about it.
+            if (!edit.restored) forgetImageFromFiles(entryOf(edit), edit.attribute);
+            throw error;
+          }
+          if (dirty.get(id) !== edit) return;
+          dirty.delete(id);
+          if (!entryOf(edit)) return;
+          // From a component view (an undo there) the write reaches the component, not the page that passes this copy's value.
+          const at = parseKey(edit.key), file = edit.sourceLocation.file;
+          const reachedPage = isCrossFileAtOrigin(edit.origin, file) && !allowsCrossFileOverrideWrite(edit.origin, file);
+          if (at?.type !== 'source' || !at.placement || reachedPage) noteFromFiles(doc!, 'sourceImageAttributes', edit.key, edit.attribute);
+          else if (!edit.restored) forgetImageFromFiles(entryOf(edit), edit.attribute);
         }));
         const failed = results.find((r): r is PromiseRejectedResult => r.status === 'rejected');
         if (failed) throw failed.reason;
@@ -58,11 +78,12 @@ function createImageQueue(projectId: string | null, queueKey: string | Y.Doc) {
       if (dirty.size) void flush().catch(() => {});
       return () => { mounts--; cleanup(); };
     },
+    attach(live: Y.Doc) { doc = live; },
     markDirty(key: string, sourceLocation: SourceLocation, attribute: string, value: string, initial: boolean) {
       const id = `${key}:${attribute}`;
       // Hydrating a replacement doc is not a new gesture. Keep retained intent.
       if (initial && dirty.has(id)) return;
-      dirty.set(id, { key, sourceLocation: { ...sourceLocation }, attribute, value, origin: captureLocalWriteOrigin() });
+      dirty.set(id, { key, sourceLocation: { ...sourceLocation }, attribute, value, origin: captureLocalWriteOrigin(), restored: initial });
       void flush().catch(() => {});
     },
   };
@@ -86,6 +107,7 @@ export function useSourceImageSync(
   useEffect(() => queue.mount(), [queue]);
 
   useEffect(() => {
+    queue.attach(doc);
     const sourceImageAttributes = doc.getMap('sourceImageAttributes');
     let initial = true;
 
