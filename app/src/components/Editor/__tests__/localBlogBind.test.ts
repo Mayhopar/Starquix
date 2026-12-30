@@ -2,7 +2,7 @@
 // whole-file restore-region write of the page (same channel as
 // localLayoutApply), a whole-file inverse for ⌘Z, and an honest refusal —
 // no write at all — when the page's fetch is hand-written (custom).
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 
 vi.mock('@/services/ViteStructuralWriter', () => ({
   viteStructuralWriter: { writeRestoreRegion: vi.fn() },
@@ -30,9 +30,11 @@ import { viteStructuralWriter } from '@/services/ViteStructuralWriter';
 import { bindLocalBlogSlot, cardImportFor, paginatedPathFor, plainPathFor, reemitLocalBlogSlots } from '../localBlogBind';
 import { emitBlogBinding, parseBlogBinding } from '@/utils/blogBinding';
 import { fileLineSpan } from '../localLayoutApply';
+import { withDeletedMark } from '@/services/durableEdits/deletedMark';
 import { UNBOUND } from '@/utils/blogBinding';
 import { DEFAULT_CARD } from '@/utils/cardFields';
 import { setProjectSources, _resetCardTitleLocksForTests } from '@/utils/cardTitleLock';
+import { setCardCollection } from '@/utils/cardAssignment';
 import { firstSlot, TWO_SLOTS, WORK_CARD } from '@/utils/__tests__/fixtures/lists';
 import { _resetStructuralWriteInFlightForTests, releaseStructuralWrite, tryAcquireStructuralWrite } from '@/store/structuralWriteGuard';
 import { _resetLocalPageSyncForTests } from '@/utils/localPageSync';
@@ -354,3 +356,57 @@ describe('quiet re-emit over every slot (task-244 L20)', () => {
   });
 });
 
+
+describe('a deleted card is never picked for a list (2026-12-26 design, part 1)', () => {
+  const written = () => writeRestoreRegion.mock.calls[0][2] as string;
+  const works = setCardCollection(WORK_CARD, 'works'), deleted = (source: string) => withDeletedMark(source, null);
+  const bind = (page = PAGE) => {
+    mockPageSource(page);
+    return bindLocalBlogSlot({ pageFile: PAGE_FILE, localProjectPath: 'wc://p', binding: { ...UNBOUND, collection: 'works' } });
+  };
+  const project = (files: Record<string, string>) => { h.files = files; setProjectSources({ files, collections: ['works'] }); };
+  beforeEach(() => _resetCardTitleLocksForTests());
+  afterEach(() => _resetCardTitleLocksForTests());
+
+  it('another card of the collection takes the list', async () => {
+    project({ 'src/components/AWork.astro': deleted(works), 'src/components/WorkCard.astro': works });
+    expect(await bind()).toEqual({ ok: true });
+    expect(written()).toContain('<WorkCard work={post} />');
+    expect(written()).not.toContain('AWork');
+  });
+
+  it('the only card is deleted: a new one is made, without the mark of the card it copies', async () => {
+    project({ 'src/components/WorkCard.astro': deleted(works), 'src/components/BlogCard.astro': deleted(DEFAULT_CARD) });
+    expect(await bind()).toEqual({ ok: true });
+    expect(written()).toContain('<WorksCard post={post} />');
+    const compute = h.rewrite.mock.calls[0][1] as (b: string | null) => string;
+    expect(compute(null)).toBe(DEFAULT_CARD.replace('@name BlogCard', '@name WorksCard'));
+  });
+
+  it('the name of the new card is taken by a deleted one: the next free name', async () => {
+    project({ 'src/components/WorksCard.astro': deleted(DEFAULT_CARD) });
+    expect(await bind()).toEqual({ ok: true });
+    expect(written()).toContain("import WorksCard2 from '../components/WorksCard2.astro';");
+    expect(h.rewrite).toHaveBeenCalledWith('src/components/WorksCard2.astro', expect.any(Function));
+  });
+
+  it.each([
+    ['is no card: passed over', '<p>Mine</p>\n', 'WorksCard3'],
+    ['is a card: used', DEFAULT_CARD, 'WorksCard2'],
+  ])('…and the next name %s', async (_label, source, name) => {
+    project({ 'src/components/WorksCard.astro': deleted(DEFAULT_CARD) });
+    h.files = { ...h.files, 'src/components/WorksCard2.astro': source };
+    expect(await bind()).toEqual({ ok: true });
+    expect(written()).toContain(`<${name} post={post} />`);
+    expect(h.rewrite).toHaveBeenCalledWith(`src/components/${name}.astro`, expect.any(Function));
+  });
+
+  it('a deleted card the list already renders stays', async () => {
+    project({ 'src/components/WorkCard.astro': deleted(works), 'src/components/AWork.astro': works });
+    const bound = emitBlogBinding(PAGE, { ...UNBOUND, collection: 'works' }, { cardImport: '../components/WorkCard.astro', cardProp: 'work' })!;
+    mockPageSource(bound);
+    await bindLocalBlogSlot({ pageFile: PAGE_FILE, localProjectPath: 'wc://p', binding: { ...UNBOUND, collection: 'works', limit: 3 } });
+    expect(written()).toContain('<WorkCard work={post} />');
+    expect(written()).not.toContain('AWork');
+  });
+});

@@ -20,8 +20,9 @@
 import type { SourceLocation } from '@/store/types';
 import { readOpeningTag, readElementContent, updateAttribute, updateAttributeExpression, updateTextContent } from '@/vite-plugin/ast-updater';
 import { openingTagAttributes } from '../../../preview-template/src/plugins/sq-image-fill.js';
-import { parseValueForm, parseMarkupForm, valueExpr, markupForm, hasMarkup, collectImportSpecifiers, literalValue, decodeInnerHtmlEntities } from '../../../preview-template/src/plugins/sq-prop-fallback.js';
+import { literalFallback, parseValueForm, parseMarkupForm, valueExpr, markupForm, hasMarkup, collectImportSpecifiers, literalValue, decodeInnerHtmlEntities } from '../../../preview-template/src/plugins/sq-prop-fallback.js';
 import { sameTokenSet } from '@/core/classes';
+import { readTagProps } from '@/core/manifest/instanceProps';
 import { importTarget } from '@/services/durableEdits/templateScope';
 import { createSourceIdentityMap, spliceSourceSpans } from '@/vite-plugin/source-transform-identity';
 import type { SourceIdentityMap } from '@/services/durableEdits/types';
@@ -75,7 +76,8 @@ export function sharedChain(elements: readonly ScanLike[], key: string, pageFile
     && e.sourceLocation.column === at.column && sig(overrideChain(elements, e.key, pageFile, byKey)) === mine);
 }
 
-function attr(tag: string, name: string): string | null | undefined {
+/** An attribute of an opening tag as it is written; null: it has no value, undefined: it is not there. */
+export function attr(tag: string, name: string): string | null | undefined {
   const a = openingTagAttributes(tag).attributes.find((x: { name: string }) => x.name === name);
   if (!a) return undefined;
   return a.valueStart === null ? null : tag.slice(a.valueStart, a.end);
@@ -97,7 +99,7 @@ function freshName(base: string, source: string): string {
   return name;
 }
 
-const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
+export const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 /** A prop name's camel case (`my-el` → `myEl`): the importer names its props the same way (services/wpImport/components). */
 export const camel = (s: string) => s.replace(/[^A-Za-z0-9]+(.)?/g, (_, c: string | undefined) => (c ? c.toUpperCase() : '')).replace(/^[A-Z]/, c => c.toLowerCase());
 const componentName = (file: string) => camel(file.split('/').pop()!.replace(/\.astro$/, '')) || 'part';
@@ -170,6 +172,12 @@ function readElement(source: string, loc: SourceLocation, kind: OverrideKind): E
 
 /** Does the element already read an override prop for `kind`? (Export guard: then the override is in the files.) */
 export const readsOverrideProp = (source: string, loc: SourceLocation, kind: OverrideKind) => readElement(source, loc, kind).prop !== null;
+
+/** Does a scan of this layer know what its component says for `kind` (`data-sq-cf`/`-tf`/`-sf`)? Then it stores a value of the tag as a change. */
+export function tellsMaster(source: string, loc: SourceLocation, kind: OverrideKind): boolean {
+  if (kind === 'alt') return false;
+  return literalFallback(kind === 'text' ? readElementContent(source, loc) : attr(readOpeningTag(source, loc), kind)) !== null;
+}
 
 /** Make the element's value (`at`, as read) read a prop, the master value kept as the fallback. */
 async function ensureProp(source: string, loc: SourceLocation, tagName: string, kind: OverrideKind, html: boolean, at: ElementValue): Promise<{ steps: string[]; prop: string }> {
@@ -274,13 +282,15 @@ const sameValue = (kind: OverrideKind, a: string, b: string) =>
  *  that resolve a location by source version (Push) rebase through them. */
 export interface PropFileChange { file: string; beforeSource: string; afterSource: string; identityMaps?: SourceIdentityMap[] }
 
-/** One edit as a single splice (common prefix/suffix) → its identity map. */
+/** One edit as a single splice (common prefix/suffix) → its identity map.
+ *  Spans are LF offsets, whatever line endings the file has. */
 export function identityMapOf(before: string, after: string): SourceIdentityMap {
+  const old = before.replace(/\r\n/g, '\n'), next = after.replace(/\r\n/g, '\n');
   let start = 0;
-  while (start < before.length && start < after.length && before[start] === after[start]) start++;
+  while (start < old.length && start < next.length && old[start] === next[start]) start++;
   let tail = 0;
-  while (tail < before.length - start && tail < after.length - start && before[before.length - 1 - tail] === after[after.length - 1 - tail]) tail++;
-  return createSourceIdentityMap(before, after, spliceSourceSpans(before.length, start, before.length - tail, after.length - start - tail));
+  while (tail < old.length - start && tail < next.length - start && old[old.length - 1 - tail] === next[next.length - 1 - tail]) tail++;
+  return createSourceIdentityMap(before, after, spliceSourceSpans(old.length, start, old.length - tail, next.length - start - tail));
 }
 
 /**
@@ -288,11 +298,12 @@ export function identityMapOf(before: string, after: string): SourceIdentityMap 
  * `value: null` drops the page prop (Reset/Push) and leaves the plumbing; a
  * value equal to the master's is the same as no override. `read` returns the
  * current bytes; `base` the bytes the scan's locations describe (they differ
- * inside one batch — a frontmatter edit shifts every later line).
+ * inside one batch — a frontmatter edit shifts every later line). `keepCode`:
+ * a drop leaves a page value set in code (a list's `{post.title}`).
  */
 export async function planOverride(read: (file: string) => Promise<string | null>, hops: OverrideHop[],
   element: SourceLocation, tagName: string, kind: OverrideKind, value: string | null,
-  base: (file: string) => Promise<string | null> = read): Promise<PropFileChange[]> {
+  base: (file: string) => Promise<string | null> = read, keepCode = false): Promise<PropFileChange[]> {
   const files = new Map<string, PropFileChange & { base: string }>();
   const load = async (file: string) => {
     const known = files.get(file);
@@ -351,8 +362,22 @@ export async function planOverride(read: (file: string) => Promise<string | null
     }
   }
   const last = hops[hops.length - 1].usage;
+  if (value === null && keepCode && readTagProps(await load(last.file), at(last)).code.has(prop)) return [];
   save(last.file, await setUsageValue(await load(last.file), last.file, at(last), prop, value));
   return [...files.values()].filter(f => f.afterSource !== f.beforeSource).map(({ file, beforeSource, afterSource, identityMaps }) => ({ file, beforeSource, afterSource, identityMaps }));
+}
+
+/** The property of the page's own tag that a layer shows, handed on from tag to tag. Null = the layer shows none of them. */
+export async function shownProp(read: (file: string) => Promise<string | null>, hops: readonly OverrideHop[],
+  element: SourceLocation, kind: OverrideKind): Promise<string | null> {
+  try {
+    let { prop } = readElement(await read(element.file) ?? '', element, kind);
+    for (const { usage } of hops.slice(0, -1)) {
+      const value = prop && attr(readOpeningTag(await read(usage.file) ?? '', usage), prop);
+      prop = typeof value === 'string' ? parseValueForm(value)?.prop ?? null : null;
+    }
+    return prop;
+  } catch { return null; } // moved, or no such value: not this property's layer
 }
 
 // The scan the user is looking at — the chain is captured from it at gesture
@@ -374,6 +399,72 @@ export function stillSettling(key: string, kind: string, rendersOverride: boolea
   if (!settling.has(`${kind}|${key}`)) return false;
   if (!rendersOverride) settling.delete(`${kind}|${key}`);
   return true;
+}
+
+/**
+ * A step that moved the lines of a component or renumbered its copies
+ * (services/durableEdits/shiftedChanges.ts). Until the canvas shows the page
+ * after it, these keys name other layers there: nothing is painted under them
+ * and nothing of them is read. All other keys are as always.
+ */
+export interface Unshown {
+  touches(key: string): boolean;
+  /** Where a key, or the placement in it, of the page before the step is after it: the same when it did not move, null when it has no certain place. */
+  follow(key: string): string | null;
+  followPlacement(placement: string): string | null;
+  /** The same step the other way round, as ⌘Z takes it. */
+  inverse: Unshown;
+  /** The files it changed, and the components among them whose lines moved. */
+  files: readonly string[]; shifted: readonly string[];
+}
+/** A step as it was accepted. The same one comes again with ⇧⌘Z, under a later revision. */
+interface Accepted { step: Unshown; projectId: string; revision: number }
+/** The latest steps, those of them the canvas does not show, and those whose changes no scan has stored again yet. */
+let accepted: readonly Accepted[] = [], unshown: readonly Accepted[] = [], unstored: readonly Unshown[] = [];
+let publishing: readonly Unshown[] = [], publishingKeys: ReadonlySet<string> = new Set();
+/** Publish the step itself: the document's observers ask `isPublishedUnshown` meanwhile. `keys`: what an edit stores under
+ *  keys the canvas does not know yet. */
+export function publishUnshown(steps: readonly Unshown[], { projectId, revision, keys }: { projectId: string; revision: number; keys: ReadonlySet<string> }, publish: () => void): void {
+  const now = steps.map(step => ({ step, projectId, revision }));
+  accepted = [...accepted, ...now].slice(-60);
+  unshown = [...unshown, ...now];
+  unstored = [...unstored, ...steps];
+  publishing = steps; publishingKeys = keys;
+  try { publish(); } finally { publishing = []; publishingKeys = new Set(); }
+}
+export const isPublishedUnshown = (key: string) => publishingKeys.has(key) || publishing.some(step => step.touches(key));
+export const isUnshown = (key: string) => unshown.some(({ step }) => step.touches(key));
+/** Does the document lack changes that the tags carry? */
+export const awaitsStoring = () => unstored.length > 0;
+
+/** The page an edit is made on: the steps it does not show yet, and the last one there was, since more can be accepted before the edit is. */
+export interface EditedPage { behind: readonly Accepted[]; last: Accepted | undefined }
+export const editedPage = (): EditedPage => ({ behind: unshown, last: accepted[accepted.length - 1] });
+/** The steps between that page and now. One and its ⌘Z cancel out: also the copy it took away is there again. */
+function stepsSince({ behind, last }: EditedPage): Unshown[] {
+  const out: Unshown[] = [];
+  for (const { step } of [...behind, ...accepted.slice(last ? accepted.indexOf(last) + 1 : 0)])
+    if (out[out.length - 1] === step.inverse) out.pop(); else out.push(step);
+  return out;
+}
+/** The key a layer of that page has now. Null: it has no certain place. */
+export const keyNow = (key: string, page: EditedPage) => stepsSince(page).reduce<string | null>((at, step) => at && step.follow(at), key);
+export const placementNow = (placement: string, page: EditedPage) =>
+  stepsSince(page).reduce<string | null>((at, step) => at && step.followPlacement(at), placement);
+
+/**
+ * What a scan shows, by the revision its bytes of each file belong to. A step it
+ * shows gives its keys their meaning, also when a newer edit of the same file is
+ * still on its way. Its changes are stored again only from the newest bytes.
+ * `replaced`: the files the canvas shows older bytes of.
+ */
+export function noteShown(projectId: string | undefined, shown: ReadonlyMap<string, number>, replaced: ReadonlySet<string>): { shows: Unshown[]; stores: Unshown[] } {
+  const before = unshown;
+  unshown = accepted.filter(entry => entry.projectId === projectId && entry.step.files.some(file => (shown.get(file) ?? Infinity) < entry.revision));
+  const isBehind = (step: Unshown) => step.files.some(file => replaced.has(file));
+  const stores = unstored.filter(step => !isBehind(step));
+  unstored = unstored.filter(isBehind);
+  return { shows: before.filter(entry => !unshown.includes(entry)).map(({ step }) => step), stores };
 }
 
 /** Read-only mirror of ensureProp's existing instance owner grammar. Master

@@ -73,6 +73,7 @@ export function makeFakeCtx(overrides: FakeCtxOverrides = {}): ViewportMessageCo
       getClassesFromYjs: vi.fn(() => ''),
       selectArtboard: vi.fn(),
       clearSelection: vi.fn(),
+      addAdditionalSelection: vi.fn(),
       updateBgImagePreview: vi.fn(),
       updateImagePreview: vi.fn(),
       persistGridClasses: vi.fn(),

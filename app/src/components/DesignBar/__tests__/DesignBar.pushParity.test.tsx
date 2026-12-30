@@ -37,7 +37,7 @@ const DOC_INSTANCE = 'el-doc1';
 const DOC_SOURCE = 'src/components/Header.astro';
 const DOC_MARKUP = '<div class="p-4"><h1 class="text-xl">T</h1><p class="text-sm">B</p></div>';
 
-const RELOAD_TITLE = 'Updates available — pull from source';
+const RELOAD_TITLE = 'Updates available in the main component';
 
 const h = vi.hoisted(() => ({
   doc: null as unknown,
@@ -243,7 +243,7 @@ describe('item 1 + 2 — the push report is one shared, specific sentence', () =
     h.selectedKey = DOC_INSTANCE;
     render(<DesignBar />);
 
-    runMenuItem('Push changes to source');
+    runMenuItem('Push changes to main component');
     expect(h.pushed).toHaveLength(1);
     // fdd2d12f: handlePushToSource awaits pushInstanceToSource before reporting.
     await vi.waitFor(() => expect(h.toast.success).toHaveBeenCalledTimes(1));
@@ -261,7 +261,7 @@ describe('item 1 + 2 — the push report is one shared, specific sentence', () =
     h.selectedKey = ROOT_KEY;
     render(<DesignBar />);
 
-    runMenuItem('Push changes to source');
+    runMenuItem('Push changes to main component');
     // item 2: the display name (`Header`, never `Header.astro`). Local's push is async and starts with a loading toast under one id.
     expect(h.toast.loading).toHaveBeenCalledTimes(1);
     expect(h.toast.loading.mock.calls[0][0]).toBe('Pushing 1 change into Header…');

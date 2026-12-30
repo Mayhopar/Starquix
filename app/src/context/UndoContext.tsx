@@ -31,6 +31,7 @@ import {
 import {
   acquireStructuralWrite,
   releaseStructuralWrite,
+  structuralGesturesInFlight,
 } from '@/store/structuralWriteGuard';
 import type { PageData, ElementData, ClassData, LinkAttributes, ImageAttributes, SerializedOverrides } from '@/store/types';
 import { emptyClassData, SLOT_FILL_FIELDS, ELEMENT_OPTIONAL_SNAPSHOT_FIELDS } from '@/store/types';
@@ -46,6 +47,7 @@ import { plainSlotToYMap } from '@/core/collections/yjsAccessors';
 import { getOrphansMap, type OverrideOrphan } from '@/store/overrideOrphans';
 import { stableContext } from '@/utils/stableContext';
 import { acceptProjectEdit } from '@/services/durableEdits/acceptance';
+import { noteEditorDoc, replayedShifts, replayShifts, unshownOf } from '@/services/durableEdits/shiftedChanges';
 import { classCommands, writesSourceClasses } from '@/services/durableEdits/classCommands';
 import { flushDurableSourceWrites } from '@/services/durableEdits/sourceMaterialization';
 import type { MaterializationCommand } from '@/services/durableEdits/types';
@@ -307,6 +309,7 @@ export function UndoProvider({ children }: { children: ReactNode }) {
   const doc = useEditorDoc();
   const [past, setPast, pastRef] = useStack();
   const [future, setFuture, futureRef] = useStack();
+  React.useEffect(() => noteEditorDoc(doc), [doc]);
   const isUndoingRef = React.useRef(false);  // Flag for observers to check during undo/redo
   /** A checkpoint requested by takeSnapshot, consumed by the next gesture commit. */
   const pendingSnapshot = React.useRef<{ snapshot: UndoSnapshot; commit: (snapshot: UndoSnapshot) => void } | undefined>(undefined);
@@ -1094,7 +1097,8 @@ export function UndoProvider({ children }: { children: ReactNode }) {
   const rawWriteRef = React.useRef<Promise<FileWriteResult> | null>(null);
   const runRawFile = useCallback((write: () => Promise<FileWriteResult>) => {
     // A press waiting for a save has not acquired the structural guard yet. Let it replay before a later drag.
-    const turn = priorPressRef.current?.then(acquireStructuralWrite) ?? acquireStructuralWrite();
+    // Quiet: a press waits for it through `rawWriteRef`, which also knows whether it made a step.
+    const turn = priorPressRef.current?.then(() => acquireStructuralWrite('quiet')) ?? acquireStructuralWrite('quiet');
     const pending = turn.then(write).finally(releaseStructuralWrite);
     rawWriteRef.current = pending;
     const clear = () => { if (rawWriteRef.current === pending) rawWriteRef.current = null; };
@@ -1204,7 +1208,7 @@ export function UndoProvider({ children }: { children: ReactNode }) {
     const generationAtLaunch = stackGenerationRef.current;
     const selected = getSelectedKey(), selectionEpoch = getSelectionEpoch(); // at the press
     // Owner 2026-11-10: behind a write in flight it waits its turn — never "busy".
-    await acquireStructuralWrite();
+    await acquireStructuralWrite('quiet');
     const ops = dir === 'undo' ? entry.structuralOp.inverse : entry.structuralOp.forward;
     const allRaw = ops.length > 0 && ops.every((op): op is Extract<StructuralOp, { kind: 'raw-file' }> => op.kind === 'raw-file');
     // task-148: the doc is only needed by the page-delete/page-restore ops
@@ -1262,7 +1266,8 @@ export function UndoProvider({ children }: { children: ReactNode }) {
         commands.push({ kind: 'file-batch', payload: { files: structuredClone(snapshot.fileChanges) } });
       }
       const holdKeys = new Set<string>();
-      accepted = await acceptProjectEdit(doc, { projectId, operationId: `${direction}:${crypto.randomUUID()}`, commands, holdKeys,
+      const shifts = replayedShifts(snapshot.fileChanges), unshown = unshownOf(shifts);
+      accepted = await acceptProjectEdit(doc, { projectId, operationId: `${direction}:${crypto.randomUUID()}`, commands, holdKeys, unshown,
         prepare: async precedingRevision => {
           classCarriers = await prepareSourceClassReplay(projectId, doc, snapshot.sourceClassCarriers, precedingRevision);
           if (snapshot.fileChanges?.length) {
@@ -1278,11 +1283,15 @@ export function UndoProvider({ children }: { children: ReactNode }) {
           reverse.fileChanges = snapshot.fileChanges?.map(file => ({ ...file, beforeSource: file.afterSource, afterSource: file.beforeSource, identityMaps: invertIdentityMaps(file.identityMaps ?? []) }));
           reverse.sourceReplay = snapshot.sourceReplay ? { ...snapshot.sourceReplay, direction: snapshot.sourceReplay.direction === 'before' ? 'after' : 'before' } : undefined;
           const before = reverse.sourceClasses;
+          const putShifted = replayShifts(staged, shifts);
           applySnapshot(snapshot, staged);
+          putShifted();
           for (const [id, carrier] of classCarriers) staged.getMap<string>(SOURCE_CLASS_CARRIERS).set(id, JSON.stringify(carrier));
           const after = createSnapshot(snapshot.scope, staged).sourceClasses;
           for (const key of new Set([...Object.keys(before), ...Object.keys(after)])) {
             if (before[key]?.classes === after[key]?.classes) continue;
+            // Its key went to another layer and back: the files of the step carry the value.
+            if (unshown.some(step => step.touches(key))) continue;
             // A layer that was only clicked is registered with what its file renders: it has no edit to take back.
             // It used to refuse the step ("the original file value is unknown"), and with it every step before it.
             if (!before[key]?.edited && !after[key]?.edited) continue;
@@ -1372,17 +1381,18 @@ export function UndoProvider({ children }: { children: ReactNode }) {
   }, [beginStructuralReplay, replayFile, replayClasses, pastRef, futureRef]);
   const queuePress = useCallback((dir: 'undo' | 'redo') => new Promise<void>((done) => {
     const projectId = doc.getMap('meta').get('projectId') as string | undefined;
-    const raw = rawWriteRef.current;
-    if (!raw && !hasClassEditsInFlight(projectId)) {
+    const raw = rawWriteRef.current, gestures = structuralGesturesInFlight(), generation = stackGenerationRef.current;
+    if (!raw && !gestures && !hasClassEditsInFlight(projectId)) {
       pressesRef.current.push({ dir, done, generation: stackGenerationRef.current });
       runNextPress();
       return;
     }
     // Wait only for edits already started: they carry their own undo steps.
-    void Promise.all([raw, awaitClassEditsInFlight(projectId)]).then(([result, classSaved]) => {
+    void Promise.all([raw, awaitClassEditsInFlight(projectId), gestures]).then(([result, classSaved]) => {
       // A failed save, no-op or new file made no step. Never fall through to an unrelated edit.
       // A refused class edit (guard or acceptance) consumes the press for the same reason.
-      if (!classSaved || (result && (!result.changed || result.created))) { done(); return; }
+      if (!classSaved || (result && (!result.changed || result.created))
+        || (gestures && stackGenerationRef.current === generation)) { done(); return; }
       pressesRef.current.push({ dir, done, generation: stackGenerationRef.current });
       runNextPress();
     }, done);

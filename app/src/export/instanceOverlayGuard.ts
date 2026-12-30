@@ -7,7 +7,7 @@ import {
 import { forEachSourceTextEntry } from '@/store/sourceTextEntries';
 import { readsOverrideProp, type OverrideKind } from '@/utils/propOverrides';
 import { extractOpeningTag } from '@/vite-plugin/ast-updater';
-import { basenameFromAstroSource } from '@/utils/astroAssetPaths';
+import { basenameFromAstroSource, isLayoutFile } from '@/utils/astroAssetPaths';
 
 export type OverlayChange = 'text' | 'style' | 'image' | 'link';
 /** One edit the files can't carry: its canvas key (to select it), the component file, and what kind of change it is. */
@@ -17,10 +17,12 @@ export interface BlockedEdit { key: string; file: string; change: OverlayChange 
 export type BlockedEdits = readonly [BlockedEdit, ...BlockedEdit[]];
 export function instanceOverlayCopy([first, ...rest]: BlockedEdits, verb: 'publish' | 'export'): { title: string; detail: string } {
   const name = basenameFromAstroSource(first.file) ?? first.file; // the Component options heading's name
+  const [push, reset] = isLayoutFile(first.file) // the words of its own menu (DesignBar/InstanceMenu.tsx)
+    ? ['Push changes to source', 'Reset to master'] : ['Push changes to main component', 'Reset all changes'];
   const more = rest.length ? ` (and ${rest.length} more)` : '';
   return {
     title: `Your ${first.change} change to ${name}${more} can't be ${verb}ed yet.`,
-    detail: `It exists only in the editor, so the site would lose it. Select it, then in Component options pick Push changes to source (updates ${name} on every page) or Reset to master.`,
+    detail: `It exists only in the editor, so the site would lose it. Select it, then in Component options pick ${push} (updates ${name} on every page) or ${reset}.`,
   };
 }
 

@@ -12,8 +12,11 @@
  * "what may a user edit?". Unifying them would need a generated artifact with
  * a byte-parity test for ~80 lines of regex.
  */
-import { literalValue } from '../../../../preview-template/src/plugins/sq-prop-fallback.js';
-import { maskSourceText } from './sourceText';
+import { literalValue, parseValueForm } from '../../../../preview-template/src/plugins/sq-prop-fallback.js';
+import { readPropsDecl, scanTemplate, skipJs, splitFrontmatter } from '@/store/seo/astroScan';
+import { camel, cap } from '@/utils/propOverrides';
+import { propsTypes, typesItsProps, withoutSpans } from './instanceProps';
+import { astroPropsRead, identifiersRead, maskSourceText } from './sourceText';
 import { EMPTY_MANIFEST, type Control, type Manifest, type PropSpec } from './types';
 
 /** Props that land in a class attribute or are ours, never user knobs (A13). */
@@ -91,26 +94,51 @@ function controlForType(type: string, tags: Tags, name: string): Control | null 
   return null; // objects, generics, unknown (A6)
 }
 
-/** Tier 2: `interface Props {…}` / `type Props = {…}`. */
-function parseTyped(fm: string): PropSpec[] {
-  const block = fm.match(/(?:interface\s+Props|type\s+Props\s*=)\s*\{([\s\S]*?)\n\}/);
-  if (!block) return [];
-  const out: PropSpec[] = [];
+interface TypedProps {
+  props: PropSpec[];
+  /** The properties without a control of their own, with their type. Hidden: null. */
+  others: Map<string, string | null>;
+  /** Added to another type (`extends X {…}`, `X & {…}`), whose properties are not named here. */
+  added: boolean;
+}
+
+/** A line that is, or goes on with, a remark. */
+const REMARK = /^\s*(\/\*|\*|\/\/)/;
+
+/** Tier 2: `interface Props {…}` / `type Props = {…}`, also added to another type. */
+function parseTyped(fm: string): TypedProps {
+  const out: TypedProps = { props: [], others: new Map(), added: false };
+  const head = /(?:interface\s+Props(\s+extends\s[^{;=]*)?|type\s+Props\s*=(\s*[^{};=]*[&|])?)\s*\{/.exec(fm);
+  if (!head) return out;
+  out.added = !!(head[1] || head[2]);
+  const open = head.index + head[0].length - 1;
+  let body = fm.slice(open + 1, skipJs(fm, open) - 1);
+  // A remark on a line of its own may hold tags; one beside a property is no part of its type.
+  if (body.includes('\n')) body = body.replace(/^([ \t]*\/\*.*?\*\/)[ \t]*(?=\S)/gm, '$1\n');
+  body = body.split('\n').map(line => REMARK.test(line) ? line : maskSourceText(line)).join('\n');
+  // What stands inside an object is no property.
+  for (let before = ''; before !== body;) { before = body; body = body.replace(/\{[^{}]*\}/g, '()'); }
+  body = body.replace(/:\s*\n\s*\|\s*/g, ': ').replace(/\s*\n\s*\|\s*/g, ' | '); // a long list, a choice per line
+  // On one line, as the WordPress import writes it, a function type may hold a comma.
+  const lines = body.includes('\n') ? body.split('\n').flatMap(line => REMARK.test(line) ? line : line.split(/;(?=\s*\w+\??\s*:)/)) : body.replace(/\([^()]*\)/g, '()').split(/[;,]/);
   let pending = '';
-  for (const line of block[1].split('\n')) {
-    if (/^\s*(\/\*|\*|\/\/)/.test(line)) { pending += ` ${line}`; continue; }
-    const m = line.match(/^\s*(\w+)\??\s*:\s*(.+?);?\s*$/);
+  for (const line of lines) {
+    if (REMARK.test(line)) { pending += ` ${line}`; continue; }
+    const m = line.match(/^\s*(\w+)\??\s*:\s*(.+?)\s*[;,]?\s*$/);
     if (!m) { pending = ''; continue; }  // index signatures, blanks, `}`
     const [, name, type] = m;
     const tags = parseTags(pending);
     pending = '';
-    if (tags.hidden || isHidden(name)) continue;
-    const control = controlForType(type, tags, name);
-    if (!control) continue;
-    out.push({ name, label: tags.label ?? humanize(name), control });
+    const hidden = tags.hidden || isHidden(name);
+    const control = hidden ? null : controlForType(type, tags, name);
+    if (control) out.props.push({ name, label: tags.label ?? humanize(name), control });
+    else out.others.set(name, hidden ? null : type);
   }
   return out;
 }
+
+/** A type that is no choice list, whatever stands elsewhere. */
+const PLAIN = /^(?:(?:string|number|boolean|null|undefined)(?:\s*\|\s*|$))+$/;
 
 /** Tier 1: `const { a, b = 'x' } = Astro.props` — names + literal defaults. */
 function parseDestructured(fm: string): PropSpec[] {
@@ -145,15 +173,63 @@ function parseDestructured(fm: string): PropSpec[] {
  */
 export function manifestFromFrontmatter(frontmatter: string): Manifest {
   const typed = parseTyped(frontmatter);
-  if (typed.length > 0) return { props: typed };  // A3: types win
-  const destructured = parseDestructured(frontmatter);
-  return destructured.length > 0 ? { props: destructured } : EMPTY_MANIFEST;
+  if (typed.props.length > 0 && !typed.added) return { props: typed.props };  // A3: types win
+  const own = new Set(typed.props.map(p => p.name));
+  const taken = parseDestructured(frontmatter).filter(p => !own.has(p.name) && typed.others.get(p.name) !== null)
+    .map(p => !typesItsProps(frontmatter) || PLAIN.test(typed.others.get(p.name) ?? '') ? p : { ...p, unsure: true as const });
+  const props = [...typed.props, ...taken];
+  return props.length > 0 ? { props } : EMPTY_MANIFEST;
 }
 
 export function parseComponentManifest(source: string): Manifest {
   const fence = source.match(/^---\r?\n([\s\S]*?)\r?\n---/);
   if (!fence) return EMPTY_MANIFEST;
-  return manifestFromFrontmatter(fence[1]);
+  const manifest = manifestFromFrontmatter(fence[1]);
+  const made = layerProps(source);
+  return made.size ? { props: manifest.props.filter(p => !made.has(p.name)) } : manifest;
+}
+
+/**
+ * The properties a change of a layer's text or image made (utils/propOverrides.ts):
+ * read only as `Astro.props.h2Text ?? …`, on the element they are named after
+ * (`h2Text`, `imgSrc`, `imgAlt`, with a number when the name was taken), or
+ * handed on to a component inside (`<Card h2Text={Astro.props.cardH2Text} />`).
+ * They are reset per layer, so they are no options.
+ */
+function layerProps(source: string): Set<string> {
+  const made = new Set<string>(), read = new Set<string>();
+  const fm = splitFrontmatter(source);
+  if (!fm) return made;
+  const note = (code: string) => { for (const name of [...astroPropsRead(code).names, ...identifiersRead(code)]) read.add(name); };
+  /** `code` (with its braces) as one read of a property that `named` accepts; anything else is an ordinary read. */
+  const take = (code: string, named: (prop: string, fallback?: string) => boolean) => {
+    const form = parseValueForm(code);
+    if (!form || !named(form.prop, form.fallback)) return note(code);
+    made.add(form.prop);
+    note(form.fallback ?? '');
+  };
+  const { tags, code } = scanTemplate(source, fm.templateStart);
+  const elementProp = (tag: string, part: string) => (prop: string, fallback?: string) =>
+    fallback !== undefined && prop.replace(/\d+$/, '') === `${camel(tag)}${part}`;
+  for (const tag of tags) for (const a of tag.attrs) {
+    if (a.kind === 'quoted' || a.kind === 'empty') continue;
+    if (a.kind !== 'expression') { note(a.kind === 'template' ? `\`${a.value}\`` : a.value); continue; }
+    take(`{${a.value}}`, tag.name === 'img' && (a.name === 'src' || a.name === 'alt') ? elementProp('img', cap(a.name))
+      : /^[A-Z]/.test(tag.name) && /(?:Text|Src|Alt)\d*$/.test(a.name) ? prop => new RegExp(`\\w${cap(a.name)}\\d*$`).test(prop) : () => false);
+  }
+  for (const span of code) {
+    const holder = tags.find(t => t.close && t.openEnd <= span.start && t.close.start >= span.end
+      && !source.slice(t.openEnd, span.start).trim() && !source.slice(span.end, t.close.start).trim());
+    take(source.slice(span.start, span.end), holder && /^[a-z]/.test(holder.name) ? elementProp(holder.name, 'Text') : () => false);
+  }
+  // The frontmatter without the declaration of the properties and their destructuring.
+  const cuts = propsTypes(fm.code);
+  const taken = readPropsDecl(source, fm);
+  if (taken) cuts.push({ start: taken.inner.start - fm.codeStart, end: taken.inner.end - fm.codeStart });
+  note(withoutSpans(fm.code, cuts));
+  // Taken out of a spread (`{ h2Text, ...rest }`) is no use of it; a default or a use of the variable is.
+  for (const e of taken?.entries ?? []) if (e.defaultText !== undefined || read.has(e.alias)) read.add(e.key);
+  return new Set([...made].filter(name => !read.has(name)));
 }
 
 /**

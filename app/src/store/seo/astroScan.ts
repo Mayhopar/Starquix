@@ -269,6 +269,12 @@ export function scanTemplate(src: string, from = 0) {
   }
 }
 
+/** The markup of a whole file: what stands above it, between the `---` lines, is not scanned. */
+export const scanFile = (src: string) => scanTemplate(src, splitFrontmatter(src)?.templateStart);
+
+export const endOf = (tag: Tag): number => tag.close?.end ?? tag.openEnd;
+export const spanOf = (tag: Tag): Span => ({ start: tag.start, end: endOf(tag) });
+
 export function attrOf(tag: Tag, name: string): Attr | undefined {
   const lower = name.toLowerCase();
   return tag.attrs.find((a) => a.name.toLowerCase() === lower);

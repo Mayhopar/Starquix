@@ -2,8 +2,8 @@
  * Source-image attribute sync.
  *
  * Observes the `sourceImageAttributes` Yjs map, posts
- * SYNC_IMAGE_ATTR_TO_IFRAME messages, and writes each change through
- * ViteImageWriter immediately (durable acceptance). Write-only sink.
+ * SYNC_IMAGE_ATTR_TO_IFRAME messages, and writes each change that no accepted
+ * edit wrote already through ViteImageWriter immediately (durable acceptance). Write-only sink.
  *
  * Extracted from ClassStoreContext.tsx 2026-05-22 (task-014).
  */
@@ -14,10 +14,12 @@ import { viteImageWriter } from '@/services/ViteImageWriter';
 import { registeredSourceLocation, currentScannedSourceLocation } from '@/utils/sourceLocationKey';
 import type { SourceLocation } from '@/bridge';
 import { isLocalProjectId } from '@/utils/localMode';
+import { isPublishedUnshown } from '@/utils/propOverrides';
 import { requestImageAttrRestore } from '@/components/Canvas/restoreOverrides';
 import { isImageBookkeepingField, isSourceOwnedImageValue, HYDRATE_ORIGIN } from '@/store/sourceOverrideEntries';
 
-import { captureLocalWriteOrigin, type LocalWriteOrigin } from '@/utils/localWriteScope';
+import { overrideWritten } from '@/services/durableEdits/propOverrideCommands';
+import { allowsCrossFileOverrideWrite, captureLocalWriteOrigin, isCrossFileAtOrigin, type LocalWriteOrigin } from '@/utils/localWriteScope';
 import { getActiveSaveProjectId } from '@/services/pendingProjectMutations';
 
 type AttrMap = Map<string, string>;
@@ -87,6 +89,15 @@ export function useSourceImageSync(
     const sourceImageAttributes = doc.getMap('sourceImageAttributes');
     let initial = true;
 
+    /** An instance picture on a page: its accepted edit, undo or redo wrote the prop. Written once more from here,
+     *  it could land after the user's next step. */
+    const carried = (key: string, location: SourceLocation, attribute: string, value: string) => {
+      if (attribute !== 'src' && attribute !== 'alt') return false;
+      const origin = captureLocalWriteOrigin();
+      if (!isCrossFileAtOrigin(origin, location.file) || allowsCrossFileOverrideWrite(origin, location.file)) return false;
+      return isUndoingOrRedoing() || (projectId !== null && overrideWritten(projectId, attribute, key, value));
+    };
+
     const sync = (_events?: unknown, tr?: Y.Transaction) => {
       // A scan seed or a cache restore is not a gesture — painting it is enough.
       const hydrating = tr?.origin === HYDRATE_ORIGIN;
@@ -107,6 +118,7 @@ export function useSourceImageSync(
       const prev = prevAttributesRef.current;
 
       current.forEach((attrMap, key) => {
+        if (isPublishedUnshown(key)) return;
         // A coordinate key is only an index. A NEW gesture names the element
         // of the current admitted scan; a registration retained on the same key
         // (e.g. a class edit made when another element sat there) projects to
@@ -137,7 +149,7 @@ export function useSourceImageSync(
           // The accepted file command already owns this exact value, including
           // snapshot replay. Keep preview publication, but never accept it twice.
           const replayingOwnedValue = isUndoingOrRedoing() && prevOwnedAttributesRef.current.get(key)?.has(attribute);
-          if (!owned.get(key)?.has(attribute) && !replayingOwnedValue && !hydrating) {
+          if (!owned.get(key)?.has(attribute) && !replayingOwnedValue && !hydrating && !carried(key, sourceLocation, attribute, value)) {
             queue.markDirty(key, sourceLocation, attribute, value, initial);
           }
         });
@@ -152,15 +164,11 @@ export function useSourceImageSync(
       // captured before it applied the first override (bridge
       // handleRestoreOriginalImageAttributes).
       if (isUndoingOrRedoing()) {
-        const removed: { key: string; kind: 'image' }[] = [];
+        // The page prop of an instance picture is the undo step's own (store/durableDispatch.ts): a second write
+        // here could only guess what to take off, and took the card's title along with its description.
         prev.forEach((attrMap, key) => {
-          if (current.has(key)) return;
-          requestImageAttrRestore({ key, attributes: Array.from(attrMap.keys()) });
-          removed.push({ key, kind: 'image' });
+          if (!current.has(key) && !isPublishedUnshown(key)) requestImageAttrRestore({ key, attributes: Array.from(attrMap.keys()) });
         });
-        // An instance <img> override also lives in files as a page prop.
-        if (removed.length) void import('@/services/durableEdits/propOverrideCommands').then(m => m.dropPropOverrides(removed))
-          .catch(error => console.error('[overrides] page prop not dropped on undo', error));
       }
 
       prevAttributesRef.current = current;

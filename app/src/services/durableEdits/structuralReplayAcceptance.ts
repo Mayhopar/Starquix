@@ -26,7 +26,7 @@ export async function acceptStructuralReplay(doc: Y.Doc, input: StructuralOp[], 
     // conversion inside a component); its undo/redo crosses the same way.
     if (!masterWrite && sourceFiles.some(file => file.identityMaps?.length && foreign(file.file))) throw new Error('Structural replay belongs to another surface');
     return acceptFileChanges(`wc://${projectId}`, sourceFiles.map(file => direction === 'before'
-      ? { ...file, beforeSource: file.afterSource, afterSource: file.beforeSource, identityMaps: invertIdentityMaps(file.identityMaps ?? []) } : file), doc);
+      ? { ...file, beforeSource: file.afterSource, afterSource: file.beforeSource, identityMaps: invertIdentityMaps(file.identityMaps ?? []) } : file), doc, undefined, undefined, { shifts: 'replay' });
   }
   const operations = structuredClone(input);
   if (sourceSteps?.length || operations.some(op => op.kind.startsWith('page-') || op.kind === 'content-body')) {
@@ -103,7 +103,7 @@ export async function acceptStructuralReplay(doc: Y.Doc, input: StructuralOp[], 
     return [...files.values()];
     }, doc, staged => {
       for (const action of actions) if (!applyCommand(staged, action)) throw new Error(`Page replay refused: ${action.type}`);
-    });
+    }, undefined, { shifts: 'replay' });
   }
   const projectId = doc.getMap('meta').get('projectId') as string;
   const gesture = prepareSourceGesture(projectId, [], origin);

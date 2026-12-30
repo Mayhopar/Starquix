@@ -4,7 +4,7 @@
  * Mouse, keyboard, and wheel event handlers for design mode.
  * Click detection, hover tracking, drag initiation.
  */
-import { BARE_SHORTCUT_KEYS, SHIFTED_SHORTCUT_CODE, COMBO_SHORTCUT_KEYS } from '../globalShortcuts.ts';
+import { BARE_SHORTCUT_KEYS, SHIFTED_SHORTCUT_CODE, COMBO_SHORTCUT_KEYS, ALT_COMBO_SHORTCUT_CODES } from '../globalShortcuts.ts';
 import { shortcutKey } from '../shortcutKey.js';
 
 export const BRIDGE_EVENTS = `
@@ -13,6 +13,7 @@ export const BRIDGE_EVENTS = `
   var SQ_BARE_SHORTCUT_KEYS = ${JSON.stringify(BARE_SHORTCUT_KEYS)};
   var SQ_SHIFTED_SHORTCUT_CODE = ${JSON.stringify(SHIFTED_SHORTCUT_CODE)};
   var SQ_COMBO_SHORTCUT_KEYS = ${JSON.stringify(COMBO_SHORTCUT_KEYS)};
+  var SQ_ALT_COMBO_SHORTCUT_CODES = ${JSON.stringify(ALT_COMBO_SHORTCUT_CODES)};
   // bridge/shortcutKey.js verbatim: the frame reads a key exactly as the editor does.
   var sqShortcutKey = ${shortcutKey};
 
@@ -89,7 +90,9 @@ export const BRIDGE_EVENTS = `
 
     // Prevent default for forwardable keys and the combos the editor handles;
     // any other combo (⌘W, ⌘Q, ⌘M, ⌘,) still reaches the app menu.
-    if (isForwardableKey || (hasModifier && SQ_COMBO_SHORTCUT_KEYS.indexOf(sqShortcutKey(event)) !== -1)) {
+    var isAltCombo = event.metaKey !== event.ctrlKey && event.altKey && !event.shiftKey &&
+      SQ_ALT_COMBO_SHORTCUT_CODES.indexOf(event.code) !== -1;
+    if (isForwardableKey || isAltCombo || (hasModifier && SQ_COMBO_SHORTCUT_KEYS.indexOf(sqShortcutKey(event)) !== -1)) {
       event.preventDefault();
     }
   };
@@ -370,11 +373,13 @@ export const BRIDGE_EVENTS = `
 
       // A ⌘D copy painted before its write lands has no real key for ~70 ms;
       // selecting it pinned a temporary key every later edit refused ("not
-      // saved", 2026-11-08). Ignore the click — the pending selection moves
-      // to the copy the moment its key lands.
-      if (event.target && event.target.closest && event.target.closest('[data-sq-predicted],[data-sq-insert-placeholder]')) {
+      // saved", 2026-11-08). Report the copy's place in the file: the editor
+      // lets go of the old selection now and selects the copy once its key lands.
+      var unlanded = event.target && event.target.closest && event.target.closest('[data-sq-predicted],[data-sq-insert-placeholder]');
+      if (unlanded) {
         event.preventDefault();
         event.stopPropagation();
+        if (unlanded._sqPlace && !event.shiftKey) this.sendToParent({ type: 'PREDICTED_COPY_CLICK', payload: unlanded._sqPlace });
         return;
       }
 

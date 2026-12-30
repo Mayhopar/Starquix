@@ -129,10 +129,10 @@ describe('text entry inside the preview keeps its keystrokes', () => {
 describe('the frame reads keys as the editor does (#24) and leaves the app menu its own shortcuts (#42)', () => {
   beforeEach(() => resetHarnessDom());
 
-  function keydown(init: KeyboardEventInit) {
+  function keydown(init: KeyboardEventInit, target: EventTarget = document.body) {
     const bridge = mount();
     const event = new KeyboardEvent('keydown', { bubbles: true, cancelable: true, ...init });
-    Object.defineProperty(event, 'target', { value: document.body });
+    Object.defineProperty(event, 'target', { value: target });
     bridge.handleKeyDown(event);
     const sent = (bridge.sendToParent as ReturnType<typeof vi.fn>).mock.calls.filter((c) => c[0].type === 'KEYBOARD_EVENT');
     return { prevented: event.defaultPrevented, forwarded: sent.length };
@@ -163,5 +163,35 @@ describe('the frame reads keys as the editor does (#24) and leaves the app menu 
     expect(keydown({ key: 'я', code: 'KeyZ', ctrlKey: true }).prevented).toBe(true);
     expect(keydown({ key: 'z', code: 'KeyW', metaKey: true }).prevented).toBe(true);
     expect(keydown({ key: 'Z', code: 'KeyZ', metaKey: true }).prevented).toBe(true);
+  });
+
+  // Detach instance and Create component: ⌥ changes the letter typed, so the key's place counts.
+  it.each([
+    ['⌥⌘K', { key: '˚', code: 'KeyK', metaKey: true, altKey: true }],
+    ['⌥⌘B', { key: '∫', code: 'KeyB', metaKey: true, altKey: true }],
+    ['Ctrl+Alt+B', { key: 'b', code: 'KeyB', ctrlKey: true, altKey: true }],
+    ['Ctrl+Alt+B on a Russian layout', { key: 'и', code: 'KeyB', ctrlKey: true, altKey: true }],
+  ])('takes %s, once', (_name, init) => {
+    expect(keydown(init)).toEqual({ prevented: true, forwarded: 1 });
+  });
+
+  // Not shortcuts of the editor: handed on like any combo, never stopped.
+  it.each([
+    ['⌘B', { key: 'b', code: 'KeyB', metaKey: true }],
+    ['Ctrl+B', { key: 'b', code: 'KeyB', ctrlKey: true }],
+    ['⇧⌘B', { key: 'b', code: 'KeyB', metaKey: true, shiftKey: true }],
+    ['⌥⇧⌘B', { key: 'ı', code: 'KeyB', metaKey: true, altKey: true, shiftKey: true }],
+    ['Ctrl+Alt+Shift+B', { key: 'B', code: 'KeyB', ctrlKey: true, altKey: true, shiftKey: true }],
+    ['⌥⌘ with a b typed by another key', { key: 'b', code: 'KeyN', metaKey: true, altKey: true }],
+  ])('leaves %s as it was', (_name, init) => {
+    expect(keydown(init)).toEqual({ prevented: false, forwarded: 1 });
+  });
+
+  it('leaves ⌥⌘B, Ctrl+Alt+B and ⌘B alone while text is edited', () => {
+    const text = document.createElement('div');
+    Object.defineProperty(text, 'isContentEditable', { value: true });
+    for (const init of [{ metaKey: true, altKey: true }, { ctrlKey: true, altKey: true }, { metaKey: true }]) {
+      expect(keydown({ key: 'b', code: 'KeyB', ...init }, text)).toEqual({ prevented: false, forwarded: 0 });
+    }
   });
 });

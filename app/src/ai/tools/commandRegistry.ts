@@ -345,7 +345,7 @@ const instanceCommands = {
     schema: z.object({
       instanceId: z.string().describe('Component instance element ID'),
     }),
-    description: 'Reset a component instance to its master source — discards local overrides AND adopts the latest source (same as the editor\'s "Reset to master" / ↻ pull).',
+    description: 'Reset all changes of a component instance — discards local overrides AND adopts the latest main component (same as the editor\'s "Reset all changes" / ↻).',
     category: 'instance' as const,
   },
 

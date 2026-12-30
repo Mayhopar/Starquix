@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { planMoveLayer, moveOffsetClasses, readOffset, splitPlace, withOffset } from '../componentPageLayout';
-import { planMakeComponentFromSource, planDetachComponent } from '../componentPage';
+import { planMakeComponentFromSource } from '../componentPage';
 
 const PAGE = 'src/component-pages/Page1.astro';
 
@@ -54,15 +54,6 @@ describe('Create component keeps the place on the page', () => {
       .toBe('---\nconst { class: className } = Astro.props;\n---\n<p class:list={["w-[269px] h-[101px]", className]}>Type here</p>\n');
     expect(plan.files.find(f => f.file === PAGE)!.afterSource)
       .toBe("---\n// @sq-main P\nimport P from '../components/P.astro';\n---\n<P class=\"absolute left-[40px] top-[60px]\" />\n");
-  });
-  it('detach returns the page bytes, place included', () => {
-    const plan = make();
-    const detached = planDetachComponent({
-      pageFile: PAGE, pageSource: plan.files.find(f => f.file === PAGE)!.afterSource!,
-      componentName: plan.componentName, componentPath: plan.componentPath,
-      componentSource: plan.files.find(f => f.file === plan.componentPath)!.afterSource!, importedElsewhere: false,
-    });
-    expect(detached.files.find(f => f.file === PAGE)!.afterSource).toBe(page);
   });
   it('gives a root without classes a forwarded class list too', () => {
     const plan = planMakeComponentFromSource({ pageFile: PAGE, pageSource: '---\n---\n<p>Hi</p>\n', existingNames: [], line: 3, column: 1 });

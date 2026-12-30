@@ -50,7 +50,7 @@ export async function bindLocalField({ loc, tagName, field, fieldType, dateForma
       return { ok: false, reason: detail };
     }
     if (after === before) return { ok: true };
-    return commitWholeLocalFile({ file: at.file, before, after, pushUndo, failure: 'Could not bind the field', origin });
+    return await commitWholeLocalFile({ file: at.file, before, after, pushUndo, failure: 'Could not bind the field', origin });
   } finally {
     releaseStructuralWrite();
   }

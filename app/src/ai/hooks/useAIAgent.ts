@@ -768,7 +768,7 @@ export function formatToolCallAction(toolName: string, args: Record<string, unkn
       return `Unbinding blog slot ${args.slotKey}`;
     // Instances
     case 'reset_instance':
-      return `Resetting instance ${args.instanceId} to master`;
+      return `Resetting all changes of instance ${args.instanceId}`;
     case 'make_component':
       return `Making a component from ${args.key}`;
     case 'create_component':
@@ -780,7 +780,7 @@ export function formatToolCallAction(toolName: string, args: Record<string, unkn
     case 'place_component_instance':
       return `Placing component ${args.componentPath}`;
     case 'push_instance_to_source':
-      return `Pushing ${args.instanceId} to source`;
+      return `Pushing changes of ${args.instanceId} to the main component`;
     // Layouts
     case 'read_layouts':
       return `Reading available layouts`;

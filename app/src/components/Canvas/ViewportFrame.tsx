@@ -89,7 +89,7 @@ import type {
   KeyedRect,
 } from '@/bridge';
 import toast from 'react-hot-toast';
-import { getLocalPageFile } from '@/utils/localPageSync';
+import { getLocalPageFile, getLocalScreenPageFile } from '@/utils/localPageSync';
 import { resolveLocalUsageTarget } from '@/utils/localUsageTarget';
 import { moveLayerOnComponentPage, moveOffsetClasses, readOffset } from '@/services/durableEdits/componentPageLayout';
 import { dragOffsetStore } from './dragOffsetStore';
@@ -335,6 +335,7 @@ export function ViewportFrame({ breakpoint, scale = 1, isDragging = false, isDra
     artboardSelected,
     selectArtboard,
     clearSelection,
+    addAdditionalSelection,
     setSelectionDocScope,
     selectedKey,
     selectedElementId,
@@ -2196,6 +2197,7 @@ export function ViewportFrame({ breakpoint, scale = 1, isDragging = false, isDra
       getClassesFromYjs,
       selectArtboard: () => { if (hasArtboard && !isPreview) selectArtboard(); },
       clearSelection,
+      addAdditionalSelection,
       updateBgImagePreview,
       updateImagePreview,
       persistGridClasses,
@@ -2370,7 +2372,7 @@ export function ViewportFrame({ breakpoint, scale = 1, isDragging = false, isDra
   const selectedVariant: SelectionVariant = useMemo(() => {
     if (!selectedKey) return yjsSelectedVariant;
     const scanned = scannedElements.find(se => se.key === selectedKey);
-    return selectionVariantOf(yjsSelectedVariant, scanned?.tagName);
+    return selectionVariantOf(yjsSelectedVariant, selectedKey, scanned, getLocalScreenPageFile());
   }, [selectedKey, scannedElements, yjsSelectedVariant]);
 
   // Derive selected cell info once for both SelectionOverlay and GridOverlay

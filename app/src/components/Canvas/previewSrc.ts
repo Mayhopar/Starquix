@@ -1,6 +1,7 @@
 import type * as Y from 'yjs';
 import type { LocalInstanceLite } from '@/hooks/useLocalInstance';
 import { forEachEditedSourceClassEntry } from '@/store/sourceOverrideEntries';
+import { isUnshown } from '@/utils/propOverrides';
 
 /**
  * LOCAL MODE ONLY — the edited source-class overrides as a URL fragment.
@@ -24,6 +25,7 @@ export function localOverridesFragment(doc: Y.Doc): string {
   const overrides: Record<string, string> = {};
   let count = 0;
   forEachEditedSourceClassEntry(doc, ({ key, classes }) => {
+    if (isUnshown(key)) return;
     overrides[key] = classes;
     count++;
   });

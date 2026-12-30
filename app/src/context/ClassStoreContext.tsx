@@ -30,6 +30,7 @@ import { getOriginalClassesFromMarkup } from '@/utils/markupQuery';
 export { getOriginalAttributeFromMarkup, getOriginalAttributeOrWarn } from '@/utils/staticMarkup';
 import { viteClassWriter } from '@/services/ViteClassWriter';
 import { useSourceImageSync } from '@/hooks/useSourceImageSync';
+import { isPublishedUnshown, keyNow } from '@/utils/propOverrides';
 import { selectProjectId } from '@/store/selectors';
 import { useClassPersistenceQueue } from './hooks/useClassPersistenceQueue';
 import { acceptProjectEdit } from '@/services/durableEdits/acceptance';
@@ -60,6 +61,7 @@ import { pm, probeClassWrites } from '@/utils/probeMark';
 import { clearIntentProject, dropClassIntent, intentOfOrigin, noteClassIntent, notePaintedKey, registerIntentOp, reserveIntentSeq,
   type IntentEntry } from '@/services/classIntents';
 import type { ClassIntentTag } from '@/bridge/types';
+import { storeUnderKeysOfNow } from '@/services/durableEdits/shiftedChanges';
 import { trackClassEdit } from '@/services/inFlightClassEdits';
 import { stashClear, stashPut } from '@/services/gestureStash';
 import { useGestureStashReplay } from './hooks/useGestureStashReplay';
@@ -336,7 +338,7 @@ export const ClassStoreProvider: React.FC<ClassStoreProviderProps> = ({
         // every key this transaction touched.
         for (const key of editedKeys) clearPendingWrite('classes', key);
         Object.keys(prev).forEach(key => {
-          if (!next[key]) {
+          if (!next[key] && !isPublishedUnshown(key)) {
             clearPendingWrite('classes', key);
             const originalClasses = initialClassesRef.current[key] ?? '';
             const sourceLocation = prev[key].sourceLocation;
@@ -356,7 +358,7 @@ export const ClassStoreProvider: React.FC<ClassStoreProviderProps> = ({
       setState(visible);
 
       // Sync edited keys to iframe
-      editedKeys.forEach(key => {
+      editedKeys.filter(key => !isPublishedUnshown(key)).forEach(key => {
         const entry = next[key];
         if (entry) {
           const target = projectId ? captureSourceClassTarget(projectId, key) : undefined;
@@ -563,11 +565,13 @@ export const ClassStoreProvider: React.FC<ClassStoreProviderProps> = ({
     const commands: MaterializationCommand[] = [];
     // The keys whose value is carried by a source file once their row materializes: the canvas holds them until then.
     const holdKeys = new Set<string>();
+    /** Another copy has just moved these: they are stored under the keys they have now. */
+    const unshownKeys = new Set<string>();
     let sourceSnapshot: MutationSnapshot | undefined;
     let commitSnapshot: () => void = () => {};
     try {
       if (!projectId) throw new Error('Project storage is not ready');
-      await acceptProjectEdit(doc, { projectId, operationId, commands, holdKeys, intentSeq: seq,
+      await acceptProjectEdit(doc, { projectId, operationId, commands, holdKeys, unshownKeys, intentSeq: seq,
         // Only a single edit supersedes an older un-started one of the same key and origin: a group covers several keys, so an
         // older slot is never fully replaced by it. A guarded edit is never superseded: a detached gesture must not
         // disappear behind a later edit.
@@ -601,6 +605,7 @@ export const ClassStoreProvider: React.FC<ClassStoreProviderProps> = ({
             sourceSnapshot?.stage(staged);
             commitSnapshot = () => commitMutationSnapshot(sourceSnapshot);
           } else commitSnapshot = takeSnapshot(undefined, 'UPDATE_SOURCE_CLASSES', true) || (() => {});
+          const store = storeUnderKeysOfNow(staged, members.flatMap(m => m.propTarget ? [{ key: m.key, page: m.propTarget.page }] : []), unshownKeys);
           for (const m of members) {
             const { key, safeClasses, sourceLocation, propTarget, preparedTarget } = m;
             try {
@@ -632,7 +637,13 @@ export const ClassStoreProvider: React.FC<ClassStoreProviderProps> = ({
               }
             } catch (error) { throw named(m, error); }
           }
+          store();
         } });
+      // The next page gives the key it was painted under to another copy: no hold may stay on it.
+      for (const m of members) if (m.propTarget?.page && keyNow(m.key, m.propTarget.page) !== m.key && dropClassIntent(projectId, m.key, seq.seq).current) {
+        window.postMessage({ type: 'SYNC_CLASSES_TO_IFRAME', payload: { key: m.key, classes: m.safeClasses, sourceLocation: m.sourceLocation, draft: true,
+          intent: { ...reserveIntentSeq(), hold: false } } }, '*');
+      }
       for (const m of members) pm('cls:accepted', () => ({ key: m.key.slice(-14), typed: m.safeClasses.slice(-60), doc: String(doc.getMap<Y.Map<unknown>>('sourceClasses').get(m.key)?.get('classes')).slice(-60) }));
       // Several members in one file are consecutive steps (S0→S1→…→Sn); undo checks ONE baseline
       // per file, so attach one change per file: first before, last after, identity maps in order

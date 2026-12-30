@@ -548,6 +548,31 @@ describe('local pending selection (task-133)', () => {
     } finally { setActiveSaveProjectId(null); }
   });
 
+  it('several places: the first is selected, the others join it; a click meanwhile wins', async () => {
+    const { setActiveSaveProjectId } = await import('@/services/pendingProjectMutations');
+    const { setLocalPendingSelection, getSelectionEpoch, noteSelectionChanged } = await import('@/utils/localPendingSelection');
+    setActiveSaveProjectId('browser_places');
+    try {
+      const doc = new Y.Doc(); doc.getMap('meta').set('projectId', 'browser_places');
+      const at = (line: number, column: number) => ({ file: FILE, line, column });
+      const scan = [at(3, 1), at(12, 5), at(12, 20)].map(l => el(`${FILE}:${l.line}:${l.column}`, null, { sourceLocation: l }));
+      const wait = () => setLocalPendingSelection(FILE, 12, getSelectionEpoch(), [at(12, 20), at(3, 1)]);
+      wait();
+      const ctx = makeFakeCtx({ env: { doc } });
+      handleElementsScanned(ctx, { elements: scan });
+      await new Promise(r => setTimeout(r, 0));
+      expect(vi.mocked(ctx.refs.selectInContext.current).mock.calls.map(c => c[0])).toEqual([`${FILE}:12:20`]);
+      expect(vi.mocked(ctx.actions.addAdditionalSelection).mock.calls).toEqual([[{ key: `${FILE}:3:1`, elementId: null }]]);
+      wait();
+      const clicked = makeFakeCtx({ env: { doc } });
+      handleElementsScanned(clicked, { elements: scan });
+      noteSelectionChanged();
+      await new Promise(r => setTimeout(r, 0));
+      expect(clicked.refs.selectInContext.current).not.toHaveBeenCalled();
+      expect(clicked.actions.addAdditionalSelection).not.toHaveBeenCalled();
+    } finally { setActiveSaveProjectId(null); }
+  });
+
   it('survives a scan that does not cover the file', async () => {
     const { setLocalPendingSelection, peekLocalPendingSelection } = await import('@/utils/localPendingSelection');
     setLocalPendingSelection(FILE, 12);

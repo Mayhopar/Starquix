@@ -2,7 +2,7 @@
  * task-207 Task 4: manifest → controls. F-rows of the ledger.
  */
 import { describe, it, expect, vi } from 'vitest';
-import { render, screen, fireEvent } from '@testing-library/react';
+import { cleanup, render, screen, fireEvent } from '@testing-library/react';
 import { ComponentSettingsBlock } from '../ComponentSettingsBlock';
 import type { Manifest } from '@/core/manifest/types';
 
@@ -139,5 +139,57 @@ describe('ComponentSettingsBlock', () => {
         readOnly={false} onChange={vi.fn()} />,
     );
     expect(container.firstChild).toBeNull();
+  });
+});
+
+describe('resetting one option', () => {
+  const OPTIONS: Manifest = {
+    props: [
+      { name: 'size', label: 'Size', control: { kind: 'enum', values: ['S', 'L'] } },
+      { name: 'cols', label: 'Cols', control: { kind: 'enum', values: [1, 2, 3, 4, 5, 6, 7] } },
+      { name: 'icon', label: 'Icon', control: { kind: 'boolean' } },
+      { name: 'label', label: 'Label', control: { kind: 'text' } },
+      { name: 'count', label: 'Count', control: { kind: 'number', unit: 'px' } },
+    ],
+  };
+  const all = new Set(OPTIONS.props.map(p => p.name));
+  const resets = () => screen.queryAllByRole('button', { name: /^Reset / }).map(b => b.getAttribute('aria-label'));
+
+  it('stands beside each changed option and nowhere else', () => {
+    setup({ manifest: OPTIONS, onReset: vi.fn(), changed: new Set(['size']) });
+    expect(resets()).toEqual(['Reset Size']);
+  });
+  it('is there for every kind of option', () => {
+    setup({ manifest: OPTIONS, onReset: vi.fn(), changed: all });
+    expect(resets()).toEqual(['Reset Size', 'Reset Cols', 'Reset Icon', 'Reset Label', 'Reset Count']);
+  });
+  it('a click takes back that one, once', () => {
+    const onReset = vi.fn();
+    const onChange = setup({ manifest: OPTIONS, onReset, changed: all });
+    fireEvent.click(screen.getByRole('button', { name: 'Reset Size' }));
+    expect(onReset.mock.calls).toEqual([['size']]);
+    expect(onChange).not.toHaveBeenCalled();
+  });
+  it('is absent for an option set in code, in a read-only panel, and where nobody asks for it', () => {
+    setup({ manifest: OPTIONS, onReset: vi.fn(), changed: all, locked: new Set(['size']) });
+    expect(resets()).not.toContain('Reset Size');
+    cleanup();
+    setup({ manifest: OPTIONS, onReset: vi.fn(), changed: all, readOnly: true });
+    expect(resets()).toEqual([]);
+    cleanup();
+    setup({ manifest: OPTIONS });
+    expect(resets()).toEqual([]);
+  });
+  it('a press keeps the focus in its own half-typed field, which would otherwise be written first', () => {
+    setup({ manifest: OPTIONS, onReset: vi.fn(), changed: all });
+    fireEvent.change(screen.getByLabelText('Label'), { target: { value: 'Half' } });
+    expect(fireEvent.mouseDown(screen.getByRole('button', { name: 'Reset Label' }))).toBe(false);
+    expect(fireEvent.mouseDown(screen.getByRole('button', { name: 'Reset Size' }))).toBe(true);
+  });
+  it('keepEmptyText: a cleared text field stays empty instead of going back to the default', () => {
+    const onChange = setup({ manifest: OPTIONS, values: { label: 'Buy' }, keepEmptyText: true });
+    fireEvent.change(screen.getByLabelText('Label'), { target: { value: '' } });
+    fireEvent.blur(screen.getByLabelText('Label'));
+    expect(onChange.mock.calls).toEqual([['label', '']]);
   });
 });

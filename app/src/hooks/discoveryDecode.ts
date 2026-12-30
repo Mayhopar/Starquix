@@ -22,6 +22,7 @@ export const decodeComponents = (value: unknown): ScannedComponent[] => list(val
   && (c.defaultChildren === undefined || Array.isArray(c.defaultChildren) && c.defaultChildren.every(child =>
     record(child) && typeof child.name === 'string' && (child.slotName === undefined || typeof child.slotName === 'string')))
   && (c.componentPage === undefined || typeof c.componentPage === 'boolean')
+  && (c.deleted === undefined || typeof c.deleted === 'boolean')
   && (c.components === undefined || strings(c.components)));
 export const decodeLayouts = (value: unknown): ScannedLayout[] => list(value, l =>
   ['name', 'path', 'absolutePath', 'frontmatter', 'body'].every(key => typeof l[key] === 'string')

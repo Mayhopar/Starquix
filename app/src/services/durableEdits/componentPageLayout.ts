@@ -112,7 +112,7 @@ export function literalClass(tag: string): string | null {
   return tag.match(LITERAL_CLASS)?.[2] ?? '';
 }
 
-const offsetOf = (source: string, loc: Pick<SourceLocation, 'line' | 'column'>) =>
+export const offsetOf = (source: string, loc: Pick<SourceLocation, 'line' | 'column'>) =>
   source.split('\n').slice(0, loc.line - 1).reduce((n, line) => n + line.length + 1, 0) + loc.column - 1;
 
 /** Replace the opening tag at `location` with `next(tag)`. Pure. */

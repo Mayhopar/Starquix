@@ -10,7 +10,7 @@
  * A forwarded key arrives as a SYNTHETIC keydown re-dispatched on document
  * (handleKeyboardEvent), which is exactly what `press()` simulates here.
  */
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { renderHook } from '@testing-library/react';
 import * as Y from 'yjs';
 import { useKeyboardShortcuts } from '../useKeyboardShortcuts';
@@ -20,6 +20,7 @@ import {
   BREAKPOINT_SHORTCUT_KEYS,
   SHIFTED_SHORTCUT_CODE,
   COMBO_SHORTCUT_KEYS,
+  ALT_COMBO_SHORTCUT_CODES,
 } from '@/bridge/globalShortcuts';
 import type { DrawTool } from '@/context/ToolContext';
 
@@ -106,8 +107,8 @@ describe('every forwarded bare shortcut is handled by the parent', () => {
 });
 
 /**
- * The bridge preventDefaults exactly COMBO_SHORTCUT_KEYS in the frame (anything else is the app menu's, #42); this
- * side proves the parent really takes each one, so a handled combo can't lose its key to the menu.
+ * The bridge preventDefaults COMBO_SHORTCUT_KEYS and ALT_COMBO_SHORTCUT_CODES in the frame
+ * (anything else is the app menu's, #42); this side proves the parent really takes each one, so a handled combo can't lose its key to the menu.
  */
 describe('every combo the bridge takes in the frame is handled by the parent', () => {
   beforeEach(() => {
@@ -120,5 +121,18 @@ describe('every combo the bridge takes in the frame is handled by the parent', (
     const event = new KeyboardEvent('keydown', { key, ctrlKey: true, bubbles: true, cancelable: true });
     document.dispatchEvent(event);
     expect(event.defaultPrevented).toBe(true);
+  });
+
+  describe.each([['a Mac', 'MacIntel', { metaKey: true }], ['Windows', 'Win32', { ctrlKey: true }]])('with ⌥/Alt on %s', (_name, platform, modifier) => {
+    const original = navigator.platform;
+    beforeEach(() => { Object.defineProperty(navigator, 'platform', { value: platform, configurable: true }); });
+    afterEach(() => { Object.defineProperty(navigator, 'platform', { value: original, configurable: true }); });
+
+    it.each(ALT_COMBO_SHORTCUT_CODES)('%s', (code) => {
+      renderHook(() => useKeyboardShortcuts());
+      const event = new KeyboardEvent('keydown', { key: '∫', code, altKey: true, ...modifier, bubbles: true, cancelable: true });
+      document.dispatchEvent(event);
+      expect(event.defaultPrevented).toBe(true);
+    });
   });
 });

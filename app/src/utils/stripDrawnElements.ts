@@ -71,7 +71,7 @@ export function stripDrawnElements(content: string, onRemove?: (before: string, 
     if (openEnd === -1) break;
     const openTag = out.slice(tagStart, openEnd + 1);
     const nameMatch = /^<\s*([a-zA-Z][a-zA-Z0-9-]*)/.exec(openTag);
-    const tagName = nameMatch ? nameMatch[1].toLowerCase() : '';
+    const tagName = nameMatch ? nameMatch[1] : '';
     const selfClosing = /\/\s*>$/.test(openTag) || DRAWN_VOID_ELEMENTS.has(tagName);
     let spanEnd: number;
     if (selfClosing || !tagName) {

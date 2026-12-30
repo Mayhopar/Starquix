@@ -4,7 +4,9 @@
  * services/durableEdits/propOverrideCommands.ts (acceptComponentProp).
  */
 import { astroPropsRead, identifiersRead, maskSourceText } from './sourceText';
+import type { Manifest } from './types';
 import type { SourceLocation } from '@/store/types';
+import { skipJs, splitFrontmatter, type Span } from '@/store/seo/astroScan';
 import { readOpeningTag } from '@/vite-plugin/ast-updater';
 import { openingTagAttributes } from '../../../../preview-template/src/plugins/sq-image-fill.js';
 import { literalValue } from '../../../../preview-template/src/plugins/sq-prop-fallback.js';
@@ -40,6 +42,42 @@ export function readTagProps(source: string, usage: SourceLocation): TagProps {
   return out;
 }
 
+/**
+ * THE rule of a "changed" option: the tag passes a plain value that differs from
+ * the default the component states. An on/off option without a default has Off;
+ * any other without a known default has nothing to go back to. An option set in
+ * code, and all of a tag with a spread, are out.
+ */
+export function changedOptions(manifest: Manifest, defaults: Readonly<Record<string, SettingValue>>, tag: TagProps): Set<string> {
+  if (tag.spread) return new Set();
+  return new Set(manifest.props.filter(({ name, control }) => {
+    if (!(name in tag.values) || tag.code.has(name)) return false;
+    const onOff = control.kind === 'boolean';
+    const usual = name in defaults ? defaults[name] : onOff ? false : undefined;
+    // `count="3"` and `count={3}` show the same; `wide="false"` is not Off.
+    return usual !== undefined && (onOff ? tag.values[name] !== usual : String(tag.values[name]) !== String(usual));
+  }).map(p => p.name));
+}
+
+/** Only a component that types its `Props` shows options. */
+export const typesItsProps = (source: string): boolean => /(?:interface\s+Props\b|type\s+Props\s*=)/.test(source);
+
+/** Where frontmatter code declares its `Props`, also with braces inside or added to another type (`X & { … }`). */
+export const propsTypes = (code: string): Span[] =>
+  [...maskSourceText(code, true).matchAll(/\b(?:interface\s+Props\b[^{]*|type\s+Props\s*=\s*(?:[^{};=]*[&|]\s*)?)\{/g)]
+    .map(m => ({ start: m.index, end: skipJs(code, m.index + m[0].length - 1) }));
+
+/** `code` without these spans, which do not overlap. */
+export const withoutSpans = (code: string, spans: readonly Span[]): string =>
+  [...spans].sort((a, b) => b.start - a.start).reduce((rest, s) => rest.slice(0, s.start) + rest.slice(s.end), code);
+
+/** The changed options "Reset all changes" takes back: text, number and on/off. Every choice list stays, variants
+ *  among them, and so does an option that may be one. */
+export function resettableOptions(manifest: Manifest, defaults: Readonly<Record<string, SettingValue>>, tag: TagProps): string[] {
+  const changed = changedOptions(manifest, defaults, tag);
+  return manifest.props.filter(p => changed.has(p.name) && !p.unsure && ['text', 'number', 'boolean'].includes(p.control.kind)).map(p => p.name);
+}
+
 const mentions = (code: string, names: ReadonlySet<string>, prop: string) =>
   astroPropsRead(code).names.includes(prop) || identifiersRead(code).some(name => names.has(name));
 
@@ -72,4 +110,18 @@ export function classReadsProp(source: string, loc: SourceLocation, prop: string
     if (mentions(m[2], names, prop)) names.add(m[1]);
   }
   return mentions(expr, names, prop);
+}
+
+/**
+ * Does `prop` stand exactly once in the component? A plain look at the raw text,
+ * without its declaration in `Props` and attribute names (`title=`). All values
+ * handed on at once (a spread, `Astro.props` itself) could hold it. Doubt is no.
+ */
+export function readsOnce(source: string, prop: string): boolean {
+  if (source.includes('...') || /(?<!\}\s*(?::\s*[\w$.]+\s*)?=\s*)Astro\.props(?!\s*\??\.\s*[\w$])/.test(source)) return false;
+  const name = prop.replace(/\$/g, '\\$&');
+  const fm = splitFrontmatter(source);
+  const text = (fm ? withoutSpans(fm.code, propsTypes(fm.code)) + source.slice(fm.templateStart) : source)
+    .replace(new RegExp(`(?<=\\s)${name}=(?=["'{\`])`, 'g'), '');
+  return text.match(new RegExp(`(?<![\\w$])${name}(?![\\w$])`, 'g'))?.length === 1;
 }

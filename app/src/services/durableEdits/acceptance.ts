@@ -13,6 +13,7 @@ import { generateCollectionsCSS } from '@/core/variables/cssGenerator';
 import { prepareFeatureProjections } from './featureAcceptance';
 import { validateFeatureCommand } from './commandReceipts';
 import { pm } from '@/utils/probeMark';
+import { publishUnshown, type Unshown } from '@/utils/propOverrides';
 import { noteIntentAccepted, registerIntentOp, releaseIntentOp, reserveIntentSeq } from '@/services/classIntents';
 
 export interface AcceptProjectEditInput {
@@ -38,6 +39,10 @@ export interface AcceptProjectEditInput {
    * stages nothing, takes no snapshot, writes no row and resolves with its predecessor's result (the newer edit
    * carries the final value). The in-flight slot is never cancelled and every other key keeps FIFO order. */
   supersedeKey?: string;
+  /** Filled by `prepare` of a step that hands stored keys to other layers (shiftedChanges.ts); of any other edit it is empty. */
+  unshown?: readonly Unshown[];
+  /** Filled by `mutate`: keys it stored under that the canvas does not know yet (`storeUnderKeysOfNow`). */
+  unshownKeys?: ReadonlySet<string>;
 }
 
 // This is the sole staging/acceptance queue. Dispatch adapters must use it too.
@@ -146,7 +151,8 @@ export function acceptProjectEdit(doc: Y.Doc, input: AcceptProjectEditInput): Pr
     // turn already-published live state into a supposedly rejected edit.
     // The doc observer runs synchronously inside this apply and reads its op's revision and held keys.
     noteIntentAccepted(projectId, operationId, result.revision, input.holdKeys);
-    try { Y.applyUpdate(doc, update, `durable-edit:${operationId}`); }
+    const publish = () => Y.applyUpdate(doc, update, `durable-edit:${operationId}`);
+    try { if (input.unshown?.length || input.unshownKeys?.size) publishUnshown(input.unshown ?? [], { projectId, revision: result.revision, keys: input.unshownKeys ?? new Set() }, publish); else publish(); }
     catch (error) { console.error('[durable edit] Live publication failed after commit', { projectId, operationId }, error); }
     pm('acc:published');
     noteLocalAcceptedSourceRevision(projectId, result.revision, input.commands);

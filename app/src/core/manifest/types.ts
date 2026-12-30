@@ -24,6 +24,8 @@ export interface PropSpec {
   control: Control;
   /** Literal default from the destructuring, when there is one. */
   default?: string;
+  /** Its type stands elsewhere, so it may be a choice list: a text field here, and "Reset all changes" leaves it. */
+  unsure?: true;
 }
 
 export interface Manifest {

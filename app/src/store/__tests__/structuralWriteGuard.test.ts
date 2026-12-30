@@ -9,6 +9,7 @@ import {
   acquireStructuralWrite,
   tryAcquireStructuralWrite,
   releaseStructuralWrite,
+  structuralGesturesInFlight,
   _resetStructuralWriteInFlightForTests,
 } from '../structuralWriteGuard';
 
@@ -47,5 +48,23 @@ describe('structural write guard', () => {
     await waiting;
     releaseStructuralWrite();
     expect(tryAcquireStructuralWrite()).toBe(true);
+  });
+
+  it('says when the gestures already started are through: not the quiet holds, not a later gesture', async () => {
+    expect(structuralGesturesInFlight()).toBeNull();
+    await acquireStructuralWrite('quiet');
+    expect(structuralGesturesInFlight()).toBeNull();
+    const gesture = acquireStructuralWrite();
+    let through = false;
+    const waiting = structuralGesturesInFlight()!.then(() => { through = true; });
+    const later = acquireStructuralWrite();
+    releaseStructuralWrite();
+    await gesture;
+    expect(through).toBe(false);
+    releaseStructuralWrite();
+    await waiting;
+    await later;
+    releaseStructuralWrite();
+    expect(structuralGesturesInFlight()).toBeNull();
   });
 });

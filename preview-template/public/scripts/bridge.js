@@ -4079,6 +4079,7 @@ IFrameBridge.prototype.toggleDesignModeListeners = function(add) {
    * The copy carries NO source key until the refresh's morph adopts it
    * (unkeyed nodes pair by position): a pre-write coordinate on it would let
    * the next edit target whatever sits at that line in the old file.
+   * `place`: where it stands in the new file; a click on it reports that.
    */
   IFrameBridge.prototype.handleCloneElementInDom = function(payload) {
     if (!payload || !payload.key) return;
@@ -4093,6 +4094,7 @@ IFrameBridge.prototype.toggleDesignModeListeners = function(add) {
         keyed[i].removeAttribute('data-sq-source');
       }
       copy.setAttribute('data-sq-predicted', 'true');
+      copy._sqPlace = payload.place;
       if (payload.position === 'inside-end') anchor.appendChild(copy);
       else anchor.parentNode.insertBefore(copy, anchor.nextSibling);
     });
@@ -5543,6 +5545,7 @@ IFrameBridge.prototype.handleSetMediaDemo = function(payload) {
   var SQ_BARE_SHORTCUT_KEYS = ["v","a","t","r","o","l","p","1","2","3","4","5","6"];
   var SQ_SHIFTED_SHORTCUT_CODE = "Digit1";
   var SQ_COMBO_SHORTCUT_KEYS = ["s","k","g","z","y","j","c","x","v","d","0","=","+","-","_"];
+  var SQ_ALT_COMBO_SHORTCUT_CODES = ["KeyK","KeyB"];
   // bridge/shortcutKey.js verbatim: the frame reads a key exactly as the editor does.
   var sqShortcutKey = function shortcutKey(e) {
   var key = e.key.length === 1 ? e.key.toLowerCase() : e.key;
@@ -5626,7 +5629,9 @@ IFrameBridge.prototype.handleSetMediaDemo = function(payload) {
 
     // Prevent default for forwardable keys and the combos the editor handles;
     // any other combo (⌘W, ⌘Q, ⌘M, ⌘,) still reaches the app menu.
-    if (isForwardableKey || (hasModifier && SQ_COMBO_SHORTCUT_KEYS.indexOf(sqShortcutKey(event)) !== -1)) {
+    var isAltCombo = event.metaKey !== event.ctrlKey && event.altKey && !event.shiftKey &&
+      SQ_ALT_COMBO_SHORTCUT_CODES.indexOf(event.code) !== -1;
+    if (isForwardableKey || isAltCombo || (hasModifier && SQ_COMBO_SHORTCUT_KEYS.indexOf(sqShortcutKey(event)) !== -1)) {
       event.preventDefault();
     }
   };
@@ -5907,11 +5912,13 @@ IFrameBridge.prototype.handleSetMediaDemo = function(payload) {
 
       // A ⌘D copy painted before its write lands has no real key for ~70 ms;
       // selecting it pinned a temporary key every later edit refused ("not
-      // saved", 2026-11-08). Ignore the click — the pending selection moves
-      // to the copy the moment its key lands.
-      if (event.target && event.target.closest && event.target.closest('[data-sq-predicted],[data-sq-insert-placeholder]')) {
+      // saved", 2026-11-08). Report the copy's place in the file: the editor
+      // lets go of the old selection now and selects the copy once its key lands.
+      var unlanded = event.target && event.target.closest && event.target.closest('[data-sq-predicted],[data-sq-insert-placeholder]');
+      if (unlanded) {
         event.preventDefault();
         event.stopPropagation();
+        if (unlanded._sqPlace && !event.shiftKey) this.sendToParent({ type: 'PREDICTED_COPY_CLICK', payload: unlanded._sqPlace });
         return;
       }
 

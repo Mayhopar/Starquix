@@ -144,7 +144,7 @@ describe('boolean properties', () => {
     const scanned = at(plain);
     expect(await bindBooleanOnComponent(args, scanned, 'show')).toEqual({ ok: true });
     expect(io.resolve).toHaveBeenCalledWith(scanned);
-    expect(io.batches).toEqual([[{ file: componentPath, beforeSource: source, afterSource: source.replace(root, '{show && ' + root + '}') }]]);
+    expect(io.batches).toEqual([[{ file: componentPath, beforeSource: source, afterSource: source.replace(root, '{show && ' + root + '}'), identityMaps: [expect.anything()] }]]);
     expect(io.finish).toHaveBeenCalledOnce();
   });
 
@@ -395,7 +395,7 @@ describe('mixed properties and guardrails', () => {
     const loc = at(plain);
     vi.mocked(acceptFileChanges).mockClear();
     expect(await bindBooleanOnComponent({ ...args, snapshot }, loc, 'show', true)).toEqual({ ok: true });
-    expect(acceptFileChanges).toHaveBeenCalledExactlyOnceWith('wc://p', expect.any(Function), undefined, expect.any(Function), snapshot);
+    expect(acceptFileChanges).toHaveBeenCalledExactlyOnceWith('wc://p', expect.any(Function), undefined, expect.any(Function), snapshot, { shifts: 'gesture' });
     io.resolve.mockRejectedValueOnce(new Error('Source element has been deleted'));
     expect(await bindTextOnComponent(args, loc, 'label', true)).toEqual({ ok: false, reason: 'Source element has been deleted' });
     expect(await bindTextOnComponent(args, loc, 'missing')).toMatchObject({ ok: false });

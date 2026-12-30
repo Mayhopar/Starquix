@@ -255,6 +255,17 @@ export function cardTagsOf(src: string): string[] {
   return scanTags(src, splitFrontmatter(src)?.templateStart ?? 0).filter(isCardTag).map((t) => t.name);
 }
 
+/** Is the tag at `offset` a post card of a blog list, whatever shape the list has? The blog panel knows a list by its card. */
+export function isBlogCard(source: string, offset: number): boolean {
+  const tags = scanTags(source, splitFrontmatter(source)?.templateStart ?? 0);
+  const card = tags.find((t) => t.start === offset);
+  if (!card || !isCardTag(card)) return false;
+  for (let t: Tag | undefined = tags[card.parent]; t; t = tags[t.parent]) {
+    if (t.name === 'Fragment' && attrOf(t, 'slot')?.value === 'posts' && tags[t.parent]?.name === 'BlogSlot') return true;
+  }
+  return false;
+}
+
 /** `t` renamed to `name`: its open tag and its close tag. */
 export const renameTag = (src: string, t: Tag, name: string): Splice[] => {
   const at = (start: number): Splice => ({ start, end: start + t.name.length, text: name });

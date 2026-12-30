@@ -1,8 +1,10 @@
 import React from 'react';
+import { isMac } from '@/utils/platform';
 import { EntityMenu, type EntityMenuItem } from './EntityMenu';
 
 /**
- * InstanceMenu — thin builder over the shared EntityMenu: Push / Reset / Go to source (+ entity extras).
+ * InstanceMenu — thin builder over the shared EntityMenu: Go to main / Push / Resets / Detach, in Figma's words.
+ * A layout keeps its own words and order (+ its extras).
  *
  * Push and Reset act at once — no dialog: ⌘Z takes either back (owner 2026-11-10: "Good ux is when you can delete
  * anything AND UNDO!", culture.md Law 6; supersedes the 2026-08-03 confirmation gate). The local Push is one ⌘Z via
@@ -10,43 +12,57 @@ import { EntityMenu, type EntityMenuItem } from './EntityMenu';
  */
 
 interface InstanceMenuProps {
-  /** Whether "Push changes to source" is available */
-  canPush: boolean;
+  /** A layout: its own words and order, no Detach instance. */
+  layout?: boolean;
+  /** Whether there are changes to push */
+  canPush?: boolean;
   /** Whether push is currently in progress */
-  isPushing: boolean;
-  /** Push changes to source — runs on the click (⌘Z takes it back) */
-  onPush: () => void;
-  /** Whether "Reset to master" is available (diverged OR outdated) */
-  canReset: boolean;
-  /** Reset to master — discards local edits AND adopts the latest source (⌘Z brings them back) */
-  onReset: () => void;
-  /** Called when user clicks "Go to source" */
+  isPushing?: boolean;
+  /** Push changes to the main — runs on the click (⌘Z takes it back). Absent on a component page. */
+  onPush?: () => void;
+  /** Whether there is something to reset (diverged OR outdated) */
+  canReset?: boolean;
+  /** Reset text, style, image of the outermost layer itself (hooks/useLayerResets), before Reset all changes. */
+  layerResets?: EntityMenuItem[];
+  /** Reset all changes — discards local edits AND adopts the latest main (⌘Z brings them back). Absent on a component page. */
+  onReset?: () => void;
+  /** Open the main */
   onGoToSource?: () => void;
-  /**
-   * Entity-specific items appended after the shared Push/Reset/Go-to-source set
-   * (e.g. a layout adds Replace / Detach / Delete). Component instances pass
-   * nothing, so their menu is unchanged.
-   */
+  /** The component is deleted: "Restore component", in the place of the go-to item. */
+  onRestore?: () => void;
+  /** Detach instance (hooks/useDetachInstances); absent where useCanDetach says no. */
+  onDetach?: () => void;
+  /** Entity-specific items appended after the shared set (a layout adds Replace / Detach / Delete). */
   extraItems?: EntityMenuItem[];
 }
 
 export const InstanceMenu: React.FC<InstanceMenuProps> = ({
-  canPush,
-  isPushing,
+  layout = false,
+  canPush = false,
+  isPushing = false,
   onPush,
-  canReset,
+  layerResets = [],
+  canReset = false,
   onReset,
   onGoToSource,
+  onRestore,
+  onDetach,
   extraItems,
 }) => {
-  const items: EntityMenuItem[] = [
-    {
-      label: isPushing ? 'Pushing...' : 'Push changes to source',
+  const goTo: EntityMenuItem[] = onRestore ? [{ label: 'Restore component', onClick: onRestore }]
+    : onGoToSource ? [{ label: layout ? 'Go to source' : 'Go to main component', onClick: onGoToSource }] : [];
+  const edits: EntityMenuItem[] = [
+    ...(onPush ? [{
+      label: isPushing ? 'Pushing...' : layout ? 'Push changes to source' : 'Push changes to main component',
       enabled: canPush && !isPushing,
       onClick: onPush,
-    },
-    { label: 'Reset to master', enabled: canReset, onClick: onReset },
-    ...(onGoToSource ? [{ label: 'Go to source', onClick: onGoToSource }] : []),
+    }] : []),
+    ...layerResets,
+    ...(onReset ? [{ label: layout ? 'Reset to master' : 'Reset all changes', enabled: canReset, onClick: onReset }] : []),
+  ];
+  const items: EntityMenuItem[] = [
+    ...(layout ? [...edits, ...goTo] : [...goTo, ...edits]),
+    ...(onDetach && !layout ? [{ label: 'Detach instance', shortcut: isMac() ? '⌥⌘B' : 'Ctrl+Alt+B', onClick: onDetach }] : []),
     ...(extraItems ?? []),
   ];
   return <EntityMenu title="Component options" items={items} />;

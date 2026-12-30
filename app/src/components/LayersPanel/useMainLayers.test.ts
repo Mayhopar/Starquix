@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { renderHook, waitFor } from '@testing-library/react';
+import { act, renderHook, waitFor } from '@testing-library/react';
 import type { ScannedElement } from '@/context/SelectionContext';
 import { useMainLayers } from './useMainLayers';
 
@@ -29,5 +29,28 @@ describe('useMainLayers', () => {
 
   it('a site page holds instances only', () => {
     expect(renderHook(() => useMainLayers('p1', null, [placed('P', 6)])).result.current.size).toBe(0);
+  });
+
+  // T11b.6
+  it('a main imported under another name is a main, its copy is not', async () => {
+    source.page = "---\n// @sq-main Btn\nimport Btn from '../components/Button.astro';\n---\n<Btn />\n<Btn />\n";
+    const scan = [placed('Button', 6), placed('Button', 5)];
+    const { result } = renderHook(() => useMainLayers('p1', LAB, scan));
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 20)); }); // the page is read by now
+    expect([...result.current]).toEqual(['src/components/Button.astro:2:1~s5']);
+  });
+
+  it('one file under two names: only the marked name holds the main', async () => {
+    source.page = "---\n// @sq-main Btn\nimport Copy from '../components/Button.astro';\nimport Btn from '../components/Button.astro';\n---\n  <Copy />\n  <Btn />\n";
+    const scan = [placed('Button', 6), placed('Button', 7)];
+    const { result } = renderHook(() => useMainLayers('p1', LAB, scan));
+    await waitFor(() => expect([...result.current]).toEqual(['src/components/Button.astro:2:1~s7']));
+  });
+
+  it('two components of one file name are told apart', async () => {
+    source.page = "---\n// @sq-main Button\nimport Button from '../components/Button.astro';\nimport Other from '../components/ui/Button.astro';\n---\n<Other />\n<Button />\n";
+    const scan = [placed('ui/Button', 6), placed('Button', 7)];
+    const { result } = renderHook(() => useMainLayers('p1', LAB, scan));
+    await waitFor(() => expect([...result.current]).toEqual(['src/components/Button.astro:2:1~s7']));
   });
 });

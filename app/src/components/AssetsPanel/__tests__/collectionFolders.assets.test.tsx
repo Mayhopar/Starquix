@@ -15,6 +15,7 @@ const h = vi.hoisted(() => ({
   onMove: null as null | ((id: string, parent: string | null, index: number) => void),
   dndDisabled: new Map<string, unknown>(),
   rewrite: vi.fn(),
+  deleteComponents: vi.fn(),
   rewriteOne: vi.fn(),
   toast: Object.assign(vi.fn(), { error: vi.fn() }),
   saveManifest: vi.fn(),
@@ -37,6 +38,7 @@ vi.mock('@/hooks/useLayoutLibrary', () => ({
 vi.mock('@/hooks/useContentCollections', () => ({ useContentCollections: () => ({ collections: [{ name: 'works' }, { name: 'blog', inferredFields: [{ name: 'title', type: 'text' }, { name: 'subtitle', type: 'text' }] }] }) }));
 vi.mock('@/utils/cardTitleLock', () => ({ allCardAssignments: () => h.assignments, useCardTitleLockVersion: () => 0, projectSourcesSnapshot: () => h.files }));
 vi.mock('@/utils/localElementSource', async (orig) => ({ presentFiles: (await orig<typeof import('@/utils/localElementSource')>()).presentFiles, rewriteLocalFiles: (...a: unknown[]) => h.rewrite(...a), rewriteLocalFile: (...a: unknown[]) => h.rewriteOne(...a) }));
+vi.mock('@/services/durableEdits/deleteComponents', () => ({ deleteComponents: (...a: unknown[]) => h.deleteComponents(...a) }));
 vi.mock('react-hot-toast', () => ({ default: h.toast }));
 vi.mock('@/store/hooks', async () => {
   const actual = await vi.importActual<Record<string, unknown>>('@/store/hooks');
@@ -77,6 +79,7 @@ beforeEach(() => {
   h.assignments.clear();
   h.assignments.set(WORK, { card: true, collections: ['works'], typed: 'works', conflict: [] });
   h.assignments.set(NOTE, { card: true, collections: [], typed: null, conflict: [] });
+  h.deleteComponents.mockReset().mockResolvedValue({ ok: true, deleted: [] });
   h.rewrite.mockReset().mockResolvedValue({ created: false, changed: true });
   h.rewriteOne.mockReset().mockResolvedValue({ created: false, changed: true });
   h.toast.mockReset(); h.toast.error.mockReset();
@@ -128,12 +131,14 @@ describe('Assets › Blog section (owner 2026-10-10: folders are notes; cards be
     renderPanel();
     fireEvent.contextMenu(screen.getByDisplayValue('WorkCard'));
     fireEvent.click(screen.getByText('Delete'));
-    await vi.waitFor(() => expect(h.rewrite).toHaveBeenCalledTimes(1));
-    const [files, compute] = h.rewrite.mock.calls[0] as [string[], (b: Record<string, string | null>) => Record<string, string | null>];
-    expect(files.sort()).toEqual(['src/components/BlogCard.astro', WORK, 'src/pages/works.astro']);
-    const out = compute({ ...h.files, 'src/components/BlogCard.astro': null });
-    expect(out[WORK]).toBeNull();
-    expect(out['src/pages/works.astro']).toContain('<BlogCard post={post} />');
+    await vi.waitFor(() => expect(h.deleteComponents).toHaveBeenCalledTimes(1));
+    const { components, rewire, snapshot } = h.deleteComponents.mock.calls[0][0] as Parameters<typeof import('@/services/durableEdits/deleteComponents').deleteComponents>[0];
+    expect(components).toEqual([WORK]);
+    expect(snapshot).toBe(h.snapshot);
+    const changes = await rewire!(async (file) => h.files[file] ?? null);
+    expect(changes.map((c) => c.file).sort()).toEqual([BASIC, 'src/pages/works.astro']);
+    expect(changes.find((c) => c.file === BASIC)!.beforeSource).toBeNull();
+    expect(changes.find((c) => c.file === 'src/pages/works.astro')!.afterSource).toContain('<BlogCard post={post} />');
   });
 
   it('the basic BlogCard offers no Delete', () => {

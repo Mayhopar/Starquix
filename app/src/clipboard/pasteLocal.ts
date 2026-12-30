@@ -17,7 +17,7 @@ import {
   releaseStructuralWrite,
   classifyStructuralTarget,
 } from '@/components/Editor/localStructuralOps';
-import { afterLocalPageArrives, isLocalPageInSync, markLocalScanStaleAfterWrite } from '@/utils/localPageSync';
+import { afterLocalPageArrives, getLocalAcceptedSourceLocation, isLocalPageInSync, markLocalScanStaleAfterWrite } from '@/utils/localPageSync';
 import { notifyLocalCrossFileWrite, captureLocalWriteOrigin } from '@/utils/localWriteScope';
 import { insertRegionInverseOp, type PushStructuralUndo, type StructuralOp, type StructuralUndoRecord } from '@/store/structuralUndo';
 import { collectAssetRefs } from './collectAssets';
@@ -153,8 +153,10 @@ export async function pasteEnvelopeIntoLocal(env: ClipboardEnvelope, deps: Paste
     const anchorKey = usage ? deps.duplicateOf : anchor?.key;
     if (deps.duplicateOf && anchorKey && roots.length === 1 && !pageBody && !moved
         && (at.position === 'after' || at.position === 'inside-end')) {
+      // Its place in the file: what a click on it selects once the refresh lands.
+      const place = getLocalAcceptedSourceLocation(getActiveSaveProjectId() ?? '', res.file, res.insertedLine);
       window.postMessage({ type: 'SYNC_CLONE_ELEMENT_IN_DOM',
-        payload: { key: deps.duplicateOf, anchorKey, position: at.position } }, '*');
+        payload: { key: deps.duplicateOf, anchorKey, position: at.position, ...(place && { place }) } }, '*');
     }
 
     markLocalScanStaleAfterWrite();

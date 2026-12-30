@@ -33,6 +33,8 @@
  * them is what caused the bug.
  */
 
+import { isPublishedUnshown } from '@/utils/propOverrides';
+
 export interface TextSyncPlan {
   /** Keys whose text differs from the last observed value — post UPDATE_TEXT / write the file. */
   changed: Array<{ key: string; textContent: string }>;
@@ -56,11 +58,11 @@ export function diffSourceText(
 ): TextSyncPlan {
   const changed: Array<{ key: string; textContent: string }> = [];
   for (const key of Object.keys(next)) {
-    if (next[key] !== prev[key]) changed.push({ key, textContent: next[key] });
+    if (next[key] !== prev[key] && !isPublishedUnshown(key)) changed.push({ key, textContent: next[key] });
   }
 
   const removed = isUndoing
-    ? Object.keys(prev).filter((key) => !(key in next))
+    ? Object.keys(prev).filter((key) => !(key in next) && !isPublishedUnshown(key))
     : [];
 
   return { changed, removed, nextPrev: { ...next } };

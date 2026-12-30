@@ -31,11 +31,13 @@ import { useComponentFileOps } from '@/hooks/useComponentFileOps';
 import { useContentCollections } from '@/hooks/useContentCollections';
 import { allCardAssignments, useCardTitleLockVersion } from '@/utils/cardTitleLock';
 import { deleteCards } from '@/components/Editor/localCardMove';
-import { CARD_FILE } from '@/utils/cardFields';
+import { CARD_FILE, undeletable } from '@/utils/cardFields';
 import { setCardCollectionView } from '@/utils/cardCollectionView';
 import { overlayBlogSection } from './collectionFolders';
 import { acquireStructuralWrite, releaseStructuralWrite } from '@/store/structuralWriteGuard';
-import { isLocalProjectId } from '@/utils/localMode';
+import { isLocalProjectId, projectIdFromPath } from '@/utils/localMode';
+import { useLocalProjectPath } from '@/hooks/useLocalProjectPath';
+import { sourceActionFailure } from '@/utils/sourceActionFeedback';
 // task-206: sq/ components are SYSTEM files — badged, never renamed or
 // deleted from the panel. The path prefix is the gate, not the runtime.
 import { isOurSystemComponent, isSystemComponentPath } from '@/utils/systemComponents';
@@ -65,15 +67,17 @@ import { useVariables } from '@/context/VariablesContext';
 import { ElementsTree } from '@/components/LayersPanel/ElementsTree';
 import { viewRootKey } from '@/utils/treeUtils';
 import { isComponentArtboard } from '../Canvas/componentArtboard';
-import { isComponentPageFile } from '@/utils/componentPages';
+import { isComponentFile, isComponentPageFile } from '@/utils/componentPages';
 import { useSelectionContext, useScannedElementsRef } from '@/context/SelectionContext';
 import { createDefaultCollection } from '@/core/variables/types';
 import { requestLocalComponentView } from '@/services/localComponentView';
 import { createComponentPage, renameComponentPage } from '@/services/durableEdits/componentPage';
+import { deleteComponents } from '@/services/durableEdits/deleteComponents';
 
 // ── Shared class constants ─────────────────────────────────────────────
 
-const CONTEXT_MENU_CLASS = 'fixed bg-bg border border-stroke rounded-inner shadow-flyout py-1 z-flyout min-w-[120px]';
+/** Look and mark of an open row menu; the mark as on `Popover`: the canvas shortcuts wait while it is in the page. */
+const CONTEXT_MENU = { className: 'fixed bg-bg border border-stroke rounded-inner shadow-flyout py-1 z-flyout min-w-[120px]', 'data-open-menu': '' };
 
 function editInputClassName(
   isEditing: boolean,
@@ -207,6 +211,10 @@ function FolderPlusIcon({ className }: { className?: string }) {
 
 /** AssetItem already satisfies TreeItemBase (id + children). */
 type AssetTreeItem = AssetItem & TreeItemBase;
+
+/** A component listed under its component page: a row, but no item of the folder tree. */
+const nestedItem = (component: ScannedComponent): AssetTreeItem =>
+  ({ id: componentItemId(component.path), kind: 'component', name: component.name, children: [], component });
 
 /** Everything the recursive tree rows need, passed as one object so a folder
  *  can render its children without a 15-prop relay at every level. */
@@ -409,6 +417,8 @@ function ComponentNode({ item, depth, isActive, isSelected, isEditing, helper = 
           if (!mods.toggle && !mods.range && item.component) {
             if (servedIn) setCardCollectionView(item.component.path, servedIn);
             onSelect(item.component);
+            // The next key belongs to the component on the canvas, not to this row or its name field.
+            if (!item.component.componentPage && !item.component.pageTemplate) (document.activeElement as HTMLElement | null)?.blur();
           }
         }}
         onDoubleClick={isSystem || !ctx.canEditTree ? undefined : onStartEditing}
@@ -418,14 +428,14 @@ function ComponentNode({ item, depth, isActive, isSelected, isEditing, helper = 
       {showMenu && ctx.canEditTree && createPortal(
         <div
           ref={menuRef}
-          className={CONTEXT_MENU_CLASS}
+          {...CONTEXT_MENU}
           style={{ top: menuPos.top, left: menuPos.left }}
         >
           <RowMenu
             ctx={ctx}
             rowId={item.id}
             onClose={() => setShowMenu(false)}
-            hideDelete={isSystem || item.component?.path === CARD_FILE || (item.component?.source === 'built-in' && !item.component.theme)}
+            hideDelete={undeletable(item.component?.path) || (item.component?.source === 'built-in' && !item.component.theme)}
             promotable={!isSystem && item.component?.path
               ? { path: item.component.path, isPromoted: isSystemComponentPath(item.component.path) }
               : undefined}
@@ -474,7 +484,7 @@ function TreeNode({ id, depth, ctx }: { id: string; depth: number; ctx: TreeCtx 
       />
       {/* Open, the page lists its layers below, components among them: one row per component, as in Figma. */}
       {!isActive && nested.map((child) => {
-        const childItem: AssetTreeItem = { id: componentItemId(child.path), kind: 'component', name: child.name, children: [], component: child };
+        const childItem = nestedItem(child);
         const childActive = ctx.activeComponentPath === child.path;
         return (
           <ComponentNode
@@ -482,7 +492,7 @@ function TreeNode({ id, depth, ctx }: { id: string; depth: number; ctx: TreeCtx 
             item={childItem}
             depth={depth + 1}
             isActive={childActive}
-            isSelected={docRowSelected(childActive, ctx.selectedKey, ctx.editorRootId)}
+            isSelected={docRowSelected(childActive, ctx.selectedKey, ctx.editorRootId) || ctx.isMultiSelected(childItem.id)}
             isEditing={false}
             ctx={ctx}
             onSelect={ctx.onSelectComponent}
@@ -596,7 +606,7 @@ function FolderNode({ item, depth, ctx }: FolderNodeProps) {
       {showMenu && ctx.canEditTree && createPortal(
         <div
           ref={menuRef}
-          className={CONTEXT_MENU_CLASS}
+          {...CONTEXT_MENU}
           style={{ top: menuPos.top, left: menuPos.left }}
         >
           <RowMenu ctx={ctx} rowId={item.id} onClose={() => setShowMenu(false)} />
@@ -697,7 +707,7 @@ function VariableCollectionRow({
       {showMenu && createPortal(
         <div
           ref={menuRef}
-          className={CONTEXT_MENU_CLASS}
+          {...CONTEXT_MENU}
           style={{ top: menuPos.top, left: menuPos.left }}
         >
           <MenuItem
@@ -764,7 +774,7 @@ function LayoutRow({ layout, selected, disabled, onSelect, onDelete }: {
         }}
       />
       {showMenu && createPortal(
-        <div ref={menuRef} className={CONTEXT_MENU_CLASS} style={{ top: menuPos.top, left: menuPos.left }}>
+        <div ref={menuRef} {...CONTEXT_MENU} style={{ top: menuPos.top, left: menuPos.left }}>
           <MenuItem
             label="Delete"
             icon={<TrashIcon className="w-4 h-4" />}
@@ -796,6 +806,7 @@ export function AssetsPanel({ activeComponentPath, onSelectComponent, onClearCom
   // Folder ops write the sidecar manifest and component-file ops go through
   // useComponentFileOps, which is the only thing that knows which runtime it is.
   const componentFiles = useComponentFileOps();
+  const localPath = useLocalProjectPath();
   const { builtIn, userProject, isLoading, error, refresh, projectState } = useComponentLibrary();
   const setBuiltInsHidden = useSetBuiltInsHidden();
   const { layouts, isLoading: layoutsLoading, error: layoutsError, refresh: refreshLayouts, readState: layoutReadState } = useLayoutLibrary();
@@ -1108,8 +1119,8 @@ export function AssetsPanel({ activeComponentPath, onSelectComponent, onClearCom
    * The claimed snapshot keeps the current document and receives exact file
    * inverses from acceptance. Source dispatch may finish after this panel closes.
    */
-  const activeLayoutDeleteSelection = useRef(activeComponentPath);
-  useLayoutEffect(() => { activeLayoutDeleteSelection.current = activeComponentPath; }, [activeComponentPath]);
+  const activePathNow = useRef(activeComponentPath);
+  useLayoutEffect(() => { activePathNow.current = activeComponentPath; }, [activeComponentPath]);
   const handleDeleteLayout = useCallback(async (l: ScannedLayout) => {
     // Every direct importer is planned against accepted source before any file
     // changes. Undo journals the exact inverse of that whole accepted batch.
@@ -1121,14 +1132,14 @@ export function AssetsPanel({ activeComponentPath, onSelectComponent, onClearCom
     // null = refused (a file uses it twice) or the group rolled back. Nothing
     // on disk changed, so there is nothing to undo.
     if (previous === null) { toast.error('Could not delete the layout'); return; }
-    if (activeLayoutDeleteSelection.current === layoutToScannedComponent(l).path) onClearComponent?.();
+    if (activePathNow.current === layoutToScannedComponent(l).path) onClearComponent?.();
     if (!durable) takeSnapshot({
       reverse: () => {
         // The asset side effect is not covered by the structural-write guard
         // (UndoContext.tsx:1051,1099); take it so this cannot interleave with
         // an in-flight structural write.
         // Its turn, never skipped (owner 2026-11-10: nothing is lost).
-        void acquireStructuralWrite().then(() => componentFiles.restoreFiles(previous).finally(releaseStructuralWrite));
+        void acquireStructuralWrite('quiet').then(() => componentFiles.restoreFiles(previous).finally(releaseStructuralWrite));
       },
       forward: () => { void componentFiles.inlineDeleteLayout(l.name); },
     });
@@ -1415,7 +1426,10 @@ export function AssetsPanel({ activeComponentPath, onSelectComponent, onClearCom
   }, [componentFiles, refresh, dispatch]);
 
   const handleDeleteSelection = useCallback(async () => {
-    const items = sel.selectedIds.map((id) => itemById.get(id)).filter((i): i is AssetTreeItem => !!i);
+    const nested = new Map([...nestedByPage.values()].flat().map((c) => [componentItemId(c.path), nestedItem(c)]));
+    // System components have no Delete of their own; selected with others they stay too.
+    const items = sel.selectedIds.map((id) => itemById.get(id) ?? nested.get(id))
+      .filter((i): i is AssetTreeItem => !!i && !isOurSystemComponent(i.component?.path));
     if (items.length === 0) return;
 
     const { manifest: base, idMap } = materializeTree(manifest, { items: treeItems, rootIds: treeRootIds });
@@ -1432,39 +1446,65 @@ export function AssetsPanel({ activeComponentPath, onSelectComponent, onClearCom
     const isCard = (i: AssetTreeItem) => !!i.component && !!allCardAssignments().get(i.component.path)?.card;
     const fieldsOf = (c: string) => contentCollections.find((x) => x.name === c)?.inferredFields ?? [];
     const cardFiles = items.filter(isCard).map((i) => i.component!.path).filter((f) => f !== CARD_FILE);
-    if (cardFiles.length) await deleteCards({ cardFiles, assignments: allCardAssignments(), fieldsOf, takeSnapshot, claimSnapshot });
-    const comps = items.filter((i) => i.kind === 'component' && i.component && !isCard(i));
-    const deleted: Array<{ name: string; componentPath: string; content: string }> = [];
-    for (const item of comps) {
-      const componentPath = item.component!.path;
-      const content = await componentFiles.remove(componentPath);
-      if (content !== null) deleted.push({ name: item.name, componentPath, content });
+    const projectId = projectIdFromPath(localPath);
+    /** The canvas leaves what was deleted. */
+    const leave = (files: readonly string[]) => { if (activePathNow.current && files.includes(activePathNow.current)) onClearComponent?.(); };
+    if (cardFiles.length && projectId && localPath) {
+      leave(await deleteCards({ projectId, projectPath: localPath, cardFiles, assignments: allCardAssignments(), fieldsOf, takeSnapshot, claimSnapshot }));
     }
-
+    const comps = items.filter((i) => i.kind === 'component' && i.component && !isCard(i));
+    const paths = comps.map((i) => i.component!.path);
+    const components = paths.filter(isComponentFile);
+    const pages = paths.filter(isComponentPageFile);
+    const own = components.length + pages.length > 0;
     // Built-in rows are not files: they (and the built-in behind a deleted copy) are hidden in this project.
     const hide = builtInsHiddenByDelete(items, itemById, builtIn);
-    if (hide.length) await setBuiltInsHidden(hide, true);
-
-    if (!touchedManifest && deleted.length === 0 && hide.length === 0) { sel.clear(); return; }
-
-    takeSnapshot({
+    const deleted: Array<{ name: string; componentPath: string; content: string }> = [];
+    const sideEffect = {
       reverse: () => {
-        // Back in its own folder under src/components, not the root (#11).
-        for (const d of deleted) componentFiles.create(d.name, d.content, d.componentPath.replace(/^src\/components\//, '').replace(/\/?[^/]*$/, ''));
+        for (const d of deleted) componentFiles.create(d.name, d.content);
         if (hide.length) void setBuiltInsHidden(hide, false);
       },
       forward: () => {
         for (const d of deleted) componentFiles.remove(d.componentPath);
         if (hide.length) void setBuiltInsHidden(hide, true);
       },
-    });
-    const snapshot = claimSnapshot();
+    };
     // Fallback folders get fresh ids only when the materialized manifest is saved; rekeying without a save
     // pointed the open folders at ids that never exist, so a folder closed after deleting a component in it.
     const finish = () => { if (touchedManifest) rekeyUiState(idMap); sel.clear(); };
+
+    // The user's components and component pages, and the folders with them: one accepted batch, before anything else changes.
+    if (own) {
+      takeSnapshot(sideEffect);
+      const snapshot = claimSnapshot();
+      const result = projectId && localPath
+        ? await deleteComponents({ projectId, projectPath: localPath, components, pages, folders: touchedManifest ? nextManifest : undefined, snapshot })
+        : { ok: false as const, reason: 'No project is open' };
+      if (!result.ok) {
+        console.error('[assets] delete failed', result.reason);
+        toast.error(sourceActionFailure('delete-element'));
+        return;
+      }
+      leave(result.deleted);
+    }
+
+    for (const item of comps) {
+      const componentPath = item.component!.path;
+      if (isComponentFile(componentPath) || isComponentPageFile(componentPath)) continue;
+      const content = await componentFiles.remove(componentPath);
+      if (content !== null) deleted.push({ name: item.name, componentPath, content });
+    }
+    if (hide.length) await setBuiltInsHidden(hide, true);
+    if (own) { finish(); return; }
+
+    if (!touchedManifest && deleted.length === 0 && hide.length === 0) { sel.clear(); return; }
+
+    takeSnapshot(sideEffect);
+    const snapshot = claimSnapshot();
     if (touchedManifest) saveManifest(nextManifest, snapshot, finish);
     else { snapshot?.commit(); finish(); }
-  }, [sel, itemById, treeItems, treeRootIds, manifest, saveManifest, takeSnapshot, claimSnapshot, rekeyUiState, componentFiles, contentCollections, builtIn, setBuiltInsHidden]);
+  }, [sel, itemById, nestedByPage, treeItems, treeRootIds, manifest, saveManifest, takeSnapshot, claimSnapshot, rekeyUiState, componentFiles, contentCollections, builtIn, setBuiltInsHidden, localPath, onClearComponent]);
 
   const treeCtx = useMemo<TreeCtx>(() => ({
     canEditTree, unavailablePaths,

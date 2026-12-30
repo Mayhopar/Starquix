@@ -13,7 +13,7 @@ import toast from 'react-hot-toast';
 import { viteStructuralWriter } from '@/services/ViteStructuralWriter';
 import { bindLocalField, upgradeLocalCardImage, bindLocalCardImageField, readLocalCardImageField } from '../localFieldBind';
 import { fileLineSpan } from '../localLayoutApply';
-import { _resetStructuralWriteInFlightForTests } from '@/store/structuralWriteGuard';
+import { _resetStructuralWriteInFlightForTests, structuralGesturesInFlight } from '@/store/structuralWriteGuard';
 import { _resetLocalPageSyncForTests } from '@/utils/localPageSync';
 
 const write = viteStructuralWriter.writeRestoreRegion as ReturnType<typeof vi.fn>;
@@ -42,6 +42,12 @@ describe('bindLocalField', () => {
       forward: [{ kind: 'restore-region', loc, lineCount: fileLineSpan(CARD), segment }],
       inverse: [{ kind: 'restore-region', loc, lineCount: fileLineSpan(segment), segment: CARD }],
     } }));
+  });
+
+  it('its undo step is there before the gesture counts as finished, for a ⌘Z pressed meanwhile', async () => {
+    let saving = false;
+    await bindLocalField({ loc: H3, tagName: 'h3', field: 'title', fieldType: 'text', pushUndo: () => { saving = !!structuralGesturesInFlight(); } });
+    expect(saving).toBe(true);
   });
 
   it('refuses without writing when the element cannot be located', async () => {

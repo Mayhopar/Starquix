@@ -72,11 +72,11 @@ describe('Component name', () => {
 
   it('renames from the set and registers a single reversible file operation', async () => {
     const operation = { reverse: vi.fn(), forward: vi.fn() };
-    h.renameFile.mockResolvedValueOnce(operation);
+    h.renameFile.mockImplementationOnce(async (_path, _name, record) => { record(operation); return operation; });
     render(<ComponentBlock target={target} scan={1} onRenamed={h.refresh} />);
     await edit('Card2');
     await waitFor(() => expect(h.pushFileReplay).toHaveBeenCalledTimes(1));
-    expect(h.renameFile).toHaveBeenCalledWith(BTN, 'Card2');
+    expect(h.renameFile).toHaveBeenCalledWith(BTN, 'Card2', expect.any(Function));
     expect(h.pushFileReplay).toHaveBeenCalledWith({ ...operation, onSuccess: h.refresh });
     expect(h.take).not.toHaveBeenCalled();
     expect(h.refresh).toHaveBeenCalledTimes(1);

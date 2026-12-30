@@ -37,9 +37,11 @@ interface Props {
   collections: ReadonlyArray<{ name: string; inferredFields?: Schema }>;
   /** The component library's built-ins (the pagination chrome the page imports). */
   builtIn: ReadonlyArray<ScannedComponent>;
+  /** Files of deleted components: offered only while this list renders one. */
+  deletedPaths?: readonly string[];
 }
 
-export function BlogBindingBlock({ binding, collections, builtIn }: Props) {
+export function BlogBindingBlock({ binding, collections, builtIn, deletedPaths = [] }: Props) {
   const localProjectPath = useLocalProjectPath();
   const { pushStructuralUndo, takeSnapshot, claimSnapshot } = useUndoContext();
   useCardTitleLockVersion(); // re-render when the cards / assignments change
@@ -89,9 +91,12 @@ export function BlogBindingBlock({ binding, collections, builtIn }: Props) {
   // to it in the same gesture (one ⌘Z).
   const pageFile = getLocalPageFile();
   const assignments = allCardAssignments();
-  const cards = [...assignments].filter(([, a]) => a.card).map(([file]) => file).sort();
   const pageSrc = pageFile ? projectSourcesSnapshot()[pageFile] ?? '' : '';
-  const currentCard = binding.collection && pageFile ? renderedCardOf(pageFile, pageSrc, binding.slot) ?? assignedCardFor(binding.collection, pageFile, pageSrc, binding.slot) : null;
+  const renderedCard = binding.collection && pageFile ? renderedCardOf(pageFile, pageSrc, binding.slot) : null;
+  const offered = (file: string) => file === renderedCard || !deletedPaths.includes(file);
+  const cards = [...assignments].filter(([file, a]) => a.card && offered(file)).map(([file]) => file).sort();
+  const assignedCard = binding.collection && pageFile ? renderedCard ?? assignedCardFor(binding.collection, pageFile, pageSrc, binding.slot) : null;
+  const currentCard = assignedCard && offered(assignedCard) ? assignedCard : null;
   const cardName = (file: string) => file.replace(/^.*\//, '').replace(/\.astro$/, '');
   // Picking a card sets it up for the collection in the same gesture — no
   // state the user has to act on, so no "not set up" wording (owner 2026-10-11).

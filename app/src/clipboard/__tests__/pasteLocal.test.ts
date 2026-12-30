@@ -27,8 +27,10 @@ import {
   admitLocalSourceScan,
   isLocalScanStaleAfterWrite,
   _resetLocalPageSyncForTests,
+  noteLocalAcceptedSourceRevision,
 } from '@/utils/localPageSync';
 import toast from 'react-hot-toast';
+import { setActiveSaveProjectId } from '@/services/pendingProjectMutations';
 import { clearLocalPendingSelection, peekLocalPendingSelection, getSelectionEpoch, noteSelectionChanged } from '@/utils/localPendingSelection';
 import { CLIPBOARD_VERSION, type ClipboardEnvelope } from '../envelope';
 import { pasteEnvelopeIntoLocal, type PasteLocalDeps } from '../pasteLocal';
@@ -252,6 +254,17 @@ describe('duplicate paints its copy at once', () => {
     post.mockClear();
     await pasteEnvelopeIntoLocal(envelope(['<div>a</div>']), makeDeps({ duplicateOf: `${PAGE}:8:3` }));
     expect(clones(post.mock.calls)[0].payload).toEqual({ key: `${PAGE}:8:3`, anchorKey: `${PAGE}:8:3`, position: 'after' });
+    post.mockRestore();
+  });
+
+  it('the painted copy knows its place in the file, for a click on it before the refresh', async () => {
+    const post = vi.spyOn(window, 'postMessage').mockImplementation(() => {});
+    setActiveSaveProjectId('browser_lf_dup');
+    noteLocalAcceptedSourceRevision('browser_lf_dup', 4, [{ kind: 'file-batch', payload: { files: [{ file: PAGE, afterSource: '',
+      identityMaps: [{ beforeVersion: 'a', afterVersion: 'b', entries: [{ after: { line: 9, column: 3 } }] }] }] } }] as never);
+    await pasteEnvelopeIntoLocal(envelope(['<p>a</p>']), makeDeps({ duplicateOf: `${PAGE}:8:3` }));
+    expect(clones(post.mock.calls)[0].payload).toMatchObject({ place: { file: PAGE, line: 9, column: 3, sourceVersion: 'b', sourceRevision: 4 } });
+    setActiveSaveProjectId(null);
     post.mockRestore();
   });
 

@@ -1,7 +1,7 @@
 /**
  * Component-editor header has NO source-sync chrome. In __component-editor mode
  * you ARE the source (edits auto-flush after 800ms in LeftSidebar), so the header
- * shows NO ⋮ menu — no "Push changes to source", no "Reset to master", no Sync.
+ * shows NO ⋮ menu — no "Push changes to main component", no "Reset all changes", no Sync.
  * Asking to push-to-source while editing the source is nonsense.
  *
  * Like DesignBar.layoutSelection.test.tsx we stub the heavy child blocks and
@@ -151,14 +151,14 @@ describe('DesignBar — component-editor has NO push/reset chrome', () => {
     h.doc = buildDoc(true); // dirty
     render(<DesignBar />);
     expect(screen.queryByTitle('Component options')).toBeNull();
-    expect(screen.queryByText('Push changes to source')).toBeNull();
-    expect(screen.queryByText('Reset to master')).toBeNull();
+    expect(screen.queryByText('Push changes to main component')).toBeNull();
+    expect(screen.queryByText('Reset all changes')).toBeNull();
   });
 
   it('shows NO ⋮ menu in the editor when the element is clean', () => {
     h.doc = buildDoc(false);
     render(<DesignBar />);
     expect(screen.queryByTitle('Component options')).toBeNull();
-    expect(screen.queryByText('Push changes to source')).toBeNull();
+    expect(screen.queryByText('Push changes to main component')).toBeNull();
   });
 });

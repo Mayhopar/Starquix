@@ -36,10 +36,15 @@ import { markLocalScanStaleAfterWrite } from '@/utils/localPageSync';
 import { pruneDescendants } from '@/store/multiSelect';
 import { planMakeComponentFromSource, type MakeComponentPlan } from '@/services/durableEdits/componentPage';
 import { readOffset, rewriteClasses, withOffset } from '@/services/durableEdits/componentPageLayout';
+import { deleteEmptiedComponents, deleteTakenMains, mainsAt } from '@/services/durableEdits/deleteComponents';
+import { readDeletedMark } from '@/services/durableEdits/deletedMark';
+import type { DurableFileChange } from '@/services/durableEdits/types';
+import { getLocalComponentViewFile, LOCAL_COMPONENT_VIEW_FAILED, requestLocalComponentView } from '@/services/localComponentView';
+import { mentions } from '@/services/durableEdits/templateScope';
 import { projectComponentNames } from '@/hooks/useComponentLibrary';
 import { readProjectedSourceState } from '@/services/durableEdits/projectedSource';
 import { isComponentPageArtboard } from '@/utils/componentPageArtboard';
-import { isComponentFile } from '@/utils/componentPages';
+import { isComponentFile, isComponentPageFile } from '@/utils/componentPages';
 import { isPlacementRoot } from '@/components/DesignBar/placementRoot';
 import { unionRect } from '@/utils/boundsUnion';
 import { sameLoc } from './insertPlaceholder';
@@ -174,8 +179,48 @@ export interface LocalDeleteArgs {
    * thread it and no non-local path changes.
    */
   scannedByKey?: ReadonlyMap<string, UsageTargetNode>;
+  /** Cut: a main component leaves its page, but the component stays. */
+  keepComponents?: boolean;
 }
 
+/**
+ * The mains the layers at `targets` hold on their component page. Ask before
+ * the first removal: with a main gone, a copy above it would look like one.
+ */
+export async function mainsOfLayers(gesture: SourceGesture, targets: SourceLocation[]) {
+  const mains: ReturnType<typeof mainsAt> = [];
+  for (const target of targets) {
+    if (!isComponentPageFile(target.file)) continue;
+    const loc = await gesture.resolve(target);
+    mains.push(...mainsAt(gesture.files.get(loc.file)!.afterSource!, loc));
+  }
+  return new Map(mains);
+}
+
+/** Deleting a component in its own view also takes its main off its component page: undo and redo cross the same way. */
+export const crossesOnPurpose = (files: readonly DurableFileChange[] | undefined, from: string) =>
+  isComponentFile(from) && files?.some(c => isComponentPageFile(c.file)) ? { masterWrite: true as const } : {};
+
+/** A component deleted in its own view: the view closes, as after a delete in Assets. */
+export function leaveDeletedComponentView(changes: readonly DurableFileChange[]) {
+  const file = getLocalComponentViewFile();
+  const change = file && changes.find(c => c.file === file);
+  if (!change || (change.afterSource !== null && readDeletedMark(change.afterSource) === undefined)) return;
+  window.dispatchEvent(new CustomEvent(LOCAL_COMPONENT_VIEW_FAILED, { detail: { file, previous: null } }));
+  requestLocalComponentView(null);
+}
+
+/** After the removals: delete the components of `mains` and those left empty, then prune the imports nothing needs any more. */
+export async function finishLocalRemovals(gesture: SourceGesture, projectId: string, mains: Awaited<ReturnType<typeof mainsOfLayers>>, keepComponents?: boolean) {
+  const touched = [...gesture.files.keys()];
+  const emptied = await deleteEmptiedComponents(gesture, projectId, keepComponents);
+  // Only where a layer went: a deleted component and its page keep their other imports, as in Assets.
+  const files = touched.filter(file => !emptied.includes(file));
+  const stored = await deleteTakenMains(gesture, projectId, mains);
+  const pruned: Array<{ forward: StructuralOp[]; inverse: StructuralOp[] }> = [];
+  for (const file of files) pruned.push(await pruneUnusedImports(gesture, file, stored));
+  return pruned.filter(ops => ops.forward.length);
+}
 
 /**
  * After removals in `file`, drop the default imports nothing references any
@@ -185,13 +230,15 @@ export interface LocalDeleteArgs {
  * never depend on import order. The inverse MUST replay BEFORE the element
  * restore: the imports sit above the removal point, so putting the
  * frontmatter back first puts the restore line back where it was.
+ * `stored`: markup a deleted component's mark keeps; Restore needs its imports.
  */
-export async function pruneUnusedImports(gesture: ReturnType<typeof prepareSourceGesture>, file: string): Promise<{ forward: StructuralOp[]; inverse: StructuralOp[] }> {
+async function pruneUnusedImports(gesture: ReturnType<typeof prepareSourceGesture>, file: string, stored: string[]): Promise<{ forward: StructuralOp[]; inverse: StructuralOp[] }> {
   const change = gesture.files.get(file);
   const none = { forward: [] as StructuralOp[], inverse: [] as StructuralOp[] };
   if (!change?.afterSource) return none;
   const before = change.afterSource;
-  const unused = unusedDefaultImports(before) as Array<{ name: string; importPath: string }>;
+  const unused = (unusedDefaultImports(before) as Array<{ name: string; importPath: string }>)
+    .filter(({ name }) => !stored.some(markup => mentions(markup, name)));
   if (!unused.length) return none;
   for (const { name, importPath } of unused) {
     await gesture.apply({ kind: 'import', pageFile: file, name, importPath, remove: true });
@@ -239,7 +286,7 @@ function planLocalElementTarget(key: string, scannedByKey: ReadonlyMap<string, U
  * copy — allowed only via an unsuffixed selection, files-truth).
  */
 export async function deleteLocalElement(
-  { key, clearSelection, pushUndo, scannedByKey }: LocalDeleteArgs,
+  { key, clearSelection, pushUndo, scannedByKey, keepComponents }: LocalDeleteArgs,
   _writer = viteStructuralWriter,
 ): Promise<boolean> {
   // The element's page is the page it was picked on — the one being left while
@@ -254,16 +301,21 @@ export async function deleteLocalElement(
 
     let res!: StructuralRemoveResult;
     let accepted;
-    let pruned: { forward: StructuralOp[]; inverse: StructuralOp[] } = { forward: [], inverse: [] };
+    let pruned: Array<{ forward: StructuralOp[]; inverse: StructuralOp[] }> = [];
+    /** The layer was a whole component that must stay: nothing is written. */
+    let leftAlone = false;
     const remove = async () => {
       const projectId = getActiveSaveProjectId();
       if (!projectId) throw new Error('Project storage is not ready');
       const gesture = prepareSourceGesture(projectId, [], origin);
       return acceptFileChanges(`wc://${projectId}`, async () => {
+        const mains = await mainsOfLayers(gesture, keepComponents ? [] : [target]);
         res = await gesture.apply({ kind: 'remove', loc: await gesture.resolve(target), allowRootRemoval }) as unknown as StructuralRemoveResult;
-        pruned = await pruneUnusedImports(gesture, res.file);
+        const written = gesture.files.size;
+        pruned = await finishLocalRemovals(gesture, projectId, mains, keepComponents);
+        leftAlone = gesture.files.size < written;
         return [...gesture.files.values()];
-      });
+      }, undefined, undefined, undefined, { shifts: 'gesture' });
     };
     try { accepted = await remove(); }
     catch (err) {
@@ -272,6 +324,8 @@ export async function deleteLocalElement(
       toast.error(sourceActionFailure('delete-element', err));
       return false;
     }
+
+    if (leftAlone) { clearSelection(); return false; } // nothing to undo
 
     // Paint now: the accepted delete leaves the canvas in this frame, with the
     // selection; the write's refresh lands 150–400 ms later as a silent check.
@@ -287,8 +341,9 @@ export async function deleteLocalElement(
       origin,
       structuralOp: {
         sourceFiles: accepted.files,
-        forward: [{ kind: 'remove', loc: target, allowRootRemoval }, ...pruned.forward],
-        inverse: [...pruned.inverse, {
+        ...crossesOnPurpose(accepted.files, target.file),
+        forward: [{ kind: 'remove', loc: target, allowRootRemoval }, ...pruned.flatMap(ops => ops.forward)],
+        inverse: [...pruned.flatMap(ops => ops.inverse), {
           kind: 'restore',
           loc: { file: res.file, line: res.removedLine, column: res.removedColumn ?? 1 },
           text: res.removedSource,
@@ -296,6 +351,7 @@ export async function deleteLocalElement(
       },
     });
     clearSelection();
+    leaveDeletedComponentView(accepted.files ?? []);
     void finishAcceptedFiles(accepted);
     return true;
   } finally {
@@ -386,7 +442,7 @@ export async function moveLocalElement(
       accepted = await acceptFileChanges(`wc://${projectId}`, async () => {
         res = await gesture.apply({ kind: 'move', from: await gesture.resolve(fromLoc), to: await gesture.resolve(toLoc), position, allowRootRemoval }) as unknown as StructuralMoveResult;
         return [...gesture.files.values()];
-      });
+      }, undefined, undefined, undefined, { shifts: 'gesture' });
     } catch (err) {
       // Covers the plugin's server-side guards too (cycle / unbalanced spans).
       if (recoverStaleCanvas(err)) return false;
@@ -459,7 +515,7 @@ export const UNWRAP_EMPTY = 'This layer holds no layers — select a container';
 export const UNWRAP_TEXT_OR_CODE = 'Text or code sits in or around this container — select a container that holds only layers';
 export const UNWRAP_COMPONENT = "A component can't be removed like a container — select an element";
 
-type WrapNode = UsageTargetNode & Partial<Pick<ScannedElement, 'tagName' | 'classes' | 'rect' | 'setName'>>;
+export type WrapNode = UsageTargetNode & Partial<Pick<ScannedElement, 'tagName' | 'classes' | 'rect' | 'setName'>>;
 
 export interface LocalWrapArgs {
   /** The selected keys, primary first: the wrap takes them all in source order; the unwrap takes the primary. */
@@ -548,7 +604,7 @@ async function regroupLocal(
       accepted = await acceptFileChanges(`wc://${projectId}`, async () => {
         next = await body(gesture, targets, (fwd, inv) => { forward.push(fwd); inverse.unshift(...inv); }, projectId);
         return [...gesture.files.values()];
-      });
+      }, undefined, undefined, undefined, { shifts: 'gesture' });
     } catch (err) {
       if (err instanceof Refusal) { if (err.message) toast(err.message); return false; }
       if (recoverStaleCanvas(err)) return false;

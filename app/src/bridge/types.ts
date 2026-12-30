@@ -452,6 +452,8 @@ export interface CloneElementInDomPayload {
   key: string;
   anchorKey: string;
   position: 'after' | 'inside-end';
+  /** Where the copy stands in the file: a click on it before the refresh reports this place. */
+  place?: SourceLocation;
 }
 
 /** A component insert's stand-in until its render arrives (dom-updates.ts handleShowInsertPlaceholder). */

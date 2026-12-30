@@ -9,17 +9,17 @@
  * Canvas/viewportMessages/__tests__/scanning.test.ts.
  *
  * It is deliberately the SAME PullFromSourceButton WC/server renders, pointed
- * at the SAME onLocalReset the ⋮ menu's "Reset to master" uses — one button,
- * one action, no local-only copy.
+ * at onLocalReload: it takes back the layer changes and leaves the options, which
+ * the ⋮ menu's "Reset all changes" (onLocalReset) takes back too.
  */
 import { describe, it, expect, vi } from 'vitest';
 import { render, screen, fireEvent } from '@testing-library/react';
 import { ElementHeaderActions } from '../ElementHeaderActions';
 
-const RELOAD_TITLE = 'Updates available — pull from source';
+const RELOAD_TITLE = 'Updates available in the main component';
 
 function renderActions(over: Partial<React.ComponentProps<typeof ElementHeaderActions>> = {}) {
-  const onLocalReset = vi.fn();
+  const onLocalReset = vi.fn(), onLocalReload = vi.fn();
   render(
     <ElementHeaderActions
       goToPostTarget={null}
@@ -44,17 +44,19 @@ function renderActions(over: Partial<React.ComponentProps<typeof ElementHeaderAc
       localMasterDiverged
       onLocalPush={vi.fn()}
       onLocalReset={onLocalReset}
+      onLocalReload={onLocalReload}
       {...over}
     />,
   );
-  return { onLocalReset };
+  return { onLocalReset, onLocalReload };
 }
 
 describe('local placement ↻', () => {
   it('renders when the master moved, and discards the shadowing overrides on click', () => {
-    const { onLocalReset } = renderActions();
+    const { onLocalReset, onLocalReload } = renderActions();
     fireEvent.click(screen.getByTitle(RELOAD_TITLE));
-    expect(onLocalReset).toHaveBeenCalledTimes(1);
+    expect(onLocalReload).toHaveBeenCalledTimes(1);
+    expect(onLocalReset).not.toHaveBeenCalled();
   });
 
   it('is absent while the master has not moved', () => {

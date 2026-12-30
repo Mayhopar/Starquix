@@ -121,6 +121,13 @@ describe('cutSelection', () => {
     expect(deps.deleteLocalGroup).toHaveBeenCalledTimes(1);
     expect(deps.doc.getMap('elements').has('e1')).toBe(true);
   });
+
+  it.each([1, 2])('T4.5 cutting %i layer(s) never deletes a component', async (count) => {
+    const entries = ['src/component-pages/Lab.astro:7:3', 'src/component-pages/Lab.astro:8:3'].slice(0, count).map(key => ({ key, elementId: null }));
+    const deps = makeDeps({ projectId: 'browser_lf_folder', entries });
+    await cutSelection(deps);
+    expect(deps.deleteLocalGroup).toHaveBeenCalledExactlyOnceWith(entries, { keepComponents: true });
+  });
 });
 
 describe('pasteClipboard', () => {

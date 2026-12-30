@@ -79,6 +79,16 @@ describe('Shapes flyout clipping', () => {
     expect(flyout.querySelectorAll('button').length).toBe(5);
   });
 
+  it('only the open flyout carries the mark of an open menu, never the footer panel', () => {
+    renderFooter();
+    expect(screen.getByTestId('footer-panel')).toBeInTheDocument();
+    expect(document.querySelectorAll('[data-open-menu]')).toHaveLength(0);
+    fireEvent.click(screen.getByTestId('shapes-button'));
+    expect([...document.querySelectorAll('[data-open-menu]')]).toEqual([screen.getByTestId('shapes-flyout')]);
+    fireEvent.click(screen.getByTestId('shapes-button'));
+    expect(document.querySelectorAll('[data-open-menu]')).toHaveLength(0);
+  });
+
   // Finding #35: a slot or blog draw is always refused in a project's own pages, so neither tool is offered.
   it('offers no tool that can only fail: Frame is a plain button, and no button or letter arms Slot or Blog', () => {
     renderFooter();

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { planMakeComponentFromSource, planDetachComponent } from '../componentPage';
+import { planMakeComponentFromSource } from '../componentPage';
 import { planAddVariant } from '../componentSet';
 import { borrowedBy } from '../templateScope';
 import { projectCoordinate } from '@/vite-plugin/source-transform-identity';
@@ -113,10 +113,8 @@ describe('a root that holds placed layers', () => {
     expect(made.component).toContain(`class:list={["w-[300px]", className ?? 'relative']}`);
     expect(made.page).toContain('<Div class="absolute left-[80px] top-[60px]" />');
   });
-  it('detaches back to the same page and takes a variant', () => {
+  it('takes a variant', () => {
     const made = make(source, '<div class="w-[300px]', LAB);
-    const detached = planDetachComponent({ pageFile: LAB, pageSource: made.page, componentName: 'Div', componentPath: made.componentPath, componentSource: made.component, importedElsewhere: false });
-    expect(detached.files[0].afterSource).toBe(source);
     const set = planAddVariant({ pageFile: LAB, pageSource: made.page, componentName: 'Div', componentPath: made.componentPath, componentSource: made.component,
       usage: { file: LAB, line: made.usageLine, column: 3 }, rendered: { x: 80, y: 60, width: 300, height: 40 } });
     expect(set.files[0].afterSource!.match(/className \?\? 'relative'/g)).toHaveLength(2);
@@ -127,12 +125,4 @@ it('two edits at one offset: an element right at the start of a page without fro
   const made = make('<p>One</p>\n<p>Two</p>\n', '<p>One');
   const at = (line: number) => projectCoordinate({ file: SITE, line, column: 1 }, made.files[1].identityMaps!);
   expect([at(1), at(2)]).toMatchObject([{ line: 4 }, { line: 5 }]);
-});
-
-it('Detach brings the imports back', () => {
-  const source = page("import Icon from '../components/Icon.astro';\n// @sq-page-name Lab", '<div>\n  <a class="p-2"><Icon /></a>\n</div>');
-  const made = make(source, '<a', LAB);
-  const detached = planDetachComponent({ pageFile: LAB, pageSource: made.page, componentName: 'A', componentPath: made.componentPath, componentSource: made.component, importedElsewhere: false });
-  expect(detached.files[0].afterSource).toBe(source);
-  expect(detached.componentDeleted).toBe(true);
 });

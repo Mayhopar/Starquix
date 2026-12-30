@@ -13,7 +13,10 @@ import {
   removeImportFromFrontmatter,
   appendToPageBody,
 } from '../../../../preview-template/src/plugins/sq-source-plugin.js';
-import { unusedDefaultImports } from '../../../../preview-template/src/plugins/sq-source-transforms.js';
+import { countTopLevelRoots, unusedDefaultImports } from '../../../../preview-template/src/plugins/sq-source-transforms.js';
+import { readImageFillSource } from '../../../../preview-template/src/plugins/sq-image-fill.js';
+import { getElementSource } from '../ast-updater';
+import { stripDrawnElements } from '@/utils/stripDrawnElements';
 
 const FILE = `---
 const x = 1;
@@ -1288,5 +1291,37 @@ describe('insert keeps preformatted text byte-exact (task-269)', () => {
   it('the block dedent ignores preformatted lines and never eats their spaces', () => {
     const out = insertMarkupAtLocation(FILE, loc(4, 1), '    <div>\n      <pre>a\n b</pre>\n    </div>', 'inside-end');
     expect(out.content).toContain('\n  <div>\n    <pre>a\n b</pre>\n  </div>\n');
+  });
+});
+
+describe('a component named like an HTML empty tag has content', () => {
+  const page = (layer: string) => `<main>\n  ${layer}\n  <p>Rest</p>\n</main>\n`;
+
+  it.each(['Link', 'Input', 'Source', 'Embed', 'Img', 'Meta', 'Base', 'Track'])('<%s>: removed whole, restored whole, moved whole', tag => {
+    const layer = `<${tag} class="a">Hi</${tag}>`, source = page(layer);
+    const out = removeElementAtLocation(source, loc(2, 3));
+    expect(out.content).toBe('<main>\n  <p>Rest</p>\n</main>\n');
+    expect(restoreSourceAtLocation(out.content, loc(out.removedLine, out.removedColumn), out.removedSource).content).toBe(source);
+    expect(() => restoreSourceAtLocation(out.content, loc(2, 3), `<${tag} class="a">Hi`)).toThrow(/balanced/);
+    expect(moveElement(source, loc(2, 3), loc(3, 3), 'after').content).toBe(`<main>\n  <p>Rest</p>\n  ${layer}\n</main>\n`);
+    expect(insertMarkupAtLocation(source, loc(2, 3), '<b>New</b>', 'inside-end').content).toContain('<b>New</b>');
+    expect(countTopLevelRoots(`${layer}<p>Rest</p>`)).toBe(2);
+    expect(stripDrawnElements(page(`<${tag} data-sq-drawn="a">Hi</${tag}>`))).toBe('<main>\n  <p>Rest</p>\n</main>\n');
+  });
+
+  it('the HTML tag inside it is not a second one', () => {
+    const layer = '<Input class="a"><input type="text"></Input>';
+    expect(removeElementAtLocation(page(layer), loc(2, 3)).content).toBe('<main>\n  <p>Rest</p>\n</main>\n');
+    expect(getElementSource(page(layer), loc(2, 3)).source).toBe(layer);
+  });
+
+  it('an image inside one can still be edited', () => {
+    expect(readImageFillSource(page('<Link class="a"><img src="/a.png"></Link>'), loc(2, 19)).ancestors).toEqual(['main', 'Link']);
+  });
+
+  it('the lower-case tags stay empty', () => {
+    for (const tag of ['link', 'input', 'source', 'embed', 'img', 'br']) {
+      expect(removeElementAtLocation(page(`<${tag} class="a">`), loc(2, 3)).content).toBe('<main>\n  <p>Rest</p>\n</main>\n');
+    }
   });
 });

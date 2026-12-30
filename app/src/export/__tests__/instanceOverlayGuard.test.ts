@@ -30,7 +30,7 @@ it.each([
 ] as const)('refuses ZIP and deployment artifacts instead of silently dropping %s placement edits', async (map, values) => {
   const doc = makeDoc(); doc.getMap(map).set(key, entry(values));
   await expect(buildFilesTruthZip(projectId, doc)).rejects.toThrow(/can't be published yet/);
-  await expect(projectFilesAsArtifacts(projectId, 'Project', doc)).rejects.toThrow(/Push changes to source.*Reset to master/);
+  await expect(projectFilesAsArtifacts(projectId, 'Project', doc)).rejects.toThrow(/Push changes to main component.*Reset all changes/);
   await expect(assertPublishable(projectId, doc)).rejects.toThrow(/can't be published yet/); // Cloudflare ledger 38
   await expect(assertPublishable(projectId, doc)).rejects.toMatchObject({ edits: [{ key, file: 'src/components/Hero.astro' }] }); // Show me selects it
   expect(new TextDecoder().decode((await db.projectFiles.toArray())[0].content)).toBe(master);
@@ -154,4 +154,7 @@ it('names the component, the kind of change and how many more, in plain words (o
   expect(instanceOverlayCopy(edits, 'publish').title).toBe("Your text change to Hero (and 1 more) can't be published yet.");
   expect(instanceOverlayCopy([edits[0]], 'export').title).toBe("Your text change to Hero can't be exported yet.");
   expect(instanceOverlayCopy(edits, 'publish').detail).toMatch(/updates Hero on every page/);
+  // Each points at the words of its own menu: a layout keeps the old ones.
+  expect(instanceOverlayCopy([edits[0]], 'export').detail).toMatch(/pick Push changes to main component \(.*\) or Reset all changes\.$/);
+  expect(instanceOverlayCopy([{ ...edits[0], file: 'src/layouts/Base.astro' }], 'export').detail).toMatch(/pick Push changes to source \(.*\) or Reset to master\.$/);
 });

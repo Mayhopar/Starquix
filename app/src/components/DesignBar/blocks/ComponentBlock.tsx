@@ -105,12 +105,11 @@ function ComponentName({ target: { componentPath }, usage, onRenamed, existingNa
     const epoch = getSelectionEpoch();
     busy.current = true;
     try {
-      const replay = await renameWithHistory(componentPath, next).catch(() => null);
+      const replay = await renameWithHistory(componentPath, next, step => pushFileReplay({ ...step, onSuccess: onRenamed })).catch(() => null);
       if (!replay) {
         setNote(`Could not rename to “${next}”. Check that the name is available.`);
         return;
       }
-      pushFileReplay({ ...replay, onSuccess: onRenamed });
       if (usage) setLocalPendingSelection(usage.file, usage.line, epoch);
       onRenamed?.();
     } finally {

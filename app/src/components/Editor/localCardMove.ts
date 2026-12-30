@@ -10,11 +10,13 @@
 import toast from 'react-hot-toast';
 import { planCardDelete, planCardMove, type CardAssignment } from '@/utils/cardAssignment';
 import { assignCard, readSetup } from '@/utils/cardSetup';
+import { deleteComponents } from '@/services/durableEdits/deleteComponents';
+import type { MutationSnapshot } from '@/store/documentMutation';
 import { projectSourcesSnapshot } from '@/utils/cardTitleLock';
-import { presentFiles, rewriteLocalFile, rewriteLocalFiles, type FileWriteSnapshot } from '@/utils/localElementSource';
+import { presentFiles, rewriteLocalFile, rewriteLocalFiles } from '@/utils/localElementSource';
 
 type Fields = ReadonlyArray<{ name: string; type: string }>;
-interface Undo { takeSnapshot: () => void; claimSnapshot: () => FileWriteSnapshot | undefined }
+interface Undo { takeSnapshot: () => void; claimSnapshot: () => MutationSnapshot | undefined }
 
 const nameOf = (file: string) => file.replace(/^.*\//, '').replace(/\.astro$/, '');
 const errorOf = (err: unknown, fallback: string) => (err instanceof Error ? err.message : fallback);
@@ -64,23 +66,23 @@ export async function pickListingCard({ pageFile, cardFile, collection, fields, 
 
 /**
  * Assets → Delete on cards (owner 2026-10-10): every Blog list rendering one
- * switches to another card for its collection, else the basic BlogCard; the
- * deletions and the rewiring are ONE journaled batch, one ⌘Z.
+ * switches to another card for its collection, else the basic BlogCard. Then the
+ * card is deleted like any component: what else shows it stays as it is. ONE
+ * journaled batch, one ⌘Z. Returns the deleted files.
  */
-export async function deleteCards({ cardFiles, assignments, fieldsOf, takeSnapshot, claimSnapshot }: Undo & {
-  cardFiles: string[]; assignments: ReadonlyMap<string, CardAssignment>; fieldsOf: (collection: string) => Fields;
-}): Promise<boolean> {
-  const plan = (files: Record<string, string>) => planCardDelete(files, cardFiles, assignments, fieldsOf);
-  const touched = Object.keys(plan({ ...projectSourcesSnapshot() }));
+export async function deleteCards({ projectId, projectPath, cardFiles, assignments, fieldsOf, takeSnapshot, claimSnapshot }: Undo & {
+  projectId: string; projectPath: string; cardFiles: string[]; assignments: ReadonlyMap<string, CardAssignment>; fieldsOf: (collection: string) => Fields;
+}): Promise<string[]> {
+  const plan = (files: Record<string, string>) => planCardDelete({ ...projectSourcesSnapshot(), ...files }, cardFiles, assignments, fieldsOf);
   takeSnapshot();
-  try {
-    await rewriteLocalFiles(touched, (before) => {
-      return plan({ ...projectSourcesSnapshot(), ...presentFiles(before) });
-    }, claimSnapshot());
-    return true;
-  } catch (err) {
-    toast.error(`Could not delete ${cardFiles.map(nameOf).join(', ')} — ${errorOf(err, 'nothing was changed')}`);
-    return false;
-  }
+  const result = await deleteComponents({ projectId, projectPath, components: cardFiles, snapshot: claimSnapshot(),
+    rewire: async (read) => {
+      const now = Object.fromEntries(await Promise.all(Object.keys(plan({})).map(async (f) => [f, await read(f)] as const)));
+      const after = Object.entries(plan(presentFiles(now))).filter(([f]) => !cardFiles.includes(f));
+      return Promise.all(after.map(async ([file, afterSource]) => ({ file, beforeSource: await read(file), afterSource })));
+    } });
+  if (result.ok) return result.deleted;
+  console.error('[assets] deleting a card failed', result.reason);
+  toast.error(`Could not delete ${cardFiles.map(nameOf).join(', ')} — nothing was changed`);
+  return [];
 }
-

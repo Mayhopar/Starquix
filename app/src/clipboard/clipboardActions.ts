@@ -35,8 +35,9 @@ export interface ClipboardActionDeps {
   clearSelection: () => void;
   pushStructuralUndo: PushStructuralUndo;
   /** Local-runtime group delete (deleteLocalElementGroup bound by the hook —
-   *  injected to avoid a hook↔service import cycle). */
-  deleteLocalGroup: (members: MultiSelectionEntry[]) => Promise<void>;
+   *  injected to avoid a hook↔service import cycle). `keepComponents`: a main
+   *  component that goes does not take its component along. */
+  deleteLocalGroup: (members: MultiSelectionEntry[], opts?: { keepComponents?: boolean }) => Promise<void>;
   toast?: (msg: string) => void;
 }
 
@@ -114,7 +115,7 @@ export async function cutSelection(deps: ClipboardActionDeps): Promise<void> {
   if (!ok) return;
   const survivors = prune(deps);
   if (isLocalRuntime(deps.projectId) && survivors.some((s) => isSourceKeyedElementKey(s.key))) {
-    await deps.deleteLocalGroup(survivors);
+    await deps.deleteLocalGroup(survivors, { keepComponents: true });
     return;
   }
   deps.takeSnapshot();

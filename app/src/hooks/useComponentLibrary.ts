@@ -46,11 +46,16 @@ export interface ScannedComponent {
    *  site page. `components` are the component files it imports. */
   componentPage?: boolean;
   components?: string[];
+  /** Deleted by the user while something still uses it: in no list to insert from. Present only when true. */
+  deleted?: boolean;
 }
 
 export interface ComponentLibrary {
   builtIn: ScannedComponent[];
+  /** Without deleted components, like `projectState.data`: the lists to insert from. */
   userProject: ScannedComponent[];
+  /** Deleted, but still on a page: whoever resolves what a page holds needs these too. */
+  deleted: ScannedComponent[];
   isLoading: boolean;
   error: string | null;
   refresh: () => void;
@@ -105,14 +110,22 @@ const projectComponents = createLibraryStore<ScannedComponent>({
   watch: (_path, revalidate) => onHotEvent('sq:components-changed', revalidate),
 });
 
-/** The project's component names as last scanned, for a gesture that names a new one. */
+/** The project's component names as last scanned, deleted ones included, for a gesture that names a new one. */
 export function projectComponentNames(projectId: string): string[] {
-  return (projectComponents.get(findLocalProjectEntry(projectId)?.path ?? null).data ?? []).map(c => c.name);
+  return (projectComponents.get(findLocalProjectEntry(projectId)?.path ?? null).data ?? EMPTY_RESULTS).map(c => c.name);
+}
+
+/** The scan without deleted components, and those. Without any, the same state object. */
+function splitDeleted(scan: SectionReadState<ScannedComponent[]>): { projectState: SectionReadState<ScannedComponent[]>; deleted: ScannedComponent[] } {
+  const deleted = scan.data?.filter(c => c.deleted) ?? EMPTY_RESULTS;
+  if (!scan.data || !deleted.length) return { projectState: scan, deleted: EMPTY_RESULTS };
+  return { projectState: { ...scan, data: scan.data.filter(c => !c.deleted) }, deleted: scan.status === 'ready' ? deleted : EMPTY_RESULTS };
 }
 
 export function useComponentLibrary(): ComponentLibrary {
   const localPath = useLocalProjectPath();
-  const projectState = useLibraryState(projectComponents, localPath);
+  const scan = useLibraryState(projectComponents, localPath);
+  const { projectState, deleted } = useMemo(() => splitDeleted(scan), [scan]);
   const builtIn = useSyncExternalStore(subscribeBuiltIns, () => builtIns);
   const refresh = useCallback(() => projectComponents.refresh(localPath), [localPath]);
   // One theme at a time, HERE and not in a view: Starquix and Classic share every section name, and every by-name
@@ -121,7 +134,7 @@ export function useComponentLibrary(): ComponentLibrary {
   const hidden = useHiddenBuiltIns(); // deleted in Assets: gone from this project's lists
   const themedBuiltIn = useMemo(
     () => builtInsForTheme(builtIn, activeTheme).filter((c) => !hidden.includes(c.path)), [builtIn, activeTheme, hidden]);
-  return { builtIn: themedBuiltIn, userProject: projectState.status === 'ready' ? projectState.data : EMPTY_RESULTS,
+  return { builtIn: themedBuiltIn, userProject: projectState.status === 'ready' ? projectState.data : EMPTY_RESULTS, deleted,
     isLoading: projectState.status === 'loading', error: projectState.status === 'unavailable' ? issueCopy(projectState.issue).title : null,
     projectState, refresh };
 }

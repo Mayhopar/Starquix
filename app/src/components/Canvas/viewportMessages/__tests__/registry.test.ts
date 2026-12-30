@@ -35,6 +35,7 @@ describe('viewport message registry', () => {
       'MARKUP_CHANGED',
       'MOTION_QUERY_RESULT',
       'PAGE_CHANGED',
+      'PREDICTED_COPY_CLICK',
       'PREVIEW_NAVIGATE',
       'READY',
       'RECTS_UPDATED',

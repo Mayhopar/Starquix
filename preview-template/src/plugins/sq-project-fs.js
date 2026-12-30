@@ -193,9 +193,8 @@ export function importGraph(dir) {
 /** task-143: pages that (transitively) render a component — importGraph walked
  *  from the component up to src/pages/** (page usage) or src/content/**
  *  (content usage). ponytail: content slug = lowercased filename (astro's default). */
-export function findComponentUsages(dir, relFile) {
+export function findComponentUsages(dir, relFile, importersOf = importGraph(dir)) {
   if (!existsSync(path.join(dir, 'src')) || !relFile.startsWith('src/')) return { usages: [], contentUsages: [] };
-  const importersOf = importGraph(dir);
   const pages = discoverLocalPages(dir);
   const pageByFile = new Map(pages.map(p => [p.file, p]));
   const seen = new Set([relFile]);
@@ -1041,8 +1040,20 @@ export async function discoverComponents(componentsDir, baseDir) {
   return results;
 }
 
+/** The `// @sq-deleted` line in a file's frontmatter (app: durableEdits/deletedMark.ts) and the text without
+ *  it: the markup it stores must not read as the component's own category, slots or tags. */
+function splitDeletedMark(raw) {
+  const fm = /^\s*---[ \t]*\r?\n(?:[\s\S]*?\r?\n)??---[ \t]*(?:\r?\n|$)/.exec(raw);
+  const mark = fm && /^\/\/ @sq-deleted(?: .*)?\r?\n/m.exec(fm[0]);
+  return mark ? { deleted: true, content: raw.slice(0, mark.index) + raw.slice(mark.index + mark[0].length) } : { deleted: false, content: raw };
+}
+
+function isMarkedDeleted(dir, file) {
+  try { return splitDeletedMark(readFileSync(path.join(dir, file), 'utf-8')).deleted; } catch { return false; }
+}
+
 async function parseComponent(filePath, baseDir) {
-  const content = await readFile(filePath, 'utf-8');
+  const { deleted, content } = splitDeletedMark(await readFile(filePath, 'utf-8'));
   const relativePath = path.relative(baseDir, filePath).split(path.sep).join('/');
   const name = path.basename(filePath, '.astro');
   const category = extractCategory(content, filePath, baseDir);
@@ -1057,6 +1068,7 @@ async function parseComponent(filePath, baseDir) {
   return {
     name, path: relativePath, absolutePath: filePath, category, props, slots,
     dependencies, frontmatter, pageTemplate, defaultChildren, contentBound, theme, section,
+    ...(deleted && { deleted }),
   };
 }
 
@@ -1199,6 +1211,7 @@ export async function scanComponents(dir) {  const components = (await discoverC
       contentBound: comp.contentBound,
       theme: comp.theme,
       section: comp.section,
+      ...(comp.deleted && { deleted: true }),
     };
   }));
   const pagesRoot = path.join(dir, 'src', 'pages');
@@ -1243,7 +1256,7 @@ export async function scanComponents(dir) {  const components = (await discoverC
 /** Component pages (2026-12-18): editor workspaces under src/component-pages.
  *  Each row carries the component files it holds — an imported component counts
  *  only when no site page and no content entry renders it, so every component a
- *  site uses keeps its own Assets row. */
+ *  site uses keeps its own Assets row. One marked as deleted is not listed. */
 function scanComponentPages(dir) {
   const root = path.join(dir, 'src', 'component-pages');
   const rows = [];
@@ -1258,6 +1271,7 @@ function scanComponentPages(dir) {
       .map((spec) => path.posix.normalize(path.posix.join('src/component-pages', spec)))
       .filter((file) => file.startsWith('src/components/'));
     const components = imported.filter((file) => {
+      if (isMarkedDeleted(dir, file)) return false;
       const usage = findComponentUsages(dir, file);
       return !usage.usages.length && !usage.contentUsages.length;
     });

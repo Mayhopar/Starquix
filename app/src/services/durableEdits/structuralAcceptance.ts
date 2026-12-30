@@ -31,7 +31,8 @@ export async function acceptStructuralOperations(operations: StructuralOp[] | ((
         results.push(await gesture.apply(op));
       }
       return [...gesture.files.values()];
-    }, options.doc, undefined, undefined, { validateFiles: options.validateFiles });
+    }, options.doc, undefined, undefined, { validateFiles: options.validateFiles,
+      shifts: plan || listed.some(op => ['insert', 'append-page', 'remove'].includes(op.kind)) ? 'gesture' : undefined });
     for (const result of results) result.sourceFiles = accepted.files;
     void finishAcceptedFiles(accepted);
     return results;

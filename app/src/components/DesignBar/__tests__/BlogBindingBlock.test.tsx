@@ -14,6 +14,7 @@ const h = vi.hoisted(() => ({
   move: vi.fn(),
   assignments: new Map<string, { card: boolean; collections: string[]; typed: string | null; conflict: string[] }>(),
   current: null as string | null,
+  rendered: null as string | null,
   builtIn: [
     { name: 'BlogPaginationNumbered', path: 'src/components/library/BlogPaginationNumbered.astro', source: 'built-in' },
     { name: 'BlogPaginationLoadMore', path: 'src/components/library/BlogPaginationLoadMore.astro', source: 'built-in' },
@@ -21,7 +22,7 @@ const h = vi.hoisted(() => ({
 }));
 
 vi.mock('@/hooks/useLocalProjectPath', () => ({ useLocalProjectPath: () => 'wc://p' }));
-vi.mock('@/components/Editor/localBlogBind', () => ({ bindLocalBlogSlot: (...a: unknown[]) => h.bind(...a), assignedCardFor: () => h.current, renderedCardOf: () => null }));
+vi.mock('@/components/Editor/localBlogBind', () => ({ bindLocalBlogSlot: (...a: unknown[]) => h.bind(...a), assignedCardFor: () => h.current, renderedCardOf: () => h.rendered }));
 vi.mock('@/components/Editor/localCardMove', () => ({ pickListingCard: (...a: unknown[]) => h.move(...a) }));
 vi.mock('@/utils/cardTitleLock', () => ({ allCardAssignments: () => h.assignments, projectSourcesSnapshot: () => ({}), useCardTitleLockVersion: () => 0 }));
 vi.mock('@/context/UndoContext', () => ({ useUndoContext: () => ({ pushStructuralUndo: h.pushUndo, takeSnapshot: vi.fn(), claimSnapshot: vi.fn() }) }));
@@ -42,6 +43,7 @@ beforeEach(() => {
   h.move.mockReset().mockResolvedValue(true);
   h.assignments.clear();
   h.current = null;
+  h.rendered = null;
 });
 
 describe('BlogBindingBlock — Card (owner 2026-10-09: assign a card to a content collection)', () => {
@@ -68,6 +70,41 @@ describe('BlogBindingBlock — Card (owner 2026-10-09: assign a card to a conten
     expect([...select.options].map((o) => o.textContent)).toEqual(['NoteCard', 'WorksCard']);
     fireEvent.change(select, { target: { value: 'src/components/NoteCard.astro' } });
     expect(h.move).toHaveBeenCalledWith(expect.objectContaining({ cardFile: 'src/components/NoteCard.astro', collection: 'works', current: 'notes' }));
+  });
+  describe('a card marked as deleted', () => {
+    const CARD = 'src/components/WorksCard.astro', OTHER = 'src/components/NoteCard.astro';
+    const card = (collection: string) => ({ card: true, collections: [collection], typed: collection, conflict: [] });
+    const options = () => [...(screen.getByLabelText('Card') as HTMLSelectElement).options].map((o) => o.textContent);
+    const show = () => render(<BlogBindingBlock binding={bound} collections={h.collections} builtIn={h.builtIn as never} deletedPaths={[CARD]} />);
+
+    it('only assigned to the collection: neither offered nor selected', () => {
+      h.assignments.set(CARD, card('works')); h.assignments.set(OTHER, card('notes'));
+      h.current = CARD;
+      show();
+      expect(options()).toEqual(['Choose a card', 'NoteCard']);
+      expect((screen.getByLabelText('Card') as HTMLSelectElement).value).toBe('');
+      fireEvent.change(screen.getByLabelText('Card'), { target: { value: OTHER } });
+      expect(h.move).toHaveBeenCalledWith(expect.objectContaining({ cardFile: OTHER, collection: 'works' }));
+    });
+    it('rendered by this list: stays, selected', () => {
+      h.assignments.set(CARD, card('works')); h.assignments.set(OTHER, card('notes'));
+      h.current = h.rendered = CARD;
+      show();
+      expect(options()).toEqual(['NoteCard', 'WorksCard']);
+      expect((screen.getByLabelText('Card') as HTMLSelectElement).value).toBe(CARD);
+    });
+    it('another card rendered by this list: the marked one is not offered', () => {
+      h.assignments.set(CARD, card('works')); h.assignments.set(OTHER, card('notes'));
+      h.current = h.rendered = OTHER;
+      show();
+      expect(options()).toEqual(['NoteCard']);
+    });
+    it('the only card, not rendered: no Card row', () => {
+      h.assignments.set(CARD, card('works'));
+      h.current = CARD;
+      show();
+      expect(screen.queryByLabelText('Card')).toBeNull();
+    });
   });
   it('no cards in the project → no Card row', () => {
     render(<BlogBindingBlock binding={bound} collections={h.collections} builtIn={h.builtIn as never} />);

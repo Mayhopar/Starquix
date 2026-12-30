@@ -32,7 +32,7 @@ export const DivergenceMarker: FC<DivergenceMarkerProps> = ({ self, contained })
   // Owner rule (2026-09-16, "since forever"): an overridden component carries
   // `*` in its name — whether the root itself or something inside it changed.
   // An untouched sibling still gets nothing (acceptance criterion 2).
-  if (self) return <span title="Edited here — not yet pushed to the component">*</span>;
+  if (self) return <span title="Edited here, not yet pushed to the main component">*</span>;
   if (contained > 0) {
     return (
       <span title={`${plural(contained, 'element')} inside this component ${verb(contained, 'have', 'has')} unpushed changes`}>*</span>

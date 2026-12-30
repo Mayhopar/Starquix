@@ -33,7 +33,7 @@ import { parseKey } from '@/store/types';
 import { selectCurrentBreakpoint, selectCurrentPageId, selectProjectId, selectProjectName } from '@/store/selectors';
 import type { EditorCommand } from '@/store/types';
 import type { ScannedElement } from '@/context/SelectionContext';
-import type { ScannedComponent } from '@/hooks/useComponentLibrary';
+import { projectComponentNames, type ScannedComponent } from '@/hooks/useComponentLibrary';
 import type { ThemeComponentTemplate } from '@/components/ComponentPickerModal/ComponentPickerModal';
 import type { ToolCallResult, ToolExecutionContext } from './commandTools';
 import { fail, findScannedByKey, localProjectPathOf, requireCurrentLocalPage } from './localToolUtils';
@@ -199,7 +199,7 @@ export const LOCAL_SOURCE_HANDLERS: Record<string, Handler> = {
     if (el.sourceLocation.file !== ctx.getCurrentPageFile()) return fail('make_component failed: the element already lives in a component file.');
     const { source } = await readLocalElementSource(el.sourceLocation);
     if (/[{}]/.test(source)) return fail('make_component failed: the element uses {expressions} from the page — write_file a component with props instead.');
-    const used = new Set(ctx.componentLibrary.map((c) => c.name));
+    const used = new Set([...ctx.componentLibrary.map((c) => c.name), ...projectComponentNames(selectProjectId(ctx.doc) ?? '')]);
     let compName = (name ?? `${el.tagName[0].toUpperCase()}${el.tagName.slice(1)}Block`).replace(/[^A-Za-z0-9]/g, '');
     if (!/^[A-Z]/.test(compName)) compName = `C${compName}`;
     for (let n = 2; used.has(compName); n++) compName = compName.replace(/\d*$/, String(n));

@@ -1,5 +1,6 @@
-import { useState, type FC, type ReactNode } from 'react';
-import { Field, Row, SegmentedControl } from '@/components/ui';
+import { Fragment, useState, type FC, type ReactNode } from 'react';
+import { UndoIcon } from '@/assets/icons';
+import { Button, Field, Row, SegmentedControl } from '@/components/ui';
 import type { Control, Manifest, PropSpec } from '@/core/manifest/types';
 
 /**
@@ -28,6 +29,11 @@ interface Props {
   children?: ReactNode;
   captions?: boolean;
   locked?: ReadonlySet<string>;
+  /** The options that differ from their default: each gets a ↺ that calls `onReset`. */
+  changed?: ReadonlySet<string>;
+  onReset?: (prop: string) => void;
+  /** A cleared text field is empty text (''), not "back to the default" (null). */
+  keepEmptyText?: boolean;
 }
 
 const CONTROLLED = new Set(['enum', 'number', 'text', 'boolean']);
@@ -38,7 +44,7 @@ const SELECT_THRESHOLD = 6;
 type EnumControl = Extract<Control, { kind: 'enum' }>;
 type NumberControl = Extract<Control, { kind: 'number' }>;
 
-export const ComponentSettingsBlock: FC<Props> = ({ name, manifest, values, readOnly, onChange, children, captions, locked }) => {
+export const ComponentSettingsBlock: FC<Props> = ({ name, manifest, values, readOnly, onChange, children, captions, locked, changed, onReset, keepEmptyText }) => {
   const [draft, setDraft] = useState<Record<string, string>>({});
   const controlled = manifest.props.filter(p => CONTROLLED.has(p.control.kind));
   const specs = controlled.filter(p => !locked?.has(p.name));
@@ -63,6 +69,18 @@ export const ComponentSettingsBlock: FC<Props> = ({ name, manifest, values, read
     onChange(p.name, n);
   };
 
+  /** The control, with its ↺ beside it when the option is changed. */
+  const resettable = (p: PropSpec, control: ReactNode) => !onReset || readOnly || !changed?.has(p.name) ? control : (
+    <div className="flex items-center gap-1">
+      <div className="min-w-0 flex-1">{control}</div>
+      <Button variant="ghost" size="sm" iconOnly aria-label={`Reset ${p.label}`} title={`Reset ${p.label}`}
+        icon={<UndoIcon className="w-4 h-4" />}
+        // Leaving its own half-typed field would write that text first, and swallow this click.
+        onMouseDown={e => { if (draft[p.name] !== undefined) e.preventDefault(); }}
+        onClick={() => onReset(p.name)} />
+    </div>
+  );
+
   return (
     <div className="pb-2">
       <Row title={name} hover={false} size="sm" />
@@ -70,6 +88,7 @@ export const ComponentSettingsBlock: FC<Props> = ({ name, manifest, values, read
       {others.map(p => (
         <fieldset key={p.name} disabled={readOnly} aria-label={p.control.kind === 'boolean' || (p.control.kind === 'enum' && p.control.values.length <= SELECT_THRESHOLD) ? p.label : undefined} className="min-w-0 px-2 py-1 disabled:opacity-50">
           {captions && p.control.kind !== 'text' && <div className="pb-1 text-xs text-text-muted">{p.label}</div>}
+          {resettable(p, <>
           {p.control.kind === 'enum' && (
             p.control.values.length > SELECT_THRESHOLD ? (
               <Field
@@ -94,7 +113,7 @@ export const ComponentSettingsBlock: FC<Props> = ({ name, manifest, values, read
               onBlur={() => {
                 const raw = draft[p.name];
                 if (readOnly || raw === undefined) return;
-                onChange(p.name, raw === '' ? null : raw);
+                onChange(p.name, raw === '' && !keepEmptyText ? null : raw);
               }}
             />
           )}
@@ -105,22 +124,23 @@ export const ComponentSettingsBlock: FC<Props> = ({ name, manifest, values, read
               onChange={(v: string) => { if (!readOnly) onChange(p.name, v === 'true'); }}
             />
           )}
+          </>)}
         </fieldset>
       ))}
       {numerics.length > 0 && (
         <div className="px-2 py-1 grid grid-cols-2 gap-1">
           {numerics.map(p => {
             const c = p.control as NumberControl;
-            return (
+            return <Fragment key={p.name}>{resettable(p,
               <Field
-                key={p.name} type="number" size="sm" unit={c.unit}
+                type="number" size="sm" unit={c.unit}
                 label={p.label[0]} aria-label={p.label} disabled={readOnly}
                 min={c.min} max={c.max} step={c.step}
                 value={draft[p.name] ?? String(values[p.name] ?? '')}
                 onChange={(v: string) => setDraft(d => ({ ...d, [p.name]: v }))}
                 onBlur={() => { if (!readOnly) commitNumber(p); }}
-              />
-            );
+              />,
+            )}</Fragment>;
           })}
         </div>
       )}
