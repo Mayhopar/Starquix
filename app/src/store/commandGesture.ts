@@ -1,6 +1,6 @@
 import * as Y from 'yjs';
 import { applyCommand } from './commands';
-import { prepareEditorCommand, classifyEditorAction } from './durableDispatch';
+import { prepareEditorCommand, classifyEditorAction, instancePicture } from './durableDispatch';
 import { parseKey, type EditorCommand } from './types';
 import { acceptProjectEdit } from '@/services/durableEdits/acceptance';
 import { classCommands, writesSourceClasses } from '@/services/durableEdits/classCommands';
@@ -10,6 +10,7 @@ import { capturePropOverride, preparePropOverrides, stampMasterFileValue } from 
 import type { DurableFileChange, MaterializationCommand } from '@/services/durableEdits/types';
 import { LINK_MARKUP_FIELD, LINK_MARKUP_OWNER_FIELD, SOURCE_OWNED_FIELD, sourceOwnedImageValues, linkMarkupOwner, linkMarkupFlatText, noteFromFiles, spliceLinkMarkupText, type LinkMarkupOwner } from './sourceOverrideEntries';
 import { prepareSourceImageChanges } from '@/services/durableEdits/sourceAttributeAcceptance';
+import { storeUnderKeysOfNow } from '@/services/durableEdits/shiftedChanges';
 import { withProjectedSource } from '@/services/durableEdits/projectedSource';
 import { captureLocalWriteOrigin } from '@/utils/localWriteScope';
 import { commitMutationSnapshot, type MutationSnapshot } from './documentMutation';
@@ -71,6 +72,7 @@ export async function acceptEditorCommands(doc: Y.Doc, input: EditorCommand[], s
     const target = capturePropOverride(key, action.sourceLocation, origin, kind);
     return target ? [{ action, key, target }] : [];
   });
+  const pictures = isLocalProjectId(projectId) ? actions.flatMap(action => instancePicture(doc, projectId, action, origin) ?? []) : [];
   const propValue = (action: EditorCommand): string => {
     if (action.type === 'UPDATE_SOURCE_CLASSES') return action.classes;
     // The classes the grid reducer is about to write, from the same start.
@@ -138,8 +140,8 @@ export async function acceptEditorCommands(doc: Y.Doc, input: EditorCommand[], s
     }
     retainedMarkup = carriers;
   };
-  const holdKeys = new Set<string>();
-  const accepted = await acceptProjectEdit(doc, { projectId, operationId: crypto.randomUUID(), commands, holdKeys, validateFiles,
+  const holdKeys = new Set<string>(), unshownKeys = new Set<string>();
+  const accepted = await acceptProjectEdit(doc, { projectId, operationId: crypto.randomUUID(), commands, holdKeys, unshownKeys, validateFiles,
     prepare: async revision => {
       await prepareClassTargets(revision); await prepareMarkupTargets(revision);
       if (imageTargets.size) await withProjectedSource(projectId, revision, async () => {
@@ -149,11 +151,13 @@ export async function acceptEditorCommands(doc: Y.Doc, input: EditorCommand[], s
       // ponytail: planned from the accepted source, not on top of the image batch
       // above — one gesture editing a page <img> AND an instance prop on the same
       // page file would conflict (AI batches only; the UI never does both).
-      const propFiles = await preparePropOverrides(projectId, revision, propTargets.map(p => ({ target: p.target, value: propValue(p.action), key: p.key })));
+      const propFiles = await preparePropOverrides(projectId, revision,
+        [...propTargets.map(p => ({ target: p.target, value: propValue(p.action), key: p.key })), ...pictures]);
       if (propFiles) commands.push(propFiles);
     },
     mutate: staged => {
     snapshot?.stage(staged);
+    const store = storeUnderKeysOfNow(staged, [...propTargets, ...pictures].map(({ key, target }) => ({ key, page: target.page })), unshownKeys);
     const seededClassTargets = new Set<string>();
     for (const action of actions) {
       if (action.type === 'UPDATE_SOURCE_TEXT' && resetTextAnchors.has(action)) {
@@ -277,6 +281,7 @@ export async function acceptEditorCommands(doc: Y.Doc, input: EditorCommand[], s
         entry.set(SOURCE_OWNED_FIELD, '1');
       }
     }
+    store();
   } });
   const files = new Map<string, DurableFileChange>();
   for (const command of commands) {

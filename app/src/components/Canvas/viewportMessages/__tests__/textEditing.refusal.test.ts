@@ -9,7 +9,7 @@
 import { afterEach, expect, it, vi } from 'vitest';
 import * as Y from 'yjs';
 import toast from 'react-hot-toast';
-import { handleEditModeExited } from '../textEditing';
+import { handleEditModeExited, handleMarkupChanged } from '../textEditing';
 import { clearTextDraft } from '../textDrafts';
 import { makeFakeCtx, makeFakeIframe } from './fakeContext';
 import { acceptEditorCommands } from '@/store/commandGesture';
@@ -37,4 +37,24 @@ it('an untracked element’s text is refused through the local acceptance: toast
   expect(toast.error).toHaveBeenCalledWith(REASON);
   expect(postMessage).toHaveBeenCalledWith({ type: 'RESTORE_ORIGINAL_TEXT', payload: { key: KEY } }, '*');
   expect(clearTextDraft).toHaveBeenCalledWith(KEY);
+});
+
+/** The next page may give the key to another copy: its stored text stays, and the typed text must not be offered there. */
+it.each([
+  ['text', (ctx: ReturnType<typeof makeFakeCtx>, key: string) => handleEditModeExited(ctx, { key, textContent: 'B', originalText: 'A' })],
+  ['markup', (ctx: ReturnType<typeof makeFakeCtx>, key: string) => handleMarkupChanged(ctx, { key, innerHTML: '<b>B</b>' })],
+] as const)('%s of a layer that is gone loads the canvas again, without a word', async (_kind, edit) => {
+  markFilesTruth(PROJECT);
+  vi.clearAllMocks();
+  vi.spyOn(console, 'error').mockImplementation(() => {});
+  vi.mocked(acceptEditorCommands).mockRejectedValue(new SourcePreparationRefused('Source element has been deleted'));
+  const reload = vi.fn(), key = 'src/components/B.astro:5:3~s0000000000000001';
+  window.addEventListener('sq:reload-preview', reload);
+  const ctx = makeFakeCtx({ env: { doc: new Y.Doc(), projectId: PROJECT }, refs: { iframe: makeFakeIframe().iframe } as never });
+  await edit(ctx, key);
+  window.removeEventListener('sq:reload-preview', reload);
+  expect(reload).toHaveBeenCalledOnce();
+  expect(toast.error).not.toHaveBeenCalled();
+  expect(ctx.actions.dispatch).not.toHaveBeenCalled();
+  expect(clearTextDraft).toHaveBeenCalledWith(key);
 });

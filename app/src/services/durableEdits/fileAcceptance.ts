@@ -8,6 +8,8 @@ import { flushDurableSourceWritesThrough } from './sourceMaterialization';
 import { projectedSourceFiles, readProjectedSourceState, withProjectedSource } from './projectedSource';
 import { withVariablesImport } from './featureAcceptance';
 import { projectIdFromPath } from '@/utils/localMode';
+import type { Unshown } from '@/utils/propOverrides';
+import { editorDocOf, planShift, replayedShifts, replayShifts, unshownOf } from './shiftedChanges';
 
 export interface PageFilePlan {
   files: DurableFileChange[];
@@ -75,28 +77,44 @@ export function retryAcceptedFiles(accepted: AcceptedFileEdit): Promise<Accepted
  * optional materialization wait; callers can finish/retry this exact edit. */
 export async function acceptFileChanges(folder: string, input: DurableFileChange[] | (() => Promise<DurableFileChange[]>), doc?: Y.Doc,
   mutate: (staged: Y.Doc) => void = () => {}, snapshot?: MutationSnapshot,
-  options: { operationId?: string; commands?: MaterializationCommand[]; background?: boolean; validateFiles?: (files: readonly DurableFileChange[]) => Promise<void> } = {}): Promise<AcceptedFileEdit> {
+  /** `shifts`: a gesture that can move the lines of a component or renumber its copies, or the replay of one (shiftedChanges.ts). */
+  options: { shifts?: 'gesture' | 'replay'; operationId?: string; commands?: MaterializationCommand[]; background?: boolean; validateFiles?: (files: readonly DurableFileChange[]) => Promise<void> } = {}): Promise<AcceptedFileEdit> {
   const projectId = projectIdForFolder(folder, doc);
   const frozen = typeof input === 'function' ? input : structuredClone(input);
-  const target = doc ?? new Y.Doc();
-  if (!doc) target.getMap('meta').set('projectId', projectId);
+  const owner = doc ?? (options.shifts ? editorDocOf(projectId) : null);
+  const target = owner ?? new Y.Doc();
+  if (!owner) target.getMap('meta').set('projectId', projectId);
   try {
     const commands: MaterializationCommand[] = structuredClone(options.commands ?? []);
-    const accepted = await acceptProjectEdit(target, { projectId, operationId: options.operationId ?? crypto.randomUUID(), commands, background: options.background, validateFiles: options.validateFiles,
+    const unshown: Unshown[] = [];
+    let shift = (_staged: Y.Doc) => () => {};
+    const accepted = await acceptProjectEdit(target, { unshown, projectId, operationId: options.operationId ?? crypto.randomUUID(), commands, background: options.background, validateFiles: options.validateFiles,
       prepare: precedingRevision => withProjectedSource(projectId, precedingRevision, async () => {
         const files = await withVariablesImport(projectId, folder, structuredClone(typeof frozen === 'function' ? await frozen() : frozen));
         for (const file of files) {
           if (await readProjectedSourceState(projectId, file.file, file.encoding) !== file.beforeSource) throw new Error(`Source changed before acceptance: ${file.file}`);
         }
         if (files.length) commands.push({ kind: 'file-batch', payload: { files } });
+        if (options.shifts === 'replay') {
+          const replay = replayedShifts(files);
+          unshown.push(...unshownOf(replay));
+          shift = staged => replayShifts(staged, replay);
+        } else if (options.shifts) {
+          const plan = await planShift(projectId, target, files);
+          if (plan) { unshown.push(plan.step); shift = plan.apply; }
+        }
         snapshot?.attachFiles?.(files);
       }),
       // A source-only gesture (no doc) keeps the snapshot's own document — never the empty acceptance one.
-      mutate: staged => { if (doc) snapshot?.stage(staged); mutate(staged); },
+      mutate: staged => {
+        if (doc) snapshot?.stage(staged);
+        const put = shift(staged);
+        mutate(staged); put();
+      },
     });
     const files = commands.flatMap(command => command.kind === 'file-batch' ? command.payload.files : []);
     // …and pushes no ⌘Z when it changed no file (an entry that restores nothing would lie).
     if (doc || files.length) commitMutationSnapshot(snapshot);
     return { ...accepted, projectId, files };
-  } finally { if (!doc) target.destroy(); }
+  } finally { if (!owner) target.destroy(); }
 }

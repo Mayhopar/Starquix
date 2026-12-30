@@ -18,6 +18,7 @@ import { applyCommand } from '@/store/commands';
 import { COMPONENT_EDITOR_PAGE_ID as COMPONENT_PAGE_ID } from '@/store/constants';
 import { shouldExitLocalComponentView, shouldSkipReselect, shouldRefuseBuiltInInLocal } from './componentViewGates';
 import { useComponentLibrary, type ScannedComponent } from '@/hooks/useComponentLibrary';
+import { useProjectComponents } from '@/hooks/useProjectComponents';
 import { useLocalProjectPath } from '@/hooks/useLocalProjectPath';
 import { isSystemComponentPath } from '@/utils/systemComponents';
 import { useLayoutLibrary, layoutToScannedComponent } from '@/hooks/useLayoutLibrary';
@@ -162,14 +163,16 @@ export function LeftSidebar({ previewUrl = null }: { previewUrl?: string | null 
   }, []);
   // Track the edited component name for instance propagation
   const [editedComponentName, setEditedComponentName] = useState<string | null>(null);
-  const { builtIn, userProject, refresh: refreshLibrary } = useComponentLibrary();
+  const library = useComponentLibrary(), { builtIn, refresh: refreshLibrary } = library;
+  // Nothing here lists components to insert: a deleted one on a page still opens and resolves.
+  const projectComponents = useProjectComponents(library);
   const { layouts } = useLayoutLibrary();
   // Yellow "dynamic" accent for Layers rows — derived from the ONE predicate
   // (isDynamicComponent) over the library this sidebar already fetched.
   // Layouts live in their OWN library — map them in or they never classify.
   const dynamicIndex = useMemo(
-    () => buildDynamicComponentIndex([...builtIn, ...userProject, ...layouts.map(layoutToScannedComponent)]),
-    [builtIn, userProject, layouts],
+    () => buildDynamicComponentIndex([...builtIn, ...projectComponents, ...layouts.map(layoutToScannedComponent)]),
+    [builtIn, projectComponents, layouts],
   );
   const localProjectPath = useLocalProjectPath();
 
@@ -252,7 +255,7 @@ export function LeftSidebar({ previewUrl = null }: { previewUrl?: string | null 
       // A partial receipt leaves edits absent from source; reading it back
       // here would overwrite the baked draft with that incomplete content.
         if (appendsFlushed > 0 && activeComponentPath && isCurrentSaveOwner()) {
-          await refreshMasterFromSource(doc, activeComponentPath, [...builtIn, ...userProject]);
+          await refreshMasterFromSource(doc, activeComponentPath, [...builtIn, ...projectComponents]);
         }
         if (isCurrentSaveOwner()) refreshLibrary();
       })().catch(err => console.warn('[SQ-LAYOUT] source projection retained', err));
@@ -261,7 +264,7 @@ export function LeftSidebar({ previewUrl = null }: { previewUrl?: string | null 
     } finally {
       isFlushingRef.current = false;
     }
-  }, [doc, getEditorElementId, editedComponentName, refreshLibrary, activeComponentPath, builtIn, userProject, mirrorDrawnIntoMasterOverlay, projectId, isCurrentSaveOwner]);
+  }, [doc, getEditorElementId, editedComponentName, refreshLibrary, activeComponentPath, builtIn, projectComponents, mirrorDrawnIntoMasterOverlay, projectId, isCurrentSaveOwner]);
 
   // Editor edits do NOT flush to disk per-keystroke. Yjs (IndexedDB-backed) is
   // the source of truth while editing; the .astro write is one-way and DEFERRED
@@ -468,7 +471,7 @@ export function LeftSidebar({ previewUrl = null }: { previewUrl?: string | null 
     // the seed below materializes each as a real child instance (task-098).
     // The resolver runs the full canvas pipeline on the source (raw source must NEVER seed the
     // editor: browsers parse `<Foo />`/`<slot />` as unclosed open tags).
-    const resolved = await resolveComponentEditorOpen(component, [...builtIn, ...userProject]);
+    const resolved = await resolveComponentEditorOpen(component, [...builtIn, ...projectComponents]);
     // Strip the baked drawn mirror (`data-sq-drawn`) from the source read: in
     // the editor the same drawn elements come back LIVE from Yjs/localStorage
     // (restoreDrawnElements), so rendering the baked copy too would double them.
@@ -484,7 +487,7 @@ export function LeftSidebar({ previewUrl = null }: { previewUrl?: string | null 
       component,
       html,
       placements,
-      library: [...builtIn, ...userProject],
+      library: [...builtIn, ...projectComponents],
     });
   }, [doc, currentPageId, activeComponentPath, editedComponentName, getEditorElementId, pushAndPropagateChanges, setActiveCollectionId, closePost, clearSelection, localProjectPath, isCurrentSaveOwner]);
 
@@ -497,7 +500,7 @@ export function LeftSidebar({ previewUrl = null }: { previewUrl?: string | null 
       if (!path && !name) return;
       // Layouts live in a separate registry (useLayoutLibrary), not the
       // component library — include them so "Edit layout source" resolves.
-      const all = [...builtIn, ...userProject, ...layouts.map(layoutToScannedComponent)];
+      const all = [...builtIn, ...projectComponents, ...layouts.map(layoutToScannedComponent)];
       // Resolution precedence (name → exact path → path suffix → project file
       // → system fallback) lives in resolveGoToSourceComponent — see its doc comment.
       const component = resolveGoToSourceComponent({ path, name }, all, {
@@ -510,7 +513,7 @@ export function LeftSidebar({ previewUrl = null }: { previewUrl?: string | null 
     };
     window.addEventListener('sq:go-to-source-component', handler);
     return () => window.removeEventListener('sq:go-to-source-component', handler);
-  }, [builtIn, userProject, layouts, handleSelectComponent, localProjectPath]);
+  }, [builtIn, projectComponents, layouts, handleSelectComponent, localProjectPath]);
 
   // When a post starts being edited (e.g. "Go to post" from DesignBar), switch
   // the top tab to Content so the surrounding context matches the open post.

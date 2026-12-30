@@ -2,7 +2,7 @@
 // parseBlogBinding reads it back; anything it cannot classify is `custom`
 // and the UI never rewrites it.
 import { describe, it, expect } from 'vitest';
-import { parseBlogBinding, parseBlogBindings, detectPostRoute, emitPostsExpression, slotAtLine, GATE_FILTER } from '../blogBinding';
+import { isBlogCard, parseBlogBinding, parseBlogBindings, detectPostRoute, emitPostsExpression, slotAtLine, GATE_FILTER } from '../blogBinding';
 import { lineOf, TWO_SLOTS } from './fixtures/lists';
 
 const UNBOUND = `---
@@ -157,5 +157,27 @@ describe('date gate (scheduled posts)', () => {
   });
   it('emit without gated is the old shape', () => {
     expect(emitPostsExpression({ collection: 'works', filter: null, sort: null, limit: null })).toBe("(await getCollection('works'))");
+  });
+});
+
+describe('isBlogCard', () => {
+  const at = (source: string, needle: string) => isBlogCard(source, source.indexOf(needle));
+  it('the card of a list the binding wrote, in every slot', () => {
+    expect(at(BOUND, '<BlogCard')).toBe(true);
+    expect(at(TWO_SLOTS, '<FeaturedWork')).toBe(true);
+    expect(at(TWO_SLOTS, '<WorkCard')).toBe(true);
+  });
+  it('the card of a list of any other shape', () => {
+    const own = BOUND.replace(/\{posts\.map[^\n]*/, '{posts.length ? <ul>{posts.map((post, i) => <li><BlogCard n={i} post={post}>x</BlogCard></li>)}</ul> : <Empty />}');
+    expect(at(own, '<BlogCard')).toBe(true);
+    expect(at(own, '<Empty')).toBe(false);
+    expect(at(own, '<li')).toBe(false);
+  });
+  it('nothing outside the posts of a BlogSlot', () => {
+    expect(at(BOUND, '<BlogSlot')).toBe(false);
+    expect(at(BOUND, '<Layout1')).toBe(false);
+    expect(at(BOUND.replace('slot="posts"', 'slot="pagination"'), '<BlogCard')).toBe(false);
+    expect(at(BOUND.replace(/BlogSlot>/g, 'Card>'), '<BlogCard')).toBe(false);
+    expect(isBlogCard(BOUND, 0)).toBe(false);
   });
 });

@@ -9,7 +9,7 @@ import { useEditorDoc } from '@/store/hooks';
 import { parseKey } from '@/store/types';
 import { useUndoContext } from '@/context/UndoContext';
 import { parseComponentManifest, propDefaults } from '@/core/manifest/parseManifest';
-import { readTagProps, type SettingValue, type TagProps } from '@/core/manifest/instanceProps';
+import { changedOptions, readTagProps, resettableOptions, typesItsProps, type SettingValue, type TagProps } from '@/core/manifest/instanceProps';
 import type { Manifest } from '@/core/manifest/types';
 import { readLocalFile } from '@/utils/localElementSource';
 import { currentSourceLocation, settleAcceptedWrites } from '@/utils/acceptedSource';
@@ -24,10 +24,10 @@ import { GoToSourceButton } from '../HeaderActionButtons';
 import type { SettingsTarget } from '../componentSettingsTarget';
 
 interface Loaded { identity: string; sources: { component: string; page: string }; manifest: Manifest; defaults: Record<string, SettingValue>; tag: TagProps }
-const TYPED_PROPS = /(?:interface\s+Props\b|type\s+Props\s*=)/;
 
-/** `scan` changes with every canvas scan: the sources are read again then. */
-export const InstanceSettingsBlock: FC<{ target: SettingsTarget; scan: unknown }> = ({ target, scan }) => {
+/** `scan` changes with every canvas scan: the sources are read again then.
+ *  `onResettable`: does an option shown here change with "Reset all changes"? False again when the panel goes. */
+export const InstanceSettingsBlock: FC<{ target: SettingsTarget; scan: unknown; onResettable?: (any: boolean) => void }> = ({ target, scan, onResettable }) => {
   const doc = useEditorDoc();
   const { takeSnapshot, claimSnapshot } = useUndoContext();
   const [loaded, setLoaded] = useState<Loaded | null>(null);
@@ -43,7 +43,7 @@ export const InstanceSettingsBlock: FC<{ target: SettingsTarget; scan: unknown }
 
   const load = useCallback(async (): Promise<Loaded | null> => {
     const [source, page, here] = await Promise.all([readLocalFile(component), readLocalFile(usage.file), currentSourceLocation(usage)]);
-    if (!here || !TYPED_PROPS.test(source)) return null;
+    if (!here || !typesItsProps(source)) return null;
     return { identity, sources: { component: source, page }, manifest: parseComponentManifest(source), defaults: propDefaults(source), tag: readTagProps(page, here) };
   }, [identity, component, usage.file, usage.line, usage.column]); // eslint-disable-line react-hooks/exhaustive-deps -- the location by value
   // Every read has a ticket: a newer scan or completed write retires older reads.
@@ -57,6 +57,12 @@ export const InstanceSettingsBlock: FC<{ target: SettingsTarget; scan: unknown }
     void refresh();
     return () => { mounted.current = false; generation.current++; };
   }, [refresh, scan]);
+
+  const resettable = loaded?.identity === identity && resettableOptions(loaded.manifest, loaded.defaults, loaded.tag).length > 0;
+  useEffect(() => {
+    onResettable?.(resettable);
+    return () => onResettable?.(false);
+  }, [resettable, onResettable]);
 
   if (!loaded || loaded.identity !== identity || loaded.manifest.props.length === 0) return null;
   const { manifest, defaults, tag } = loaded;
@@ -80,9 +86,11 @@ export const InstanceSettingsBlock: FC<{ target: SettingsTarget; scan: unknown }
       .map(p => [p.name, nearest[p.name] === defaults[p.name] ? null : nearest[p.name]]));
   };
 
-  const apply = async (prop: string, picked: PropValue) => {
+  const apply = async (prop: string, picked: PropValue, failure = "Couldn't change this option") => {
     if (target.readOnly !== null || locked.has(prop) || saving.current) return;
-    const value = picked === defaults[prop] ? null : picked;
+    // Empty text where the tag passes nothing and no default is known: nothing was there to clear.
+    const nothing = picked === '' && !(prop in tag.values) && !(prop in defaults);
+    const value = nothing || picked === defaults[prop] ? null : picked;
     const also = nearestMoves(prop, picked);
     if (value === (tag.values[prop] ?? null) && Object.keys(also).length === 0) {
       setDraftReset(n => n + 1);
@@ -106,7 +114,8 @@ export const InstanceSettingsBlock: FC<{ target: SettingsTarget; scan: unknown }
       requestPreviewReload();
       if (mounted.current && current.current.identity === identity) await refresh();
     } catch (error) {
-      toast.error(`Could not change ${name} — ${error instanceof Error ? error.message : 'the file was not changed'}`);
+      console.error('[instance settings]', failure, error);
+      toast.error(failure);
     } finally {
       releaseStructuralWrite();
       saving.current = false;
@@ -119,14 +128,15 @@ export const InstanceSettingsBlock: FC<{ target: SettingsTarget; scan: unknown }
   return (
     <div data-testid="instance-settings" className="pt-2 pb-1 border-b border-stroke">
       <ComponentSettingsBlock key={`${rootKey}|${JSON.stringify(values)}|${draftReset}`} name={name} manifest={manifest} captions locked={locked}
-        values={values} readOnly={target.readOnly !== null || busy} onChange={(p, v) => void apply(p, v)}>
+        values={values} readOnly={target.readOnly !== null || busy} onChange={(p, v) => void apply(p, v)}
+        changed={changedOptions(manifest, defaults, tag)} onReset={p => void apply(p, defaults[p] ?? null, "Couldn't reset the changes")} keepEmptyText>
         {target.readOnly === 'placed-elsewhere' && (
           <div className="px-2 py-1 text-2xs text-text-secondary">
             Placed in {basenameFromAstroSource(usage.file)}. Change it there.{' '}
             <GoToSourceButton path={usage.file} name={basenameFromAstroSource(usage.file)} />
           </div>
         )}
-        {target.readOnly === 'loop' && <div className="px-2 py-1 text-2xs text-text-secondary">One tag draws every copy here. Change it in code.</div>}
+        {target.readOnly === 'loop' && <div className="px-2 py-1 text-2xs text-text-secondary">One layer draws every copy here.</div>}
         {missing.map(p => (
           <div key={p.name} className="px-2 py-1 text-2xs text-text-secondary">{p.label} “{String(tag.values[p.name])}” is missing from {name}. Pick another.</div>
         ))}

@@ -110,6 +110,7 @@ export interface ViewportMessageContext {
     getClassesFromYjs: ClassStoreAPI['getClassesFromYjs'];
     selectArtboard: SelectionAPI['selectArtboard'];
     clearSelection: SelectionAPI['clearSelection'];
+    addAdditionalSelection: SelectionAPI['addAdditionalSelection'];
     updateBgImagePreview: SelectionAPI['updateBgImagePreview'];
     updateImagePreview: SelectionAPI['updateImagePreview'];
     persistGridClasses: (key: string) => void;

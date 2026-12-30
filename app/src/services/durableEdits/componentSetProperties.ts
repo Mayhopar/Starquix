@@ -32,6 +32,7 @@ import { componentImporters } from './componentPage';
 import { acceptFileChanges, finishAcceptedFiles } from './fileAcceptance';
 import { readProjectedSourceState } from './projectedSource';
 import { prepareSourceGesture } from './sourceGesture';
+import { withIdentityMaps } from './sourceIdentity';
 import type { MutationSnapshot } from '@/store/documentMutation';
 
 type Test = [name: string, value: string];
@@ -69,11 +70,12 @@ export interface SetVariant {
   root: SourceLocation;
 }
 
-interface Branch { start: number; prefixEnd: number; tests: Test[] }
+/** `start`: its `{`. `prefixEnd`: its root layer. `tests`: only what it tests, no defaults. */
+export interface Branch { start: number; prefixEnd: number; tests: Test[] }
 
 /** The top-level branches of a set's source. A test inside a variant's markup is
  *  markup, so the scan goes on after each root layer. */
-function branches(source: string): Branch[] {
+export function branches(source: string): Branch[] {
   const out: Branch[] = [];
   const scan = new RegExp(BRANCH);
   let m: RegExpExecArray | null;
@@ -390,8 +392,8 @@ async function runGesture(projectId: string, snapshot: MutationSnapshot | undefi
     void finishAcceptedFiles(await acceptFileChanges(`wc://${projectId}`, async () => {
       const planned = await plan();
       reason = planned.reason;
-      return planned.files;
-    }, undefined, () => {}, snapshot));
+      return withIdentityMaps(planned.files);
+    }, undefined, () => {}, snapshot, { shifts: 'gesture' }));
     return reason ? { ok: false, reason } : { ok: true };
   } catch (error) {
     return { ok: false, reason: error instanceof Error ? error.message : String(error) };

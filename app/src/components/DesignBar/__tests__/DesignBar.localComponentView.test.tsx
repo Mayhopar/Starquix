@@ -191,7 +191,7 @@ describe('local mode — master (component view) vs instance (page view) chrome'
   it('PAGE view: the element is an INSTANCE — ↗, ⋮ and * are all present', () => {
     const { container } = render(<DesignBar />);
 
-    expect(screen.getByTitle('Go to source')).toBeTruthy();
+    expect(screen.getByTitle('Go to main component')).toBeTruthy();
     expect(screen.getByTitle('Component options')).toBeTruthy();
     expect(headingText(container)).toContain('*');
   });
@@ -202,7 +202,7 @@ describe('local mode — master (component view) vs instance (page view) chrome'
     const { container } = render(<DesignBar />);
 
     expect(screen.queryByTitle('Component options')).toBeNull();
-    expect(screen.queryByTitle('Go to source')).toBeNull();
+    expect(screen.queryByTitle('Go to main component')).toBeNull();
     expect(headingText(container)).not.toContain('*');
   });
 
@@ -292,7 +292,7 @@ describe('local mode — master (component view) vs instance (page view) chrome'
 
     // No local cluster either way (not a local project), and crucially the
     // heading is not suppressed by a mode this project is not in.
-    expect(screen.queryByTitle('Go to source')).toBeNull();
+    expect(screen.queryByTitle('Go to main component')).toBeNull();
     expect(headingText(container)).toContain('H2');
   });
 });

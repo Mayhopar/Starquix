@@ -1,8 +1,10 @@
 /** A pick in a placed component's settings: one write, one undo step, and the hand edits it hides go with it. */
-import { beforeEach, expect, it, vi } from 'vitest';
+import 'fake-indexeddb/auto';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import * as Y from 'yjs';
 import type { MutationSnapshot } from '@/store/documentMutation';
 import { currentSourceClassValue } from '../sourceClassIdentity';
+import { sourceVersion } from '../sourceIdentity';
 
 const files: Record<string, string> = {};
 let rejectAfterPlan = false;
@@ -24,6 +26,8 @@ import { acceptComponentProp } from '../propOverrideCommands';
 import { localOverridesForPlacement } from '@/store/localMasterOverrides';
 import { noteScan, settleOverrides, stillSettling } from '@/utils/propOverrides';
 import { applyCommand } from '@/store/commands';
+import { handleElementsScanned } from '@/components/Canvas/viewportMessages/scanning';
+import { makeFakeCtx, makeFakeIframe } from '@/components/Canvas/viewportMessages/__tests__/fakeContext';
 
 const BTN = 'src/components/Button.astro', PAGE = 'src/pages/index.astro', P = 'p00000000000000aa';
 const ROOT = `${BTN}:5:1~${P}`, LABEL = `${BTN}:6:3~${P}`;
@@ -168,7 +172,7 @@ it('allows a setting unrelated to classes when override scan information is miss
 it('captures the current source owner so undo repaints the restored override after plumbing changed the component', async () => {
   const entry = doc.getMap<Y.Map<unknown>>('sourceClasses').get(ROOT)!;
   (entry.get('sourceLocation') as Y.Map<unknown>).set('sourceVersion', 'before-override-plumbing');
-  const currentLocation = { ...loc(BTN, 5, 1), sourceVersion: 'with-override-plumbing', sourceRevision: 2 };
+  const currentLocation = { ...loc(BTN, 5, 1), sourceVersion: sourceVersion(files[BTN]), sourceRevision: 2 };
   noteScan([{ key: ROOT, parentKey: null, tagName: 'button', sourceLocation: currentLocation, usageLocation: usage }]);
   const undoState = new Y.Doc();
   const snapshot: MutationSnapshot = {
@@ -182,4 +186,102 @@ it('captures the current source owner so undo repaints the restored override aft
   expect(currentSourceClassValue(restored, { sourceLocation: currentLocation, classes: 'border' }, undoState)).toBe('flex bg-red-500');
   expect((restored.get('sourceLocation') as Y.Map<unknown>).toJSON()).toEqual(currentLocation);
   undoState.destroy();
+});
+
+/** A layer that shows an option itself (`{Astro.props.label ?? "Button"}`): the scan also stores its text as a change of the layer. */
+describe('stored changes of layers that show the written option', () => {
+  const CARD = 'src/components/Card.astro';
+  const TEXT = `${BTN}:6:3~${P}`, NOTE = `${BTN}:7:3~${P}`, IMG = `${BTN}:8:3~${P}`;
+  const rect = { top: 0, left: 0, width: 10, height: 10 };
+  const text = (key: string) => (doc.getMap('sourceText').get(key) as Y.Map<unknown> | undefined)?.get('textContent');
+  const image = (key: string) => (doc.getMap('sourceImageAttributes').get(key) as Y.Map<unknown> | undefined)?.toJSON();
+  const el = (key: string, line: number, tagName: string, more: object = {}) =>
+    ({ key, parentKey: ROOT, tagName, classes: '', sourceLocation: loc(BTN, line, 3), usageLocation: usage, rect, ...more });
+  /** What the canvas is told after a scan of the page as the file now draws it. */
+  const scan = (elements: object[]) => {
+    const { iframe, postMessage } = makeFakeIframe();
+    noteScan(elements as never);
+    handleElementsScanned(makeFakeCtx({ refs: { iframe }, env: { doc } }), { elements });
+    return postMessage.mock.calls.map(c => c[0] as { type: string }).filter(m => m.type === 'UPDATE_TEXT');
+  };
+  const shown = (label: string) => [el(TEXT, 6, 'span', { textContent: label, masterText: 'Button' }), el(NOTE, 7, 'p', { textContent: 'Mine', masterText: 'A note' })];
+
+  beforeEach(() => {
+    doc = new Y.Doc();
+    settleOverrides([{ key: TEXT, kind: 'text' }, { key: IMG, kind: 'image' }], false);
+    files[BTN] = '---\nconst { size = \'S\' } = Astro.props;\n---\n\n<button>\n'
+      + '  <span>{Astro.props.label ?? "Button"}</span>\n  <p>{Astro.props.pText ?? "A note"}</p>\n'
+      + '  <img src={Astro.props.imgSrc ?? "/a.jpg"} alt={Astro.props.caption ?? "A"} />\n</button>\n';
+    files[PAGE] = '<Button pText="Mine" label="Buy" size="L" />\n';
+    scan(shown('Buy'));
+    expect([text(TEXT), text(NOTE)]).toEqual(['Buy', 'Mine']);
+  });
+
+  it('a reset drops the stored text with it, so the next scan leaves the default on the canvas', async () => {
+    await pick('label', null);
+    expect(files[PAGE]).toBe('<Button pText="Mine" size="L" />\n');
+    expect(accepted).toHaveLength(1);
+    expect([text(TEXT), text(NOTE)]).toEqual([undefined, 'Mine']);
+    expect(scan(shown('Buy'))).toEqual([]); // a late scan of the old page
+    expect(text(TEXT)).toBeUndefined();
+    expect(scan(shown('Button'))).toEqual([]);
+    expect(scan(shown('Buy'))).toEqual([]); // set again elsewhere: a change like any other
+    expect(text(TEXT)).toBe('Buy');
+  });
+
+  it('undo has both the file and the stored change', async () => {
+    const before = files[PAGE], undo = new Y.Doc();
+    await acceptComponentProp(doc, { component: BTN, usage, prop: 'label', value: null, overrides: localOverridesForPlacement(doc, BTN, P) },
+      { stage: staged => Y.applyUpdate(undo, Y.encodeStateAsUpdate(staged)), commit: () => {} });
+    expect(accepted[0].map(f => f.beforeSource)).toEqual([before]);
+    expect((undo.getMap('sourceText').get(TEXT) as Y.Map<unknown>).get('textContent')).toBe('Buy');
+    undo.destroy();
+  });
+
+  it('a new value drops the old text too, and the attribute keeps its place', async () => {
+    await pick('label', 'Sell');
+    expect(files[PAGE]).toBe('<Button pText="Mine" label="Sell" size="L" />\n');
+    expect(text(TEXT)).toBeUndefined();
+    expect(scan(shown('Sell'))).toEqual([]);
+  });
+
+  it('another option leaves every stored text', async () => {
+    await pick('size', null);
+    expect([text(TEXT), text(NOTE)]).toEqual(['Buy', 'Mine']);
+  });
+
+  it('a refused write leaves the stored text, and a later scan may store one again', async () => {
+    rejectAfterPlan = true;
+    await expect(pick('label', null)).rejects.toThrow('Acceptance rejected');
+    expect(text(TEXT)).toBe('Buy');
+    expect(stillSettling(TEXT, 'text', true)).toBe(false);
+  });
+
+  it('an image loses only the part that shows the option', async () => {
+    files[PAGE] = '<Button imgSrc="/b.jpg" caption="B" />\n';
+    for (const [attribute, value] of [['src', '/b.jpg'], ['alt', 'B']] as const) applyCommand(doc, { type: 'UPDATE_IMAGE_ATTRIBUTE', elementId: IMG, attribute, value });
+    await pick('caption', null);
+    expect(files[PAGE]).toBe('<Button imgSrc="/b.jpg" />\n');
+    expect(image(IMG)).toMatchObject({ src: '/b.jpg' });
+    expect(image(IMG)).not.toHaveProperty('alt');
+    await pick('imgSrc', null);
+    expect(image(IMG)).toBeUndefined();
+  });
+
+  it('a component inside that is handed the option: its stored text goes, that of its neighbour stays', async () => {
+    const inner = (line: number) => `${CARD}:${line}:1~s00000000000000bb`;
+    files[CARD] = '<h2>{Astro.props.title ?? "Title"}</h2>\n<p>{Astro.props.pText ?? "Text"}</p>\n';
+    files[BTN] = '<section>\n  <Card title={Astro.props.label} pText={Astro.props.cardPText} />\n</section>\n';
+    files[PAGE] = '<Button cardPText="Mine" label="Buy" />\n';
+    const nested = (line: number, tagName: string, textContent: string, masterText: string) => ({ key: inner(line), parentKey: `${BTN}:1:1~${P}`, tagName, classes: '',
+      textContent, masterText, sourceLocation: loc(CARD, line, 1), usageLocation: loc(BTN, 2, 3), rect });
+    const page = (label: string) => [{ key: `${BTN}:1:1~${P}`, parentKey: null, tagName: 'section', classes: '', sourceLocation: loc(BTN, 1, 1), usageLocation: usage, rect },
+      nested(1, 'h2', label, 'Title'), nested(2, 'p', 'Mine', 'Text')];
+    scan(page('Buy'));
+    expect([text(inner(1)), text(inner(2))]).toEqual(['Buy', 'Mine']);
+    await pick('label', null);
+    expect(files[PAGE]).toBe('<Button cardPText="Mine" />\n');
+    expect([text(inner(1)), text(inner(2))]).toEqual([undefined, 'Mine']);
+    expect(scan(page('Title'))).toEqual([]);
+  });
 });

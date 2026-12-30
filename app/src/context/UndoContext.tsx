@@ -31,6 +31,7 @@ import {
 import {
   acquireStructuralWrite,
   releaseStructuralWrite,
+  structuralGesturesInFlight,
 } from '@/store/structuralWriteGuard';
 import type { PageData, ElementData, ClassData, LinkAttributes, ImageAttributes, SerializedOverrides } from '@/store/types';
 import { emptyClassData, SLOT_FILL_FIELDS, ELEMENT_OPTIONAL_SNAPSHOT_FIELDS } from '@/store/types';
@@ -48,6 +49,7 @@ import { stableContext } from '@/utils/stableContext';
 import { db } from '@/db';
 import { filesCheckedFor, noteRefusedStep, overrideMoves, overrideMovedSince } from '@/services/durableEdits/propOverrideCommands';
 import { acceptProjectEdit } from '@/services/durableEdits/acceptance';
+import { noteEditorDoc, replayedShifts, replayShifts, unshownOf } from '@/services/durableEdits/shiftedChanges';
 import { classCommands, writesSourceClasses } from '@/services/durableEdits/classCommands';
 import { flushDurableSourceWrites } from '@/services/durableEdits/sourceMaterialization';
 import type { MaterializationCommand } from '@/services/durableEdits/types';
@@ -351,10 +353,22 @@ function restoreNestedStringMap(
   }
 }
 
+/** A stack to render (`items`) and to read the moment it changed (`ref`). */
+function useStack() {
+  const [items, setItems] = useState<UndoEntry[]>([]);
+  const ref = React.useRef(items);
+  const update = useCallback((next: UndoEntry[] | ((items: UndoEntry[]) => UndoEntry[])) => {
+    ref.current = typeof next === 'function' ? next(ref.current) : next;
+    setItems(ref.current);
+  }, []);
+  return [items, update, ref] as const;
+}
+
 export function UndoProvider({ children }: { children: ReactNode }) {
   const doc = useEditorDoc();
-  const [past, setPast] = useState<UndoEntry[]>([]);
-  const [future, setFuture] = useState<UndoEntry[]>([]);
+  const [past, setPast, pastRef] = useStack();
+  const [future, setFuture, futureRef] = useStack();
+  React.useEffect(() => noteEditorDoc(doc), [doc]);
   const isUndoingRef = React.useRef(false);  // Flag for observers to check during undo/redo
   /** A checkpoint requested by takeSnapshot, consumed by the next gesture commit. */
   const pendingSnapshot = React.useRef<{ snapshot: UndoSnapshot; commit: (snapshot: UndoSnapshot) => void } | undefined>(undefined);
@@ -1154,7 +1168,8 @@ export function UndoProvider({ children }: { children: ReactNode }) {
   const rawWriteRef = React.useRef<Promise<FileWriteResult> | null>(null);
   const runRawFile = useCallback((write: () => Promise<FileWriteResult>) => {
     // A press waiting for a save has not acquired the structural guard yet. Let it replay before a later drag.
-    const turn = priorPressRef.current?.then(acquireStructuralWrite) ?? acquireStructuralWrite();
+    // Quiet: a press waits for it through `rawWriteRef`, which also knows whether it made a step.
+    const turn = priorPressRef.current?.then(() => acquireStructuralWrite('quiet')) ?? acquireStructuralWrite('quiet');
     const pending = turn.then(write).finally(releaseStructuralWrite);
     rawWriteRef.current = pending;
     const clear = () => { if (rawWriteRef.current === pending) rawWriteRef.current = null; };
@@ -1274,7 +1289,7 @@ export function UndoProvider({ children }: { children: ReactNode }) {
     const generationAtLaunch = stackGenerationRef.current;
     const selected = getSelectedKey(), selectionEpoch = getSelectionEpoch(); // at the press
     // Owner 2026-11-10: behind a write in flight it waits its turn — never "busy".
-    await acquireStructuralWrite();
+    await acquireStructuralWrite('quiet');
     const ops = dir === 'undo' ? entry.structuralOp.inverse : entry.structuralOp.forward;
     const allRaw = ops.length > 0 && ops.every((op): op is Extract<StructuralOp, { kind: 'raw-file' }> => op.kind === 'raw-file');
     // task-148: the doc is only needed by the page-delete/page-restore ops
@@ -1333,7 +1348,8 @@ export function UndoProvider({ children }: { children: ReactNode }) {
         commands.push({ kind: 'file-batch', payload: { files: structuredClone(snapshot.fileChanges) } });
       }
       const holdKeys = new Set<string>();
-      accepted = await acceptProjectEdit(doc, { projectId, operationId: `${direction}:${crypto.randomUUID()}`, commands, holdKeys,
+      const shifts = replayedShifts(snapshot.fileChanges), unshown = unshownOf(shifts);
+      accepted = await acceptProjectEdit(doc, { projectId, operationId: `${direction}:${crypto.randomUUID()}`, commands, holdKeys, unshown,
         prepare: async precedingRevision => {
           classCarriers = await prepareSourceClassReplay(projectId, doc, snapshot.sourceClassCarriers, precedingRevision);
           if (snapshot.sourceReplay) replayedFiles = await receiptFiles(projectId, snapshot.sourceReplay.commandIds);
@@ -1352,11 +1368,18 @@ export function UndoProvider({ children }: { children: ReactNode }) {
           const before = reverse.sourceClasses;
           const known = snapshot.marksAfter, live = filesMarks(staged);
           const found = known ? Object.keys(live).filter(id => live[id] !== known[id]) : [];
+          const putShifted = replayShifts(staged, shifts);
           applySnapshot(snapshot, staged);
+          putShifted();
           for (const [id, carrier] of classCarriers) staged.getMap<string>(SOURCE_CLASS_CARRIERS).set(id, JSON.stringify(carrier));
           const after = createSnapshot(snapshot.scope, staged).sourceClasses;
           for (const key of new Set([...Object.keys(before), ...Object.keys(after)])) {
             if (before[key]?.classes === after[key]?.classes) continue;
+            // Its key went to another layer and back: the files of the step carry the value.
+            if (unshown.some(step => step.touches(key))) continue;
+            // A layer that was only clicked is registered with what its file renders: it has no edit to take back.
+            // It used to refuse the step ("the original file value is unknown"), and with it every step before it.
+            if (!before[key]?.edited && !after[key]?.edited) continue;
             const loc = after[key]?.sourceLocation ?? before[key]?.sourceLocation ?? parseSourceLocationFromKey(key) ?? undefined;
             if (!loc) continue; // Instance classes remain a durable overlay.
             const baseline = before[key]?.classes ?? after[key]?.baseClasses ?? null;
@@ -1388,7 +1411,9 @@ export function UndoProvider({ children }: { children: ReactNode }) {
           // refused and removed (its files stay), and no scan has moved an edit into them.
           for (const [id, value] of Object.entries(filesMarks(staged))) {
             const place: MarkPlace = JSON.parse(id), kind = place[0] === 'sourceClasses' ? 'class' : 'text';
-            if (live[id] !== value && ((known && known[id] !== live[id]) || refusedStepRef.current > (snapshot.movesAfter ?? 0)
+            // Not where the step moved the stored changes: under that key another layer's mark stood before.
+            const isMoved = shifts.steps.some(step => step.touches(place[1]));
+            if (live[id] !== value && ((known && known[id] !== live[id] && !isMoved) || refusedStepRef.current > (snapshot.movesAfter ?? 0)
               || (place[0] !== 'sourceImageAttributes' && overrideMovedSince(projectId, kind, place[1], snapshot.movesAfter ?? 0)))) forgetMark(staged, place);
           }
           reverse.marksAfter = filesMarks(staged);
@@ -1428,20 +1453,18 @@ export function UndoProvider({ children }: { children: ReactNode }) {
   // Owner 2026-11-10 ("no refusals … nothing lost"): ⌘Z / ⌘⇧Z pressed again
   // while the last one is still being saved is never refused ("busy") nor
   // dropped: presses queue and run one at a time, each on the stack the
-  // previous one LEFT (read after that render — replaying the same in-flight
-  // entry twice would apply its inverse twice). A press resolves when its own
-  // replay finished. A replay that did not apply ends the rest of its burst.
+  // previous one LEFT. A press resolves when its own replay finished. A replay
+  // that did not apply ends the rest of its burst.
+  // The queue reads the stacks themselves (useStack), never what React last
+  // rendered: between a replay's end and the next render that is the old stack,
+  // and a press landing there replayed the same step twice and lost the next one.
   const replayingRef = React.useRef(false);
-  const lastPressRef = React.useRef<{ dir: 'undo' | 'redo'; entry: unknown } | null>(null);
-  const stacksRef = React.useRef({ past, future, generation: stackGenerationRef.current });
-  stacksRef.current = { past, future, generation: stackGenerationRef.current };
-  const [pressTick, setPressTick] = useState(0);
   const runNextPress = useCallback(() => {
     if (replayingRef.current) return;
     const press = pressesRef.current.shift();
     if (!press) return;
-    const { past: p, future: f } = stacksRef.current;
-    const entry = press.dir === 'undo' ? p[p.length - 1] : f[0];
+    const top = () => press.dir === 'undo' ? pastRef.current[pastRef.current.length - 1] : futureRef.current[0];
+    const entry = top();
     if (!entry) { press.done(); for (const rest of pressesRef.current.splice(0)) rest.done(); return; }
     replayingRef.current = true;
     // A step that deletes the OPEN component view file must take the canvas off
@@ -1457,38 +1480,27 @@ export function UndoProvider({ children }: { children: ReactNode }) {
       : isStructuralUndoEntry(entry) ? beginStructuralReplay(entry, press.dir) : replayClasses(entry, press.dir);
     void Promise.resolve(run).catch(() => {}).finally(() => {
       replayingRef.current = false;
-      lastPressRef.current = { dir: press.dir, entry };
       press.done();
-      setPressTick(t => t + 1);
+      if (top() === entry) for (const rest of pressesRef.current.splice(0)) rest.done();
+      runNextPress();
     });
-  }, [beginStructuralReplay, replayFile, replayClasses]);
-  React.useEffect(() => {
-    const last = lastPressRef.current;
-    lastPressRef.current = null;
-    if (last) {
-      const { past: p, future: f } = stacksRef.current;
-      const stillThere = last.dir === 'undo' ? p[p.length - 1] === last.entry : f[0] === last.entry;
-      if (stillThere) for (const rest of pressesRef.current.splice(0)) rest.done();
-    }
-    runNextPress();
-  }, [pressTick, runNextPress]);
+  }, [beginStructuralReplay, replayFile, replayClasses, pastRef, futureRef]);
   const queuePress = useCallback((dir: 'undo' | 'redo') => new Promise<void>((done) => {
     const projectId = doc.getMap('meta').get('projectId') as string | undefined;
-    const raw = rawWriteRef.current;
-    // A save can have resolved just before React renders the step it pushed.
-    const rendered = stacksRef.current.generation === stackGenerationRef.current;
-    if (rendered && !raw && !hasClassEditsInFlight(projectId)) {
+    const raw = rawWriteRef.current, gestures = structuralGesturesInFlight(), generation = stackGenerationRef.current;
+    if (!raw && !gestures && !hasClassEditsInFlight(projectId)) {
       pressesRef.current.push({ dir, done, generation: stackGenerationRef.current });
       runNextPress();
       return;
     }
-    // Wait only for edits already started. Read the updated stacks on the render carrying their undo steps.
-    void Promise.all([raw, awaitClassEditsInFlight(projectId)]).then(([result, classSaved]) => {
+    // Wait only for edits already started: they carry their own undo steps.
+    void Promise.all([raw, awaitClassEditsInFlight(projectId), gestures]).then(([result, classSaved]) => {
       // A failed save, no-op or new file made no step. Never fall through to an unrelated edit.
       // A refused class edit (guard or acceptance) consumes the press for the same reason.
-      if (!classSaved || (result && (!result.changed || result.created))) { done(); return; }
+      if (!classSaved || (result && (!result.changed || result.created))
+        || (gestures && stackGenerationRef.current === generation)) { done(); return; }
       pressesRef.current.push({ dir, done, generation: stackGenerationRef.current });
-      setPressTick(t => t + 1);
+      runNextPress();
     }, done);
   }), [runNextPress, doc]);
   const press = useCallback((dir: 'undo' | 'redo') => {

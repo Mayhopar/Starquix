@@ -11,6 +11,7 @@
  * `work.data.f` (entryVarOf); every rule below takes that name.
  */
 import { FRONTMATTER_RE } from '@/utils/blogBinding';
+import { isOurSystemComponent } from '@/utils/systemComponents';
 
 export type CardFieldState = 'on-card' | 'hidden' | 'custom';
 export const isFieldIdentifier = (name: string) => /^[A-Za-z_$][\w$]*$/.test(name);
@@ -131,6 +132,8 @@ export function ownCardFile(collection: string, cards: Record<string, string | n
 /** Byte-identical to preview-template/src/components/library/BlogCard.astro (parity-tested). */
 /** The basic card every blog starts with — never deleted (Assets). */
 export const CARD_FILE = 'src/components/BlogCard.astro';
+/** No Delete for these, in Assets and on the canvas: the editor's own components and the Blog's basic card. */
+export const undeletable = (file: string | undefined): boolean => isOurSystemComponent(file) || file === CARD_FILE;
 
 export const DEFAULT_CARD = `---
 /**

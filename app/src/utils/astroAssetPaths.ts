@@ -22,6 +22,9 @@ export function isLayoutPath(astroSource: string | null | undefined): boolean {
   return astroSource.startsWith(LAYOUT_PATH_PREFIX) || astroSource.startsWith('layouts\\');
 }
 
+/** The same for a project's file, `src/layouts/…`. Layouts keep their own words in every menu, and get no Detach instance. */
+export const isLayoutFile = (path: string | null | undefined): boolean => isLayoutPath(path?.replace(/^src\//, ''));
+
 export function resolveComponentSourcePath(astroSource: string): string {
   return isLayoutPath(astroSource)
     ? `src/${astroSource}`

@@ -38,6 +38,7 @@ import {
   handleArtboardClick,
   handleElementClick,
   handleElementClicked,
+  handlePredictedCopyClick,
   handleSlotPlaceholderClick,
 } from './selection';
 import { handlePreviewNavigate } from './previewNavigation';
@@ -79,6 +80,7 @@ export function buildMessageHandlers(): Record<string, MessageHandler> {
     ARTBOARD_CLICK: handleArtboardClick,
     ELEMENT_CLICK: handleElementClick as MessageHandler,
     ELEMENT_CLICKED: handleElementClicked as MessageHandler,
+    PREDICTED_COPY_CLICK: handlePredictedCopyClick as MessageHandler,
     SLOT_PLACEHOLDER_CLICK: handleSlotPlaceholderClick as MessageHandler,
     PREVIEW_NAVIGATE: handlePreviewNavigate as MessageHandler,
     CANVAS_FILE_DROP: handleCanvasFileDrop as MessageHandler,

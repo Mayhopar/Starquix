@@ -75,11 +75,19 @@ describe('InstanceSettingsBlock', () => {
     await new Promise(r => setTimeout(r, 0));
     expect(container.textContent).toBe('');
   });
-  it('a refused write says why', async () => {
-    h.accept.mockRejectedValue(new Error('Source changed before acceptance: x'));
+  it.each<[string, () => HTMLElement, string]>([
+    ['a pick', () => screen.getByText('main'), "Couldn't change this option"],
+    ['↺', () => screen.getByLabelText('Reset Type'), "Couldn't reset the changes"],
+  ])('a refused write of %s says so in plain words; the cause goes to the log', async (_what, control, message) => {
+    const log = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const cause = new Error('Source changed since settings were loaded — reload the selection');
+    h.accept.mockRejectedValue(cause);
     show();
-    fireEvent.click(await screen.findByText('main'));
-    await waitFor(() => expect(h.error).toHaveBeenCalledWith('Could not change Button — Source changed before acceptance: x'));
+    await screen.findByText('main');
+    fireEvent.click(control());
+    await waitFor(() => expect(h.error).toHaveBeenCalledExactlyOnceWith(message));
+    expect(log.mock.calls.flat()).toContain(cause);
+    log.mockRestore();
   });
 });
 
@@ -135,6 +143,14 @@ describe('settings source freshness', () => {
 
 
 describe('unavailable settings', () => {
+  it('says that a list draws every copy from one layer, and allows no edit', async () => {
+    show('loop');
+    expect(await screen.findByText('One layer draws every copy here.')).toBeTruthy();
+    fireEvent.click(screen.getByText('main'));
+    await new Promise(r => setTimeout(r, 0));
+    expect(h.accept).not.toHaveBeenCalled();
+  });
+
   it('disables read-only choices for keyboard as well as clicks', async () => {
     show('loop');
     const choice = await screen.findByRole('button', { name: 'main' });
@@ -196,7 +212,7 @@ describe('source values replace completed drafts', () => {
       .replace("wide = false", "wide = false, count = 3");
   };
 
-  it.each(fields)('restores the $label default after clearing an absent prop without writing', async ({ label, original }) => {
+  it.each(fields.filter(f => f.label === 'Count'))('restores the $label default after clearing an absent prop without writing', async ({ label, original }) => {
     withCount();
     show();
     const field = await screen.findByLabelText(label);
@@ -215,5 +231,72 @@ describe('source values replace completed drafts', () => {
     view.rerender(<InstanceSettingsBlock target={target()} scan={2} />);
     await waitFor(() => expect((screen.getByLabelText(label) as HTMLInputElement).value).toBe(replacement));
     expect(h.accept).not.toHaveBeenCalled();
+  });
+});
+
+describe('taking back one option', () => {
+  const reset = (name: string) => screen.findByRole('button', { name: `Reset ${name}` });
+  const clear = async (name: string) => {
+    const field = await screen.findByLabelText(name);
+    fireEvent.change(field, { target: { value: '' } });
+    fireEvent.blur(field);
+    await new Promise(r => setTimeout(r, 0));
+  };
+
+  it('a changed option goes back to its default, in one undo step', async () => {
+    show();
+    fireEvent.click(await reset('Type'));
+    await waitFor(() => expect(h.accept).toHaveBeenCalledTimes(1));
+    expect(h.accept.mock.calls[0][1]).toMatchObject({ prop: 'type', value: null, also: {} });
+    expect(h.take).toHaveBeenCalledTimes(1);
+    expect(screen.queryByRole('button', { name: 'Reset Label' })).toBeNull();
+  });
+  it('an option whose type stands elsewhere can be changed and taken back, but is none of Reset all', async () => {
+    h.files[BTN] = "---\ntype Variant = 'primary' | 'ghost';\ninterface Props extends HTMLAttributes<'a'> { variant?: Variant }\nconst { variant = 'primary', ...rest } = Astro.props;\n---\n<a class={variant}>x</a>\n";
+    h.files[PAGE] = '<Button variant="ghost" />\n';
+    const any = vi.fn();
+    render(<InstanceSettingsBlock target={target()} scan={1} onResettable={any} />);
+    expect(await screen.findByLabelText('Variant')).toHaveValue('ghost');
+    expect(any).not.toHaveBeenCalledWith(true);
+    fireEvent.click(await reset('Variant'));
+    await waitFor(() => expect(h.accept).toHaveBeenCalledTimes(1));
+    expect(h.accept.mock.calls[0][1]).toMatchObject({ prop: 'variant', value: null });
+  });
+  it('an on/off option without a default goes back to Off', async () => {
+    h.files[BTN] = h.files[BTN].replace(', wide = false', '');
+    h.files[PAGE] = '<Button wide />\n';
+    show();
+    fireEvent.click(await reset('Wide'));
+    await waitFor(() => expect(h.accept.mock.calls[0]?.[1]).toMatchObject({ prop: 'wide', value: null }));
+  });
+  it.each(['loop', 'placed-elsewhere'] as const)('nothing to take back in a panel that is read-only (%s)', async readOnly => {
+    show(readOnly);
+    await screen.findByText('Type');
+    expect(screen.queryByRole('button', { name: 'Reset Type' })).toBeNull();
+  });
+  it('a set moves its other options to the nearest variant, as for a pick', async () => {
+    const branch = (style: string, size: string) => `{style === '${style}' && size === '${size}' && <button>x</button>}`;
+    h.files[BTN] = `---\ninterface Props {\n  style?: 'Primary' | 'Plain';\n  size?: 'Medium' | 'Large';\n}\nconst { style = 'Primary', size = 'Medium' } = Astro.props;\n---\n${branch('Primary', 'Medium')}\n${branch('Plain', 'Large')}\n`;
+    h.files[PAGE] = '<Button style="Plain" size="Large" />\n';
+    show();
+    fireEvent.click(await reset('Size'));
+    await waitFor(() => expect(h.accept.mock.calls[0]?.[1]).toMatchObject({ prop: 'size', value: null, also: { style: null } }));
+  });
+
+  it('a cleared text is written as empty text, and can be taken back', async () => {
+    h.accept.mockImplementation(async () => { h.files[PAGE] = '<Button label={""} />\n'; });
+    show();
+    await clear('Label');
+    expect(h.accept.mock.calls.map(c => c[1])).toMatchObject([{ prop: 'label', value: '' }]);
+    expect(await reset('Label')).toBeTruthy();
+    expect((screen.getByLabelText('Label') as HTMLInputElement).value).toBe('');
+  });
+  it('a text that was empty and not on the tag writes nothing when left empty', async () => {
+    h.files[BTN] = h.files[BTN].replace('{Astro.props.label ?? "Button"}', '{Astro.props.label}');
+    show();
+    fireEvent.change(await screen.findByLabelText('Label'), { target: { value: 'x' } });
+    await clear('Label');
+    expect(h.accept).not.toHaveBeenCalled();
+    expect(h.take).not.toHaveBeenCalled();
   });
 });

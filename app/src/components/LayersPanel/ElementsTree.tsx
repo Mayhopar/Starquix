@@ -1,4 +1,4 @@
-import { isComponentPageFile } from '@/utils/componentPages';
+import { isComponentFile, isComponentPageFile } from '@/utils/componentPages';
 import { omitComponentPageArtboards } from '@/utils/componentPageArtboard';
 import { PenPathIcon as SharedPenPathIcon, SlotIcon as SharedSlotIcon } from '@/assets/icons';
 // src/components/LayersPanel/ElementsTree.tsx
@@ -55,6 +55,7 @@ import { subscribeDropZone, getDropZoneSnapshot } from './dropZoneStore';
 import { Row } from '@/components/ui';
 import { Tooltip } from '@/components/ui';
 import { useVariantNames } from './useVariantNames';
+import { useMainLayers } from './useMainLayers';
 import { resolveLayerLabel, localComponentRootName, localComponentRootFile, viewedComponentRootName } from './resolveLabel';
 import type { DynamicComponentIndex } from '@/store/folderManifest';
 import { useLocalProjectPath } from '@/hooks/useLocalProjectPath';
@@ -219,6 +220,8 @@ interface TreeContextValue {
   motherEntityKeys: Set<string>;
   /** Layer key → variant name, for the layers in a component set's frame. */
   variantNameByKey: Map<string, string>;
+  /** Main components (❖); every other placed component is an instance (◇). */
+  mainLayerKeys: ReadonlySet<string>;
   blogSlotKeys: Set<string>;
   postRootKeys: Set<string>;
   postRootLabels: Record<string, string>;
@@ -271,6 +274,7 @@ const SortableNode = memo(function SortableNode({
     aiTouchedKeys,
     motherEntityKeys,
     variantNameByKey,
+    mainLayerKeys,
     blogSlotKeys,
     postRootKeys,
     postRootLabels,
@@ -367,6 +371,7 @@ const SortableNode = memo(function SortableNode({
   // componentType name (WC Yjs), scanner componentName, or local-mode root
   // file path. Root-gated inputs only, so instance internals stay plain.
   const localComponentFile = isLocalProjectTree ? localComponentRootFile(node.key, parentKey, viewedComponentFile) : null;
+  const isInstance = !!variantName || (isComponentFile(localComponentFile) && !node.setName && !mainLayerKeys.has(node.key));
   const isDynamicRow = isBlogSlotEntity
     || (!!componentTypeLabel && dynamicComponentIndex.names.has(componentTypeLabel))
     || (!!node.componentName && dynamicComponentIndex.names.has(node.componentName))
@@ -462,7 +467,7 @@ const SortableNode = memo(function SortableNode({
             {
               type: 'icon',
               iconSize: 16,
-              icon: variantName ? <InstanceIcon className={`w-4 h-4 ${iconColorClass}`} /> : getElementIcon(isPenShape ? 'shape' : isSlotTag ? 'slot' : node.tagName, isSelected, isComponent, iconColorClass, node.layout),
+              icon: isInstance ? <InstanceIcon className={`w-4 h-4 ${iconColorClass}`} /> : getElementIcon(isPenShape ? 'shape' : isSlotTag ? 'slot' : node.tagName, isSelected, isComponent, iconColorClass, node.layout),
             },
           ]}
           title={
@@ -764,6 +769,7 @@ export function ElementsTree({ baseDepth = 0, viewedComponentFile = null, dynami
   const currentPageId = useCurrentPageId();
   const projectId = useProjectId();
   const variantNameByKey = useVariantNames(projectId, scannedElements, scannedByKey);
+  const mainLayerKeys = useMainLayers(projectId, viewedComponentFile, scannedElements);
   const { activeKeys, recentlyTouchedKeys } = useAI();
   const { activeTool } = useTool();
   const aiActiveSet = useMemo(() => new Set(activeKeys), [activeKeys]);
@@ -1159,6 +1165,7 @@ export function ElementsTree({ baseDepth = 0, viewedComponentFile = null, dynami
       aiTouchedKeys: aiTouchedSet,
       motherEntityKeys,
       variantNameByKey,
+      mainLayerKeys,
       blogSlotKeys,
       postRootKeys,
       postRootLabels,
@@ -1177,7 +1184,7 @@ export function ElementsTree({ baseDepth = 0, viewedComponentFile = null, dynami
     }),
     [
       expandedNodes, selectedKey, multiSelectedKeys, groupKeys, isTreeHovered, aiActiveSet, aiTouchedSet,
-      motherEntityKeys, variantNameByKey, blogSlotKeys, postRootKeys, postRootLabels,
+      motherEntityKeys, variantNameByKey, mainLayerKeys, blogSlotKeys, postRootKeys, postRootLabels,
       componentTypeById, penShapeIds, dynamicIndex, baseDepth, viewedComponentFile, localLayout,
       toggleExpand, handleSelect, handleDoubleClick, handleContextMenu,
     ],

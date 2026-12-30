@@ -7,8 +7,9 @@ import { isLocalProjectId } from '@/utils/localMode';
 import { wrapLocalElements } from '@/components/Editor/localStructuralOps';
 
 /** Issue #5 — "Create container" (or, given `unwrapLocalElement`, "Remove
- *  container") on the current selection; the one function every trigger
- *  (shortcuts, canvas and Layers menus) calls. */
+ *  container"; given `createLocalComponent`, "Create component") on the
+ *  current selection; the one function every trigger (shortcuts, canvas and
+ *  Layers menus, the Design panel) calls. */
 export function useWrapSelection(run = wrapLocalElements): () => void {
   const doc = useEditorDoc();
   const { pushStructuralUndo } = useUndoContext();

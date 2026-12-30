@@ -59,8 +59,15 @@ export const SHIFTED_SHORTCUT_CODE = 'Digit1';
 /**
  * Every key (its shortcutKey) the editor acts on with ⌘/Ctrl held: save, the
  * ⌘K picker, ⌃G grid, undo/redo, ⌘J, the element clipboard and zoom. The
- * bridge preventDefaults exactly these in the frame; any other combo (⌘W, ⌘Q,
- * ⌘M, ⌘H, ⌘,) is left to the app menu. `globalShortcutParity` asserts the
- * parent handles each.
+ * bridge preventDefaults these in the frame, and the ALT_COMBO_SHORTCUT_CODES
+ * below; any other combo (⌘W, ⌘Q, ⌘M, ⌘H, ⌘,) is left to the app menu.
+ * `globalShortcutParity` asserts the parent handles each.
  */
 export const COMBO_SHORTCUT_KEYS: string[] = ['s', 'k', 'g', 'z', 'y', 'j', 'c', 'x', 'v', 'd', '0', '=', '+', '-', '_'];
+
+/**
+ * The combos with ⌥/Alt beside ⌘/Ctrl, no Shift: Create component (K) and Detach instance (B). Matched on `code`,
+ * as in the hook: ⌥ changes the letter typed ('˚', '∫'). Apart from COMBO_SHORTCUT_KEYS, since plain ⌘B is not a
+ * shortcut of the editor. The bridge stops these in the frame too; `globalShortcutParity` covers them.
+ */
+export const ALT_COMBO_SHORTCUT_CODES: string[] = ['KeyK', 'KeyB'];

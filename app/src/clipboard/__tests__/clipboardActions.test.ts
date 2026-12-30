@@ -74,6 +74,21 @@ describe('copySelection', () => {
     expect(deps.toast).toHaveBeenCalledWith('Copied 1 element');
   });
 
+  it('⌘V pressed while the copy is still being made pastes that copy', async () => {
+    let written = '';
+    let finish!: () => void;
+    capture.mockImplementation(() => new Promise(resolve => { finish = () => resolve(env()); }));
+    writeHtml.mockImplementation(async (html: string) => { written = html; return true; });
+    readHtml.mockImplementation(async () => written || null);
+    const deps = makeDeps();
+    const copy = copySelection(deps);
+    const paste = pasteClipboard(deps);
+    finish();
+    await Promise.all([copy, paste]);
+    expect(deps.toast).not.toHaveBeenCalledWith('Nothing to paste');
+    expect(pasteDocFn.mock.calls.length + pasteLocalFn.mock.calls.length + deps.toast.mock.calls.filter(([m]) => /source file/.test(m)).length).toBe(1);
+  });
+
   it('returns false without writing when capture yields null', async () => {
     capture.mockResolvedValue(null);
     await expect(copySelection(makeDeps())).resolves.toBe(false);
@@ -105,6 +120,13 @@ describe('cutSelection', () => {
     await cutSelection(deps);
     expect(deps.deleteLocalGroup).toHaveBeenCalledTimes(1);
     expect(deps.doc.getMap('elements').has('e1')).toBe(true);
+  });
+
+  it.each([1, 2])('T4.5 cutting %i layer(s) never deletes a component', async (count) => {
+    const entries = ['src/component-pages/Lab.astro:7:3', 'src/component-pages/Lab.astro:8:3'].slice(0, count).map(key => ({ key, elementId: null }));
+    const deps = makeDeps({ projectId: 'browser_lf_folder', entries });
+    await cutSelection(deps);
+    expect(deps.deleteLocalGroup).toHaveBeenCalledExactlyOnceWith(entries, { keepComponents: true });
   });
 });
 

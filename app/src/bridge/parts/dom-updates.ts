@@ -47,6 +47,7 @@ export const BRIDGE_DOM_UPDATES = `
    * The copy carries NO source key until the refresh's morph adopts it
    * (unkeyed nodes pair by position): a pre-write coordinate on it would let
    * the next edit target whatever sits at that line in the old file.
+   * \`place\`: where it stands in the new file; a click on it reports that.
    */
   IFrameBridge.prototype.handleCloneElementInDom = function(payload) {
     if (!payload || !payload.key) return;
@@ -61,6 +62,7 @@ export const BRIDGE_DOM_UPDATES = `
         keyed[i].removeAttribute('data-sq-source');
       }
       copy.setAttribute('data-sq-predicted', 'true');
+      copy._sqPlace = payload.place;
       if (payload.position === 'inside-end') anchor.appendChild(copy);
       else anchor.parentNode.insertBefore(copy, anchor.nextSibling);
     });

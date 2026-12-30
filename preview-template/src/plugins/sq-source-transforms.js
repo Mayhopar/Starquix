@@ -283,6 +283,7 @@ export async function swapElementTagWithUndo(content, location, kind, src, image
 // callers pass 1-based {line, column}. All three ops normalize CRLF in, restore
 // CRLF out (swapElementTag pattern).
 
+/** Exact names only: `<Link>` and `<Input>` are components, with content. */
 const STRUCTURAL_VOID_TAGS = ['img', 'br', 'hr', 'input', 'meta', 'link', 'source', 'area', 'base', 'col', 'embed', 'track', 'wbr'];
 
 /**
@@ -299,7 +300,7 @@ export function resolveElementSpan(content, location) {
   const nameMatch = tagInfo.tagContent.match(/^<([a-zA-Z][a-zA-Z0-9.-]*)/);
   if (!nameMatch) throw new Error('Could not parse element tag');
   const tag = nameMatch[1];
-  const voidLike = /\/>$/.test(tagInfo.tagContent) || STRUCTURAL_VOID_TAGS.includes(tag.toLowerCase());
+  const voidLike = /\/>$/.test(tagInfo.tagContent) || STRUCTURAL_VOID_TAGS.includes(tag);
   let end = tagInfo.endOffset;
   let closeStart = null;
   if (!voidLike) {
@@ -503,7 +504,7 @@ export function scanTopLevelElements(src, from = 0) {
     const info = extractOpeningTag(src, lt);
     if (!info) break; // unterminated opening tag — stop scanning
     const tag = tagMatch[1];
-    const voidLike = /\/>$/.test(info.tagContent) || STRUCTURAL_VOID_TAGS.includes(tag.toLowerCase());
+    const voidLike = /\/>$/.test(info.tagContent) || STRUCTURAL_VOID_TAGS.includes(tag);
     if (voidLike) {
       roots.push({ start: lt, end: info.endOffset, openEnd: info.endOffset, closeStart: null, tag, voidLike: true, unclosed: false });
       pos = info.endOffset;
@@ -701,14 +702,14 @@ export function assertSpanBalanced(spanSource, tag) {
     }
   }
   const esc = escapeRegex(tag);
-  const openRe = new RegExp(`<${esc}(?=[\\s/>])`, 'gi');
+  const openRe = new RegExp(`<${esc}(?=[\\s/>])`, tagFlags(tag));
   let opens = 0;
   let m;
   while ((m = openRe.exec(masked)) !== null) {
     const info = extractOpeningTag(masked, m.index);
     if (info && !/\/>$/.test(info.tagContent)) opens++;
   }
-  const closes = (masked.match(new RegExp(`</${esc}\\s*>`, 'gi')) || []).length;
+  const closes = (masked.match(new RegExp(`</${esc}\\s*>`, tagFlags(tag))) || []).length;
   if (opens !== closes) {
     throw new Error(
       `structural op: <${tag}> span looks unbalanced (comment or template literal containing tags?) — edit this one in code`
@@ -831,7 +832,7 @@ export function restoreSourceAtLocation(content, location, text) {
   const tag = tagMatch[1];
   // Self-closing roots pass trivially (opens counts exclude />); bare void
   // tags have no close by design — skip, same as remove's span.voidLike gate.
-  if (!STRUCTURAL_VOID_TAGS.includes(tag.toLowerCase())) {
+  if (!STRUCTURAL_VOID_TAGS.includes(tag)) {
     assertSpanBalanced(normText, tag);
   }
   const lines = normalized.split('\n');
@@ -1184,6 +1185,9 @@ export async function updateImageAttribute(content, location, attribute, value, 
   return updated;
 }
 
+/** A component's name is matched exactly: the `<input>` inside `<Input>` is not another Input. */
+const tagFlags = (tagName) => (/^[A-Z]/.test(tagName) ? 'g' : 'gi');
+
 /**
  * Find the start of the matching closing tag (ast-updater.ts findClosingTagStart).
  */
@@ -1192,8 +1196,8 @@ export function findClosingTagStart(content, startPos, tagName) {
   let depth = 1;
 
   const escapedTagName = escapeRegex(tagName);
-  const openPattern = new RegExp(`<${escapedTagName}(?:\\s|>|/)`, 'gi');
-  const closePattern = new RegExp(`</${escapedTagName}\\s*>`, 'gi');
+  const openPattern = new RegExp(`<${escapedTagName}(?:\\s|>|/)`, tagFlags(tagName));
+  const closePattern = new RegExp(`</${escapedTagName}\\s*>`, tagFlags(tagName));
 
   while (pos < content.length && depth > 0) {
     openPattern.lastIndex = pos;

@@ -32,8 +32,8 @@ const baseProps = {
 describe('ElementHeaderActions suppressMasterChrome', () => {
   it('renders master chrome without the flag', () => {
     render(<ElementHeaderActions {...baseProps} />);
-    expect(screen.getByTitle('Go to source')).toBeTruthy();
-    expect(screen.getByTitle('Updates available — pull from source')).toBeTruthy();
+    expect(screen.getByTitle('Go to main component')).toBeTruthy();
+    expect(screen.getByTitle('Updates available in the main component')).toBeTruthy();
   });
 
   it('with systemMaster: keeps ↗ (to the system master), hides pull and ⋮', () => {
@@ -42,7 +42,7 @@ describe('ElementHeaderActions suppressMasterChrome', () => {
     render(<ElementHeaderActions {...baseProps}
       systemMaster={{ path: 'src/components/sq/Media.astro', name: 'Media' }} />);
 
-    const goTo = screen.getByTitle('Go to source');
+    const goTo = screen.getByTitle('Go to main component');
     fireEvent.click(goTo);
     expect(spy).toHaveBeenCalledTimes(1);
     const detail = (spy.mock.calls[0][0] as CustomEvent).detail;
@@ -53,7 +53,7 @@ describe('ElementHeaderActions suppressMasterChrome', () => {
     // navigation is PATH-only.
     expect(detail.name).toBeUndefined();
 
-    expect(screen.queryByTitle('Updates available — pull from source')).toBeNull();
+    expect(screen.queryByTitle('Updates available in the main component')).toBeNull();
     expect(screen.queryByTitle('Component options')).toBeNull();
     window.removeEventListener('sq:go-to-source-component', spy);
   });

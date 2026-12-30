@@ -9,7 +9,7 @@ import { sameTokenSet } from '@/core/classes';
 import { readTagProps } from '@/core/manifest/instanceProps';
 import { placementsIn, readsOverrideProp, type OverrideKind } from '@/utils/propOverrides';
 import { extractOpeningTag, readElementContent } from '@/vite-plugin/ast-updater';
-import { basenameFromAstroSource } from '@/utils/astroAssetPaths';
+import { basenameFromAstroSource, isLayoutFile } from '@/utils/astroAssetPaths';
 import { decodeInnerHtmlEntities } from '../../../preview-template/src/plugins/sq-prop-fallback.js';
 
 export type OverlayChange = 'text' | 'style' | 'image' | 'link';
@@ -38,6 +38,8 @@ export type BlockedEdits = readonly [BlockedEdit, ...BlockedEdit[]];
 export function instanceOverlayCopy(edits: BlockedEdits, verb: 'publish' | 'export'): { title: string; detail: string } {
   const [first] = edits;
   const name = basenameFromAstroSource(first.file) ?? first.file; // the Component options heading's name
+  const [push, reset] = isLayoutFile(first.file) // the words of its own menu (DesignBar/InstanceMenu.tsx)
+    ? ['Push changes to source', 'Reset to master'] : ['Push changes to main component', 'Reset all changes'];
   const others = new Set(edits.map(e => JSON.stringify([e.change, e.file, ...(e.value === undefined ? ['key', e.key] : [e.value])]))).size - 1;
   const more = others ? ` (and ${others} more)` : '';
   const text = first.change === 'text' && first.value ? excerpt(first.value) : '';
@@ -46,7 +48,7 @@ export function instanceOverlayCopy(edits: BlockedEdits, verb: 'publish' | 'expo
     // Push and Reset act on the whole copy: they would also take the edits its page already carries.
     detail: `It exists only in the editor, so the site would lose it. ${first.mixed
       ? `Make the same change in ${name} itself (updates every page), or undo it.`
-      : `Select it, then in Component options pick Push changes to source (updates ${name} on every page) or Reset to master.`}`,
+      : `Select it, then in Component options pick ${push} (updates ${name} on every page) or ${reset}.`}`,
   };
 }
 

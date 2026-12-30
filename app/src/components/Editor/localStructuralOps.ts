@@ -34,6 +34,22 @@ import { isContainerNode, type DropPosition } from '@/store/planLayersDrop';
 import { insertRegionInverseOp, type PushStructuralUndo } from '@/store/structuralUndo';
 import { markLocalScanStaleAfterWrite } from '@/utils/localPageSync';
 import { pruneDescendants } from '@/store/multiSelect';
+import { planMakeComponentFromSource, type MakeComponentPlan } from '@/services/durableEdits/componentPage';
+import { readOffset, rewriteClasses, withOffset } from '@/services/durableEdits/componentPageLayout';
+import { deleteEmptiedComponents, deleteTakenMains, mainsAt } from '@/services/durableEdits/deleteComponents';
+import { readDeletedMark } from '@/services/durableEdits/deletedMark';
+import type { DurableFileChange } from '@/services/durableEdits/types';
+import { getLocalComponentViewFile, LOCAL_COMPONENT_VIEW_FAILED, requestLocalComponentView } from '@/services/localComponentView';
+import { mentions } from '@/services/durableEdits/templateScope';
+import { projectComponentNames } from '@/hooks/useComponentLibrary';
+import { readProjectedSourceState } from '@/services/durableEdits/projectedSource';
+import { isComponentPageArtboard } from '@/utils/componentPageArtboard';
+import { isComponentFile, isComponentPageFile } from '@/utils/componentPages';
+import { isPlacementRoot } from '@/components/DesignBar/placementRoot';
+import { unionRect } from '@/utils/boundsUnion';
+import { sameLoc } from './insertPlaceholder';
+import type { ScannedElement } from '@/context/SelectionContext';
+import { readOpeningTag } from '@/vite-plugin/ast-updater';
 import { isContainerTag } from '@/utils/localStructural';
 import type { SourceLocation } from '@/bridge/types';
 import { resolveLocalUsageTarget, type UsageTargetNode } from '@/utils/localUsageTarget';
@@ -163,8 +179,48 @@ export interface LocalDeleteArgs {
    * thread it and no non-local path changes.
    */
   scannedByKey?: ReadonlyMap<string, UsageTargetNode>;
+  /** Cut: a main component leaves its page, but the component stays. */
+  keepComponents?: boolean;
 }
 
+/**
+ * The mains the layers at `targets` hold on their component page. Ask before
+ * the first removal: with a main gone, a copy above it would look like one.
+ */
+export async function mainsOfLayers(gesture: SourceGesture, targets: SourceLocation[]) {
+  const mains: ReturnType<typeof mainsAt> = [];
+  for (const target of targets) {
+    if (!isComponentPageFile(target.file)) continue;
+    const loc = await gesture.resolve(target);
+    mains.push(...mainsAt(gesture.files.get(loc.file)!.afterSource!, loc));
+  }
+  return new Map(mains);
+}
+
+/** Deleting a component in its own view also takes its main off its component page: undo and redo cross the same way. */
+export const crossesOnPurpose = (files: readonly DurableFileChange[] | undefined, from: string) =>
+  isComponentFile(from) && files?.some(c => isComponentPageFile(c.file)) ? { masterWrite: true as const } : {};
+
+/** A component deleted in its own view: the view closes, as after a delete in Assets. */
+export function leaveDeletedComponentView(changes: readonly DurableFileChange[]) {
+  const file = getLocalComponentViewFile();
+  const change = file && changes.find(c => c.file === file);
+  if (!change || (change.afterSource !== null && readDeletedMark(change.afterSource) === undefined)) return;
+  window.dispatchEvent(new CustomEvent(LOCAL_COMPONENT_VIEW_FAILED, { detail: { file, previous: null } }));
+  requestLocalComponentView(null);
+}
+
+/** After the removals: delete the components of `mains` and those left empty, then prune the imports nothing needs any more. */
+export async function finishLocalRemovals(gesture: SourceGesture, projectId: string, mains: Awaited<ReturnType<typeof mainsOfLayers>>, keepComponents?: boolean) {
+  const touched = [...gesture.files.keys()];
+  const emptied = await deleteEmptiedComponents(gesture, projectId, keepComponents);
+  // Only where a layer went: a deleted component and its page keep their other imports, as in Assets.
+  const files = touched.filter(file => !emptied.includes(file));
+  const stored = await deleteTakenMains(gesture, projectId, mains);
+  const pruned: Array<{ forward: StructuralOp[]; inverse: StructuralOp[] }> = [];
+  for (const file of files) pruned.push(await pruneUnusedImports(gesture, file, stored));
+  return pruned.filter(ops => ops.forward.length);
+}
 
 /**
  * After removals in `file`, drop the default imports nothing references any
@@ -174,13 +230,15 @@ export interface LocalDeleteArgs {
  * never depend on import order. The inverse MUST replay BEFORE the element
  * restore: the imports sit above the removal point, so putting the
  * frontmatter back first puts the restore line back where it was.
+ * `stored`: markup a deleted component's mark keeps; Restore needs its imports.
  */
-export async function pruneUnusedImports(gesture: ReturnType<typeof prepareSourceGesture>, file: string): Promise<{ forward: StructuralOp[]; inverse: StructuralOp[] }> {
+async function pruneUnusedImports(gesture: ReturnType<typeof prepareSourceGesture>, file: string, stored: string[]): Promise<{ forward: StructuralOp[]; inverse: StructuralOp[] }> {
   const change = gesture.files.get(file);
   const none = { forward: [] as StructuralOp[], inverse: [] as StructuralOp[] };
   if (!change?.afterSource) return none;
   const before = change.afterSource;
-  const unused = unusedDefaultImports(before) as Array<{ name: string; importPath: string }>;
+  const unused = (unusedDefaultImports(before) as Array<{ name: string; importPath: string }>)
+    .filter(({ name }) => !stored.some(markup => mentions(markup, name)));
   if (!unused.length) return none;
   for (const { name, importPath } of unused) {
     await gesture.apply({ kind: 'import', pageFile: file, name, importPath, remove: true });
@@ -228,7 +286,7 @@ function planLocalElementTarget(key: string, scannedByKey: ReadonlyMap<string, U
  * copy — allowed only via an unsuffixed selection, files-truth).
  */
 export async function deleteLocalElement(
-  { key, clearSelection, pushUndo, scannedByKey }: LocalDeleteArgs,
+  { key, clearSelection, pushUndo, scannedByKey, keepComponents }: LocalDeleteArgs,
   _writer = viteStructuralWriter,
 ): Promise<boolean> {
   // The element's page is the page it was picked on — the one being left while
@@ -243,16 +301,21 @@ export async function deleteLocalElement(
 
     let res!: StructuralRemoveResult;
     let accepted;
-    let pruned: { forward: StructuralOp[]; inverse: StructuralOp[] } = { forward: [], inverse: [] };
+    let pruned: Array<{ forward: StructuralOp[]; inverse: StructuralOp[] }> = [];
+    /** The layer was a whole component that must stay: nothing is written. */
+    let leftAlone = false;
     const remove = async () => {
       const projectId = getActiveSaveProjectId();
       if (!projectId) throw new Error('Project storage is not ready');
       const gesture = prepareSourceGesture(projectId, [], origin);
       return acceptFileChanges(`wc://${projectId}`, async () => {
+        const mains = await mainsOfLayers(gesture, keepComponents ? [] : [target]);
         res = await gesture.apply({ kind: 'remove', loc: await gesture.resolve(target), allowRootRemoval }) as unknown as StructuralRemoveResult;
-        pruned = await pruneUnusedImports(gesture, res.file);
+        const written = gesture.files.size;
+        pruned = await finishLocalRemovals(gesture, projectId, mains, keepComponents);
+        leftAlone = gesture.files.size < written;
         return [...gesture.files.values()];
-      });
+      }, undefined, undefined, undefined, { shifts: 'gesture' });
     };
     try { accepted = await remove(); }
     catch (err) {
@@ -261,6 +324,8 @@ export async function deleteLocalElement(
       toast.error(sourceActionFailure('delete-element', err));
       return false;
     }
+
+    if (leftAlone) { clearSelection(); return false; } // nothing to undo
 
     // Paint now: the accepted delete leaves the canvas in this frame, with the
     // selection; the write's refresh lands 150–400 ms later as a silent check.
@@ -276,8 +341,9 @@ export async function deleteLocalElement(
       origin,
       structuralOp: {
         sourceFiles: accepted.files,
-        forward: [{ kind: 'remove', loc: target, allowRootRemoval }, ...pruned.forward],
-        inverse: [...pruned.inverse, {
+        ...crossesOnPurpose(accepted.files, target.file),
+        forward: [{ kind: 'remove', loc: target, allowRootRemoval }, ...pruned.flatMap(ops => ops.forward)],
+        inverse: [...pruned.flatMap(ops => ops.inverse), {
           kind: 'restore',
           loc: { file: res.file, line: res.removedLine, column: res.removedColumn ?? 1 },
           text: res.removedSource,
@@ -285,6 +351,7 @@ export async function deleteLocalElement(
       },
     });
     clearSelection();
+    leaveDeletedComponentView(accepted.files ?? []);
     void finishAcceptedFiles(accepted);
     return true;
   } finally {
@@ -375,7 +442,7 @@ export async function moveLocalElement(
       accepted = await acceptFileChanges(`wc://${projectId}`, async () => {
         res = await gesture.apply({ kind: 'move', from: await gesture.resolve(fromLoc), to: await gesture.resolve(toLoc), position, allowRootRemoval }) as unknown as StructuralMoveResult;
         return [...gesture.files.values()];
-      });
+      }, undefined, undefined, undefined, { shifts: 'gesture' });
     } catch (err) {
       // Covers the plugin's server-side guards too (cycle / unbalanced spans).
       if (recoverStaleCanvas(err)) return false;
@@ -448,7 +515,7 @@ export const UNWRAP_EMPTY = 'This layer holds no layers — select a container';
 export const UNWRAP_TEXT_OR_CODE = 'Text or code sits in or around this container — select a container that holds only layers';
 export const UNWRAP_COMPONENT = "A component can't be removed like a container — select an element";
 
-type WrapNode = UsageTargetNode & { tagName?: string };
+export type WrapNode = UsageTargetNode & Partial<Pick<ScannedElement, 'tagName' | 'classes' | 'rect' | 'setName'>>;
 
 export interface LocalWrapArgs {
   /** The selected keys, primary first: the wrap takes them all in source order; the unwrap takes the primary. */
@@ -500,39 +567,46 @@ function onlySiblingsBetween(between: string): boolean {
 }
 
 type SourceGesture = ReturnType<typeof prepareSourceGesture>;
-/** A refusal found while the gesture reads the source: a toast, nothing written. */
+/** A refusal found while the gesture reads the source: a toast (when there is something to say), nothing written. */
 class Refusal extends Error {}
 
+type RegroupBody = (gesture: SourceGesture, targets: SourceLocation[], step: (fwd: StructuralOp, inv: StructuralOp[]) => void, projectId: string) => Promise<SourceLocation & {
+  /** The selected layer is still that layer: it stays selected until the next scan gives its new key. */
+  sameLayer?: boolean;
+}>;
+
 /**
- * Create / Remove container: ONE gesture of existing ops (`body` applies them
- * and records each one's inverse through `step`), ONE accepted write, ONE undo
- * record. `body` returns where the selection goes on the next scan.
+ * Create / Remove container, Create component: ONE gesture of existing ops
+ * (`body` applies them and records each one's inverse through `step`), ONE
+ * accepted write, ONE undo record. `body` returns where the selection goes on
+ * the next scan.
  */
 async function regroupLocal(
   { keys, scannedByKey, pushUndo, deselect }: LocalWrapArgs,
   failure: SourceAction,
-  body: (gesture: SourceGesture, targets: SourceLocation[], step: (fwd: StructuralOp, inv: StructuralOp[]) => void) => Promise<SourceLocation>,
+  body: RegroupBody,
+  plan = planLocalWrap,
 ): Promise<boolean> {
   const origin = captureLocalElementOrigin();
   const selectionEpoch = getSelectionEpoch();
-  const targets = planLocalWrap(keys, scannedByKey, origin.pageFile);
+  const targets = plan(keys, scannedByKey, origin.pageFile);
   if (!targets?.length) return false;
   await acquireStructuralWrite();
   try {
     const forward: StructuralOp[] = [];
     const inverse: StructuralOp[] = [];
-    let next!: SourceLocation;
+    let next!: Awaited<ReturnType<RegroupBody>>;
     let accepted;
     try {
       const projectId = getActiveSaveProjectId();
       if (!projectId) throw new Error('Project storage is not ready');
       const gesture = prepareSourceGesture(projectId, [], origin);
       accepted = await acceptFileChanges(`wc://${projectId}`, async () => {
-        next = await body(gesture, targets, (fwd, inv) => { forward.push(fwd); inverse.unshift(...inv); });
+        next = await body(gesture, targets, (fwd, inv) => { forward.push(fwd); inverse.unshift(...inv); }, projectId);
         return [...gesture.files.values()];
-      });
+      }, undefined, undefined, undefined, { shifts: 'gesture' });
     } catch (err) {
-      if (err instanceof Refusal) { toast(err.message); return false; }
+      if (err instanceof Refusal) { if (err.message) toast(err.message); return false; }
       if (recoverStaleCanvas(err)) return false;
       console.error(`${failure} failed:`, err);
       toast.error(sourceActionFailure(failure, err));
@@ -542,7 +616,7 @@ async function regroupLocal(
     pushUndo?.({ origin, structuralOp: { sourceFiles: accepted.files, forward, inverse } });
     // Keys are positional: the old ones now name other elements.
     if (getSelectionEpoch() === selectionEpoch) {
-      deselect();
+      if (!next.sameLayer) deselect();
       setLocalPendingSelection(next.file, next.line, getSelectionEpoch());
     }
     void finishAcceptedFiles(accepted);
@@ -562,7 +636,7 @@ const gestureSource = (gesture: SourceGesture, file: string) => gesture.files.ge
  * keep element identity, so queued edits follow), then a tidy of the blank
  * lines the moves left.
  */
-export const wrapLocalElements = (args: LocalWrapArgs) => regroupLocal(args, 'wrap-elements', async (gesture, targets, step) => {
+const wrapTargets: RegroupBody = async (gesture, targets, step) => {
   const resolved: Array<{ target: SourceLocation; loc: SourceLocation }> = [];
   for (const target of targets) resolved.push({ target, loc: await gesture.resolve(target) });
   resolved.sort((a, b) => a.loc.line - b.loc.line || a.loc.column - b.loc.column);
@@ -597,7 +671,104 @@ export const wrapLocalElements = (args: LocalWrapArgs) => regroupLocal(args, 'wr
     }
   }
   return container;
-});
+};
+export const wrapLocalElements = (args: LocalWrapArgs) => regroupLocal(args, 'wrap-elements', wrapTargets);
+
+/** A loop's copies are one element in the file: the copy selected stands for it. */
+const withoutCopy = (key: string) => key.replace(INSTANCE_SUFFIX_RE, '');
+
+/**
+ * Can this layer become a component? Not one that already is (a placed
+ * component, or the root of the component that is open), not a set, not the
+ * artboard or the page body, and not a layer of a component another page owns.
+ */
+export function canCreateComponent(key: string | null | undefined, scannedByKey: ReadonlyMap<string, WrapNode>, pageFile: string | null): boolean {
+  const node = key ? scannedByKey.get(withoutCopy(key)) ?? scannedByKey.get(key) : undefined;
+  const file = node?.sourceLocation?.file;
+  if (!key || !node || !file || !allowsStructuralWrite(file, pageFile)) return false;
+  if (/^(html|head|body|slot)$/i.test(node.tagName ?? '') || node.setName || isComponentPageArtboard(node as ScannedElement)) return false;
+  return !isComponentFile(file) || !isPlacementRoot(key, scannedByKey);
+}
+
+/** One layer becomes the component itself; several go into it together, so
+ *  they must be able to stand in one container. */
+function planLocalCreate(keys: string[], scannedByKey: ReadonlyMap<string, WrapNode>, pageFile: string | null): SourceLocation[] | null {
+  const members = pruneDescendants([...new Set(keys.map(withoutCopy))].map(key => ({ key, elementId: null })), k => scannedByKey.get(k)?.parentKey).map(e => e.key);
+  if (members.length > 1) return planLocalWrap(members, scannedByKey, pageFile);
+  const [key] = members;
+  const node = scannedByKey.get(key);
+  if (canCreateComponent(key, scannedByKey, pageFile)) return [node!.sourceLocation!];
+  // Already a component, a set, the artboard: nothing to do, nothing to explain (as in Figma).
+  const file = node?.sourceLocation?.file;
+  if (file && pageFile && !allowsStructuralWrite(file, pageFile) && !resolveLocalUsageTarget(key, scannedByKey, pageFile)) refuseCrossFileEdit(file);
+  return null;
+}
+
+const isPlaced = (node: WrapNode | undefined) => /(^|\s)absolute(\s|$)/.test(node?.classes ?? '') && !!node?.rect;
+
+/**
+ * Freely placed layers keep their places when a new component takes them in:
+ * the container gets the box around them, and each layer an offset inside it.
+ * Null when a layer's classes are built in code: the plain container stays.
+ */
+function boxAround(source: string, container: SourceLocation, members: Array<{ node: WrapNode; loc: SourceLocation }>, parent?: WrapNode): string | null {
+  const rects = members.map(m => m.node.rect!);
+  const { left, top, width, height } = unionRect(rects) ?? rects[0];
+  // Where the box stands: a layer's own offset less its distance to the box, or as rendered in the parent.
+  const own = members.map(({ node }, i) => ({ ...readOffset(node.classes ?? ''), rect: rects[i] })).find(o => o.x !== null && o.y !== null);
+  const x = own ? own.x! - (own.rect.left - left) : left - (parent?.rect?.left ?? 0);
+  const y = own ? own.y! - (own.rect.top - top) : top - (parent?.rect?.top ?? 0);
+  let out: string | null = source;
+  for (const { node, loc } of members) out &&= rewriteClasses(out, loc, classes => {
+    const at = readOffset(classes);
+    if (at.x !== null && at.y !== null) return withOffset(classes, at.x - x, at.y - y);
+    // Placed another way (`inset-0`, `right-4`): the spot it stands at now.
+    return withOffset(classes, node.rect!.left - left, node.rect!.top - top);
+  });
+  return out && rewriteClasses(out, container, () => withOffset(`w-[${Math.round(width)}px] h-[${Math.round(height)}px]`, x, y));
+}
+
+/**
+ * Create component (⌥⌘K), as in Figma: the selected layer becomes a component
+ * where it stands, named after the layer, and stays selected. Several layers
+ * become one component that holds them. The component is a new file; the page
+ * keeps a tag that places it. One write, one undo step.
+ */
+export const createLocalComponent = async (args: LocalWrapArgs): Promise<boolean> => {
+  let created!: MakeComponentPlan;
+  const ok = await regroupLocal(args, 'create-component', async (gesture, targets, step, projectId) => {
+    let at: SourceLocation;
+    if (targets.length > 1) {
+      const nodes = targets.map(t => [...args.scannedByKey.values()].find(n => sameLoc(n.usageLocation, t) || sameLoc(n.sourceLocation, t)));
+      at = await wrapTargets(gesture, targets, step, projectId);
+      if (nodes.every(isPlaced)) {
+        const members: Array<{ node: WrapNode; loc: SourceLocation }> = [];
+        for (const [i, target] of targets.entries()) members.push({ node: nodes[i]!, loc: await gesture.resolve(target) });
+        const parentKey = nodes[0]!.parentKey;
+        const boxed = boxAround(gestureSource(gesture, at.file), at, members, parentKey ? args.scannedByKey.get(parentKey) : undefined);
+        if (boxed) gesture.rewrite(at.file, boxed);
+      }
+    } else at = await gesture.resolve(targets[0]);
+
+    const { file } = at;
+    const pageSource = gesture.files.get(file)!.afterSource!;
+    // Pressed twice before the canvas refreshed: the layer is the component already.
+    if (/^<[A-Z]/.test(readOpeningTag(pageSource, at))) throw new Refusal();
+    // Asked of the files too: a component made a moment ago is not in the library yet.
+    const taken = projectComponentNames(projectId);
+    for (;;) {
+      created = planMakeComponentFromSource({ pageFile: file, pageSource, existingNames: taken, line: at.line, column: at.column });
+      if (await readProjectedSourceState(projectId, created.componentPath) === null) break;
+      taken.push(created.componentName);
+    }
+    const [component, page] = created.files;
+    gesture.rewrite(file, page.afterSource!, page.identityMaps);
+    gesture.files.set(component.file, component);
+    return { file, line: created.usageLine, column: 1, sameLayer: targets.length === 1 };
+  }, planLocalCreate);
+  if (ok) toast.success(`Component '${created.componentName}' created`);
+  return ok;
+};
 
 /**
  * Remove container (⇧⌘G), the inverse of the wrap, on the PRIMARY selected

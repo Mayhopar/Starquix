@@ -1,7 +1,8 @@
 import { describe, it, expect, vi } from 'vitest';
-import { handleElementClick, handleElementClicked, handleSlotPlaceholderClick } from '../selection';
+import { handleElementClick, handleElementClicked, handlePredictedCopyClick, handleSlotPlaceholderClick } from '../selection';
 import { makeFakeCtx, makeFakeIframe } from './fakeContext';
 import { layerMenu } from '@/components/Editor/layerMenuStore';
+import { clearLocalPendingSelection, getSelectionEpoch, noteSelectionChanged, peekLocalPendingSelection, setLocalPendingSelection } from '@/utils/localPendingSelection';
 
 const rect = { top: 1, left: 2, width: 3, height: 4 };
 const basePayload = {
@@ -167,6 +168,30 @@ describe('ELEMENT_CLICK with Shift (ledger §1, A3, A6, A10, A13)', () => {
     const ctx = makeFakeCtx({ refs: { aiContextMode: { current: true }, toggleInSelection: { current: toggle } } });
     handleElementClick(ctx, { ...basePayload, shiftKey: true, altKey: true });
     expect(toggle).not.toHaveBeenCalled();
+  });
+});
+
+// Log-proven 2026-12-27 (DET3): ⌘D, a click on the copy before the canvas had its key. The click was dropped and the
+// first layer stayed selected for up to a second: the colour set meanwhile landed on it.
+describe('PREDICTED_COPY_CLICK', () => {
+  const place = { file: 'src/pages/index.astro', line: 15, column: 5 };
+  it('lets go of the first layer now and selects the copy that was clicked once it lands', () => {
+    // As SelectionContext does: letting go is a selection change of the user.
+    const ctx = makeFakeCtx({ refs: { selectedKey: { current: 'src/components/P.astro:4:1~sone' }, selectInContext: { current: vi.fn(noteSelectionChanged) } } });
+    setLocalPendingSelection(place.file, 14, getSelectionEpoch()); // an earlier gesture's
+    handlePredictedCopyClick(ctx, place);
+    expect(ctx.refs.selectInContext.current).toHaveBeenCalledExactlyOnceWith(null);
+    expect(ctx.actions.updateSelectionRect).toHaveBeenCalledWith(null);
+    expect(peekLocalPendingSelection()).toMatchObject({ file: place.file, also: [place] });
+    clearLocalPendingSelection();
+  });
+
+  it('a right click on it opens no menu for the next click', () => {
+    const ctx = makeFakeCtx();
+    layerMenu.arm({ x: 1, y: 2 });
+    handlePredictedCopyClick(ctx, place);
+    expect(layerMenu.takeArmed()).toBeNull();
+    clearLocalPendingSelection();
   });
 });
 

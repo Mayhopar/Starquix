@@ -372,11 +372,13 @@ async function rebaseFileChange(change: DurableFileChange, current: string | nul
  * (create, delete, binary), or when a merge would no longer parse, the newer
  * side stays whole. A multi-file edit stays atomic (B5a): when an older edit
  * could not land whole in one of its files, all of them keep the outside bytes.
+ * A file that already holds the edit is in place: the edit's own write, caught
+ * halfway through its files, is no outside writer.
  */
 export async function rebaseEdit(projectId: string, commandId: string,
   found: Array<{ change: DurableFileChange; current: string | null; mtime: number | null }>): Promise<DurableFileChange[]> {
   const rebased = await Promise.all(found.map(async ({ change, current, mtime }) => current === change.beforeSource
-    ? { change, clean: true } : rebaseFileChange(change, current, await acceptedAfter(projectId, commandId, mtime))));
+    ? { change, clean: true } : current === change.afterSource ? { change: outsideStays(change, current), clean: true } : rebaseFileChange(change, current, await acceptedAfter(projectId, commandId, mtime))));
   if (found.length > 1 && rebased.some(result => !result.clean)) return found.map(({ change, current }) => outsideStays(change, current));
   return rebased.map(result => result.change);
 }

@@ -1,6 +1,7 @@
-import { ArrowUpRightIcon as SharedArrowUpRightIcon, RefreshIcon as SharedRefreshIcon } from '@/assets/icons';
+import { ArrowUpRightIcon as SharedArrowUpRightIcon, RefreshIcon as SharedRefreshIcon, UndoIcon as SharedUndoIcon } from '@/assets/icons';
 import React from 'react';
 import { Button } from '@/components/ui';
+import { isLayoutFile } from '@/utils/astroAssetPaths';
 
 /**
  * Shared Design Bar header affordances used by BOTH a component-instance header
@@ -14,18 +15,18 @@ export function goToSource(path: string | null, name: string | null | undefined)
 }
 
 /**
- * Amber ↻ "updates available — pull from source" button. Directional (wiki
+ * Amber ↻ "updates available" button. Directional (wiki
  * design-bar.md UC8): shown when the MASTER moved and this instance isn't
  * receiving it for free (today: BlogSlot settings vs the defaults binding).
  * Plain local edits show the heading asterisk instead — reload outranks it.
  */
-export const PullFromSourceButton: React.FC<{ onClick: () => void }> = ({ onClick }) => (
+export const PullFromSourceButton: React.FC<{ onClick: () => void; layout?: boolean }> = ({ onClick, layout }) => (
   <Button
     variant="ghost"
     size="sm"
     iconOnly
     onClick={onClick}
-    title="Updates available — pull from source"
+    title={layout ? 'Updates available — pull from source' : 'Updates available in the main component'}
   >
     {/* Amber (text-warning) lives on the svg, not the button: the ghost
         variant's text-btn-ghost-text-default wins the cascade against a
@@ -35,9 +36,16 @@ export const PullFromSourceButton: React.FC<{ onClick: () => void }> = ({ onClic
   </Button>
 );
 
-/** ↗ "go to source" button. */
+/** ↗ opens the main component, or the layout. */
 export const GoToSourceButton: React.FC<{ path: string; name: string | null | undefined }> = ({ path, name }) => (
-  <Button variant="ghost" size="sm" iconOnly onClick={() => goToSource(path, name)} title="Go to source">
+  <Button variant="ghost" size="sm" iconOnly onClick={() => goToSource(path, name)} title={isLayoutFile(path) ? 'Go to source' : 'Go to main component'}>
     <SharedArrowUpRightIcon className="w-4 h-4" />
+  </Button>
+);
+
+/** In the place of ↗ on an instance of a deleted component. */
+export const RestoreComponentButton: React.FC<{ onClick: () => void; disabled?: boolean }> = ({ onClick, disabled }) => (
+  <Button variant="ghost" size="sm" iconOnly onClick={onClick} disabled={disabled} title="Restore component">
+    <SharedUndoIcon className="w-4 h-4" />
   </Button>
 );

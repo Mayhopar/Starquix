@@ -585,7 +585,7 @@ describe('the words', () => {
     const mixed = 'It exists only in the editor, so the site would lose it. Make the same change in PersonPhoto itself (updates every page), or undo it.';
     expect(detail(true, '<a>Website</a>\n<p class="card">x</p>')).toBe(mixed);
     expect(detail(false, '<a>Website</a>\n<p class={Astro.props.pClass ?? "card"}>x</p>')).toBe(mixed);
-    expect(detail(false, '<a>Website</a>\n<p class="card">x</p>')).toBe('It exists only in the editor, so the site would lose it. Select it, then in Component options pick Push changes to source (updates PersonPhoto on every page) or Reset to master.');
+    expect(detail(false, '<a>Website</a>\n<p class="card">x</p>')).toBe('It exists only in the editor, so the site would lose it. Select it, then in Component options pick Push changes to main component (updates PersonPhoto on every page) or Reset all changes.');
   });
   it('C6 Show me opens an edit that really blocks', () => {
     const doc = new Y.Doc(); put(doc, 'text', at(1, 4), TEXT); put(doc, 'text', at(2, 1), { textContent: 'Mine', baseText: 'Website' });

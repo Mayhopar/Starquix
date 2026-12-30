@@ -97,6 +97,82 @@ describe('tier 2 — typed Props wins over the destructuring (A3)', () => {
   });
 });
 
+describe('Props on one line', () => {
+  it.each(['interface Props', 'type Props ='])('%s: every property with its own control', (head) => {
+    const src = fm(`${head} { label?: string; count?: number, size?: 'S' | 'M'; class?: string }\nconst { label = 'Buy', size = 'S' } = Astro.props;\nfunction later() {\n}`);
+    expect(parseComponentManifest(src).props.map(p => [p.name, p.control.kind])).toEqual([['label', 'text'], ['count', 'number'], ['size', 'enum']]);
+  });
+
+  it('one property, and one only the markup reads', () => {
+    expect(byName(`---\ninterface Props { note?: string }\n---\n<p>{Astro.props.note ?? "Hi"}</p>`, 'note')?.control).toEqual({ kind: 'text' });
+  });
+
+  it('an object in it is no option, nor what stands inside the object', () => {
+    expect(parseComponentManifest(fm(`interface Props { post: { title: string }; size?: 'S' | 'M' }\nconst { post, size = 'S' } = Astro.props;`)).props.map(p => [p.name, p.control.kind]))
+      .toEqual([['size', 'enum']]);
+  });
+});
+
+describe('Props added to another type', () => {
+  it.each([
+    ['interface, over several lines', "interface Props extends HTMLAttributes<'a'> {\n  size?: 'S' | 'L';\n  wide?: boolean;\n  label?: string;\n  items?: string[];\n}"],
+    ['interface, on one line', "interface Props extends Omit<Base, 'x'>, Other { size?: 'S' | 'L'; wide?: boolean; label?: string; items?: string[] }"],
+    ['type', "type Props = HTMLAttributes<'a'> & {\n  size?: 'S' | 'L';\n  wide?: boolean;\n  label?: string;\n  items?: string[];\n};"],
+  ])('%s: its own properties with their control, those of the other type as before', (_, types) => {
+    const { props } = manifestFromFrontmatter(`${types}\nconst { href = '/', size = 'S', wide, items, class: cls, ...rest } = Astro.props;`);
+    expect(props.map(p => [p.name, p.control.kind])).toEqual([['size', 'enum'], ['wide', 'boolean'], ['label', 'text'], ['href', 'text'], ['items', 'text']]);
+  });
+
+  const kinds = (types: string, taken: string) => Object.fromEntries(manifestFromFrontmatter(`${types}\nconst { ${taken} } = Astro.props;`).props
+    .map(p => [p.name, p.unsure ? `${p.control.kind}?` : p.control.kind]));
+
+  it.each([
+    ['type, the object further in', "type Props = HTMLAttributes<'a'> &\n  VariantProps<typeof button> & {\n    size?: 'S' | 'L';\n    label?: string;\n  };"],
+    ['interface, the brace not at the margin', "  interface Props\n    extends Base {\n    size?: 'S' | 'L';\n    label?: string;\n  }"],
+    ['a long list on lines of its own', "interface Props extends Base {\n  size?:\n    | 'S'\n    | 'L';\n  label?: string;\n}"],
+    ['Windows line endings', "type Props = Base & {\r\n    size?:\r\n      | 'S'\r\n      | 'L';\r\n    label?: string;\r\n  };"],
+  ])('%s', (_, types) => expect(kinds(types, "size = 'S', label = 'Buy'")).toEqual({ size: 'enum', label: 'text' }));
+
+  it('a type with no control of its own keeps a text field; one that may be a choice list says so', () => {
+    expect(kinds("type Variant = 'a' | 'b';\ninterface Props extends Base { variant?: Variant; width?: number | string; label?: string }",
+      "variant = 'a', width = 16, label = 'Buy', intent = 'x', ...rest")).toEqual({ label: 'text', variant: 'text?', width: 'text', intent: 'text?' });
+  });
+
+  it('the same when nothing has a control, or the type stands elsewhere', () => {
+    expect(kinds('interface Props { variant?: Variant; width?: number | string }', "variant = 'a', width = 16")).toEqual({ variant: 'text?', width: 'text' });
+    expect(kinds('type Props = VariantProps<typeof button>;', "size = 'S'")).toEqual({ size: 'text?' });
+  });
+
+  it.each([
+    ['a remark', "size?: 'S' | 'L'; // how big, 'L' is new", 'label?: string; // the text'],
+    ['a remark in stars', "size?: 'S' | 'L'; /* how big; { */", 'label?: string /** the text */;'],
+    ['a remark and no sign', "size?: 'S' | 'L' // how big", 'label?: string // the text'],
+    ['a comma', "size?: 'S' | 'L',", 'label?: string,'],
+    ['a comma and a remark', "size?: 'S' | 'L', // how big", 'label?: string, // the text'],
+    ['a remark per choice', "size?:\n    | 'S' // small\n    | 'L'; // large", 'label?: string;'],
+    ['another property on its line', "size?: 'S' | 'L'; wide?: boolean[]; // both", 'label?: string;'],
+    ['a remark before it', "/** how big */ size?: 'S' | 'L';", '/* the text */ label?: string;'],
+  ])('%s beside a property does not hide its type', (_, size, label) => {
+    for (const head of ['interface Props {', "interface Props extends HTMLAttributes<'a'> {", 'type Props = Base & {']) for (const end of ['\n', '\r\n'])
+      expect(kinds(`${head}\n  ${size}\n  ${label}\n}`.replace(/\n/g, end), "size = 'S', label = 'Buy'")).toEqual({ size: 'enum', label: 'text' });
+  });
+
+  it('two strokes inside quotes are no remark, and a remark on one line hides nothing after it', () => {
+    const { props } = manifestFromFrontmatter("interface Props {\n  base?: 'http://a.b' | '/*c*/'; // where\n}");
+    expect(props[0].control).toEqual({ kind: 'enum', values: ['http://a.b', '/*c*/'] });
+    expect(kinds('interface Props { label?: string /* a, b; c */; count?: number }', "label = 'Buy'")).toEqual({ label: 'text', count: 'number' });
+  });
+
+  it('what stands inside an object over several lines is no property', () => {
+    expect(kinds('interface Props extends Base {\n  cta?: {\n    link: { href: string };\n    text: string;\n  };\n  label?: string;\n}', "label = 'Buy'")).toEqual({ label: 'text' });
+  });
+
+  it('a type of another name before it, and a remark that names it, are not it', () => {
+    const { props } = manifestFromFrontmatter("// see interface Props\nconst look = { a: string };\ntype Props = Base\nconst { size = 'S' } = Astro.props;");
+    expect(props.map(p => [p.name, p.control.kind])).toEqual([['size', 'text']]);
+  });
+});
+
 describe('annotations degrade, never throw (D3)', () => {
   it('an unknown/typo tag is ignored; the type still resolves (A10)', () => {
     const src = fm(`interface Props {\n  /** @varaint a|b */\n  gap?: number;\n}`);
@@ -172,5 +248,42 @@ describe('manifestForComponent (scan payload → manifest)', () => {
 
   it('manifestFromFrontmatter and parseComponentManifest agree', () => {
     expect(manifestFromFrontmatter(MEDIA_FM)).toEqual(parseComponentManifest(`---\n${MEDIA_FM}\n---\n<div />`));
+  });
+});
+
+/** Changing a layer's text or image on one instance makes a property for it (utils/propOverrides.ts). It is reset per layer, so it is no option. */
+describe('properties made for a layer', () => {
+  const names = (source: string) => parseComponentManifest(source).props.map(p => p.name);
+  const typed = (props: string, template: string, code = '') => `---\n${code}interface Props { ${props}\n  size?: 'S' | 'L';\n}\n---\n${template}\n`;
+
+  it('the text of its element, and the source and description of an image', () => {
+    expect(names(typed('h2Text?: string;', '<h2>{Astro.props.h2Text ?? "Hi"}</h2>'))).toEqual(['size']);
+    expect(names(typed('imgSrc?: string;\n  imgAlt?: string;', '<img class="a" src={Astro.props.imgSrc ?? "/a.jpg"} alt={Astro.props.imgAlt ?? "A"} />'))).toEqual(['size']);
+    expect(names(typed('h2Text2?: string;', '<h2 class="[&>b]:p-1">\n  {Astro.props.h2Text2 ?? "Don\'t"}\n</h2>'))).toEqual(['size']);
+  });
+
+  it('handed on to a component inside, with or without a value of its own', () => {
+    const code = "import Card from './Card.astro';\n";
+    expect(names(typed('cardH2Text?: string;', '<Card h2Text={Astro.props.cardH2Text} />', code))).toEqual(['size']);
+    expect(names(typed('cardH2Text2?: string;', '<div><Card h2Text={Astro.props.cardH2Text2 ?? "Hi"} /></div>', code))).toEqual(['size']);
+    expect(names(typed('cardImgSrc?: string;', '<Card imgSrc={Astro.props.cardImgSrc} />', code))).toEqual(['size']);
+  });
+
+  it('with Windows line endings, beside an attribute of the same name, and taken out of a spread', () => {
+    const source = typed('h2Text?: string;', '<div {...rest}>\n  <h2>{Astro.props.h2Text ?? "Hi"}</h2>\n  <Card h2Text="Other" />\n</div>', 'const { h2Text, ...rest } = Astro.props;\n');
+    expect(names(source)).toEqual(['size']);
+    expect(names(source.replace(/\n/g, '\r\n'))).toEqual(['size']);
+  });
+
+  it('keeps what a person wrote as an option', () => {
+    const kept = (name: string, template: string, code = '') => expect(names(typed(`${name}?: string;`, template, code))).toEqual([name, 'size']);
+    kept('buttonText', '<button>{buttonText}</button>', "const { buttonText = 'Buy' } = Astro.props;\n");
+    kept('buttonText', '<button>{buttonText}</button>', 'const { buttonText, ...rest } = Astro.props;\n');
+    kept('note', '<p>{Astro.props.note ?? "A note"}</p>');
+    kept('h2Text', '<p>{Astro.props.h2Text ?? "Hi"}</p>');
+    kept('h2Text', '<h2 title={Astro.props.h2Text}>{Astro.props.h2Text ?? "Hi"}</h2>');
+    kept('h2Text', '<h2>{Astro.props.h2Text}</h2>');
+    kept('buttonText', '<Button text={Astro.props.buttonText ?? "Go"} />');
+    kept('h2Text', '<h2>{Astro.props.h2Text ?? "Hi"}</h2>', 'const slug = Astro.props.h2Text;\n');
   });
 });

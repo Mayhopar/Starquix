@@ -15,6 +15,7 @@ import { isLocalProjectId } from '@/utils/localMode';
 import { getLocalScanVersion, getLocalSurfaceGeneration } from '@/utils/localPageSync';
 import { getActiveSaveProjectGeneration } from '@/services/pendingProjectMutations';
 import { viteTextWriter } from '@/services/ViteTextWriter';
+import { recoverStaleCanvas } from '@/utils/sourceActionFeedback';
 import { SourcePreparationRefused } from '@/services/durableEdits/commandReceipts';
 import { clearTextDraft } from './textDrafts';
 import type {
@@ -87,6 +88,7 @@ export function handleEditModeExited(ctx: ViewportMessageContext, payload: unkno
           type: 'UPDATE_TEXT', payload: { key: p.key, textContent: p.textContent },
         }, '*');
       }).catch(err => {
+        if (layerIsGone(p.key, err)) return;
         if (previewGesture.isCurrent()) onTextWriteFailed(ctx, p, err);
         else console.error('[ViewportFrame] Superseded text acceptance failed:', err);
       }).finally(previewGesture.finish);
@@ -159,6 +161,14 @@ export function handleEditModeExited(ctx: ViewportMessageContext, payload: unkno
   }
 }
 
+/** An instance's edit on a canvas that is behind the files (preparePropOverrides): it loads again. Its key may be another layer's by now, so what is stored under it
+ *  stays, and the draft goes: it would open there. */
+function layerIsGone(key: string, err: unknown): boolean {
+  if (!(err instanceof SourcePreparationRefused) || !recoverStaleCanvas(err)) return false;
+  void clearTextDraft(key);
+  return true;
+}
+
 /** A refusal the user can act on: a dynamic expression, or an edit no file can carry. */
 // The gate's refusals and the source writer's ("… — edit it in the Source tab": dynamic text, foreign markup).
 const isRefusal = (err: unknown) =>
@@ -227,6 +237,7 @@ export function handleMarkupChanged(ctx: ViewportMessageContext, payload: unknow
     return acceptEditorCommands(ctx.env.doc, localSourceActions(ctx, p.key, {
       type: 'UPDATE_SOURCE_MARKUP', sourceKey: p.key, markup: p.innerHTML,
     }), ctx.actions.claimSnapshot?.()).then(() => { void clearTextDraft(p.key); }).catch(err => {
+      if (layerIsGone(p.key, err)) return;
       console.error('[ViewportFrame] Markup acceptance failed:', err);
       if (!previewGesture.isCurrent()) return;
       if (isRefusal(err)) { toast.error(String(err.message)); void clearTextDraft(p.key); }

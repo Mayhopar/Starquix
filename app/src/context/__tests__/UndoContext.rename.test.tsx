@@ -163,3 +163,16 @@ it('does not publish an in-flight inverse or resurrect redo over a newer edit', 
   expect(later).toHaveBeenCalledTimes(1);
   expect(result.current.canUndo).toBe(false);
 });
+
+it('⌘Z pressed while the rename is still being saved takes back the rename', async () => {
+  const { result } = renderHook(() => ({ ...useUndoContext(), ...useComponentFileOps() }), { wrapper: UndoProvider });
+  await act(async () => {
+    const saving = result.current.renameWithHistory(hero, 'Banner', replay => result.current.pushFileReplay(replay));
+    const press = result.current.undo();
+    expect(await saving).toBeTruthy();
+    await press;
+  });
+  expect(runtime.read(page)).toBe(original);
+  expect(runtime.read(hero)).toBe(component);
+  expect(result.current).toMatchObject({ canUndo: false, canRedo: true });
+});

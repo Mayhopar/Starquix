@@ -29,6 +29,16 @@ export function parseValueForm(text) {
   return m ? { prop: m[1], fallback: m[2], literal: m[2] === undefined ? '' : literalValue(m[2]) } : null;
 }
 
+/**
+ * What the MASTER says, when the tagger can tell the scan: the literal behind
+ * `??`. Null for a class list, inline markup, code and no fallback at all. The
+ * editor asks the same: only then does a scan store a change again.
+ */
+export function literalFallback(text) {
+  const p = parseValueForm(text);
+  return p && p.fallback !== undefined ? p.literal : null;
+}
+
 /** The markup form → `{ prop, markup }`, else null. */
 export function parseMarkupForm(text) {
   const m = MARKUP_FORM.exec(text || '');

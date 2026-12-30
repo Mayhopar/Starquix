@@ -129,6 +129,20 @@ describe('a not-yet-saved copy cannot be selected', () => {
     expect(sent(bridge, 'ELEMENT_CLICK')).toEqual([]);
     expect(e.preventDefault).toHaveBeenCalled();
     expect(document.querySelectorAll('main > p')[1].hasAttribute('data-key')).toBe(false);
+    expect(sent(bridge, 'PREDICTED_COPY_CLICK')).toEqual([]); // its place is not known
+  });
+
+  it('a click on the copy (or inside it) says which place was clicked; a Shift click adds nothing yet', () => {
+    const bridge = mountBridgeForTest() as unknown as B & { handleClick: (e: unknown) => void };
+    const place = (line: number) => ({ file: PAGE, line, column: 3, sourceVersion: 'v', sourceRevision: 2 });
+    const clone = (line: number) => bridge.handleCloneElementInDom({ key: `${PAGE}:8:3`, anchorKey: `${PAGE}:8:3`, position: 'after', place: place(line) });
+    clone(9); clone(10); // ⌘D ⌘D: the newer one stands first
+    const [newer, older] = document.querySelectorAll('[data-sq-predicted]');
+    bridge.handleClick(click(older.querySelector('b')!));
+    bridge.handleClick({ ...click(newer), shiftKey: true });
+    bridge.handleClick(click(newer));
+    expect(sent(bridge, 'PREDICTED_COPY_CLICK').map(c => (c[0] as { payload: unknown }).payload)).toEqual([place(9), place(10)]);
+    expect(sent(bridge, 'ELEMENT_CLICK')).toEqual([]);
   });
 
   it('the copy is not scanned (no temporary key, no Layers row) until it is saved', () => {

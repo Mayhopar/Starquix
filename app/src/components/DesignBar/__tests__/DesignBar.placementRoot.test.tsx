@@ -179,14 +179,14 @@ describe('local mode — instance chrome belongs to the PLACEMENT ROOT only', ()
   it('the placement ROOT gets ↗ and ⋮ (server-mode parity)', () => {
     h.selectedKey = ROOT_KEY;
     render(<DesignBar />);
-    expect(screen.getByTitle('Go to source')).toBeTruthy();
+    expect(screen.getByTitle('Go to main component')).toBeTruthy();
     expect(screen.getByTitle('Component options')).toBeTruthy();
   });
 
   it('an element INSIDE the placement gets NEITHER ↗ nor ⋮', () => {
     h.selectedKey = CHILD_KEY;
     render(<DesignBar />);
-    expect(screen.queryByTitle('Go to source')).toBeNull();
+    expect(screen.queryByTitle('Go to main component')).toBeNull();
     expect(screen.queryByTitle('Component options')).toBeNull();
   });
 

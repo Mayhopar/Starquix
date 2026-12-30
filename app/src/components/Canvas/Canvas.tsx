@@ -34,6 +34,7 @@ import { useLayoutLibrary } from '@/hooks/useLayoutLibrary';
 import { getLocalScannedRoute, subscribeLocalScan } from '@/utils/localPageSync';
 import { unionRect, type SimpleRect } from '@/utils/boundsUnion';
 import { useComponentLibrary } from '@/hooks/useComponentLibrary';
+import { useProjectComponents } from '@/hooks/useProjectComponents';
 import { resolvedLayoutChrome } from '@/store/layoutElement';
 import { PIXEL_GRID_ID, applyPixelGridStyle } from './PixelGridOverlay';
 import { selectProjectId } from '@/store/selectors';
@@ -136,6 +137,7 @@ interface CanvasProps {
   hideSite?: boolean;
 }
 
+
 function panelInsets() {
   // The floating side panels cover the canvas edges: fit and centre in the gap. Measured here, not read from
   // Editor's --sq-panel-* (its effects run after this child's on the first load).
@@ -171,8 +173,9 @@ export function Canvas({ activeDragId, isReorderPending, localInstance, runtimeF
   // renders complete on page load — not only after the layout-chrome element is
   // lazily materialized on selection (the "click pulls header/footer" bug).
   const { layouts } = useLayoutLibrary();
-  const { builtIn, userProject } = useComponentLibrary();
-  const fullLibrary = useMemo(() => [...builtIn, ...userProject], [builtIn, userProject]);
+  const library = useComponentLibrary(), { builtIn } = library;
+  const projectComponents = useProjectComponents(library);
+  const fullLibrary = useMemo(() => [...builtIn, ...projectComponents], [builtIn, projectComponents]);
   // An empty component page says what to do next — as canvas scenery, never in
   // the file (the row's `html` is the page's own markup with no frontmatter).
   const showComponentPageHint = useMemo(() => {
@@ -660,7 +663,7 @@ export function Canvas({ activeDragId, isReorderPending, localInstance, runtimeF
     // the pending-selection singleton. No dispatch, no snapshot.
     if (localInstance) {
       // The gesture now targets the new element. Retiring the old selection
-      // before acceptance also retires its actions (notably Make component).
+      // before acceptance also retires its actions (notably Create component).
       // insertLocalDrawnElement captures the resulting selection epoch and the
       // existing source rescan selects the inserted element when it is ready.
       clearSelection();

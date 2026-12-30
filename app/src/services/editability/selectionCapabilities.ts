@@ -15,7 +15,7 @@ export const sourceOffset = (source: string, loc: Pick<SourceLocation, 'line' | 
 export async function loadSelectionCapabilities(target: { file: string; start: number; sourceVersion: string; sourceRevision?: number; baseClasses?: string; variant?: VariantTarget; line?: number; column?: number; instanceOverride?: PropOverrideTarget | null }) {
   const projectId = getActiveSaveProjectId();
   if (!projectId) return unavailableCapabilities('missing-node', 'No active source project.');
-  await acquireStructuralWrite();
+  await acquireStructuralWrite('quiet');
   try {
     return await inspectAcceptedProject(projectId, revision => withProjectedSource(projectId, revision, async () => {
       const source = await readProjectedSourceState(projectId, target.file);

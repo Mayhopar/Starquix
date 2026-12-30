@@ -27,7 +27,7 @@ export function useComponentsModal() {
         return;
       }
 
-      if (getModifierKey(e) && shortcutKey(e) === 'k') {
+      if (getModifierKey(e) && !e.altKey && shortcutKey(e) === 'k') { // with Alt it is Create component
         e.preventDefault();
         handleOpenModal();
       }

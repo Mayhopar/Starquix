@@ -1,5 +1,6 @@
 import * as Y from 'yjs';
 import type { SourceLocation } from '@/bridge';
+import type { MutationSnapshot } from '@/store/documentMutation';
 import { captureLocalSourceScanClasses } from '@/utils/localPageSync';
 import { sameProjectedSourceIdentity, sourceIdentityViews, type SourceIdentityView } from './sourceIdentity';
 import { SOURCE_OWNED_FIELD, FROM_FILES_FIELD } from '@/store/sourceOverrideEntries';
@@ -130,3 +131,18 @@ export function applySourceClassTarget(doc: Y.Doc, key: string, target: Prepared
   if (target.classes !== undefined) entry.set('classes', target.classes);
   entry.set('sourceLocation', new Y.Map(Object.entries(target.sourceLocation)));
 }
+
+/**
+ * A stored class change that a gesture takes away can still own an older version of
+ * its file. Captured like that, undo would repaint from the scan and not from the
+ * change it brings back. So the snapshot first gives these changes the place they
+ * have now, on the staged document. `owners` is asked as the step is accepted.
+ */
+export const withCurrentOwners = (snapshot: MutationSnapshot | undefined,
+  owners: (staged: Y.Doc) => Iterable<{ key: string; sourceLocation: SourceLocation }>): MutationSnapshot | undefined => snapshot && {
+  ...snapshot,
+  stage: staged => {
+    for (const { key, sourceLocation } of owners(staged)) applySourceClassTarget(staged, key, { sourceLocation, reset: false });
+    snapshot.stage(staged);
+  },
+};

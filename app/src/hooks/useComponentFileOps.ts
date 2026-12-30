@@ -35,15 +35,15 @@ export type PromoteResult =
   | { ok: false; reason?: string };
 
 export interface ComponentFileOps {
-  /** Create `<name>.astro` (in `subDir` of the components root: ⌘Z of a delete
-   *  puts the file back where it was). Returns the new scanned path, or null on failure. */
-  create: (name: string, astroContent: string, subDir?: string) => Promise<string | null>;
+  /** Create `<name>.astro`. Returns the new scanned path, or null on failure. */
+  create: (name: string, astroContent: string) => Promise<string | null>;
   /** Rename in place. Returns the NEW scanned path (the folder manifest is
    *  keyed by path and must be repointed), or null on failure — a refusal
    *  (name taken, other files import it) toasts its reason. */
   rename: (componentPath: string, newName: string) => Promise<string | null>;
-  /** Local main component. Keep the server's exact file changes for guarded replay. */
-  renameWithHistory: (componentPath: string, newName: string) => Promise<FileReplay | null>;
+  /** Local main component. Keep the server's exact file changes for guarded replay. `record` puts the step on the undo
+   *  stack before the rename counts as finished: a ⌘Z pressed meanwhile takes back the rename. */
+  renameWithHistory: (componentPath: string, newName: string, record?: (replay: FileReplay) => void) => Promise<FileReplay | null>;
   /** Delete. Returns the previous file contents for undo, or null on failure. */
   remove: (componentPath: string) => Promise<string | null>;
   /**
@@ -108,13 +108,16 @@ async function postJson(url: string, body: unknown, onRefused?: (reason: string)
 }
 
 async function renameLocal(path: string, componentPath: string, newName: string,
-  onRefused: (reason: string) => void, history?: { guardedHistory: true; expectedFiles?: DurableFileChange[] }) {
-  await acquireStructuralWrite();
+  onRefused: (reason: string) => void, history?: { guardedHistory: true; expectedFiles?: DurableFileChange[] },
+  done?: (renamed: { path: string; files: unknown }) => void) {
+  await acquireStructuralWrite(history?.expectedFiles && 'quiet'); // with them it is an undo or redo of a rename
   try {
     await settleSourceWrites(projectIdFromPath(path));
     const result = await postJson('/__sq/local/component-rename', { path, componentPath, newName, ...history }, onRefused);
     if (!result || result.success === false || typeof result.path !== 'string' || !result.path) return null;
-    return { path: result.path, files: result.files };
+    const renamed = { path: result.path, files: result.files };
+    done?.(renamed);
+    return renamed;
   } finally { releaseStructuralWrite(); }
 }
 
@@ -127,9 +130,9 @@ function isRenameReceipt(files: unknown): files is DurableFileChange[] {
 export function useComponentFileOps(): ComponentFileOps {
   const localPath = useLocalProjectPath();
 
-  const create = useCallback(async (name: string, astroContent: string, subDir?: string) => {
+  const create = useCallback(async (name: string, astroContent: string) => {
     const r = localPath
-      ? await postJson('/__sq/local/component-create', { path: localPath, name, astroContent, subDir })
+      ? await postJson('/__sq/local/component-create', { path: localPath, name, astroContent })
       : await postJson('/__sq/save-component', { name, astroContent, targetDir: 'built-in' });
     if (!r) return null;
     const path = typeof r.path === 'string' ? r.path : `library/${name}.astro`;
@@ -142,24 +145,25 @@ export function useComponentFileOps(): ComponentFileOps {
     return typeof r?.path === 'string' ? r.path : null;
   }, [localPath]);
 
-  const renameWithHistory = useCallback(async (componentPath: string, newName: string) => {
+  const renameWithHistory = useCallback(async (componentPath: string, newName: string, record?: (replay: FileReplay) => void) => {
     const oldName = basenameFromAstroSource(componentPath);
     if (!localPath || !oldName) return null;
-    const result = await renameLocal(localPath, componentPath, newName, toast.error, { guardedHistory: true });
-    if (!result) return null;
-    const { path, files } = result;
-    const replay = async (undo: boolean) => {
-      // Never fall back to an unguarded inverse on an older project runtime.
-      if (!isRenameReceipt(files)) throw new Error('Missing file changes for this component rename.');
-      const expected = undo ? files.map(({ file, beforeSource, afterSource }) =>
-        ({ file, beforeSource: afterSource, afterSource: beforeSource })) : files;
-      const name = undo ? oldName : newName;
-      let reason = `Could not rename to “${name}”.`;
-      const moved = await renameLocal(localPath, undo ? path : componentPath, name, message => { reason = message; },
-        { guardedHistory: true, expectedFiles: expected });
-      if (!moved) throw new Error(reason);
+    const history = ({ path, files }: { path: string; files: unknown }): FileReplay => {
+      const replay = async (undo: boolean) => {
+        // Never fall back to an unguarded inverse on an older project runtime.
+        if (!isRenameReceipt(files)) throw new Error('Missing file changes for this component rename.');
+        const expected = undo ? files.map(({ file, beforeSource, afterSource }) =>
+          ({ file, beforeSource: afterSource, afterSource: beforeSource })) : files;
+        const name = undo ? oldName : newName;
+        let reason = `Could not rename to “${name}”.`;
+        const moved = await renameLocal(localPath, undo ? path : componentPath, name, message => { reason = message; },
+          { guardedHistory: true, expectedFiles: expected });
+        if (!moved) throw new Error(reason);
+      };
+      return { reverse: () => replay(true), forward: () => replay(false) };
     };
-    return { reverse: () => replay(true), forward: () => replay(false) };
+    const result = await renameLocal(localPath, componentPath, newName, toast.error, { guardedHistory: true }, renamed => record?.(history(renamed)));
+    return result && history(result);
   }, [localPath]);
 
   const remove = useCallback(async (componentPath: string) => {

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { parseComponentManifest, propDefaults } from '../parseManifest';
-import { classReadsProp, readTagProps } from '../instanceProps';
+import { changedOptions, classReadsProp, readsOnce, readTagProps } from '../instanceProps';
 
 const BUTTON = `---
 interface Props { buttonClass?: string;
@@ -174,4 +174,68 @@ const direct = sizes[Astro.props.size];
   it('does not infer a prop binding from an undeclared bare name', () => {
     expect(classReadsProp('<span class={size} />', loc(1, 1), 'size')).toBe(false);
   });
+});
+
+describe('changedOptions', () => {
+  const SOURCE = `---
+interface Props {
+  size?: 'S' | 'L';
+  cols?: 1 | 2;
+  count?: number;
+  icon?: boolean;
+  wide?: boolean;
+  label?: string;
+  title: string;
+}
+const { size = 'S', cols = 1, count = 3, icon = true, wide, title } = Astro.props;
+---
+<b>{Astro.props.label ?? "Button"}</b>
+`;
+  const changed = (tag: string) => [...changedOptions(parseComponentManifest(SOURCE), propDefaults(SOURCE),
+    readTagProps(tag, { file: 'src/pages/index.astro', line: 1, column: 1 }))];
+
+  it('a value on the tag that differs from the default, empty text and Off among them', () => {
+    expect(changed('<Button size="L" cols={2} count={0} icon={false} label="" />')).toEqual(['size', 'cols', 'count', 'icon', 'label']);
+  });
+  it('not the default itself, however it is written, nor an option the tag leaves out', () => {
+    expect(changed('<Button size="S" cols="1" count="3" icon label="Button" />')).toEqual([]);
+    expect(changed('<Button />')).toEqual([]);
+  });
+  it('an on/off option without a default has Off; any other without one is never changed', () => {
+    expect(changed('<Button wide={false} title="Hello" />')).toEqual([]);
+    expect(changed('<Button wide title="Hello" />')).toEqual(['wide']);
+  });
+  it('not an option set in code, and none on a tag with a spread', () => {
+    expect(changed('<Button size={big} label="Buy" />')).toEqual(['label']);
+    expect(changed('<Button {...props} size="L" />')).toEqual([]);
+  });
+});
+
+describe('readsOnce: does nothing but one description show `title`?', () => {
+  const IMG = '<img src="/a.jpg" alt={Astro.props.title ?? "Photo"} />\n';
+  const code = (lines: string) => `---\n${lines}\n---\n`;
+  it.each<[string, string]>([
+    ['the description alone', IMG],
+    ['its declaration', code('interface Props extends Base {\n  /** The title */\n  title?: string;\n}') + IMG],
+    ['its declaration as a type', code('type Props = { title?: string };\nconst { slug }: Props = Astro.props;') + IMG],
+    ['its declaration beside a list of objects', code('interface Props {\n  items?: { a: string }[];\n  title?: string;\n}') + IMG],
+    ['its declaration added to the attributes of an element', code("type Props = HTMLAttributes<'img'> & { title?: string; items?: { a: string }[] };") + IMG],
+    ['its declaration with Windows line endings', (code('interface Props {\n  items?: { a: string }[];\n  title?: string;\n}') + IMG).replace(/\n/g, '\r\n')],
+    ['an attribute of this name', `<abbr title="x">y</abbr>\n<Card title={Astro.props.label} />\n${IMG}`],
+    ['a helper with quotes in a pattern', code(`const slug = (s: string) => s.replace(/['"]/g, '');`) + IMG],
+  ])('yes: %s', (_, source) => expect(readsOnce(source, 'title')).toBe(true));
+  it.each<[string, string]>([
+    ['a heading', `<h3>{Astro.props.title}</h3>\n${IMG}`],
+    ['a variable', code(`const slug = (s: string) => s.replace(/['"]/g, ''); const { title } = Astro.props;`) + `<h3>{title}</h3>\n${IMG}`],
+    ['a renamed variable with a default', code("const { title: heading = 'x' } = Astro.props;") + `<h3>{heading}</h3>\n${IMG}`],
+    ['a variable handed on by its name', code('const { title } = Astro.props;') + `<Card {title} />\n${IMG}`],
+    ['a spread', `<Card {...Astro.props} />\n${IMG}`],
+    ['all values under another name', code('const all = Astro.props;') + `<Card data={all} />\n${IMG}`],
+    ['all values handed on', `<Card data={Astro.props} />\n${IMG}`],
+    ['a value read by a computed name', `<h3>{Astro.props[name]}</h3>\n${IMG}`],
+    ['a comment about the declaration before a heading', `<!-- see interface Props -->\n<h3>{Astro.props.title}</h3>\n${IMG}`],
+    ['a renamed variable after a type without braces', code('type Props = Base\nconst { title: heading } = Astro.props') + `<h3>{heading}</h3>\n${IMG}`],
+    ['a renamed variable after a declaration with inner braces', code('interface Props { items?: { a: string }[]; title?: string }\nconst { title: heading } = Astro.props;') + `<h3>{heading}</h3>\n${IMG}`],
+    ['a class of this name: doubt keeps it', `<h2 class="title">x</h2>\n${IMG}`],
+  ])('no: %s', (_, source) => expect(readsOnce(source, 'title')).toBe(false));
 });

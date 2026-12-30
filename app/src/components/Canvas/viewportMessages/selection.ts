@@ -4,12 +4,13 @@
  * clicks. Moved verbatim from ViewportFrame.tsx.
  */
 import { resolveCanvasFocus, layoutSelectionRect } from '../canvasFocus';
-import type { ElementRect } from '@/bridge';
+import type { ElementRect, SourceLocation } from '@/bridge';
 import type { ViewportMessageContext } from './context';
 import { clearSelectedCellGeometry } from '@/store/gridGeometryStore';
 import { lockedKeyPredicate } from '@/components/DesignBar/lockTier';
 import { deriveSelectedElementId } from '@/context/SelectionContext';
 import { layerMenu } from '@/components/Editor/layerMenuStore';
+import { getSelectionEpoch, setLocalPendingSelection } from '@/utils/localPendingSelection';
 
 export interface ElementClickPayload {
   key: string;
@@ -56,6 +57,16 @@ export function handleArtboardClick(ctx: ViewportMessageContext): void {
   clearSelectedCellGeometry();
   ctx.actions.selectArtboard();
   ctx.actions.setHoveredRect(null);
+}
+
+/** A click on a ⌘D copy the canvas painted before its refresh: it has no key yet. The old selection goes now, or the
+ *  next change lands on a layer the user no longer means; the scan that shows the copy selects it. */
+export function handlePredictedCopyClick(ctx: ViewportMessageContext, payload: unknown): void {
+  const place = payload as SourceLocation;
+  layerMenu.takeArmed();
+  ctx.refs.selectInContext.current(null);
+  ctx.actions.updateSelectionRect(null);
+  setLocalPendingSelection(place.file, place.line, getSelectionEpoch(), [place]);
 }
 
 export function handleElementClick(ctx: ViewportMessageContext, rawPayload: unknown): void {

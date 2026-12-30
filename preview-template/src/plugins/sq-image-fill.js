@@ -170,7 +170,7 @@ export function readImageFillSource(content, location) {
       if (!found || found.index >= offset) fail('This image source is unsupported.');
       pos = closing.lastIndex; continue;
     }
-    if (!VOID.has(tag) && content.slice(pos, end).slice(-2) !== '/>') ancestors.push(name[1]);
+    if (!VOID.has(name[1]) && content.slice(pos, end).slice(-2) !== '/>') ancestors.push(name[1]);
     pos = end;
   }
   if (ancestors.some(tag => ['picture', 'p', 'button', 'select', 'table', 'tr', 'svg', 'math'].includes(tag.toLowerCase()))) fail('This image container cannot be changed safely. Edit it in source.');

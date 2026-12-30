@@ -10,8 +10,9 @@ import { flushDurableSourceWrites } from '@/services/durableEdits/sourceMaterial
 import { useSelectionContext, useScannedElementsRef } from '@/context/SelectionContext';
 import { findNode, findSiblings } from '@/utils/treeUtils';
 import { getModifierKey, isMac } from '@/utils/platform';
+import { useDetachInstances } from '@/hooks/useDetachInstances';
 import { useWrapSelection } from '@/hooks/useWrapSelection';
-import { unwrapLocalElement } from '@/components/Editor/localStructuralOps';
+import { createLocalComponent, unwrapLocalElement } from '@/components/Editor/localStructuralOps';
 import { dispatchZoomCommand, type ZoomCommandAction } from '@/components/Canvas/zoomCommands';
 import { toggleGrid } from '@/components/Canvas/gridPreferences';
 import { isDrawnKey, parseKey } from '@/store/types';
@@ -22,8 +23,10 @@ import {
   isSourceKeyedElementKey,
   acquireStructuralWrite,
   releaseStructuralWrite,
-  pruneUnusedImports } from '@/components/Editor/localStructuralOps';
+  mainsOfLayers,
+  finishLocalRemovals, leaveDeletedComponentView, crossesOnPurpose } from '@/components/Editor/localStructuralOps';
 import { captureLocalElementOrigin } from '@/utils/localWriteScope';
+import { localSelectionSettled, peekLocalPendingSelection } from '@/utils/localPendingSelection';
 import { resolveLocalUsageTarget, type UsageTargetNode } from '@/utils/localUsageTarget';
 import toast from 'react-hot-toast';
 import { recoverStaleCanvas, sourceActionFailure } from '@/utils/sourceActionFeedback';
@@ -34,7 +37,7 @@ import {
   duplicateSelection,
   type ClipboardActionDeps,
 } from '@/clipboard/clipboardActions';
-import { getLocalPageFile, getLocalExpectedRoute, getLocalSurfaceGeneration } from '@/utils/localPageSync';
+import { getLocalPageFile, getLocalScreenPageFile, getLocalExpectedRoute, getLocalSurfaceGeneration } from '@/utils/localPageSync';
 import { getActiveSaveProjectId, getActiveSaveProjectGeneration } from '@/services/pendingProjectMutations';
 import type { PushStructuralUndo, StructuralUndoRecord } from '@/store/structuralUndo';
 import type { MultiSelectionEntry } from '@/context/SelectionContext';
@@ -49,6 +52,7 @@ import {
 } from './keyboardShortcutsHelpers';
 import { pruneDescendants } from '@/store/multiSelect';
 import { planLocalElementDeletion } from '@/components/Editor/localStructuralOps';
+import { isInstance } from '@/services/durableEdits/detachInstance';
 import { prepareSourceGesture } from '@/services/durableEdits/sourceGesture';
 import { acceptFileChanges, finishAcceptedFiles } from '@/services/durableEdits/fileAcceptance';
 import { acceptDocumentMutation } from '@/store/documentMutation';
@@ -73,6 +77,9 @@ export function layoutDeleteAction(
   if (!selectedKey.startsWith('layoutchrome-') || selectedKey.includes(':')) return null;
   return { type: 'detach' };
 }
+
+/** What takes text, or picks by typing: it keeps every key. */
+const TAKES_TEXT = 'input, textarea, select, [contenteditable]:not([contenteditable="false"])';
 
 const BREAKPOINT_ORDER = ['base', 'sm', 'md', 'lg', 'xl', '2xl'] as const;
 
@@ -114,6 +121,8 @@ export interface LocalGroupDeleteDeps {
   docDeps: DeleteEntryDeps;
   /** UndoContext takeSnapshot — taken once IFF the group has doc-backed members. */
   takeSnapshot: () => void;
+  /** Cut: main components leave their page, but the components stay. */
+  keepComponents?: boolean;
   /** Test seam — defaults to the real local delete op. */
   deleteLocal?: typeof deleteLocalElement;
 }
@@ -222,6 +231,7 @@ export async function deleteLocalElementGroup(
     .filter((plan): plan is NonNullable<typeof plan> => !!plan);
   const prepare = async () => {
     const gesture = prepareSourceGesture(projectId, [], origin);
+    const mains = await mainsOfLayers(gesture, deps.keepComponents ? [] : sourcePlans.map(plan => plan.target));
     for (const plan of sourcePlans) {
       if (!ownsContinuation()) throw new Error('Deletion stopped because the project closed');
       const forward = { kind: 'remove' as const, loc: await gesture.resolve(plan.target), allowRootRemoval: plan.allowRootRemoval };
@@ -232,10 +242,7 @@ export async function deleteLocalElementGroup(
     if (!ownsContinuation()) throw new Error('Deletion stopped because the project closed');
     // Imports the removals orphaned. Pushed LAST so the reversed inverse
     // re-adds them FIRST — every member restore then lands on its original line.
-    for (const file of [...gesture.files.keys()]) {
-      const pruned = await pruneUnusedImports(gesture, file);
-      if (pruned.forward.length) collected.push({ structuralOp: pruned });
-    }
+    for (const pruned of await finishLocalRemovals(gesture, projectId, mains, deps.keepComponents)) collected.push({ structuralOp: pruned });
     files = [...gesture.files.values()];
     return files;
   };
@@ -246,14 +253,15 @@ export async function deleteLocalElementGroup(
     const mutate = (staged: import('yjs').Doc) => {
       for (const plan of plans) if (!applyCommand(staged, plan.command)) throw new Error('Element deletion refused');
     };
-    const accepted = sourcePlans.length ? await acceptFileChanges(`wc://${projectId}`, prepare, deps.docDeps.doc, mutate, snapshot) : undefined;
+    const accepted = sourcePlans.length ? await acceptFileChanges(`wc://${projectId}`, prepare, deps.docDeps.doc, mutate, snapshot, { shifts: 'gesture' }) : undefined;
     if (!accepted) await acceptDocumentMutation(deps.docDeps.doc, mutate, snapshot);
     // The original provider retains the accepted inverse even after navigation.
-    if (!snapshot?.attachFiles && collected.length > 0 && pushUndo) {
+    if (!snapshot?.attachFiles && files.length > 0 && pushUndo) {
       pushUndo({
         origin,
         structuralOp: {
           sourceFiles: files,
+          ...crossesOnPurpose(files, sourcePlans[0]?.target.file ?? ''),
           forward: collected.flatMap((r) => r.structuralOp.forward),
           inverse: [...collected].reverse().flatMap((r) => r.structuralOp.inverse),
         },
@@ -263,8 +271,15 @@ export async function deleteLocalElementGroup(
       publishEntryDeletions(plans);
       if (files.length) markLocalScanStaleAfterWrite();
       deps.clearSelection();
+      leaveDeletedComponentView(files);
     }
     if (accepted) void finishAcceptedFiles(accepted);
+  } catch (error) {
+    if (!ownsContinuation()) { console.warn('[delete] the project closed during a group delete — stopped', error); return; } // nothing to tell an editor that is gone
+    if (recoverStaleCanvas(error)) { deps.clearSelection(); return; }
+    // The cause talks about files: for the log, never for the toast.
+    console.error('Deleting the elements failed:', error);
+    toast.error(sourceActionFailure('delete-element'));
   } finally { releaseStructuralWrite(); }
 }
 
@@ -299,6 +314,8 @@ export function useKeyboardShortcuts(designSurface = true): void {
 
   const wrapSelection = useWrapSelection();
   const unwrapSelection = useWrapSelection(unwrapLocalElement);
+  const createComponent = useWrapSelection(createLocalComponent);
+  const detachInstance = useDetachInstances();
 
   // Helper to select an element with full metadata from scannedElements
   const selectElement = useCallback((key: string) => {
@@ -308,8 +325,9 @@ export function useKeyboardShortcuts(designSurface = true): void {
     }
   }, [select, scannedByKeyRef]);
 
+  const handlerRef = useRef<(e: KeyboardEvent) => Promise<void>>(async () => {});
   const handleKeyDown = useCallback(
-    async (e: KeyboardEvent) => {
+    async (e: KeyboardEvent): Promise<void> => {
       const cmdOrCtrl = getModifierKey(e);
       const key = shortcutKey(e); // the same key on every layout, Shift and Caps Lock
 
@@ -396,17 +414,57 @@ export function useKeyboardShortcuts(designSurface = true): void {
 
       // Every key from here on acts on the canvas (only ⌘Z/⌘Y/⌘J are app commands), so only while the keyboard is on
       // the canvas: nothing focused, or focus in [data-canvas-keys] (the canvas with its iframe, the Layers tree) — on
-      // the Design view, with no window open. A focused control keeps its own keys (Enter clicks, Tab moves on).
+      // the Design view, with no window open. A focused control keeps its own keys (Enter clicks, Tab moves on);
+      // the ⌘ shortcuts on the selection ask selectionKeys instead.
+      // A disabled one has none: a button that its own click disabled (Apply) holds the focus until the next frame.
       const focus = document.activeElement;
       const canvasKeys = stateRef.current.designSurface && !document.querySelector('[aria-modal="true"]') &&
-        (!focus || focus === document.body || !!focus.closest('[data-canvas-keys]'));
+        (!focus || focus === document.body || focus.matches(':disabled') || !!focus.closest('[data-canvas-keys]'));
+
+      // The ⌘ shortcuts on the selected layer ask less: a click on a tab or button leaves the focus there, and it has no
+      // use for them. An open menu ([data-open-menu]) keeps them: the focus stays on the button that opened it.
+      const selectionKeys = canvasKeys || (stateRef.current.designSurface &&
+        !document.querySelector('[aria-modal="true"], [data-open-menu]') && !focus?.closest(TAKES_TEXT));
+      const clipboardCombo = cmdOrCtrl && !e.altKey && !e.shiftKey && ['c', 'x', 'v', 'd'].includes(key);
+      // Text selected in a panel: copy, cut and paste are the browser's.
+      const clipboardKeys = clipboardCombo && selectionKeys && (canvasKeys || key === 'd' || !window.getSelection()?.toString());
 
       // Create / Remove container: ⌘G / ⇧⌘G on a Mac; Ctrl+Alt+G / Ctrl+Shift+G
       // elsewhere (Ctrl+G is the grid there). `code`, not `key`: ⌥ and AltGr change the letter.
       const groupCombo = isMac() ? e.metaKey && !e.ctrlKey && !e.altKey : e.ctrlKey && !e.metaKey && e.altKey !== e.shiftKey;
-      if (canvasKeys && groupCombo && e.code === 'KeyG') {
+      // Create component ⌥⌘K, Detach instance ⌥⌘B on a Mac; Ctrl+Alt+K, Ctrl+Alt+B elsewhere (as in Figma).
+      const componentCombo = e.altKey && !e.shiftKey && (isMac() ? e.metaKey && !e.ctrlKey : e.ctrlKey && !e.metaKey);
+      const createCombo = componentCombo && e.code === 'KeyK';
+      const detachCombo = componentCombo && e.code === 'KeyB';
+
+      // What the last gesture made is selected once the canvas shows it. A key that acts on the
+      // selection waits for that moment (⌘D ⌘D ⌘D, ⌘G then ⌥⌘K): it never falls on nothing.
+      const actsOnSelection = (selectionKeys && (createCombo || detachCombo || (groupCombo && e.code === 'KeyG'))) || clipboardKeys
+        || (canvasKeys && (e.key === 'Backspace' || e.key === 'Delete'));
+      if (actsOnSelection && peekLocalPendingSelection() && !scannedByKeyRef.current.has(currentSelectedKey ?? '')) {
+        e.preventDefault();
+        if (e.repeat) return;
+        await localSelectionSettled();
+        return handlerRef.current(e); // the handler of the render that shows the new selection
+      }
+
+      if (selectionKeys && groupCombo && e.code === 'KeyG') {
         e.preventDefault();
         if (!e.repeat) (e.shiftKey ? unwrapSelection : wrapSelection)();
+        return;
+      }
+
+      if (selectionKeys && createCombo) {
+        e.preventDefault();
+        if (!e.repeat) createComponent();
+        return;
+      }
+
+      if (selectionKeys && detachCombo) {
+        e.preventDefault();
+        const page = getLocalScreenPageFile();
+        const keys = [currentSelectedKey, ...currentAdditionalSelections.map(entry => entry.key)];
+        if (!e.repeat && keys.some(k => k && isInstance(k, scannedByKeyRef.current, page))) detachInstance();
         return;
       }
 
@@ -452,10 +510,8 @@ export function useKeyboardShortcuts(designSurface = true): void {
         return;
       }
 
-      if (!canvasKeys) return;
-
       // ⌘C copy / ⌘X cut / ⌘V paste / ⌘D duplicate — element clipboard
-      if (cmdOrCtrl && (key === 'c' || key === 'x' || key === 'v' || key === 'd') && !e.shiftKey && !e.altKey) {
+      if (clipboardKeys) {
         const buildClipboardDeps = (entries: MultiSelectionEntry[]): ClipboardActionDeps => ({
           doc,
           entries,
@@ -471,7 +527,8 @@ export function useKeyboardShortcuts(designSurface = true): void {
           claimSnapshot,
           clearSelection,
           pushStructuralUndo,
-          deleteLocalGroup: (members) => deleteLocalElementGroup(members, {
+          deleteLocalGroup: (members, opts) => deleteLocalElementGroup(members, {
+            ...opts,
             clearSelection,
             pushUndo: pushStructuralUndo,
             scannedByKey: scannedByKeyRef.current,
@@ -496,6 +553,8 @@ export function useKeyboardShortcuts(designSurface = true): void {
         void duplicateSelection(buildClipboardDeps(entries));
         return;
       }
+
+      if (!canvasKeys) return;
 
       // Delete: Backspace or Delete
       if (e.key === 'Backspace' || e.key === 'Delete') {
@@ -733,9 +792,11 @@ export function useKeyboardShortcuts(designSurface = true): void {
       dispatch, doc, selectedElementId,
       setActiveTool, setPreview, toggleSidebars,
       clearSelection, clearAdditionalSelections, enterContext, exitContext, selectElement,
-      scannedElementsRef, treeNodesRef, wrapSelection, unwrapSelection
+      scannedElementsRef, treeNodesRef, wrapSelection, unwrapSelection, createComponent, detachInstance
     ]
   );
+
+  handlerRef.current = handleKeyDown;
 
   useEffect(() => {
     const handleCapture = (event: KeyboardEvent) => {

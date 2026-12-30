@@ -1,5 +1,4 @@
-import { isComponentPageArtboard } from '@/utils/componentPageArtboard';
-import { capturePropOverride } from '@/services/durableEdits/propOverrideCommands';
+import { anyLayerResets, capturePropOverride, resetAllChanges } from '@/services/durableEdits/propOverrideCommands';
 import { EditabilityContext, FieldBoundary } from './EditabilityBoundary';
 import { loadSelectionCapabilities } from '@/services/editability/selectionCapabilities';
 import type { TagCapabilities } from '../../../../preview-template/src/plugins/sq-editable-capabilities.js';
@@ -23,6 +22,8 @@ import { useUndoContext } from '@/context/UndoContext';
 import { GestureHostContext, getGestureScope, type GestureHost } from '@/components/ui/valueGesture';
 import { holdProjectInput } from '@/services/durableEdits/acceptance';
 import { stashClear, stashPut } from '@/services/gestureStash';
+import { currentSourceLocation } from '@/utils/acceptedSource';
+import { readLocalFile } from '@/utils/localElementSource';
 import { captureLocalWriteOrigin } from '@/utils/localWriteScope';
 import { selectCurrentPageId, selectElementTag, selectActiveContentSlotKey, selectRootElementIds, selectPostPageBinding, selectPageLayout, selectProjectId } from '@/store/selectors';
 import { useSourceHtml } from '@/hooks/useSourceHtml';
@@ -30,14 +31,21 @@ import { parseKey } from '@/store/types';
 import { addDataKeysToHtml, stripDataKeys, extractClassByTagIndex } from '@/store/constants';
 import { sanitizeUrl } from '@/utils/sanitizeUrl';
 import { resetInstanceToOriginal, makeComponentFromDrawn, pushInstanceToSource, selectInstanceDivergence, collectInstanceDivergence } from '@/store/instanceLifecycle';
-import { makeComponentOnComponentPage, detachComponentOnComponentPage } from '@/services/durableEdits/componentPage';
+import { canCreateComponent, createLocalComponent } from '@/components/Editor/localStructuralOps';
+import { useWrapSelection } from '@/hooks/useWrapSelection';
 import { getSelectionEpoch, setLocalPendingSelection } from '@/utils/localPendingSelection';
+import { useCanDetach } from '@/hooks/useCanDetach';
 import { useMainUsage } from './useMainUsage';
+import { instanceActions } from './instanceActions';
+import { useDetachInstances } from '@/hooks/useDetachInstances';
+import { useLayerResets, useRunReset } from '@/hooks/useLayerResets';
 import { useVariantNames } from '../LayersPanel/useVariantNames';
 import { isComponentFile, isComponentPageFile } from '@/utils/componentPages';
+import { restoreComponent } from '@/services/durableEdits/deleteComponents';
 import { addVariantOnComponentPage } from '@/services/durableEdits/componentSet';
 import { resolveLocalUsageTarget } from '@/utils/localUsageTarget';
-import { useComponentLibrary } from '@/hooks/useComponentLibrary';
+import { useComponentLibrary, type ScannedComponent } from '@/hooks/useComponentLibrary';
+import { useProjectComponents } from '@/hooks/useProjectComponents';
 import { useConvertSvgToShape } from '@/hooks/useConvertSvgToShape';
 import toast from 'react-hot-toast';
 
@@ -53,7 +61,7 @@ import { useBlogBinding } from '@/hooks/useBlogBinding';
 import { reemitLocalBlogSlots } from '@/components/Editor/localBlogBind';
 import { upgradeLocalCardImage } from '@/components/Editor/localFieldBind';
 import { upgradeLocalBlogSlotChrome } from '@/components/Editor/localBlogSlotUpgrade';
-import { getLocalPageFile, isLocalPageInSync } from '@/utils/localPageSync';
+import { getLocalPageFile, getLocalScreenPageFile, isLocalPageInSync } from '@/utils/localPageSync';
 import { FieldBindingBlock } from './blocks/FieldBindingBlock';
 import { CardFieldsBlock } from './blocks/CardFieldsBlock';
 import { bindingKindFor } from '@/utils/fieldBinding';
@@ -164,6 +172,8 @@ import { useContentCollections } from '@/hooks/useContentCollections';
 // ============================================================================
 // Unified Class System Helpers
 // ============================================================================
+
+const NO_COMPONENTS: ScannedComponent[] = [];
 
 /**
  * Check if a slot has overrides (classes stored at that slot).
@@ -463,14 +473,17 @@ export const DesignBar: React.FC<DesignBarProps> = ({ onClassesChange }) => {
   const dispatch = useDispatch();
   const { takeSnapshot, claimSnapshot, pushStructuralUndo, undo } = useUndoContext();
   const [isMakingComponent, setIsMakingComponent] = useState(false);
-  const { builtIn, userProject, refresh: refreshComponents } = useComponentLibrary();
+  const library = useComponentLibrary(), { builtIn, deleted = NO_COMPONENTS, refresh: refreshComponents } = library;
+  // What a page holds may be a deleted component: it keeps its settings, and its name stays taken.
+  const projectComponents = useProjectComponents(library);
+  const deletedPaths = useMemo(() => deleted.map(c => c.path), [deleted]);
 
   // task-207 Task 7 / D11: the local scan already carries every component's
   // frontmatter, so Media's knobs come from the USER's own sq/Media.astro.
   // MEDIA_MANIFEST is the fallback when the scan carries none (D9).
   const mediaManifest = useMemo(
-    () => manifestForComponent(userProject, MEDIA_COMPONENT_PATH, MEDIA_MANIFEST),
-    [userProject],
+    () => manifestForComponent(projectComponents, MEDIA_COMPONENT_PATH, MEDIA_MANIFEST),
+    [projectComponents],
   );
 
   // task-028: slotKey / dual-source-tracking deleted. BlogSlot resolves
@@ -484,7 +497,7 @@ export const DesignBar: React.FC<DesignBarProps> = ({ onClassesChange }) => {
     return ((elements.get(instanceId) as Y.Map<unknown> | undefined)?.get('astroSource') as string) ?? null;
   });
 
-  const fullLibrary = useMemo(() => [...builtIn, ...userProject], [builtIn, userProject]);
+  const fullLibrary = useMemo(() => [...builtIn, ...projectComponents], [builtIn, projectComponents]);
   // NO caption identity coloring: the DesignBar heading stays neutral for
   // every selection kind (user call 2026-08-13) — identity colors live on
   // Assets/Layers rows only.
@@ -602,65 +615,18 @@ export const DesignBar: React.FC<DesignBarProps> = ({ onClassesChange }) => {
     setIsMakingComponent(false);
   }, [doc, key, isMakingComponent, currentPageId, builtIn, takeSnapshot, refreshComponents, select]);
 
-  // Component page (2026-12-18): "Make component" on an element of the page's
-  // OWN markup turns it into a component file and leaves the page holding it.
-  // Elements inside a component are that component's masters — they are edited
-  // in place, so the action is offered only for the page's own elements.
+  // "Create component", as in Figma: any layer of the page (or of a component a
+  // component page holds) becomes a component where it stands.
   const onComponentPage = isLocalProject && isComponentPageFile(localComponentViewFile);
   const pageUsage = useMemo(() => onComponentPage
     ? resolveLocalUsageTarget(key, scannedByKey, localComponentViewFile)
     : null, [onComponentPage, key, scannedByKey, localComponentViewFile]);
-  const canMakeComponentOnPage = onComponentPage && !isDrawnElement && !!key && !!sourceLocation
-    && !isComponentPageArtboard(scannedByKey.get(key)) && sourceLocation.file === localComponentViewFile && !scannedByKey.get(key)?.setName && !pageUsage;
-  const handleMakeComponentOnPage = useCallback(async () => {
-    if (!canMakeComponentOnPage || !localComponentViewFile || !sourceLocation || !projectId || isMakingComponent) return;
-    setIsMakingComponent(true);
-    takeSnapshot();
-    const selectionEpoch = getSelectionEpoch();
-    const result = await makeComponentOnComponentPage({
-      projectId,
-      pageFile: localComponentViewFile,
-      location: sourceLocation,
-      tag: tagName ?? 'div',
-      existingNames: userProject.map(c => c.name),
-      rendered: scannedByKey.get(key!)?.rect,
-      snapshot: claimSnapshot(),
-    });
-    if (result.ok) {
-      // As in Figma, the new component stays selected (the next scan selects its usage tag).
-      setLocalPendingSelection(localComponentViewFile, result.usageLine, selectionEpoch);
-      refreshComponents();
-      toast.success(`Component '${result.componentName}' created`);
-    } else {
-      toast.error(result.reason);
-    }
-    setIsMakingComponent(false);
-  }, [canMakeComponentOnPage, localComponentViewFile, sourceLocation, projectId, isMakingComponent, takeSnapshot, claimSnapshot, tagName, userProject, refreshComponents, scannedByKey, key]);
+  const createComponent = useWrapSelection(createLocalComponent);
+  const canCreate = isLocalProject && !isDrawnElement && canCreateComponent(key, scannedByKey, getLocalPageFile());
 
-  // …and the same control DETACHES the main component the page holds: the
-  // selected element belongs to a component file this page imports, so the
-  // page gets the markup back and the file goes when nothing else imports it.
+  // …and the component a component page holds: the file the selected element belongs to.
   const heldComponentPath = onComponentPage && !isDrawnElement && sourceLocation && isComponentFile(sourceLocation.file)
     ? sourceLocation.file : null;
-  const handleDetachComponentOnPage = useCallback(async () => {
-    if (!heldComponentPath || !localComponentViewFile || !projectId || !localProjectPathValue || isMakingComponent) return;
-    setIsMakingComponent(true);
-    takeSnapshot();
-    const result = await detachComponentOnComponentPage({
-      projectId,
-      projectPath: localProjectPathValue,
-      pageFile: localComponentViewFile,
-      componentPath: heldComponentPath,
-      snapshot: claimSnapshot(),
-    });
-    if (result.ok) {
-      refreshComponents();
-      toast.success(result.componentDeleted ? 'Component detached' : 'Component detached — its file is still used elsewhere');
-    } else {
-      toast.error(result.reason);
-    }
-    setIsMakingComponent(false);
-  }, [heldComponentPath, localComponentViewFile, projectId, localProjectPathValue, isMakingComponent, takeSnapshot, claimSnapshot, refreshComponents]);
 
   // Variant creation requires the rendered size and page placement. The selected
   // element is that component's own root, placed by a usage tag on this page.
@@ -677,7 +643,8 @@ export const DesignBar: React.FC<DesignBarProps> = ({ onClassesChange }) => {
   const owner = useMemo(() => heldComponentPath
     ? componentSettingsTarget(key, scannedByKey, localComponentViewFile)
     : null, [heldComponentPath, key, scannedByKey, localComponentViewFile]);
-  const ownerIsMain = useMainUsage(projectId, pageUsage ?? owner?.usage ?? null, pageUsage ? key : owner?.rootKey, scannedByKey, heldComponentPath);
+  const mainName = useMainUsage(projectId, pageUsage ?? owner?.usage ?? null, pageUsage ? key : owner?.rootKey, scannedByKey, heldComponentPath);
+  const ownerIsMain = !!mainName;
   const isMainUsage = !!pageUsage && ownerIsMain;
   const bindingTarget = ownerIsMain && heldComponentPath && projectId && localProjectPathValue
     && (pageUsage || (owner?.component === heldComponentPath && owner.usage.file === localComponentViewFile))
@@ -713,7 +680,7 @@ export const DesignBar: React.FC<DesignBarProps> = ({ onClassesChange }) => {
       projectId,
       pageFile: localComponentViewFile,
       componentPath: heldComponentPath,
-      componentName: heldComponentPath.split('/').pop()!.replace(/\.astro$/i, ''),
+      componentName: mainName || heldComponentPath.split('/').pop()!.replace(/\.astro$/i, ''),
       ...variantUsage,
       snapshot: claimSnapshot(),
     });
@@ -722,7 +689,7 @@ export const DesignBar: React.FC<DesignBarProps> = ({ onClassesChange }) => {
       refreshComponents();
     } else toast.error(`Variant not added. ${result.reason}`);
     setIsMakingComponent(false);
-  }, [key, variantUsage, heldComponentPath, localComponentViewFile, projectId, isMakingComponent, takeSnapshot, claimSnapshot, refreshComponents]);
+  }, [key, variantUsage, heldComponentPath, mainName, localComponentViewFile, projectId, isMakingComponent, takeSnapshot, claimSnapshot, refreshComponents]);
 
   // headingLabel / elementDisplayName / effectiveTagName all come from the
   // selection descriptor above (deriveSelectionDescriptor).
@@ -756,6 +723,37 @@ export const DesignBar: React.FC<DesignBarProps> = ({ onClassesChange }) => {
     [key, scannedByKey],
   );
   const localComponentSource = localComponentFile && isLocalPlacementRoot ? localComponentFile : null;
+  // An instance of a deleted component, on a site page or on a component page, offers Restore.
+  const instanceSource = localComponentSource ?? (isLocalPlacementRoot ? heldComponentPath : null);
+  const screenPageFile = getLocalScreenPageFile();
+  // Only a component page holds mains, and only of components in the library.
+  const isMain = heldComponentPath ? mainName === null ? null : isMainUsage : false;
+  const actions = useMemo(
+    () => isLocalProject ? instanceActions({ key, scannedByKey, pageFile: screenPageFile, isMain, deletedPaths }) : null,
+    [isLocalProject, key, scannedByKey, screenPageFile, isMain, deletedPaths],
+  );
+  const detachInstance = useDetachInstances();
+  // The main has its button (not a set), an instance the menu; the view of one component has neither.
+  const mayDetach = isMainUsage ? !hasVariants : !!actions?.detach && (!isComponentEditor || onComponentPage);
+  const canDetach = useCanDetach(projectId, key && mayDetach ? [key] : [], scannedByKey, screenPageFile);
+  // On a component page every instance has the menu, also one that cannot be detached; a layer that may be a main has none.
+  const isInstanceOnComponentPage = onComponentPage && isMain === false && !!actions?.goTo && !!instanceSource;
+  const deletedSource = actions?.goTo === 'restore' ? instanceSource : null;
+  const handleRestoreComponent = useCallback(async () => {
+    if (!deletedSource || !projectId || isMakingComponent) return;
+    setIsMakingComponent(true);
+    takeSnapshot();
+    const result = await restoreComponent({ projectId, component: deletedSource, snapshot: claimSnapshot() });
+    if (result.ok) refreshComponents();
+    else {
+      // The cause talks about files: for the log, never for the toast.
+      console.error('[restore component] failed', result.reason);
+      toast.error('Could not restore the component');
+    }
+    setIsMakingComponent(false);
+  }, [deletedSource, projectId, isMakingComponent, takeSnapshot, claimSnapshot, refreshComponents]);
+  // A placed component is headed by its name, everything else by its layer name.
+  const headingSource = localComponentSource ?? (pageUsage && !hasVariants ? heldComponentPath : null);
   // Files-truth blog binding (task-240): the BlogSlot on a PAGE is a scanned
   // source element (no Yjs instance, so `isBlogSlot` never fires for it); its
   // binding is the page's own code. Gate = the slot's placement ROOT on a page.
@@ -886,17 +884,39 @@ export const DesignBar: React.FC<DesignBarProps> = ({ onClassesChange }) => {
     localUsage.pages.length, localUsage.overriddenPlacements, takeSnapshot, claimSnapshot,
   ]);
 
-  const handleResetLocalMaster = useCallback(async () => {
-    if (!localComponentFile) return;
+  // The tag that holds the options of this very instance: only where its settings show and the tag stands on this page.
+  const optionsUsage = settingsTarget?.rootKey === key && settingsTarget.component === localComponentSource
+    && settingsTarget.readOnly !== 'placed-elsewhere' ? settingsTarget.usage : null;
+  const [optionsResettable, setOptionsResettable] = useState(false);
+  // A layer that shows a choice list counts as changed, but Reset all leaves that value: then there is nothing to reset.
+  const changedLayers = useYjsValue<string>((d) =>
+    localOverridesForPlacement(d, localComponentFile, localComponentPlacement)
+      .map((e) => `${e.kind} ${e.key} ${typeof e.value === 'string' ? '' : Object.keys(e.value)}`).join('\n'));
+  const [layersThatStay, setLayersThatStay] = useState('');
+  useEffect(() => {
+    if (!changedLayers) return;
+    let live = true;
+    void anyLayerResets(localOverridesForPlacement(doc, localComponentFile, localComponentPlacement), readLocalFile)
+      .catch(() => true) // not readable now: the reset itself will say so
+      .then((any) => { if (live) setLayersThatStay(any ? '' : changedLayers); });
+    return () => { live = false; };
+  }, [doc, localComponentFile, localComponentPlacement, changedLayers, scannedByKey]);
+  const runLocalReset = useRunReset();
+  const selectedLayerResets = useLayerResets(isMultiSelect ? null : key);
+  /** ↻ takes back the layer changes and leaves the options. */
+  const handleReloadLocalMaster = useCallback(() => runLocalReset(async () => {
     const entries = localOverridesForPlacement(doc, localComponentFile, localComponentPlacement);
     if (entries.length === 0) return;
     takeSnapshot(); // ⌘Z brings the discarded edits back — and the page props (files)
     await resetLocalOverrides(doc, entries, claimSnapshot?.());
-    // No file changed, so nothing refreshes on its own — re-render the preview
-    // from source to get bare master output back onto the canvas. Its ⌘Z goes
-    // through the SAME mechanism (store/localUndoRepaint.ts), not a second one.
-    requestPreviewReload();
-  }, [doc, localComponentFile, localComponentPlacement, takeSnapshot, claimSnapshot]);
+  }), [doc, localComponentFile, localComponentPlacement, runLocalReset, takeSnapshot, claimSnapshot]);
+  const handleResetLocalMaster = useCallback(() => runLocalReset(async () => {
+    if (!localComponentFile) return;
+    const usage = optionsUsage && await currentSourceLocation(optionsUsage);
+    if (optionsUsage && !usage) throw new Error('The instance is no longer on this page');
+    takeSnapshot();
+    await resetAllChanges({ doc, componentPath: localComponentFile, placement: localComponentPlacement, usage, snapshot: claimSnapshot?.() });
+  }), [doc, localComponentFile, localComponentPlacement, optionsUsage, runLocalReset, takeSnapshot, claimSnapshot]);
 
   const mediaProjectId = useYjsValue(selectProjectId);
   // task-206 D4: a click inside a rendered <Media/> selects the MEDIA UNIT —
@@ -923,8 +943,8 @@ export const DesignBar: React.FC<DesignBarProps> = ({ onClassesChange }) => {
     return unit && unit.path && isComponentUnitPath(unit.path, isLocalProject) ? unit : null;
   }, [unitSelected, isLocalProject]);
   const componentManifest = useMemo(
-    () => (componentUnit?.path ? manifestForComponent(userProject, componentUnit.path) : null),
-    [componentUnit?.path, userProject],
+    () => (componentUnit?.path ? manifestForComponent(projectComponents, componentUnit.path) : null),
+    [componentUnit?.path, projectComponents],
   );
 
   const goToSourceComponentName = useMemo(() => goToSourceNameFor({
@@ -1814,6 +1834,7 @@ export const DesignBar: React.FC<DesignBarProps> = ({ onClassesChange }) => {
           <FieldBoundary field="classes"><MultiDesignPanel
             memberKeys={[key!, ...additionalSelections.map(e => e.key)]}
             slot={{ breakpoint: currentBreakpoint, theme: currentTheme, state: currentState }}
+            onCreateComponent={isLocalProject ? createComponent : undefined}
           /></FieldBoundary>
         </GestureHostContext.Provider>
       ) : (
@@ -1821,7 +1842,7 @@ export const DesignBar: React.FC<DesignBarProps> = ({ onClassesChange }) => {
       {isLayoutSelection ? (
         // A page's layout node now resolves to its derived layout-chrome element,
         // so it reuses the component-instance header verbatim: dirty `*` and the
-        // InstanceMenu (Push / Reset / Go to source) with the layout-specific
+        // InstanceMenu (Push / Reset / Go to) with the layout-specific
         // Replace / Detach / Delete appended. The standard style blocks are
         // suppressed; only PageLayoutBlock (prop inputs) renders below.
         <>
@@ -1836,6 +1857,7 @@ export const DesignBar: React.FC<DesignBarProps> = ({ onClassesChange }) => {
                     append the layout-specific items (Replace/Detach/Delete). One
                     menu, one code path — no parallel LayoutMenu. */}
                 <InstanceMenu
+                  layout
                   canPush={!!(isDiverged && astroSource)}
                   isPushing={isPushingToSource}
                   onPush={handlePushToSource}
@@ -1864,7 +1886,7 @@ export const DesignBar: React.FC<DesignBarProps> = ({ onClassesChange }) => {
         <>
           {/* Unified element header */}
           <DesignBarHeader
-            heading={<>{keyElementInfo.hasPenPath ? 'Shape' : localComponentSource ? basenameFromAstroSource(localComponentSource) : headingLabel}<DivergenceMarker self={showAsterisk} contained={containedChangeCount} /><OrphanedOverridesBadge astroSource={astroSource ?? null} /><ComponentUsageBadge source={masterViewSource} onOpenPage={openUsagePage} /></>}
+            heading={<>{keyElementInfo.hasPenPath ? 'Shape' : headingSource ? basenameFromAstroSource(headingSource) : headingLabel}<DivergenceMarker self={showAsterisk} contained={containedChangeCount} /><OrphanedOverridesBadge astroSource={astroSource ?? null} /><ComponentUsageBadge source={masterViewSource} onOpenPage={openUsagePage} /></>}
             tags={
               !isSlotElement && key
                 ? <FieldBoundary field="classes"><HeaderTags classes={fullClasses} onDeleteCell={deleteVariantCell} /></FieldBoundary>
@@ -1892,15 +1914,22 @@ export const DesignBar: React.FC<DesignBarProps> = ({ onClassesChange }) => {
                 canResetFromMenu={canResetFromMenu}
                 isDrawnElement={isDrawnElement}
                 onMakeComponent={handleMakeComponent}
-                onMakeComponentFromSource={canMakeComponentOnPage ? handleMakeComponentOnPage : undefined}
-                onDetachComponentFromSource={heldComponentPath && isMainUsage && !hasVariants ? handleDetachComponentOnPage : undefined}
+                onCreateComponent={canCreate ? createComponent : undefined}
+                onDetachComponentFromSource={canDetach && isMainUsage ? detachInstance : undefined}
                 isMakingComponent={isMakingComponent}
                 localComponentSource={localComponentSource}
                 localMasterDiverged={localMasterDiverged}
                 isPushingLocalMaster={isPushingLocalMaster}
-                onLocalPush={localComponentSource ? handlePushLocalMaster : undefined}
-                onLocalReset={localComponentSource ? handleResetLocalMaster : undefined}
+                onLocalPush={localComponentSource && actions?.edits ? handlePushLocalMaster : undefined}
+                onLocalReset={localComponentSource && actions?.edits ? handleResetLocalMaster : undefined}
+                canLocalReset={(localMasterDiverged && changedLayers !== layersThatStay) || (!!optionsUsage && optionsResettable)}
+                onLocalReload={localComponentSource && actions?.edits ? handleReloadLocalMaster : undefined}
                 systemMaster={mediaSelection ? MEDIA_SYSTEM_COMPONENT : undefined}
+                onRestoreComponent={deletedSource ? handleRestoreComponent : undefined}
+                instanceSource={instanceSource}
+                isInstanceOnComponentPage={isInstanceOnComponentPage}
+                onDetachInstance={canDetach && !isMainUsage ? detachInstance : undefined}
+                layerResets={selectedLayerResets}
               />
             }
           />
@@ -1928,14 +1957,14 @@ export const DesignBar: React.FC<DesignBarProps> = ({ onClassesChange }) => {
 
           {!mediaSelection && !componentUnit && !componentTarget && settingsTarget && !variantRoots.has(settingsTarget.rootKey) && (
             <BlockErrorBoundary blockName="Component settings" resetKey={key}>
-              <InstanceSettingsBlock key={settingsTarget.rootKey} target={settingsTarget} scan={scannedByKey} />
+              <InstanceSettingsBlock key={settingsTarget.rootKey} target={settingsTarget} scan={scannedByKey} onResettable={setOptionsResettable} />
             </BlockErrorBoundary>
           )}
 
           {componentTarget && (
             <BlockErrorBoundary blockName="Component" resetKey={key}>
               <ComponentBlock key={placementId ?? key} usage={pageUsage} target={componentTarget} scan={scannedByKey}
-                onRenamed={refreshComponents} existingNames={userProject.map(c => c.name)}
+                onRenamed={refreshComponents} existingNames={projectComponents.map(c => c.name)}
                 pendingEditor={propertyEditor?.placement === placementId ? propertyEditor.name : undefined}
                 onEditorChange={name => setPropertyEditor(name && key && placementId ? { placement: placementId, name, key } : null)}
                 onAddVariant={setTarget ? undefined : handleAddVariant} />
@@ -2007,7 +2036,7 @@ export const DesignBar: React.FC<DesignBarProps> = ({ onClassesChange }) => {
           {isFilesTruthBlogSlot && (
             <ExpandableRow title="Blog Settings" className="mt-2" defaultExpanded>
               <BlockErrorBoundary blockName="Blog binding" resetKey={key}>
-                <BlogBindingBlock binding={pageBlogBinding} collections={diskCollections} builtIn={builtIn} />
+                <BlogBindingBlock binding={pageBlogBinding} collections={diskCollections} builtIn={builtIn} deletedPaths={deletedPaths} />
               </BlockErrorBoundary>
             </ExpandableRow>
           )}

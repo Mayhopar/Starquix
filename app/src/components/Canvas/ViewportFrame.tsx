@@ -2,7 +2,7 @@ import { FrameIcon, ImageIcon as SharedImageIcon, PlusIcon as SharedPlusIcon } f
 import { editorMetricsEnabled, recordEditorMetric } from '@/performance/editorMetrics';
 import { useRef, useEffect, useLayoutEffect, useCallback, useState, useMemo } from 'react';
 import { Button, OperationNotice } from '@/components/ui';
-import { frameUnderstandsIntents, planSettleMessage } from '@/services/classIntents';
+import { frameUnderstandsIntents, noteIntentCopies, planSettleMessage } from '@/services/classIntents';
 import { getMaterializationStatus, subscribeMaterializationStatus } from '@/services/durableEdits/materializer';
 import { useYjsValue, useDispatch, useEditorDoc, useScopedYjsValue, useCurrentPageId, useProjectId, useCurrentThemeMode } from '@/store/hooks';
 import { acceptEditorCommands } from '@/store/commandGesture';
@@ -49,6 +49,7 @@ import {
   type ImageAttrRestoreRequest,
 } from './restoreOverrides';
 import { diffSourceText } from './sourceTextSync';
+import { followingCopies } from './componentCopies';
 import { LINK_MARKUP_FIELD } from '@/store/sourceOverrideEntries';
 import { isLocalProjectId, findLocalProjectEntry } from '@/utils/localMode';
 import { deriveLockTier, lockLabel } from '@/components/DesignBar/lockTier';
@@ -88,7 +89,7 @@ import type {
   KeyedRect,
 } from '@/bridge';
 import toast from 'react-hot-toast';
-import { getLocalPageFile } from '@/utils/localPageSync';
+import { getLocalPageFile, getLocalScreenPageFile } from '@/utils/localPageSync';
 import { resolveLocalUsageTarget } from '@/utils/localUsageTarget';
 import { moveLayerOnComponentPage, moveOffsetClasses, readOffset } from '@/services/durableEdits/componentPageLayout';
 import { dragOffsetStore } from './dragOffsetStore';
@@ -334,6 +335,7 @@ export function ViewportFrame({ breakpoint, scale = 1, isDragging = false, isDra
     artboardSelected,
     selectArtboard,
     clearSelection,
+    addAdditionalSelection,
     setSelectionDocScope,
     selectedKey,
     selectedElementId,
@@ -1271,18 +1273,24 @@ export function ViewportFrame({ breakpoint, scale = 1, isDragging = false, isDra
       const data = event.data as { type?: string; payload?: unknown } | null;
       if (!data) return;
       if (data.type === RESTORE_CLASSES_RELAY) {
-        applyClassRestore({
+        const targets = {
           iframe: iframeRef.current,
           pendingKeyUpdates: pendingKeyUpdatesRef.current,
           intents: frameUnderstandsIntents(iframeRef.current),
-        }, data.payload as ClassRestoreRequest);
+        };
+        const request = data.payload as ClassRestoreRequest;
+        applyClassRestore(targets, request);
+        // The copies that were painted along go back along, each to what the canvas kept of it.
+        const copies = followingCopies(request.key, request.sourceLocation, '', scannedElementsRef.current).map(({ key }) => ({ key, classes: null }));
+        if (projectId && request.intent) noteIntentCopies(projectId, request.key, request.intent.seq, copies);
+        for (const { key } of copies) applyClassRestore(targets, { key, intent: request.intent });
       } else if (data.type === RESTORE_IMAGE_ATTRS_RELAY) {
         applyImageAttrRestore(iframeRef.current, data.payload as ImageAttrRestoreRequest);
       }
     };
     window.addEventListener('message', onRestore);
     return () => window.removeEventListener('message', onRestore);
-  }, []);
+  }, [projectId, scannedElementsRef]);
 
   // task-120: page switch = SET_PAGE bridge message + a fresh RENDER, never an
   // iframe navigation. Runs BEFORE the RENDER effect below (definition order),
@@ -1390,7 +1398,10 @@ export function ViewportFrame({ breakpoint, scale = 1, isDragging = false, isDra
       // Track by the FULL element key — the only address that names ONE
       // element on ONE surface (task-181; see the ref's declaration). A draft is not filed: the replay queue is
       // the INTENT-LESS path and a draft may still be rejected; unlanded writes are re-posted with their intent.
-      if (!payload.draft) pendingKeyUpdatesRef.current.set(payload.key, { key: payload.key, classes: payload.classes });
+      // Nor is a value this document gets in order: replayed on a later scan it would paint over what the refresh
+      // before that scan just showed (⌘Z right after a variant pick kept the old look).
+      if (understands && payload.intent) pendingKeyUpdatesRef.current.delete(payload.key);
+      else if (!payload.draft) pendingKeyUpdatesRef.current.set(payload.key, { key: payload.key, classes: payload.classes });
 
       // Forward class update to iframe
       const iframe = iframeRef.current;
@@ -1416,6 +1427,11 @@ export function ViewportFrame({ breakpoint, scale = 1, isDragging = false, isDra
             type: 'UPDATE_CLASSES',
             payload: intent && understands ? { ...plain, intent } : plain
           }, '*');
+          const copies = followingCopies(payload.key, payload.sourceLocation, payload.classes, scannedElementsRef.current);
+          if (projectId && intent) noteIntentCopies(projectId, payload.key, intent.seq, copies);
+          for (const copy of copies) {
+            iframe.contentWindow.postMessage({ type: 'UPDATE_CLASSES', payload: intent && understands ? { ...copy, intent } : copy }, '*');
+          }
         }
 
         // Refresh grid geometry when a class change affects the grid overlay:
@@ -1456,7 +1472,7 @@ export function ViewportFrame({ breakpoint, scale = 1, isDragging = false, isDra
 
     window.addEventListener('message', handleSyncMessage);
     return () => window.removeEventListener('message', handleSyncMessage);
-  }, []);
+  }, [projectId, scannedElementsRef]);
 
   // Unified forwarder for simple window→iframe messages.
   // Many context/block components communicate to the iframe via window.postMessage
@@ -2181,6 +2197,7 @@ export function ViewportFrame({ breakpoint, scale = 1, isDragging = false, isDra
       getClassesFromYjs,
       selectArtboard: () => { if (hasArtboard && !isPreview) selectArtboard(); },
       clearSelection,
+      addAdditionalSelection,
       updateBgImagePreview,
       updateImagePreview,
       persistGridClasses,
@@ -2355,7 +2372,7 @@ export function ViewportFrame({ breakpoint, scale = 1, isDragging = false, isDra
   const selectedVariant: SelectionVariant = useMemo(() => {
     if (!selectedKey) return yjsSelectedVariant;
     const scanned = scannedElements.find(se => se.key === selectedKey);
-    return selectionVariantOf(yjsSelectedVariant, scanned?.tagName);
+    return selectionVariantOf(yjsSelectedVariant, selectedKey, scanned, getLocalScreenPageFile());
   }, [selectedKey, scannedElements, yjsSelectedVariant]);
 
   // Derive selected cell info once for both SelectionOverlay and GridOverlay

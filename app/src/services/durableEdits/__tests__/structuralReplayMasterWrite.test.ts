@@ -10,7 +10,7 @@ import * as Y from 'yjs';
 const accept = vi.fn(async () => ({ files: [] }));
 vi.mock('../fileAcceptance', () => ({ acceptFileChanges: (...args: unknown[]) => accept(...args as []), preparePageFilePlan: vi.fn(), projectIdForFolder: vi.fn() }));
 vi.mock('../sourceIdentity', () => ({ invertIdentityMaps: (maps: unknown[]) => maps, structuralIdentityMap: vi.fn() }));
-vi.mock('@/utils/localWriteScope', () => ({ captureLocalWriteOrigin: () => ({ armed: true, pageFile: 'src/pages/index.astro' }), isCrossFileAtOrigin: (_o: unknown, file: string) => file !== 'src/pages/index.astro' }));
+vi.mock('@/utils/localWriteScope', () => ({ captureLocalWriteOrigin: () => ({ armed: true, pageFile: 'src/pages/index.astro' }), isForeignStructuralWrite: (_o: unknown, file: string) => file !== 'src/pages/index.astro' }));
 
 import { acceptStructuralReplay } from '../structuralReplayAcceptance';
 import { mergeStructuralRecords } from '@/store/structuralUndo';

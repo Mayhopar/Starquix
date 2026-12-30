@@ -4,7 +4,8 @@
  * else stores it. Pure functions over file sources.
  */
 import { cardTagsOf, FRONTMATTER_RE, importStatementRe, parseBlogBindings, renameCardTags, resolveImportPath, slotSpans, type EmitOptions } from '@/utils/blogBinding';
-import { CARD_FILE, cardCollectionOf, cardLinksItself, cardNameFor, DEFAULT_CARD, entryVarOf, isCardSource } from '@/utils/cardFields';
+import { CARD_FILE, cardCollectionOf, cardCopy, cardLinksItself, cardNameFor, DEFAULT_CARD, entryVarOf, isCardSource } from '@/utils/cardFields';
+import { readDeletedMark } from '@/services/durableEdits/deletedMark';
 import { importSpecifierFor } from '@/utils/localStructural';
 import { assignCard, cardCollectionsOf, setCardCollection } from '@/utils/cardSetup';
 
@@ -124,19 +125,26 @@ export function planCardMove(
 /**
  * Delete `cardFile` (owner 2026-10-10): every Blog slot rendering it switches to
  * another card serving that slot's collection (typed first), else the Blog's
- * basic BlogCard (added from the library when the project lacks it) — the
- * deletion and the rewiring are ONE batch. `null` = the file is deleted.
+ * basic BlogCard (added from the library when the project lacks it); a card the
+ * user deleted is never picked, `BlogCard2` stands in for a deleted BlogCard (or
+ * the next name that is free or a card's). Only the rewiring: the card itself is
+ * deleted by the caller, in the same batch.
  */
 export function planCardDelete(files: Readonly<Record<string, string>>, cardFiles: readonly string[],
   assignments: ReadonlyMap<string, CardAssignment>, fieldsOf: (collection: string) => ReadonlyArray<{ name: string; type: string }>,
-  { knownFieldsOnly = false }: { /** skip a slot whose collection's fields are not known yet (never map blind) */ knownFieldsOnly?: boolean } = {}): Record<string, string | null> {
+  { knownFieldsOnly = false }: { /** skip a slot whose collection's fields are not known yet (never map blind) */ knownFieldsOnly?: boolean } = {}): Record<string, string> {
   const gone = new Set(cardFiles);
   const next: Record<string, string> = { ...files };
   for (const f of gone) delete next[f];
-  const writes: Record<string, string | null> = {};
+  const writes: Record<string, string> = {};
+  const deleted = (file: string) => readDeletedMark(next[file] ?? '') !== undefined;
+  /** It goes now, is deleted already, or is no card. */
+  const taken = (file: string) => (gone.has(file) && file in files) || deleted(file) || (file !== CARD_FILE && next[file] != null && !isCardSource(next[file]));
+  let basic = CARD_FILE;
+  for (let n = 2; taken(basic); n++) basic = CARD_FILE.replace(/\.astro$/, `${n}.astro`);
   const replacementFor = (collection: string) => {
-    const serving = [...assignments].filter(([f, a]) => a.card && a.collections.includes(collection) && next[f] != null);
-    return (serving.find(([, a]) => a.typed === collection) ?? serving[0])?.[0] ?? CARD_FILE;
+    const serving = [...assignments].filter(([f, a]) => a.card && a.collections.includes(collection) && next[f] != null && !deleted(f));
+    return (serving.find(([, a]) => a.typed === collection) ?? serving[0])?.[0] ?? basic;
   };
   for (const page of Object.keys(files).filter((f) => f.startsWith('src/pages/'))) {
     for (const b of parseBlogBindings(next[page])) {
@@ -145,14 +153,13 @@ export function planCardDelete(files: Readonly<Record<string, string>>, cardFile
       const renders = renderedComponents(page, next[page].slice(0, fmLen) + next[page].slice(span.start, span.end)).some(([, f]) => gone.has(f));
       if (!b.collection || !renders || (knownFieldsOnly && !fieldsOf(b.collection).length)) continue;
       const replacement = replacementFor(b.collection);
-      if (next[replacement] == null) next[replacement] = writes[replacement] = DEFAULT_CARD;
+      if (next[replacement] == null) next[replacement] = writes[replacement] = cardCopy(DEFAULT_CARD, replacement);
       const plan = planCardMove(next, replacement, b.collection, fieldsOf(b.collection),
         { onlyFile: page, slot: b.slot, current: assignments.get(replacement)?.collections[0] ?? null, missing: gone });
       Object.assign(next, plan.writes);
       Object.assign(writes, plan.writes);
     }
   }
-  for (const f of gone) if (f in files) writes[f] = null;
   return writes;
 }
 
@@ -171,7 +178,7 @@ export function planMissingCards(files: Readonly<Record<string, string>>, exists
     for (const [, f] of renderedComponents(page, fm + [...cardTags].map((t) => `<${t} />`).join(''))) if (f.startsWith('src/components/') && !exists(f)) missing.add(f);
   }
   if (!missing.size) return {};
-  return planCardDelete(files, [...missing], assignments, fieldsOf, { knownFieldsOnly: true }) as Record<string, string>; // nothing missing is in `files`: no null
+  return planCardDelete(files, [...missing], assignments, fieldsOf, { knownFieldsOnly: true });
 }
 
 export interface CardAssignment {

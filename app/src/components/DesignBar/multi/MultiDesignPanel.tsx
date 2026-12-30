@@ -12,6 +12,7 @@ import { holdProjectInput } from '@/services/durableEdits/acceptance';
 import ElementDesignPanel, { type ElementDesignBundle, type MultiSection } from '../ElementDesignPanel';
 import { DesignBarProvider, useDesignBarContext } from '../DesignBarContext';
 import { DesignBarHeader } from '../DesignBarHeader';
+import { CreateComponentButton } from '../ElementHeaderActions';
 import { useMultiStyleEdit } from './useMultiStyleEdit';
 import type { ClassSlot } from '@/core/classes/index';
 
@@ -20,7 +21,7 @@ import type { ClassSlot } from '@/core/classes/index';
 export const MULTI_READY: readonly MultiSection[] = ['position', 'appearance', 'layout', 'spacing', 'typography', 'fill', 'stroke', 'effects'];
 const noop = () => {};
 
-export function MultiDesignPanel({ memberKeys, slot }: { memberKeys: readonly string[]; slot: ClassSlot }) {
+export function MultiDesignPanel({ memberKeys, slot, onCreateComponent }: { memberKeys: readonly string[]; slot: ClassSlot; onCreateComponent?: () => void }) {
   const outer = useDesignBarContext()!;
   const m = useMultiStyleEdit(memberKeys, slot);
   const value = useMemo(() => ({ ...outer, multi: { memberClasses: m.memberClasses } }), [outer, m.memberClasses]);
@@ -51,7 +52,7 @@ export function MultiDesignPanel({ memberKeys, slot }: { memberKeys: readonly st
   return (
     <DesignBarProvider value={value}>
       <div data-testid="multi-select-panel" className="p-2">
-        <DesignBarHeader heading={`${m.count} element${m.count === 1 ? '' : 's'}`} />
+        <DesignBarHeader heading={`${m.count} element${m.count === 1 ? '' : 's'}`} actions={onCreateComponent && <CreateComponentButton onClick={onCreateComponent} />} />
         {/* The panel's first section (Position) carries the gap under the header. */}
         {m.count > 0 && <GestureHostContext.Provider value={gestureHost}><ElementDesignPanel design={design} /></GestureHostContext.Provider>}
       </div>

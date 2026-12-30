@@ -75,11 +75,13 @@ import { useFontsSync } from '@/hooks/useFontsSync';
 import { useAssetRehydration } from '@/hooks/useAssetRehydration';
 import { createDefaultCollection } from '@/core/variables/types';
 import { BLOG_SLOT_COMPONENT_TYPE } from '@/core/collections/types';
-import { useComponentLibrary } from '@/hooks/useComponentLibrary';
+import { projectComponentNames, useComponentLibrary } from '@/hooks/useComponentLibrary';
+import { useProjectComponents } from '@/hooks/useProjectComponents';
 import { useOrphanToast } from '@/hooks/useOrphanToast';
 import { masterSaveRequest, resolveRelImport, resolveComponentSourcePath } from '@/utils/astroAssetPaths';
 import { useScannedElements, useScannedElementsRef, useSelectionContext, useSelectionRefs } from '@/context/SelectionContext';
 import { useProjectCardSources } from '@/utils/cardTitleLock';
+import { DeletedComponentsCleanup } from './DeletedComponentsCleanup';
 import { ListConversionOnOpen } from './ListConversionOnOpen';
 import { useContentCollections } from '@/hooks/useContentCollections';
 import { useLocalProjectPath } from '@/hooks/useLocalProjectPath';
@@ -616,7 +618,7 @@ function EditorContent({ projectId, onProjectMissing }: EditorContentProps) {
   // the sq:components-changed refetch.
   const handleSelectIcon = useCallback(async (lucideName: string, svg: string) => {
     try {
-      const existing = new Set(fullComponentLibrary.map((c) => c.name));
+      const existing = new Set([...fullComponentLibrary.map((c) => c.name), ...projectComponentNames(projectId)]);
       const { componentName } = await materializeIconComponent(lucideName, svg, existing, localPath);
       await handleSelectComponent({
         name: componentName,
@@ -632,7 +634,7 @@ function EditorContent({ projectId, onProjectMissing }: EditorContentProps) {
       console.error('[icons] materialize failed:', err);
       toast.error('Failed to add icon');
     }
-  }, [fullComponentLibrary, handleSelectComponent, localPath]);
+  }, [fullComponentLibrary, handleSelectComponent, localPath, projectId]);
 
   const handleSelectPageTemplate = useCallback(async (preset: PageTemplatePreset) => {
     if (!currentPageId) return;
@@ -918,6 +920,7 @@ function EditorContent({ projectId, onProjectMissing }: EditorContentProps) {
       <CardTitleLockSync />
       <LayerContextMenu />
       <ListConversionOnOpen />
+      <DeletedComponentsCleanup />
       {/* The window is a frame around the editor (owner 2026-12-13, as Paradev): the title bar on the frame, the editor
           inset in a rounded box. */}
       <div className="h-screen flex flex-col bg-bg sq-frame">
@@ -1173,9 +1176,9 @@ function CardTitleLockSync() {
   const localPath = useLocalProjectPath();
   const scanVersion = useLocalScanVersion(localPath);
   const sync = useSyncExternalStore(subscribeFilesTruthSyncStatus, getFilesTruthSyncStatus);
-  const { userProject } = useComponentLibrary();
+  const projectComponents = useProjectComponents(useComponentLibrary());
   const { collections } = useContentCollections();
-  const componentFiles = useMemo(() => userProject.map((c) => c.path), [userProject]);
+  const componentFiles = useMemo(() => projectComponents.map((c) => c.path), [projectComponents]);
   const collectionNames = useMemo(() => collections.map((c) => c.name), [collections]);
   // Every settled sync (a new snapshot object) re-reads; a save in flight is not a change yet.
   const settled = useRef(sync);

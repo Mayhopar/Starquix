@@ -547,6 +547,9 @@ export async function moveElement(
   return result;
 }
 
+/** A component's name is matched exactly: the `<input>` inside `<Input>` is not another Input. */
+const tagFlags = (tagName: string) => (/^[A-Z]/.test(tagName) ? 'g' : 'gi');
+
 /**
  * Find the start position of a closing tag (the '<' character).
  */
@@ -556,8 +559,8 @@ function findClosingTagStart(content: string, startPos: number, tagName: string)
 
   // Escape tagName for safe regex usage
   const escapedTagName = escapeRegex(tagName);
-  const openPattern = new RegExp(`<${escapedTagName}(?:\\s|>|/)`, 'gi');
-  const closePattern = new RegExp(`</${escapedTagName}\\s*>`, 'gi');
+  const openPattern = new RegExp(`<${escapedTagName}(?:\\s|>|/)`, tagFlags(tagName));
+  const closePattern = new RegExp(`</${escapedTagName}\\s*>`, tagFlags(tagName));
 
   while (pos < content.length && depth > 0) {
     openPattern.lastIndex = pos;
@@ -742,8 +745,8 @@ function findClosingTag(content: string, startPos: number, tagName: string): num
 
   // Escape tagName for safe regex usage
   const escapedTagName = escapeRegex(tagName);
-  const openPattern = new RegExp(`<${escapedTagName}(?:\\s|>|/)`, 'gi');
-  const closePattern = new RegExp(`</${escapedTagName}\\s*>`, 'gi');
+  const openPattern = new RegExp(`<${escapedTagName}(?:\\s|>|/)`, tagFlags(tagName));
+  const closePattern = new RegExp(`</${escapedTagName}\\s*>`, tagFlags(tagName));
 
   while (pos < content.length && depth > 0) {
     openPattern.lastIndex = pos;

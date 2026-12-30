@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { planMoveLayer, moveOffsetClasses, readOffset, splitPlace, withOffset } from '../componentPageLayout';
-import { planMakeComponentFromSource, planDetachComponent } from '../componentPage';
+import { planMakeComponentFromSource } from '../componentPage';
 
 const PAGE = 'src/component-pages/Page1.astro';
 
@@ -12,6 +12,11 @@ describe('place classes', () => {
   });
   it('places a class list, keeping its own classes first', () => {
     expect(withOffset('w-4 relative left-[1px] bg-black', 20.4, 30)).toBe('w-4 bg-black absolute left-[20px] top-[30px]');
+  });
+  it('every side a layer is pinned to is its place; look-alikes are not', () => {
+    expect(splitPlace('absolute right-4 -top-2 inset-x-0 left-1/2 p-2 inset-shadow-sm inset-ring-2 md:right-8'))
+      .toEqual({ place: 'absolute right-4 -top-2 inset-x-0 left-1/2', rest: 'p-2 inset-shadow-sm inset-ring-2 md:right-8' });
+    expect(withOffset('absolute right-4 inset-y-0 w-4', 10, 20)).toBe('w-4 absolute left-[10px] top-[20px]');
   });
 });
 
@@ -40,9 +45,9 @@ describe('planMoveLayer', () => {
   });
 });
 
-describe('Make component keeps the place on the page', () => {
+describe('Create component keeps the place on the page', () => {
   const page = '---\n---\n<p class="w-[269px] h-[101px] absolute left-[40px] top-[60px]">Type here</p>\n';
-  const make = () => planMakeComponentFromSource({ pageFile: PAGE, pageSource: page, tag: 'p', existingNames: [], line: 3, column: 1 });
+  const make = () => planMakeComponentFromSource({ pageFile: PAGE, pageSource: page, existingNames: [], line: 3, column: 1 });
   it('forwards the class prop and moves the place to the usage tag', () => {
     const plan = make();
     expect(plan.files.find(f => f.file === plan.componentPath)!.afterSource)
@@ -50,17 +55,8 @@ describe('Make component keeps the place on the page', () => {
     expect(plan.files.find(f => f.file === PAGE)!.afterSource)
       .toBe("---\n// @sq-main P\nimport P from '../components/P.astro';\n---\n<P class=\"absolute left-[40px] top-[60px]\" />\n");
   });
-  it('detach returns the page bytes, place included', () => {
-    const plan = make();
-    const detached = planDetachComponent({
-      pageFile: PAGE, pageSource: plan.files.find(f => f.file === PAGE)!.afterSource!,
-      componentName: plan.componentName, componentPath: plan.componentPath,
-      componentSource: plan.files.find(f => f.file === plan.componentPath)!.afterSource!, importedElsewhere: false,
-    });
-    expect(detached.files.find(f => f.file === PAGE)!.afterSource).toBe(page);
-  });
   it('gives a root without classes a forwarded class list too', () => {
-    const plan = planMakeComponentFromSource({ pageFile: PAGE, pageSource: '---\n---\n<p>Hi</p>\n', tag: 'p', existingNames: [], line: 3, column: 1 });
+    const plan = planMakeComponentFromSource({ pageFile: PAGE, pageSource: '---\n---\n<p>Hi</p>\n', existingNames: [], line: 3, column: 1 });
     expect(plan.files.find(f => f.file === plan.componentPath)!.afterSource).toContain('<p class:list={["", className]}>Hi</p>');
   });
 });
@@ -95,4 +91,17 @@ it('accumulates scale, decimal, opposite and non-pixel offsets without conflicti
 it('re-anchors an absolute layer held by right/bottom to left/top, and keeps right/bottom beside an authored left/top', () => {
   expect(moveOffsetClasses('absolute right-4 bottom-4 bg-red-500', 5, -8, { x: 90, y: 60 })).toBe('bg-red-500 absolute left-[95px] top-[52px]');
   expect(moveOffsetClasses('absolute left-4 right-4 top-2', 5, -8, { x: 90, y: 60 })).toBe('right-4 absolute left-[21px] top-[0px]');
+});
+
+// Owner 2026-12-26: made into a component, a layer pinned right kept `right-4` inside it. A drag then set `left` outside it:
+// pinned on both sides, it stretched.
+it('a layer pinned to the right becomes a component that carries nothing of its place, and drags without stretching', () => {
+  const page = '---\n---\n<div class="relative">\n  <p class="absolute right-4 top-4 bg-red-500">Hi</p>\n</div>\n';
+  const [component, placed] = planMakeComponentFromSource({ pageFile: PAGE, pageSource: page, existingNames: [], line: 4, column: 3 }).files;
+  expect(component.afterSource).toContain('<p class:list={["bg-red-500", className]}>');
+  expect(placed.afterSource).toContain('<P class="absolute right-4 top-4" />');
+  const line = placed.afterSource!.split('\n').findIndex(l => l.includes('<P ')) + 1;
+  const [moved] = planMoveLayer({ pageFile: PAGE, pageSource: placed.afterSource!, location: { file: PAGE, line, column: 3 },
+    effectiveClasses: 'bg-red-500 absolute right-4 top-4', dx: -50, dy: 20, rendered: { x: 900, y: 16 } });
+  expect(moved.afterSource).toContain('<P class="absolute left-[850px] top-[36px]" />');
 });

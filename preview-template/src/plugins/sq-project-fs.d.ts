@@ -24,7 +24,7 @@ export const SQ_DEFAULTS_DIR: string;
 export function routeForPageFile(relFile: string): string;
 export function discoverLocalPages(dir: string): LocalPage[];
 export function importGraph(dir: string): Map<string, string[]>;
-export function findComponentUsages(dir: string, relFile: string): ComponentUsages;
+export function findComponentUsages(dir: string, relFile: string, importersOf?: Map<string, string[]>): ComponentUsages;
 export function findImagePropAt(source: string, imgIndex: number): string;
 export function writeComponentDefaultImage(dir: string, componentRel: string, imgIndex: number, asset: string | null): Promise<DefaultImageResult>;
 export function writeDefaultImageAsset(dir: string, name: string, data: Buffer): string;
@@ -96,6 +96,8 @@ export interface DiscoveredComponent {
   theme: string | null;
   /** `@name` tag: the library section a file is (or was copied from); null for the user's own files. */
   section: string | null;
+  /** Marked as deleted (`// @sq-deleted`); absent otherwise. */
+  deleted?: true;
 }
 export interface DiscoveredLayout {
   name: string;
@@ -122,6 +124,7 @@ export interface ScannedLocalComponent {
   pageTemplate: null; defaultChildren: Array<{ name: string; slotName?: string }>; contentBound: boolean;
   theme: string | null;
   section: string | null;
+  deleted?: true;
 }
 export function scanComponents(dir: string): Promise<ScannedLocalComponent[]>;
 export function scanLayouts(dir: string): Promise<DiscoveredLayout[]>;

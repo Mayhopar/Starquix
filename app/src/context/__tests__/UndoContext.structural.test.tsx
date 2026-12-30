@@ -39,6 +39,7 @@ vi.mock('@/store/EditorContext', () => ({ useEditorDoc: () => h.doc }));
 import toast from 'react-hot-toast';
 import { UndoProvider, useUndoContext } from '../UndoContext';
 import {
+  acquireStructuralWrite,
   tryAcquireStructuralWrite,
   releaseStructuralWrite,
   _resetStructuralWriteInFlightForTests,
@@ -369,6 +370,26 @@ describe('UndoContext structural entries', () => {
   // review minor (Task 10 sweep): a new gesture while a structural replay is in
   // flight clears `future` — the replay's success resolution must NOT re-add its
   // entry afterwards (stale-redo resurrection).
+  // Found by mashing ⌘Z (2026-12-26): the press that landed between a replay's end and React's next render read the
+  // old stack — it replayed the same step again ("Source changed… the step was removed") and lost the one after.
+  it('a ⌘Z pressed the moment one finishes undoes the step before it, never the same step twice', async () => {
+    await boot({ [PAGE]: '---\n---\n<main>\n</main>\n' });
+    const { result } = mount();
+    act(() => result.current.pushStructuralUndo(deleteRecord()));
+    act(() => result.current.pushStructuralUndo({ structuralOp: {
+      forward: [{ kind: 'remove', loc: { file: PAGE, line: 4, column: 3 } }],
+      inverse: [{ kind: 'restore', loc: { file: PAGE, line: 4, column: 1 }, text: '  <p>keep</p>\n' }],
+    } }));
+    let second!: Promise<unknown>;
+    await act(async () => {
+      await result.current.undo();
+      second = Promise.resolve(result.current.undo()); // nothing rendered in between
+    });
+    await act(async () => { await second; });
+    expect(result.current.canUndo).toBe(false);
+    expect(await disk()).toBe(ORIGINAL);
+  });
+
   it('a doc gesture during an in-flight undo replay kills the stale redo (generation guard)', async () => {
     await boot({ [PAGE]: DELETED });
     const { result } = mount();
@@ -469,6 +490,101 @@ describe('UndoContext structural entries', () => {
  * as well as the filesystem — ⌘Z must bring back the file bytes AND the page
  * row (with the id seeding would produce), ⇧⌘Z must re-delete both.
  */
+/** The owner, 28 December 2026: ⌘Z right after ⌥⌘B did nothing. The step was not on the stack yet. */
+describe('⌘Z while a gesture is still being saved', () => {
+  beforeEach(() => { vi.clearAllMocks(); _resetStructuralWriteInFlightForTests(); });
+  afterEach(teardown);
+
+  const OLDER = 'src/pages/about.astro';
+  const removed = (file: string): StructuralUndoRecord => ({
+    structuralOp: {
+      forward: [{ kind: 'remove', loc: { file, line: 5, column: 3 } }],
+      inverse: [{ kind: 'restore', loc: { file, line: 5, column: 1 }, text: '  <div>bye</div>\n' }],
+    },
+  });
+  /** Both files with their layer deleted; the step of the older one is on the stack. */
+  async function start() {
+    await boot({ [PAGE]: DELETED, [OLDER]: DELETED });
+    const { result } = mount();
+    act(() => result.current.pushStructuralUndo(removed(OLDER)));
+    return result;
+  }
+  const files = async () => ({ page: await disk(), older: await disk(OLDER) });
+
+  /** A gesture that holds the guard until `save` or `fail`. */
+  async function gesture(result: Awaited<ReturnType<typeof start>>) {
+    await acquireStructuralWrite();
+    return {
+      save: () => { act(() => result.current.pushStructuralUndo(removed(PAGE))); releaseStructuralWrite(); },
+      fail: () => releaseStructuralWrite(),
+    };
+  }
+
+  it('waits for it and takes back that gesture, not the step before', async () => {
+    const result = await start();
+    const { save } = await gesture(result);
+    await act(async () => { const press = result.current.undo(); await Promise.resolve(); save(); await press; });
+    expect(await files()).toEqual({ page: ORIGINAL, older: DELETED });
+    expect(result.current.canUndo).toBe(true);
+    await act(async () => { await result.current.redo(); });
+    expect(await files()).toEqual({ page: DELETED, older: DELETED });
+  });
+
+  it('with no step before it, it is not lost', async () => {
+    await boot({ [PAGE]: DELETED });
+    const { result } = mount();
+    const { save } = await gesture(result);
+    await act(async () => { const press = result.current.undo(); await Promise.resolve(); save(); await press; });
+    expect(await disk()).toBe(ORIGINAL);
+  });
+
+  it('two quick presses take back one step each', async () => {
+    const result = await start();
+    const { save } = await gesture(result);
+    await act(async () => { const presses = [result.current.undo(), result.current.undo()]; await Promise.resolve(); save(); await Promise.all(presses); });
+    expect(await files()).toEqual({ page: ORIGINAL, older: ORIGINAL });
+  });
+
+  it('a gesture still waiting its turn counts too', async () => {
+    const result = await start();
+    await acquireStructuralWrite('quiet');
+    const next = gesture(result);
+    await act(async () => { const press = result.current.undo(); releaseStructuralWrite(); (await next).save(); await press; });
+    expect(await files()).toEqual({ page: ORIGINAL, older: DELETED });
+  });
+
+  it('a gesture that failed uses the press up: the step before stays', async () => {
+    const result = await start();
+    const { fail } = await gesture(result);
+    await act(async () => { const press = result.current.undo(); await Promise.resolve(); fail(); await press; });
+    expect(await files()).toEqual({ page: DELETED, older: DELETED });
+    expect(result.current.canUndo).toBe(true);
+  });
+
+  it.each<[string, () => unknown]>([
+    ['a selection reading what can be edited', () => acquireStructuralWrite('quiet')],
+    ['background work', () => tryAcquireStructuralWrite()],
+  ])('%s is no gesture: the press takes back the step before', async (_what, hold) => {
+    const result = await start();
+    await hold();
+    await act(async () => { const press = result.current.undo(); await Promise.resolve(); releaseStructuralWrite(); await press; });
+    expect(await files()).toEqual({ page: DELETED, older: ORIGINAL });
+  });
+
+  it('nor is the undo before it: the second quick press takes back the next step', async () => {
+    const result = await start();
+    act(() => result.current.pushStructuralUndo(removed(PAGE)));
+    const open = holdAcceptanceLane();
+    await act(async () => {
+      const first = result.current.undo();
+      await Promise.resolve();
+      const second = result.current.undo();
+      await open(); await first; await second;
+    });
+    expect(await files()).toEqual({ page: ORIGINAL, older: ORIGINAL });
+  });
+});
+
 describe('UndoContext page delete/restore entries (task-148)', () => {
   const ABOUT = 'src/pages/about.astro';
   const CONTENT = '---\n---\n<html><body><main>about</main></body></html>\n';

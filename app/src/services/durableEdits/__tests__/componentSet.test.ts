@@ -20,6 +20,7 @@ vi.mock('@/utils/sqLocalBase', () => ({
 }));
 import { planBindBoolean, planBindText, readComponentProperties } from '../componentProperties';
 import { locationAt } from '../componentPageLayout';
+import { projectCoordinate } from '@/vite-plugin/source-transform-identity';
 import { planAddVariant, variantNames, variantRootNames } from '../componentSet';
 import {
   readSetProperties, readSetVariants, readUsageValues, variantCollisions, nearestVariantWithValue,
@@ -90,6 +91,19 @@ const { label = 'Hello', show = true, class:`);
     '<P class:list={classes} />', '<P class="one" class="two" />'])('refuses ambiguous first placement %s', tag => {
     expect(() => planAddVariant({ pageFile: PAGE, pageSource: tag, componentName: 'P', componentPath: COMP,
       componentSource: plain, usage: { file: PAGE, line: 1, column: 1 }, rendered })).toThrow();
+  });
+
+  it('the layers there were stay the same ones: the main, what its slot holds, and the layers of the component', () => {
+    const at = (source: string, needle: string, from = 0) => ({ ...locationAt(source, source.indexOf(needle, from)), file: '' });
+    const component = plain.replace('Type here', '<b>Type</b>'), board = page.replace(' />', '>\n  <C /><i>x</i>\n</P>');
+    const [set, frame] = planAddVariant({ pageFile: PAGE, pageSource: board, componentName: 'P', componentPath: COMP, componentSource: component, usage: { file: PAGE, line: 4, column: 1 }, rendered }).files;
+    for (const [change, before, needles] of [[set, component, ['<p ', '<b>']], [frame, board, ['<P ', '<C ', '<i>', '<p>']]] as const) for (const needle of needles)
+      expect(projectCoordinate(at(before, needle), change.identityMaps!), needle).toMatchObject({ line: at(change.afterSource!, needle).line, column: at(change.afterSource!, needle).column });
+    const next = planAddVariant({ pageFile: PAGE, pageSource: frame.afterSource!, componentName: 'P', componentPath: COMP, componentSource: set.afterSource!,
+      usage: { ...at(frame.afterSource!, '<P variant="Version1"'), file: PAGE }, rendered }).files;
+    expect(projectCoordinate(at(set.afterSource!, '<b>'), next[0].identityMaps!)).toMatchObject({ line: at(next[0].afterSource!, '<b>').line });
+    const second = '<P variant="Version2"';
+    expect(projectCoordinate(at(frame.afterSource!, second), next[1].identityMaps!)).toMatchObject({ line: at(next[1].afterSource!, second).line });
   });
 
   it('keeps the main marker when building the first frame', () => {
@@ -488,7 +502,7 @@ describe('3.3 add a property, remove a property', () => {
   it('is ONE accepted batch per gesture', async () => {
     loadProject();
     expect(await addPropertyOnSet(gestureArgs, 'theme', 'Light')).toEqual({ ok: true });
-    expect(io.accepted).toEqual([[{ file: COMP, beforeSource: TWO, afterSource: WITH_THEME }]]);
+    expect(io.accepted).toEqual([[{ file: COMP, beforeSource: TWO, afterSource: WITH_THEME, identityMaps: [expect.anything()] }]]);
     expect(await removePropertyOnSet(gestureArgs, 'size')).toEqual({ ok: true });
     expect((io.accepted[1] as Array<{ file: string }>).map(f => f.file)).toEqual([COMP, PAGE, SITE_FILE]);
   });

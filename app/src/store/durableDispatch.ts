@@ -7,8 +7,11 @@ import type { EditorCommand } from './types';
 import { commitMutationSnapshot, type MutationSnapshot } from './documentMutation';
 import { isLocalProjectId } from '@/utils/localMode';
 import { currentScannedSourceLocation, registeredSourceLocation } from '@/utils/sourceLocationKey';
-import { captureLocalWriteOrigin, isCrossFileAtOrigin, allowsCrossFileOverrideWrite } from '@/utils/localWriteScope';
+import { captureLocalWriteOrigin, isCrossFileAtOrigin, allowsCrossFileOverrideWrite, type LocalWriteOrigin } from '@/utils/localWriteScope';
 import { acceptSourceImageAttribute } from '@/services/durableEdits/sourceAttributeAcceptance';
+import { capturePropOverride, preparePropOverrides } from '@/services/durableEdits/propOverrideCommands';
+import { storeUnderKeysOfNow } from '@/services/durableEdits/shiftedChanges';
+import { recoverStaleCanvas } from '@/utils/sourceActionFeedback';
 import { SOURCE_OWNED_FIELD, sourceOwnedImageValues } from './sourceOverrideEntries';
 
 export type SessionCommand = Extract<EditorCommand, { type: 'SET_CURRENT_PAGE' | 'SET_BREAKPOINT' | 'SET_THEME_MODE' }>;
@@ -127,6 +130,14 @@ export function prepareEditorCommand(action: EditorCommand): EditorCommand {
   return frozen;
 }
 
+/** An instance picture's `src` or `alt` on a page, as the prop that carries it. */
+export function instancePicture(doc: Y.Doc, projectId: string, action: EditorCommand, origin: LocalWriteOrigin) {
+  if (action.type !== 'UPDATE_IMAGE_ATTRIBUTE' || (action.attribute !== 'src' && action.attribute !== 'alt')) return null;
+  const location = currentScannedSourceLocation(projectId, action.elementId) ?? registeredSourceLocation(doc, action.elementId, 'sourceImageAttributes');
+  const target = location && capturePropOverride(action.elementId, location, origin, action.attribute);
+  return target ? { target, value: action.value, key: action.elementId, optional: true } : null;
+}
+
 export function dispatchDurableAction(doc: Y.Doc, action: EditorCommand,
   commands: MaterializationCommand[] = [], operationId = crypto.randomUUID(),
   snapshot?: MutationSnapshot, options: { background?: boolean } = {}): Promise<AcceptedEdit> {
@@ -153,8 +164,23 @@ export function dispatchDurableAction(doc: Y.Doc, action: EditorCommand,
       });
     }
   }
-  return acceptProjectEdit(doc, { projectId, operationId, commands: structuredClone(commands), background: options.background, mutate: staged => {
+  const own = structuredClone(commands);
+  // The page prop an instance picture lives in (utils/propOverrides.ts) is written with it, so that its ⌘Z puts back
+  // the exact files. One that no prop can carry stays in the document, and hooks/useSourceImageSync.ts reports it.
+  const picture = isLocalProjectId(projectId) ? instancePicture(doc, projectId, frozen, captureLocalWriteOrigin()) : null;
+  const unshownKeys = new Set<string>();
+  return acceptProjectEdit(doc, { projectId, operationId, commands: own, background: options.background, unshownKeys, prepare: picture ? async revision => {
+    const files = await preparePropOverrides(projectId, revision, [picture]);
+    if (files?.kind !== 'file-batch') return;
+    own.push(files);
+    snapshot?.attachFiles?.(files.payload.files);
+  } : undefined, mutate: staged => {
     snapshot?.stage(staged);
+    const store = storeUnderKeysOfNow(staged, picture ? [{ key: picture.key, page: picture.target.page }] : [], unshownKeys);
     if (!applyCommand(staged, frozen)) throw new Error(`Editor action refused: ${frozen.type}`);
-  } }).then(accepted => { commitMutationSnapshot(snapshot); return accepted; });
+    store();
+  } }).then(accepted => { commitMutationSnapshot(snapshot); return accepted; }, error => {
+    if (picture) recoverStaleCanvas(error); // no caller waits for a picture
+    throw error;
+  });
 }

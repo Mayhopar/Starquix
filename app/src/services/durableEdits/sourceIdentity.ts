@@ -102,6 +102,13 @@ export function attributeIdentityMap(before: string, after: string): SourceIdent
   return structuralIdentityMap(before, after, { kind: 'import', pageFile: '', name: '', importPath: '', remove: false }, {});
 }
 
+/** For an edit that adds, takes and reorders no element: every one is still the same. A file whose elements cannot be
+ *  told apart gets no map; the edit itself does not depend on it. */
+export const withIdentityMaps = (files: readonly DurableFileChange[]): DurableFileChange[] => files.map(file => {
+  if (file.beforeSource === null || file.afterSource === null || !file.file.endsWith('.astro')) return file;
+  try { return { ...file, identityMaps: [attributeIdentityMap(file.beforeSource, file.afterSource)] }; } catch { return file; }
+});
+
 export function invertIdentityMaps(maps: SourceIdentityMap[]): SourceIdentityMap[] {
   return [...maps].reverse().map(map => ({ ...map, inverse: !map.inverse,
     beforeVersion: map.afterVersion, afterVersion: map.beforeVersion,

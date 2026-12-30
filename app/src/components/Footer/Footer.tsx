@@ -139,7 +139,7 @@ function ToolGroup<K extends string>({ tools, activeTool, onPick, title, testId 
     <div className="relative" ref={ref}>
       <FooterButton onClick={() => setOpen(o => !o)} active={!!active} title={active ? shown.title : title} testId={`${testId}-button`} icon={shown.icon} />
       {open && (
-        <FloatingPanel data-testid={`${testId}-flyout`} className="absolute bottom-full mb-1 left-0 flex flex-col gap-0.5 p-1 rounded-lg">
+        <FloatingPanel data-open-menu="" data-testid={`${testId}-flyout`} className="absolute bottom-full mb-1 left-0 flex flex-col gap-0.5 p-1 rounded-lg">
           {tools.map(t => (
             <FooterButton
               key={t.kind}

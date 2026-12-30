@@ -2,7 +2,7 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import {
   _resetClassIntentsForTests, clearIntentProject, frameUnderstandsIntents, intentOfOrigin, noteClassIntent, noteIntentAccepted,
-  registerIntentOp, releaseIntentOp, reserveIntentSeq, setFrameIntentVersion, settledIntents, unlandedIntents, planSettleMessage, dropClassIntent, notePaintedKey,
+  registerIntentOp, releaseIntentOp, reserveIntentSeq, setFrameIntentVersion, settledIntents, unlandedIntents, planSettleMessage, dropClassIntent, notePaintedKey, noteIntentCopies,
 } from '../classIntents';
 
 beforeEach(() => _resetClassIntentsForTests());
@@ -152,5 +152,28 @@ describe('painted writes and rejection', () => {
     noteClassIntent('p', entry('k', 4, Infinity, 'newer paint'), true);
     expect(dropClassIntent('p', 'k', 3).current).toBe(false);                   // a newer paint exists: the canvas stays
     expect(unlandedIntents('p', 0)).toHaveLength(1);
+  });
+});
+
+describe('copies painted along with an edit', () => {
+  const copies = (...keys: string[]) => keys.map(key => ({ key, classes: `${key}-classes` }));
+  it('are re-posted while their row is unlanded and settled with it, also after the revision is bound', () => {
+    noteClassIntent('p', entry('a', 1, Infinity), true);
+    noteIntentCopies('p', 'a', 1, copies('b', 'c'));
+    noteClassIntent('p', entry('a', 1, 7), true);   // accepted
+    expect(unlandedIntents('p', 6).map(e => [e.key, e.seq, e.classes])).toEqual([['a', 1, 'w-1'], ['b', 1, 'b-classes'], ['c', 1, 'c-classes']]);
+    expect(planSettleMessage('p', 7, 1, { posted: new Map(), lastAlive: 1 })?.settled.map(e => e.key)).toEqual(['a', 'b', 'c']);
+  });
+  it('two copies edited in a row: each key once, with the newest value', () => {
+    noteClassIntent('p', entry('a', 1, 7, 'red'), true);
+    noteIntentCopies('p', 'a', 1, [{ key: 'b', classes: 'red' }]);
+    noteClassIntent('p', entry('b', 2, 8, 'green'), true);
+    noteIntentCopies('p', 'b', 2, [{ key: 'a', classes: 'green' }]);
+    expect(unlandedIntents('p', 6).map(e => [e.key, e.seq, e.classes])).toEqual([['a', 2, 'green'], ['b', 2, 'green']]);
+  });
+  it('a late note for a paint that was replaced changes nothing', () => {
+    noteClassIntent('p', entry('a', 2, 7), true);
+    noteIntentCopies('p', 'a', 1, copies('b'));
+    expect(unlandedIntents('p', 6).map(e => e.key)).toEqual(['a']);
   });
 });

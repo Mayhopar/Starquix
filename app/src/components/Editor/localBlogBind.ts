@@ -13,10 +13,11 @@ import { captureLocalElementOrigin, type LocalWriteOrigin } from '@/utils/localW
 import { importSpecifierFor } from '@/utils/localStructural';
 import { readLocalFile, rewriteLocalFile } from '@/utils/localElementSource';
 import { settleAcceptedWrites } from '@/utils/acceptedSource';
-import { CARD_FILE, cardCopy, cardFileFor, DEFAULT_CARD, ownCardFile } from '@/utils/cardFields';
+import { CARD_FILE, cardCopy, cardFileFor, DEFAULT_CARD, isCardSource, ownCardFile } from '@/utils/cardFields';
 import { cardTagsOf, detectPostRoute, emitBlogBinding, importStatementRe, parseBlogBindings, rebaseRelativeImports, resolveImportPath, slotSpans, stampPostCards, type BlogBinding } from '@/utils/blogBinding';
 import { allCardAssignments, cardSourceOf } from '@/utils/cardTitleLock';
 import { cardEmitOptions } from '@/utils/cardAssignment';
+import { readDeletedMark, withoutDeletedMark } from '@/services/durableEdits/deletedMark';
 import type { PushStructuralUndo, StructuralOp } from '@/store/structuralUndo';
 import type { ScannedComponent } from '@/hooks/useComponentLibrary';
 import { fileLineSpan } from './localLayoutApply';
@@ -66,18 +67,31 @@ export function plainPathFor(pageFile: string): string {
  * The card a Blog bound to `collection` renders (owner 2026-10-09: "we need to
  * assign a card to a post" — the binding carries its card): the card the page
  * already renders for its posts when it belongs to that collection, else the
- * card in that collection's Assets folder (typed first; utils/cardAssignment),
- * else null (the caller creates the collection's own `WorksCard`, D1).
+ * card in that collection's Assets folder (typed first; utils/cardAssignment;
+ * never a deleted one), else null (the caller creates the collection's own `WorksCard`, D1).
  */
 export function assignedCardFor(collection: string, pageFile: string, pageSource: string, slot?: number): string | null {
   const all = allCardAssignments();
   const assigned = [...all].filter(([, a]) => a.card && a.collections.includes(collection));
+  const offered = assigned.filter(([file]) => readDeletedMark(cardSourceOf(file) ?? '') === undefined);
   // Already bound to this collection: the card it renders IS its card, whatever
   // its type line says (an imported site's cards may be typed for another
   // collection — live 2026-10-10 the quiet re-emit swapped them for a new WorksCard).
   const bound = parseBlogBindings(pageSource)[slot ?? 0]?.collection === collection;
   return renderedFiles(pageFile, pageSource, slot).find((f) => assigned.some(([a]) => a === f) || (bound && all.get(f)?.card))
-    ?? (assigned.find(([, a]) => a.typed === collection) ?? assigned[0])?.[0] ?? null;
+    ?? (offered.find(([, a]) => a.typed === collection) ?? offered[0])?.[0] ?? null;
+}
+
+/** The file of a new card for the collection. A deleted card keeps its name, so it is passed over, and so is a next name that is no card. */
+async function newCardFile(collection: string): Promise<string> {
+  const read = (file: string) => readLocalFile(file).catch(() => null);
+  const own = cardFileFor(collection);
+  const first = ownCardFile(collection, { [own]: await read(own) });
+  for (let n = 1; ; n++) {
+    const file = n === 1 ? first : first.replace(/\.astro$/, `${n}.astro`);
+    const source = await read(file);
+    if (source === null || (readDeletedMark(source) === undefined && (file === own || isCardSource(source)))) return file;
+  }
 }
 
 /** The card THAT slot renders (L21; the whole page without a slot), else null — what a quiet re-emit keeps. */
@@ -124,9 +138,7 @@ export async function bindLocalBlogSlot({ pageFile, localProjectPath, binding, p
     const href = routeCreated ? `/${binding.collection}/` : binding.collection && routes ? detectPostRoute(binding.collection, routes) : binding.href;
     // The collection's card (assignedCardFor), else D1: its own `WorksCard`.
     const assignedCard = binding.collection ? assignedCardFor(binding.collection, pageFile, before, slot) : null;
-    const cardFile = assignedCard ?? (binding.collection
-      ? ownCardFile(binding.collection, { [cardFileFor(binding.collection)]: await readLocalFile(cardFileFor(binding.collection)).catch(() => null) })
-      : CARD_FILE);
+    const cardFile = assignedCard ?? (binding.collection ? await newCardFile(binding.collection) : CARD_FILE);
     const cardSrc = assignedCard ? await cardSource(assignedCard) : null;
     const after = emitBlogBinding(rebased, { ...binding, href }, cardEmitOptions(target, cardFile, cardSrc), slot);
     if (after === null) { toast('This blog is wired by hand — edit it in Source'); return { ok: false, reason: 'custom' }; }
@@ -143,7 +155,7 @@ export async function bindLocalBlogSlot({ pageFile, localProjectPath, binding, p
     if (binding.collection && !assignedCard) {
       try {
         const blogCard = await readLocalFile(CARD_FILE).catch(() => null);
-        await rewriteLocalFile(cardFile, (existing) => existing ?? cardCopy(blogCard ?? DEFAULT_CARD, cardFile));
+        await rewriteLocalFile(cardFile, (existing) => existing ?? cardCopy(withoutDeletedMark(blogCard ?? DEFAULT_CARD), cardFile));
       } catch (err) {
         const detail = err instanceof Error ? err.message : 'the card was not written';
         toast.error(`Could not add the ${binding.collection} card — ${detail}`);

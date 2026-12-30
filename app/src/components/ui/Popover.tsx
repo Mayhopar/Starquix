@@ -244,6 +244,7 @@ function PopoverPanel({
   return createPortal(
     <div
       ref={popoverRef}
+      data-open-menu="" // the canvas shortcuts wait while it is in the page (useKeyboardShortcuts)
       className={cx('fixed bg-bg border border-stroke rounded-outer shadow-flyout overflow-hidden z-flyout', className)}
       style={{
         top: position.top,

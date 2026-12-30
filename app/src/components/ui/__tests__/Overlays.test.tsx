@@ -16,12 +16,13 @@ vi.mock('@/assets/icons', () => {
 });
 
 import { describe, it, expect } from 'vitest';
-import { render, fireEvent, screen } from '@testing-library/react';
+import { act, render, fireEvent, screen } from '@testing-library/react';
 import { useRef } from 'react';
 import { Popover } from '../Popover';
 import { Menu, MenuItem } from '../Menu';
 import { Modal } from '../Modal';
 import { Tabs } from '../Tabs';
+import { Tooltip } from '../Tooltip';
 import { SegmentedControl } from '../SegmentedControl';
 
 function ControlledHost({ open, onClose }: { open: boolean; onClose: () => void }) {
@@ -139,6 +140,34 @@ describe('ui/Popover', () => {
     const panel = screen.getByText('popover content').parentElement!.parentElement!;
     expect(panel.className).toContain('shadow-flyout');
     expect(panel.className).toContain('z-flyout');
+  });
+});
+
+// The canvas shortcuts read it: an open flyout keeps the keyboard although the focus stays on its trigger.
+describe('the mark of an open flyout', () => {
+  const marks = () => document.querySelectorAll('[data-open-menu]').length;
+
+  it.each([
+    ['Popover', <Popover key="p" trigger={<button>open</button>}>content</Popover>],
+    ['Menu', <Menu key="m" trigger={<button>open</button>}><MenuItem label="One" /></Menu>],
+  ])('%s has it in the page only while it is open', (_name, ui) => {
+    render(ui);
+    expect(marks()).toBe(0);
+    fireEvent.click(screen.getByText('open'));
+    expect(marks()).toBe(1);
+    fireEvent.click(screen.getByText('open'));
+    expect(marks()).toBe(0);
+  });
+
+  it('a tooltip has none', () => {
+    vi.useFakeTimers();
+    try {
+      render(<Tooltip content="Hint"><button>hover</button></Tooltip>);
+      fireEvent.mouseEnter(screen.getByText('hover').parentElement!);
+      act(() => { vi.advanceTimersByTime(500); });
+      expect(screen.getByRole('tooltip')).toBeInTheDocument();
+      expect(marks()).toBe(0);
+    } finally { vi.useRealTimers(); }
   });
 });
 

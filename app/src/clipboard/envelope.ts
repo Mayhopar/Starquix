@@ -1,5 +1,7 @@
 // Element-clipboard envelope: versioned JSON riding inside text/html behind a
 // data-sq-clipboard sentinel (browsers refuse custom MIME types).
+import { type RootSource, SOURCE } from './rootSource';
+
 export const CLIPBOARD_VERSION = 1;
 
 /** Plain-JSON mirror of the element fields paste re-creates (subset of ElementData). */
@@ -24,6 +26,7 @@ export interface PlainBlogSlot {
 export interface CopiedRoot {
   label: string;                                // human text for the plain-text fallback
   html: string;                                 // ALWAYS present: cleaned rendered outerHTML
+  [SOURCE]?: RootSource;                        // in memory only, never on the clipboard (rootSource.ts)
   doc?:
     | { kind: 'subtree'; elements: PlainElement[] }                       // drawn root, parents-first
     | { kind: 'instance'; element: PlainElement; blogSlot?: PlainBlogSlot | null };
@@ -66,6 +69,9 @@ export function encodeEnvelopeHtml(env: ClipboardEnvelope): string {
 }
 
 const SENTINEL_RE = /data-sq-clipboard="([A-Za-z0-9+/=]+)"/;
+
+/** The envelope's exact bytes on the clipboard, whatever the browser wraps around them. */
+export const envelopePayload = (html: string): string | null => SENTINEL_RE.exec(html)?.[1] ?? null;
 
 export function decodeEnvelopeHtml(html: string): ClipboardEnvelope | null {
   const m = SENTINEL_RE.exec(html);

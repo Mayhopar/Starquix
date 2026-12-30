@@ -10,8 +10,8 @@ import {
   predictSelectionKey,
   matchPredictedKey,
   buildLocalComponentInsert,
-  freeImportName,
 } from '../localStructural';
+import { freeImportName } from '@/services/durableEdits/templateScope';
 
 const PAGE = 'src/pages/index.astro';
 
@@ -321,6 +321,7 @@ describe('freeImportName', () => {
     expect(freeImportName(page("import { Hero as H, Card } from './lib';\nimport * as Hero from './all';"), 'Hero', '../components/Hero.astro')).toBe('Hero2');
     expect(freeImportName(page("import { Card } from './lib';"), 'Card', '../components/Card.astro')).toBe('Card2');
     expect(freeImportName(page('const Hero = 1;'), 'Hero', '../components/Hero.astro')).toBe('Hero2');
+    expect(freeImportName(page('const { Hero } = sections;'), 'Hero', '../components/Hero.astro')).toBe('Hero2');
   });
 });
 

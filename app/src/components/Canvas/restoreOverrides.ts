@@ -36,9 +36,9 @@ export interface ClassRestoreRequest {
    * The parent's registration-time classes, used only when this bridge never
    * applied an override for the key (so it captured no baseline). The bridge's
    * own capture always wins — it is the one value taken before any override
-   * touched the DOM.
+   * touched the DOM. Absent: without a capture the element is left alone.
    */
-  fallbackClasses: string;
+  fallbackClasses?: string;
   sourceLocation?: SourceLocation;
   /** The undo's intent: without it a canvas that holds the key would drop the restore (instant-edit P0b). */
   intent?: ClassIntentTag;

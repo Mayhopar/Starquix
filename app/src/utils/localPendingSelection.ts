@@ -17,7 +17,7 @@
 import { matchPredictedKey, predictSelectionKey } from './localStructural';
 import type { SourceLocation } from '@/bridge';
 import { getActiveSaveProjectGeneration, getActiveSaveProjectId } from '@/services/pendingProjectMutations';
-import { getLocalAcceptedSourceLocation, getLocalSurfaceGeneration } from './localPageSync';
+import { getLocalAcceptedSourceLocation, getLocalSurfaceGeneration, rendersSupersededSource } from './localPageSync';
 
 export interface LocalPendingSelection {
   /** Project-relative file the insert landed in. */
@@ -28,6 +28,8 @@ export interface LocalPendingSelection {
   projectGeneration?: number;
   surfaceGeneration?: number;
   sourceLocation?: SourceLocation;
+  /** Several results, or two on one line: exactly these places, the first one the primary. */
+  also?: readonly SourceLocation[];
   /** getSelectionEpoch() when the gesture began. */
   selectionEpoch?: number;
   /** An undo / redo: select exactly this key once the file rescans — or nothing (null). */
@@ -59,11 +61,12 @@ export function setLocalPendingRestore(file: string, key: string | null, sinceEp
 }
 
 /** `sinceEpoch` = getSelectionEpoch() at the gesture's start: a gesture the user
- *  re-selected past sets nothing (and never clears a newer gesture's pending). */
-export function setLocalPendingSelection(file: string, insertedLine: number, sinceEpoch?: number): void {
+ *  re-selected past sets nothing (and never clears a newer gesture's pending).
+ *  `also`: every place to select, the first included; line and column must match. */
+export function setLocalPendingSelection(file: string, insertedLine: number, sinceEpoch?: number, also?: readonly SourceLocation[]): void {
   if (sinceEpoch !== undefined && sinceEpoch !== selectionEpoch) return;
   const projectId = getActiveSaveProjectId();
-  pending = { file, predicted: predictSelectionKey(file, insertedLine), ...(sinceEpoch !== undefined ? { selectionEpoch: sinceEpoch } : {}), ...(projectId ? {
+  pending = { file, predicted: predictSelectionKey(file, insertedLine), ...(also ? { also } : {}), ...(sinceEpoch !== undefined ? { selectionEpoch: sinceEpoch } : {}), ...(projectId ? {
     projectId, projectGeneration: getActiveSaveProjectGeneration(), surfaceGeneration: getLocalSurfaceGeneration(),
     sourceLocation: getLocalAcceptedSourceLocation(projectId, file, insertedLine),
   } : {}) };
@@ -73,6 +76,13 @@ export function setLocalPendingSelection(file: string, insertedLine: number, sin
 export function peekLocalPendingSelection(): LocalPendingSelection | null {
   if (pending?.selectionEpoch !== undefined && pending.selectionEpoch !== selectionEpoch) pending = null;
   return pending;
+}
+
+/** Resolves once no gesture's result is still waiting to be selected — at most
+ *  2 s: a canvas that never refreshes must not hold the keyboard. */
+export async function localSelectionSettled(): Promise<void> {
+  const until = Date.now() + 2000;
+  do await new Promise(resolve => setTimeout(resolve, 16)); while (peekLocalPendingSelection() && Date.now() < until);
 }
 
 export function clearLocalPendingSelection(): void {
@@ -94,12 +104,40 @@ export function resolveLocalPendingMatch(
   return { key: matchPredictedKey(p.predicted, freshKeys, { exactLineOnly: true }), consumed: true };
 }
 
+/** Where `place` stands by now, or null when it is gone. */
+async function throughLaterEdits(projectId: string, place: SourceLocation, scanRevision: number): Promise<SourceLocation | null> {
+  const { resolveProjectedSourceLocation } = await import('@/services/durableEdits/sourceIdentity');
+  return resolveProjectedSourceLocation(projectId, place, place.sourceRevision, scanRevision).catch(() => null);
+}
+
 /** Resolve the accepted insertion through later edits, never through a
  * neighboring line. A component root may expose its page address as usage. */
 export async function resolveOwnedLocalPendingMatch(p: LocalPendingSelection,
   elements: Array<{ key: string; sourceLocation?: SourceLocation; usageLocation?: SourceLocation }>,
-  projectId: string | undefined, scanRevision: number): Promise<{ key: string | null; consumed: boolean }> {
+  projectId: string | undefined, scanRevision: number): Promise<{ key: string | null; others?: string[]; consumed: boolean }> {
   if (p.projectId && (p.projectId !== projectId || p.projectGeneration !== getActiveSaveProjectGeneration() || p.surfaceGeneration !== getLocalSurfaceGeneration())) return { key: null, consumed: true };
+  // The canvas still shows the file as it was before the gesture: its lines name other layers. The next scan answers.
+  // (Nothing on it is current: a refresh may leave an old stamp on one element, as on a layout's body.)
+  const shown = elements.flatMap(el => [el.sourceLocation, el.usageLocation]).filter(loc => loc?.file === p.file);
+  if (shown.length && shown.every(loc => rendersSupersededSource(projectId, loc))) return { key: null, consumed: false };
+  if (p.also) {
+    if (!shown.length) return { key: null, consumed: false };
+    const keys: string[] = [];
+    for (const place of p.also) {
+      const at = p.projectId && place.sourceVersion ? await throughLaterEdits(p.projectId, place, scanRevision) : place;
+      const isAt = (loc?: SourceLocation) => !!at && !rendersSupersededSource(projectId, loc) && loc?.file === at.file && loc.line === at.line && loc.column === at.column;
+      const own = elements.filter(el => !/#\d+$/.test(el.key));
+      // A plain layer stands there itself; a component's outermost layer, the first with that tag, stands for it.
+      const match = own.find(el => isAt(el.sourceLocation)) ?? own.find(el => isAt(el.usageLocation));
+      if (match && !keys.includes(match.key)) keys.push(match.key);
+    }
+    // A page back at earlier bytes (⌥⌘K then ⌥⌘B): an old stamp left on one element reads as the newest again,
+    // so a scan of the page in between is not all old. What was detached shows on the new page: wait for that.
+    if (!keys.length && shown.some(loc => rendersSupersededSource(projectId, loc))) return { key: null, consumed: false };
+    return { key: keys[0] ?? null, others: keys.slice(1), consumed: true };
+  }
+  // A page of components only has no key of its own: their tags show that the scan covers it.
+  if (p.exact !== undefined && shown.length) return { key: elements.some(el => el.key === p.exact) ? p.exact : null, consumed: true };
   if (!p.sourceLocation || !p.projectId) {
     const byKey = resolveLocalPendingMatch(p, elements.map(el => el.key));
     if (byKey.key || !byKey.consumed || p.exact !== undefined) return byKey;

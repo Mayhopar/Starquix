@@ -7,7 +7,7 @@
  */
 import { describe, it, expect } from 'vitest';
 import * as Y from 'yjs';
-import { selectionVariantForKey } from './selectionVariant';
+import { selectionVariantForKey, selectionVariantOf } from './selectionVariant';
 
 function docWith(entries: Record<string, Record<string, unknown>>): Y.Doc {
   const doc = new Y.Doc();
@@ -54,5 +54,25 @@ describe('selectionVariantForKey', () => {
     const doc = docWith({});
     expect(selectionVariantForKey(doc, 'el-ghost:div-0')).toBe('component');
     expect(selectionVariantForKey(doc, null)).toBe('normal');
+  });
+});
+
+/** The owner, 29 December 2026: a detached layer is a normal container, so its frame is yellow, not purple. */
+describe('selectionVariantOf: the layers of a project', () => {
+  const PAGE = 'src/pages/index.astro', CARD = 'src/components/Card.astro', LAB = 'src/component-pages/Lab.astro';
+  const frame = (key: string, openFile: string | null, layer: { tagName?: string; parentKey?: string | null; setName?: string } = {}) =>
+    selectionVariantOf(selectionVariantForKey(docWith({}), key), key, { tagName: 'div', parentKey: `${PAGE}:4:1`, ...layer }, openFile);
+
+  it.each<[string, string, string, Parameters<typeof frame>[2], string]>([
+    ['a container of the page', `${PAGE}:9:7`, PAGE, {}, 'normal'],
+    ['a copy of a component', `${CARD}:5:1~s1`, PAGE, {}, 'component'],
+    ['a layer inside that copy', `${CARD}:6:3~s1`, PAGE, { parentKey: `${CARD}:5:1~s1` }, 'component'],
+    ['a layer of a component page', `${LAB}:9:3`, LAB, { parentKey: `${LAB}:4:1` }, 'normal'],
+    ['the frame of a set', `${LAB}:9:3`, LAB, { parentKey: `${LAB}:4:1`, setName: 'Card' }, 'component'],
+    ['the component in its own view', `${CARD}:5:1`, CARD, { parentKey: null }, 'component'],
+    ['a layer inside it there', `${CARD}:6:3`, CARD, { parentKey: `${CARD}:5:1` }, 'normal'],
+    ['a slot', `${PAGE}:9:7`, PAGE, { tagName: 'slot' }, 'slot'],
+  ])('%s', (_what, key, openFile, layer, variant) => {
+    expect(frame(key, openFile, layer)).toBe(variant);
   });
 });

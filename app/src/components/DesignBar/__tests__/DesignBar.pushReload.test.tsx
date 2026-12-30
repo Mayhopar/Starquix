@@ -124,6 +124,9 @@ vi.mock('@/store/localMasterOverrides', async (orig) => {
   };
 });
 
+// Reset itself runs on real files in durableEdits/__tests__/resetAllChanges.test.ts; no project is open here.
+vi.mock('@/services/durableEdits/propOverrideCommands', async (orig) => ({ ...await orig<object>(), resetAllChanges: async () => {} }));
+
 vi.mock('@/store/instanceLifecycle', async (orig) => {
   const actual = await orig<typeof import('@/store/instanceLifecycle')>();
   return { ...actual, pushInstanceToSource: () => ({ ok: true }) };
@@ -279,12 +282,12 @@ function docInstanceDoc(): Y.Doc {
 // Push / Reset run on the menu click — no dialog (⌘Z takes them back, culture.md Law 6).
 function confirmPush() {
   fireEvent.click(screen.getByTitle('Component options'));
-  fireEvent.click(screen.getByText('Push changes to source'));
+  fireEvent.click(screen.getByText('Push changes to main component'));
 }
 
 function confirmReset() {
   fireEvent.click(screen.getByTitle('Component options'));
-  fireEvent.click(screen.getByText('Reset to master'));
+  fireEvent.click(screen.getByText('Reset all changes'));
 }
 
 let reloads = 0;
@@ -410,7 +413,7 @@ describe('local Push refreshes the canvas it is standing on', () => {
     expect(reloads).toBe(0);
   });
 
-  it('Reset re-navigates IMMEDIATELY — it writes no file, so it has no race', async () => {
+  it('Reset re-navigates right after its own write — it changes no master, so it has no race', async () => {
     h.doc = localDoc();
     h.localPath = '/Users/me/my-astro-site';
     h.selectedKey = ROOT_KEY;
@@ -419,12 +422,9 @@ describe('local Push refreshes the canvas it is standing on', () => {
 
     confirmReset();
 
-    // `handleResetLocalMaster` only deletes doc overlays (clearLocalOverrides);
-    // the master file is untouched, so the bytes the instance serves are the
-    // bare-master bytes it has been serving all along. There is nothing to wait
-    // FOR: routing Reset through the verified path would compare the page
-    // against itself, always hit the 3 s cap, and delay the one repaint the
-    // user asked for. Push is the only caller that changes a file.
+    // Reset takes values off the page's tag and clears the stored changes; the
+    // master file is untouched. The write is accepted before the re-render is
+    // asked for, so there is nothing to poll the served page for.
     await waitFor(() => expect(reloads).toBe(1));
     const probedPreview = fetchMock.mock.calls.some(
       ([url]) => typeof url === 'string' && url.startsWith('http://localhost:5199/'),

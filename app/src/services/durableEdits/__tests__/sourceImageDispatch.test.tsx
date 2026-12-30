@@ -236,3 +236,33 @@ it('composes class, image and following text intents on the same source file wit
   await flushDurableSourceWritesThrough(projectId, 2);
   expect(runtime.read(file)).toBe(original);
 });
+
+it('an instance picture and its description are one accepted edit with its files, and one step back', async () => {
+  const { writeFileSync, mkdirSync } = await import('node:fs');
+  const { join } = await import('node:path');
+  const { acceptEditorCommands } = await import('@/store/commandGesture');
+  const { noteScan } = await import('@/utils/propOverrides');
+  const card = 'src/components/Card.astro', at = `${card}:1:1~p00000000000000aa`, page = '<Card title="Hello" />\n';
+  const component = '<img src="/a.jpg" alt={Astro.props.title} />\n';
+  mkdirSync(join(runtime.root, 'src/components'), { recursive: true });
+  writeFileSync(join(runtime.root, card), component); writeFileSync(join(runtime.root, file), page);
+  noteScan([{ key: at, parentKey: null, tagName: 'img', sourceLocation: { file: card, line: 1, column: 1 }, usageLocation: { file, line: 1, column: 1 } }]);
+  release();
+  const { result } = await mount();
+  await act(async () => {
+    result.current.undo.takeSnapshot();
+    await acceptEditorCommands(result.current.doc, [
+      { type: 'UPDATE_IMAGE_ATTRIBUTE', elementId: at, attribute: 'src', value: '/b.jpg' },
+      { type: 'UPDATE_IMAGE_ATTRIBUTE', elementId: at, attribute: 'alt', value: 'Cat' },
+    ], result.current.undo.claimSnapshot());
+    await new Promise(done => setTimeout(done, 20)); await awaitAccepted(projectId);
+  });
+  expect(await rows()).toHaveLength(1);
+  await flushDurableSourceWritesThrough(projectId, 1);
+  expect(runtime.read(file)).toBe('<Card imgSrc="/b.jpg" title="Cat" />\n');
+  await act(async () => { await result.current.undo.undo(); await new Promise(done => setTimeout(done, 20)); await awaitAccepted(projectId); });
+  expect(await rows()).toHaveLength(2);
+  await flushDurableSourceWritesThrough(projectId, 2);
+  expect([runtime.read(file), runtime.read(card)]).toEqual([page, component]);
+  noteScan([]);
+});

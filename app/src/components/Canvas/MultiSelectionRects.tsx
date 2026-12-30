@@ -1,8 +1,9 @@
 // app/src/components/Canvas/MultiSelectionRects.tsx
 import { memo } from 'react';
-import { useSelectionContext, useElementGeometry, useScannedElements } from '@/context/SelectionContext';
+import { useSelectionContext, useElementGeometry, useScannedElements, type ScannedElement } from '@/context/SelectionContext';
 import { useYjsValue } from '@/store/hooks';
 import { VARIANT_BORDER } from './SelectionOverlay';
+import { getLocalScreenPageFile } from '@/utils/localPageSync';
 import { selectionVariantForKey, selectionVariantOf } from './selectionVariant';
 
 interface Props {
@@ -25,13 +26,13 @@ export const MultiSelectionRects = memo(function MultiSelectionRects({ container
   const { scannedByKey } = useScannedElements();
   if (additionalSelections.length === 0) return null;
   const keys = [...(selectedKey ? [selectedKey] : []), ...additionalSelections.map(e => e.key)];
-  return <>{keys.map(key => <AdditionalSelectionRect key={key} elementKey={key} tagName={scannedByKey.get(key)?.tagName} containerOffset={containerOffset} />)}</>;
+  return <>{keys.map(key => <AdditionalSelectionRect key={key} elementKey={key} layer={scannedByKey.get(key)} containerOffset={containerOffset} />)}</>;
 });
 
-function AdditionalSelectionRect({ elementKey, tagName, containerOffset }: Props & { elementKey: string; tagName?: string }) {
+function AdditionalSelectionRect({ elementKey, layer, containerOffset }: Props & { elementKey: string; layer?: ScannedElement }) {
   const r = useElementGeometry(elementKey);
-  // The colour this element's own selection wears (purple for components/source elements, cyan for slots…).
-  const variant = selectionVariantOf(useYjsValue(doc => selectionVariantForKey(doc, elementKey)), tagName);
+  // The colour this element's own selection wears (purple for components, cyan for slots…).
+  const variant = selectionVariantOf(useYjsValue(doc => selectionVariantForKey(doc, elementKey)), elementKey, layer, getLocalScreenPageFile());
   if (!r) return null;
   return (
     <div

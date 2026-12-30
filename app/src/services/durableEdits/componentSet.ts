@@ -15,18 +15,19 @@
  * variants, each placed by its own usage tag.
  */
 import type { SourceLocation } from '@/bridge/types';
-import type { DurableFileChange } from './types';
+import type { DurableFileChange, SourceIdentityMap } from './types';
 import { applySplices, scanTags, splitFrontmatter, type Splice } from '@/store/seo/astroScan';
+import { identityMapOf } from '@/utils/propOverrides';
+import { createSourceIdentityMap } from '@/vite-plugin/source-transform-identity';
 import { getElementSource } from '@/vite-plugin/ast-updater';
 import { isComponentFile, isComponentPageFile } from '@/utils/componentPages';
-import { locationAt, SET_GAP, readOffset, withOffset } from './componentPageLayout';
+import { CLASS_PROP, locationAt, SET_GAP, readOffset, withOffset } from './componentPageLayout';
+import { rewrite } from './componentPage';
 import { acceptFileChanges, finishAcceptedFiles } from './fileAcceptance';
 import { readProjectedSourceState } from './projectedSource';
 import { prepareSourceGesture } from './sourceGesture';
 import { VERSION_SET_MARKER, readSetProperties, readSetVariants, readUsageValues, testsText, withUnionValue } from './componentSetProperties';
 import type { MutationSnapshot } from '@/store/documentMutation';
-
-const CLASS_PROP = 'const { class: className } = Astro.props;';
 
 /** The variant names of a set's source, in file order; empty when it is not a
  *  set. With several properties a name is its values joined by ", ". */
@@ -49,8 +50,11 @@ function nextVariantName(taken: readonly string[], versioned: boolean): string {
   for (let n = 2; ; n++) if (!taken.includes(`${prefix}${n}`)) return `${prefix}${n}`;
 }
 
+/** `identityMaps`: the layers there were are still the same ones. */
+interface SetSource { source: string; added: string; identityMaps: SourceIdentityMap[] }
+
 /** A plain component's source → a set with `Version1` and one more variant. Pure. */
-function makeSetSource(componentSource: string): { source: string; added: string } {
+function makeSetSource(componentSource: string): SetSource {
   const fence = splitFrontmatter(componentSource);
   const frontmatter = fence?.code ?? '';
   const body = componentSource.slice(fence?.templateStart ?? 0);
@@ -79,12 +83,14 @@ function makeSetSource(componentSource: string): { source: string; added: string
     '}',
     "const { variant = 'Version1', class: className } = Astro.props;",
   ].join('\n');
-  return { source: `---\n${VERSION_SET_MARKER}\n${head}\n---\n{variant === 'Version1' && ${root}}\n{variant === '${added}' && ${root}}\n`, added };
+  const source = `---\n${VERSION_SET_MARKER}\n${head}\n---\n{variant === 'Version1' && ${root}}\n{variant === '${added}' && ${root}}\n`;
+  return { source, added, identityMaps: [createSourceIdentityMap(componentSource, source,
+    [{ beforeStart: componentSource.lastIndexOf(root), afterStart: source.indexOf(root, splitFrontmatter(source)!.templateStart), length: root.length }])] };
 }
 
 /** A set's source with a copy of the variant holding `from`, under a new value
  *  of its first property (`Variant2`, `Variant3`, …). Pure. */
-function addVariantSource(componentSource: string, from: Record<string, string>): { source: string; added: string } {
+function addVariantSource(componentSource: string, from: Record<string, string>): SetSource {
   const [first] = readSetProperties(componentSource);
   const variant = readSetVariants(componentSource).find(v => Object.keys(v.values).every(name => v.values[name] === from[name]));
   if (!variant) throw new Error(`This set has no variant named ${Object.values(from).join(', ')}`);
@@ -94,7 +100,8 @@ function addVariantSource(componentSource: string, from: Record<string, string>)
   const end = element.endOffset + 1;
   const values = { ...variant.values, [first.name]: added };
   const withBranch = `${componentSource.slice(0, end)}\n{${testsText(Object.entries(values))}${element.source}}${componentSource.slice(end)}`;
-  return { source: withUnionValue(withBranch, first.name, added), added };
+  const source = withUnionValue(withBranch, first.name, added);
+  return { source, added, identityMaps: [identityMapOf(componentSource, withBranch), identityMapOf(withBranch, source)] };
 }
 
 export interface AddVariantPlanInput {
@@ -178,22 +185,27 @@ export function planAddVariant(input: AddVariantPlanInput): AddVariantPlan {
     const made = makeSetSource(componentSource);
     const frame = withOffset(`w-[${Math.round(rendered.width) + SET_GAP * 2}px] h-[${Math.round(rendered.height) * 2 + SET_GAP * 3}px]`,
       x - SET_GAP, y - SET_GAP);
+    const own = framed ? copy('Version1', x, y) : copy('Version1', SET_GAP, SET_GAP);
     const text = framed
-      ? `${copy('Version1', x, y)}\n${indent}${copy(made.added, x, y + step)}`
+      ? `${own}\n${indent}${copy(made.added, x, y + step)}`
       : [
         `<div data-sq-set="${componentName}" class="${frame}">`,
-        `${indent}  ${copy('Version1', SET_GAP, SET_GAP)}`,
+        `${indent}  ${own}`,
         `${indent}  ${copy(made.added, SET_GAP, SET_GAP + step)}`,
         `${indent}</div>`,
       ].join('\n');
-    edits.push({ start: tag.start, end: span.endOffset, text });
-    const pageAfter = applySplices(pageSource, edits);
+    const board: Splice = { start: tag.start, end: span.endOffset, text };
+    const { text: pageAfter, spans, usageAt } = rewrite(pageSource, [...edits, board], board);
+    // The tag that stood there goes on as the first variant, with all its slot holds.
+    const ownAt = usageAt + text.indexOf(own), held = span.endOffset - tag.openEnd;
+    const kept = [...spans.filter(s => s.beforeStart !== tag.start), { beforeStart: tag.start, afterStart: ownAt, length: 1 },
+      { beforeStart: tag.openEnd, afterStart: ownAt + own.length - held, length: held }];
     return {
       added: made.added,
       addedUsage: addedLocation(pageAfter, made.added),
       files: [
-        { file: componentPath, beforeSource: componentSource, afterSource: made.source },
-        { file: pageFile, beforeSource: pageSource, afterSource: pageAfter },
+        { file: componentPath, beforeSource: componentSource, afterSource: made.source, identityMaps: made.identityMaps },
+        { file: pageFile, beforeSource: pageSource, afterSource: pageAfter, identityMaps: [createSourceIdentityMap(pageSource, pageAfter, kept)] },
       ],
     };
   }
@@ -202,13 +214,13 @@ export function planAddVariant(input: AddVariantPlanInput): AddVariantPlan {
   if (!from) throw new Error('This variant gets its values from code. Add the variant in the Source tab');
   const next = addVariantSource(componentSource, from);
   edits.push({ start: span.endOffset, end: span.endOffset, text: `\n${indent}${copy(next.added, x, y + step)}` });
-  const pageAfter = applySplices(pageSource, edits);
+  const { text: pageAfter, spans } = rewrite(pageSource, edits);
   return {
     added: next.added,
     addedUsage: addedLocation(pageAfter, next.added),
     files: [
-      { file: componentPath, beforeSource: componentSource, afterSource: next.source },
-      { file: pageFile, beforeSource: pageSource, afterSource: pageAfter },
+      { file: componentPath, beforeSource: componentSource, afterSource: next.source, identityMaps: next.identityMaps },
+      { file: pageFile, beforeSource: pageSource, afterSource: pageAfter, identityMaps: [createSourceIdentityMap(pageSource, pageAfter, spans)] },
     ],
   };
 }
@@ -235,7 +247,7 @@ export async function addVariantOnComponentPage(
       if (pageSource === null || componentSource === null) throw new Error('That component has no file yet');
       plan = planAddVariant({ ...args, usage: await gesture.resolve(args.usage), pageSource, componentSource });
       return plan.files;
-    }, undefined, () => {}, args.snapshot);
+    }, undefined, () => {}, args.snapshot, { shifts: 'gesture' });
     void finishAcceptedFiles(accepted);
     return { ok: true, added: plan.added, addedUsage: plan.addedUsage };
   } catch (error) {

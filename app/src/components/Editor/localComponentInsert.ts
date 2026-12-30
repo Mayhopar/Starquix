@@ -21,7 +21,6 @@ import {
   resolveInsertTarget,
   resolvePageFileAnchor,
   buildLocalComponentInsert,
-  freeImportName,
   type InsertTargetResult,
   type LocalStructuralResult,
 } from '@/utils/localStructural';
@@ -36,7 +35,11 @@ import { afterLocalPageArrives, isLocalPageInSync, LOCAL_PAGE_NOT_LOADED_REASON 
 import { prepareSourceGesture } from '@/services/durableEdits/sourceGesture';
 import { acceptFileChanges, finishAcceptedFiles, projectIdForFolder } from '@/services/durableEdits/fileAcceptance';
 import { projectedSourceFiles, readProjectedSourceState } from '@/services/durableEdits/projectedSource';
+import { planRestoreComponent } from '@/services/durableEdits/deleteComponents';
 import { isRepoMode } from '@/services/repoFlag';
+import { withOffset } from '@/services/durableEdits/componentPageLayout';
+import { freeImportName } from '@/services/durableEdits/templateScope';
+import { freeArtboardSpot, isComponentPageArtboard } from '@/utils/componentPageArtboard';
 import { getActiveSaveProjectId } from '@/services/pendingProjectMutations';
 import type { StructuralUndoRecord } from '@/store/structuralUndo';
 import type { DurableFileChange } from '@/services/durableEdits/types';
@@ -46,7 +49,7 @@ import { localFetch } from '../../utils/sqLocalBase';
 import { loadSnapshot } from '@/services/snapshotLoader';
 import { createLibraryAssets, planLibraryAssets, readProjectAssetSources, reconcileProjectComponentAssets, type AssetSource } from './libraryComponentAssets';
 import { projectIdFromPath } from '@/utils/localMode';
-import { beginInsertPlaceholder } from './insertPlaceholder';
+import { beginInsertPlaceholder, sameLoc } from './insertPlaceholder';
 
 export interface LocalInsertArgs {
   validateFiles?: (files: readonly DurableFileChange[]) => Promise<void>;
@@ -121,7 +124,7 @@ export async function insertLocalComponent(args: LocalInsertArgs): Promise<Local
       result = await prepareLocalComponentInsert(args, prepared, origin, selectionEpoch);
       if (!result.ok) throw new Error(result.reason);
       return prepared.files;
-    }, undefined, undefined, undefined, { validateFiles: args.validateFiles });
+    }, undefined, undefined, undefined, { validateFiles: args.validateFiles, shifts: 'gesture' });
     try { prepared.accepted?.(); } catch (error) { console.error('[insert accepted inverse]', error); }
     void finishAcceptedFiles(accepted).then(result => {
       if (result.status === 'materialized') prepared.materialized?.();
@@ -225,6 +228,8 @@ async function prepareLocalComponentInsert({
       // and must not collide with the other theme's `<Name>` already on the page.
       insertable = { name: fileBase(m.path), path: m.path };
     }
+    // One change per file: a deleted component coming back may put its main on the very page of this insert.
+    for (const change of dependencies) gesture.files.set(change.file, change);
 
     // Honest-toast note (adversarial review): what materialize actually did —
     // the same-name reuse substitution and the files copied into the user's
@@ -293,10 +298,7 @@ async function prepareLocalComponentInsert({
       };
     }
     const target = targetOrError;
-    if (!('pageBody' in target)) {
-      target.loc = await gesture.resolve(target.loc);
-      if (replaceTarget) replaceTarget = target.loc;
-    }
+    const into = 'pageBody' in target ? undefined : scannedElements.find(el => sameLoc(el.sourceLocation, target.loc));
 
     // The import must live in the file the tag lands in. A cross-file selection
     // (element inside a user component rendered on the page) is a valid target —
@@ -327,9 +329,13 @@ async function prepareLocalComponentInsert({
     }
     // The page may already bind this name to another file (the user's own `Hero` from ../sections/): import under a
     // free name rather than have the import writer refuse the clash.
-    const pageSource = await readProjectedSourceState(projectId, targetFile);
+    const pageSource = gesture.files.get(targetFile)?.afterSource ?? await readProjectedSourceState(projectId, targetFile);
     const importName = pageSource === null ? build.importName : freeImportName(pageSource, build.importName, build.importPath);
-    if (importName !== build.importName) build = { ...build, importName, tagMarkup: `<${importName} />` };
+    // On an artboard a component stands where it is put (Figma): it gets a free spot, so it can be dragged.
+    const spot = isComponentPageArtboard(into) ? freeArtboardSpot(scannedElements) : null;
+    const placed = spot && /\bclass\s*:\s*className\b/.test(await readProjectedSourceState(projectId, insertable.path) ?? '')
+      ? ` class="${withOffset('', spot.x, spot.y)}"` : '';
+    build = { ...build, importName, tagMarkup: `<${importName}${placed} />` };
 
     let imp: Awaited<ReturnType<typeof viteStructuralWriter.writeImport>>;
     try {
@@ -346,6 +352,7 @@ async function prepareLocalComponentInsert({
 
     // Import shifts are another identity transform. Resolve its exact version
     // and coordinate together, rather than changing the line alone.
+    // Once, from the scan: every change this gesture made to the page so far is in it.
     const insertLoc = pageBody
       ? { file: targetFile, line: 0, column: 0 }
       : await gesture.resolve(target.loc);
@@ -451,11 +458,13 @@ async function prepareLocalComponentInsert({
         throw new Error('Replacement could not be prepared');
       }
     }
-    prepared.files = [...dependencies, ...gesture.files.values()];
+    prepared.files = [...gesture.files.values()];
+    // The main of a deleted component came back on its own page: undo reaches that page too.
+    const masterWrite = prepared.files.some(change => change.identityMaps?.length && change.file !== targetFile);
     const finalResult = res;
     prepared.accepted = () => {
       setLocalPendingSelection(finalResult.file, finalResult.insertedLine, selectionEpoch);
-      pushUndo?.({ origin, structuralOp: { sourceFiles: prepared.files, forward: records.flatMap(record => record.structuralOp.forward),
+      pushUndo?.({ origin, structuralOp: { sourceFiles: prepared.files, ...(masterWrite ? { masterWrite } : {}), forward: records.flatMap(record => record.structuralOp.forward),
         inverse: [...records].reverse().flatMap(record => record.structuralOp.inverse) } });
     };
     prepared.materialized = () => {
@@ -520,6 +529,8 @@ export type MaterializeResult =
     }
   | { ok: false; reason: string };
 
+/** `collect`: the insert that places the component, whose one step takes these files along. Only that brings a deleted
+ *  component back; opening a section or changing a list that already uses it leaves the mark. */
 export async function materializeLibraryComponent(
   component: ScannedComponent | ThemeComponentTemplate,
   projectPath: string,
@@ -528,7 +539,7 @@ export async function materializeLibraryComponent(
   const files: DurableFileChange[] = [];
   let result!: MaterializeResult;
   if (collect) {
-    result = await planLibraryComponent(component, projectPath, files);
+    result = await planLibraryComponent(component, projectPath, files, true);
     if (result.ok) collect.push(...files);
   } else {
     try {
@@ -548,7 +559,7 @@ export async function materializeLibraryComponent(
 }
 
 async function planLibraryComponent(component: ScannedComponent | ThemeComponentTemplate,
-  projectPath: string, collect: DurableFileChange[]): Promise<MaterializeResult> {
+  projectPath: string, collect: DurableFileChange[], placed = false): Promise<MaterializeResult> {
   // What the project already has, by basename — collisions reuse these files.
   let existingByBase: Map<string, { path: string; html: string; theme?: string | null; section?: string | null }>;
   try {
@@ -568,6 +579,11 @@ async function planLibraryComponent(component: ScannedComponent | ThemeComponent
   } catch {
     return { ok: false, reason: MATERIALIZE_READ_FAIL };
   }
+
+  /** The project's own copy is used. Placed anew, one the user had deleted comes back, with its main. */
+  const reuse = async (file: string) => {
+    if (placed) collect.push(...await planRestoreComponent({ read: path => readProjectedSourceState(projectIdForFolder(projectPath), path) }, file));
+  };
 
   /** Files created by THIS call, in creation order (deps first). */
   const created: string[] = [];
@@ -593,7 +609,10 @@ async function planLibraryComponent(component: ScannedComponent | ThemeComponent
       return { ok: false, reason: `can't derive a component file name from "${component.name}"` };
     }
     const reused = existingByBase.get(`${name}.astro`);
-    if (reused) return { ok: true, path: reused.path, body: reused.html, reused: true, created: [] };
+    if (reused) {
+      await reuse(reused.path);
+      return { ok: true, path: reused.path, body: reused.html, reused: true, created: [] };
+    }
     if (!(await create(name, `${body}\n`))) {
       return { ok: false, reason: `could not write ${name}.astro into your project` };
     }
@@ -613,6 +632,7 @@ async function planLibraryComponent(component: ScannedComponent | ThemeComponent
   const rootReused = existingByBase.get(rootFile);
   if (rootReused) {
     try {
+      await reuse(rootReused.path);
       const assetsCreated = await reconcileProjectComponentAssets(projectPath, rootReused.path, collect);
       return { ok: true, path: rootReused.path, body: rootReused.html, reused: true, created: assetsCreated };
     } catch (error) {

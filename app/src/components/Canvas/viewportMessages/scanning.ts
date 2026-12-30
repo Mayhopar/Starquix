@@ -18,15 +18,17 @@ import {
   HYDRATE_ORIGIN,
 } from '@/store/sourceOverrideEntries';
 import {
+  forgetFileValues,
   noteFileValue,
   setFileValue,
   getObservedFileValue,
   observeScannedValue,
+  noteOwnPlace,
   pendingWriteValue,
 } from '@/services/classWriteBaseline';
 import { MAP_NAME, BASE_FIELD, type LocalOverrideKind } from '@/store/localMasterOverrides';
 import { isWrapperKey } from '@/store/keyKind';
-import { stillSettling } from '@/utils/propOverrides';
+import { isUnshown, noteShown, stillSettling } from '@/utils/propOverrides';
 import { sameTokenSet } from '@/core/classes';
 import { parseKey } from '@/store/types';
 import { migratePlacementKeys } from '@/store/placementKeyMigration';
@@ -132,16 +134,27 @@ export function handleElementsScanned(ctx: ViewportMessageContext, payload: unkn
   const projectId = ctx.env.doc.getMap('meta').get('projectId') as string | undefined;
   if (!admitLocalSourceScan(projectId, p.route ?? null, p.elements)) return;
   ctx.actions.setScannedElements(p.elements);
-  // Overrides that exist only in the editor store go into files (export/deploy carry files).
-  void import('@/services/durableEdits/propOverrideCommands')
-    .then(m => m.migrateEditorOverrides(ctx.env.doc, new Set(p.elements.map(el => el.key))))
-    .catch(error => console.warn('[overrides] editor-only overrides not written to files', error));
-  // Seamless canvas Task 1.7: a new document re-enters an edit typed before it.
-  void restoreTextDrafts(ctx, p.elements, p.route).catch(error => console.warn('[sq] draft restore failed', error));
-
   // A frame still showing bytes an accepted write replaced (Reset, undo, a value
   // set back to the master) renders the dropped override — never seed it back.
   const seedable = !p.elements.some(el => rendersSupersededSource(projectId, el.sourceLocation) || rendersSupersededSource(projectId, el.usageLocation));
+  // By file: a refresh keeps the <body> it was loaded with, and the version it had.
+  const isReplaced = (loc: ScannedElement['sourceLocation']) => loc && rendersSupersededSource(projectId, loc) ? [loc.file] : [];
+  const places = p.elements.flatMap(el => /^body$/i.test(el.tagName) ? [] : [el.sourceLocation, el.usageLocation]);
+  const revisions = new Map<string, number>();
+  for (const loc of places) if (loc?.sourceRevision !== undefined) revisions.set(loc.file, Math.min(loc.sourceRevision, revisions.get(loc.file) ?? Infinity));
+  const { shows, stores } = noteShown(projectId, revisions, new Set(places.flatMap(isReplaced)));
+  for (const file of shows.flatMap(step => step.shifted)) forgetFileValues(file);
+  /** Without the layers whose keys name others in the document by now: the scan of the page as it is follows. */
+  const named = p.elements.filter(el => !isUnshown(el.key));
+
+  /** What this scan stores because the files show it. */
+  const fromFiles = new Set<string>();
+  // Overrides that exist only in the editor store go into files (export/deploy carry files).
+  void import('@/services/durableEdits/propOverrideCommands')
+    .then(m => m.migrateEditorOverrides(ctx.env.doc, new Set(named.map(el => el.key)), fromFiles))
+    .catch(error => console.warn('[overrides] editor-only overrides not written to files', error));
+  // Seamless canvas Task 1.7: a new document re-enters an edit typed before it.
+  void restoreTextDrafts(ctx, p.elements, p.route).catch(error => console.warn('[sq] draft restore failed', error));
 
   // task-166: the scan is the only place that sees what the FILE renders for
   // an element the user has never clicked. The class writers need that to keep
@@ -173,10 +186,11 @@ export function handleElementsScanned(ctx: ViewportMessageContext, payload: unkn
   // selector in the tree, so a per-element transaction turned a 20-override
   // page into 40 full observer cascades on every iframe load.
   ctx.env.doc.transact(() => {
-    for (const el of p.elements) {
+    for (const el of named) {
       for (const [kind, scanned] of SCANNED_KINDS) {
         const now = scanned(el);
         if (now === undefined) continue; // carries nothing for this kind
+        if (kind === 'classes') noteOwnPlace(el.key, now);
 
         // ONE staleness verdict, before the branch split: the frame may be
         // serving bytes older than a write we dispatched. Believing them would
@@ -191,7 +205,10 @@ export function handleElementsScanned(ctx: ViewportMessageContext, payload: unkn
         }
 
         let override = overrideValueFor(ctx.env.doc, kind, el.key);
-        if (override === undefined && seedable && seedFileOverride(ctx.env.doc, kind, el, now, classEntry)) override = overrideValueFor(ctx.env.doc, kind, el.key);
+        if (override === undefined && (seedable || stores.some(step => step.touches(el.key))) && seedFileOverride(ctx.env.doc, kind, el, now, classEntry)) {
+          override = overrideValueFor(ctx.env.doc, kind, el.key);
+          fromFiles.add(`${kind === 'classes' ? 'class' : kind}|${el.key}`);
+        }
         if (override === undefined || override === now) {
           // The first scan to carry a key is the file speaking — nothing has
           // re-applied to it yet — so it OBSERVES even when it agrees with the
@@ -269,7 +286,7 @@ export function handleElementsScanned(ctx: ViewportMessageContext, payload: unkn
     } else {
       const el = p.elements.find(e => e.key === ctx.refs.selectedKey.current);
       const moved = linkElementAfterScan(ctx.refs.selectedKey.current, p.elements);
-      if (moved) ctx.refs.selectInContext.current(moved.key, selectOptionsFor(moved));
+      if (moved) ctx.refs.selectInContext.current(moved.key, { ...selectOptionsFor(moved), byCanvas: true });
       else if (el || p.predicted) ctx.actions.updateSelectionRect(el?.rect ?? null);
       else ctx.actions.clearSelection();
       // The selection's facts are post-scan truth too: after a write that
@@ -301,7 +318,7 @@ export function handleElementsScanned(ctx: ViewportMessageContext, payload: unkn
     const scanVersion = getLocalScanVersion();
     const generation = getLocalSurfaceGeneration();
     resolvingSelection = localPending;
-    void resolveOwnedLocalPendingMatch(localPending, p.elements, projectId, getLocalSourceScanRevision()).then(({ key, consumed }) => {
+    void resolveOwnedLocalPendingMatch(localPending, p.elements, projectId, getLocalSourceScanRevision()).then(({ key, others, consumed }) => {
       if (resolvingSelection === localPending) resolvingSelection = null;
       if (peekLocalPendingSelection() !== localPending || getLocalScanVersion() !== scanVersion || getLocalSurfaceGeneration() !== generation) return;
       if (consumed) clearLocalPendingSelection();
@@ -309,7 +326,10 @@ export function handleElementsScanned(ctx: ViewportMessageContext, payload: unkn
       // reached the scanned list: read the element there, or the box keeps its scan-time place.
       const live = (k: string) => ctx.refs.scannedElements.current?.find(el => el.key === k) ?? p.elements.find(el => el.key === k);
       const match = key ? live(key) : undefined;
-      if (match) ctx.refs.selectInContext.current(match.key, selectOptionsFor(match));
+      if (match) {
+        ctx.refs.selectInContext.current(match.key, { ...selectOptionsFor(match), byCanvas: true });
+        for (const other of others ?? []) ctx.actions.addAdditionalSelection({ key: other, elementId: null });
+      }
       // An undo / redo restore found nothing to select: its old key may name another element now (#18).
       else if (localPending.exact !== undefined) ctx.actions.clearSelection();
       // No match: the selection keeps its key; give the box that key's rect now.
@@ -325,7 +345,7 @@ export function handleElementsScanned(ctx: ViewportMessageContext, payload: unkn
     if (match) {
       // SelectionContext is the ONLY selection owner — same write the
       // pendingSelect (replace flow) block above uses.
-      ctx.refs.selectInContext.current(match.key, selectOptionsFor(match));
+      ctx.refs.selectInContext.current(match.key, { ...selectOptionsFor(match), byCanvas: true });
     }
   }
 
@@ -386,19 +406,19 @@ export function handleElementsScanned(ctx: ViewportMessageContext, payload: unkn
   // first paint after the upgrade is already correct rather than the second.
   // No-op in WC/server (nothing carries a legacyKey) and after the first scan
   // that migrates a page (idempotent).
-  migratePlacementKeys(ctx.env.doc, p.elements);
+  migratePlacementKeys(ctx.env.doc, named);
 
   // Re-apply persisted source-element text overrides. The iframe renders the
   // original source from the snapshot; Yjs sourceText is the truth (model b,
   // docs/archive/plans/2026-06-11-source-writes-dev-model-design.md). Idempotent —
   // the bridge's UPDATE_TEXT handler just sets textContent.
-  reapplySourceTextOverrides(ctx, p.elements);
-  reapplySourceClassOverrides(ctx, p.elements);
-  reapplySourceImageAttrOverrides(ctx, p.elements);
+  reapplySourceTextOverrides(ctx, named);
+  reapplySourceClassOverrides(ctx, named);
+  reapplySourceImageAttrOverrides(ctx, named);
   // AFTER the text re-apply: a stored link-markup override embeds its text,
   // and UPDATE_TEXT (textContent assignment) would wipe the <a> children the
   // markup re-apply just restored if it ran second.
-  reapplySourceLinkAttrOverrides(ctx, p.elements);
+  reapplySourceLinkAttrOverrides(ctx, named);
 }
 
 function reapplySourceTextOverrides(ctx: ViewportMessageContext, elements: ScannedElement[]): void {

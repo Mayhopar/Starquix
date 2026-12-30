@@ -15,6 +15,7 @@ vi.mock('@/store/localPushUndo', () => ({ pushLocalOverridesUndoable: vi.fn() })
 vi.mock('@/components/Canvas/reloadPreview', async (orig) => ({ ...(await orig<object>()), requestPreviewReload: vi.fn() }));
 vi.mock('@/services/durableEdits/sourceMaterialization', async (orig) => ({ ...(await orig<object>()), awaitProjectFiles: vi.fn() }));
 vi.mock('@/export/filesTruthZip', () => ({ downloadFilesTruthZip: vi.fn(), projectFilesAsArtifacts: vi.fn() }));
+vi.mock('@/hooks/useComponentLibrary', async (orig) => ({ ...(await orig<object>()), projectComponentNames: vi.fn(() => []) }));
 vi.mock('react-hot-toast', () => ({ default: Object.assign(vi.fn(), { error: vi.fn(), success: vi.fn(), loading: vi.fn() }) }));
 
 import { commitWholeLocalFile } from '@/components/Editor/localBlogBind';
@@ -26,6 +27,7 @@ import { acceptEditorCommands } from '@/store/commandGesture';
 import { resetLocalOverrides, localOverridesForPlacement } from '@/store/localMasterOverrides';
 import { pushLocalOverridesUndoable } from '@/store/localPushUndo';
 import { downloadFilesTruthZip } from '@/export/filesTruthZip';
+import { projectComponentNames } from '@/hooks/useComponentLibrary';
 import { markFilesTruth } from '@/utils/localMode';
 import { generateCommandTools } from '../commandTools';
 import { unwrapLinkSource } from '@/utils/linkSource';
@@ -151,6 +153,16 @@ describe('files-truth routing', () => {
     const r = await (generateCommandTools(ctx([el('a', 5)])) as Tools).make_component.execute({ key: 'a', name: 'Hero' });
     expect(r.success).toBe(true);
     expect(insertLocalComponent).toHaveBeenCalledWith(expect.objectContaining({ replaceKey: 'a', component: expect.objectContaining({ name: 'Hero', html: '<section>A</section>' }) }));
+  });
+
+  it('make_component never takes the name of a component marked as deleted', async () => {
+    m(readLocalElementSource).mockResolvedValue({ source: '<section>A</section>', startLine: 5, endLine: 5 });
+    m(insertLocalComponent).mockResolvedValue({ ok: true, file: 'src/components/Card2.astro', insertedLine: 5 });
+    // The agent's list has no Card; the scan still does.
+    m(projectComponentNames).mockImplementation((id: string) => id === ID ? ['Card'] : []);
+    await (generateCommandTools(ctx([el('a', 5)])) as Tools).make_component.execute({ key: 'a', name: 'Card' });
+    expect(insertLocalComponent).toHaveBeenCalledWith(expect.objectContaining({ component: expect.objectContaining({ name: 'Card2' }) }));
+    m(projectComponentNames).mockImplementation(() => []);
   });
 
   it('read_page_content / read_component_content read the files', async () => {

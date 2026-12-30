@@ -4,6 +4,7 @@ import { IMPORTED_CARD } from './fixtures/cards';
 import { FEATURED_WORK, TWO_SLOTS, WORK_CARD } from './fixtures/lists';
 import { assignCard } from '../cardSetup';
 import { assignCards, entryPropOf, planCardDelete, planCardMove, planMissingCards, setCardCollection, usageCollections } from '../cardAssignment';
+import { withDeletedMark } from '@/services/durableEdits/deletedMark';
 
 describe('setCardCollection', () => {
   it('replaces an existing CollectionEntry type in place', () => {
@@ -196,10 +197,10 @@ describe('planCardDelete — deleting a card a Blog list renders swaps the card 
   const BLOG_PAGE = `---\nimport { getCollection } from 'astro:content';\nimport BlogSlot from '../components/BlogSlot.astro';\nimport WorkCard from '../components/WorkCard.astro';\nconst posts = (await getCollection('blog'));\n---\n<BlogSlot>\n  <Fragment slot="posts">\n    {posts.map((post) => <div class="contents" data-sq-post-slug={post.slug}><WorkCard work={post} /></div>)}\n  </Fragment>\n</BlogSlot>\n`;
   const assignments = (m: Record<string, string[]>) => new Map(Object.entries(m).map(([f, c]) => [f, { card: true, collections: c, typed: c[0] ?? null, conflict: [] }]));
 
-  it('another card serving the slot collection takes its place; the card file is deleted — one batch', () => {
+  it('another card serving the slot collection takes its place; the caller deletes the card itself', () => {
     const files = { 'src/pages/index.astro': TWO_SLOTS, 'src/components/FeaturedWork.astro': typed(FEATURED_WORK, 'works'), 'src/components/WorkCard.astro': typed(WORK_CARD, 'works') };
     const w = planCardDelete(files, ['src/components/WorkCard.astro'], assignments({ 'src/components/FeaturedWork.astro': ['works'], 'src/components/WorkCard.astro': ['works'] }), () => []);
-    expect(w['src/components/WorkCard.astro']).toBeNull();
+    expect(Object.keys(w)).not.toContain('src/components/WorkCard.astro');
     expect(w['src/pages/index.astro']).not.toContain('WorkCard');
     expect(w['src/pages/index.astro'].match(/<FeaturedWork work=\{post\} \/>/g)).toHaveLength(2);
   });
@@ -207,7 +208,7 @@ describe('planCardDelete — deleting a card a Blog list renders swaps the card 
   it('the last card for that collection → the Blog\'s basic BlogCard (added from the library when missing)', () => {
     const files = { 'src/pages/blog.astro': BLOG_PAGE, 'src/components/WorkCard.astro': WORK_CARD };
     const w = planCardDelete(files, ['src/components/WorkCard.astro'], assignments({ 'src/components/WorkCard.astro': ['blog'] }), () => []);
-    expect(w['src/components/WorkCard.astro']).toBeNull();
+    expect(Object.keys(w)).not.toContain('src/components/WorkCard.astro');
     expect(w['src/pages/blog.astro']).toContain('<BlogCard post={post} />');
     expect(w['src/pages/blog.astro']).toContain("import BlogCard from '../components/BlogCard.astro';");
     expect(w['src/components/BlogCard.astro']).toContain('@name BlogCard');
@@ -216,15 +217,50 @@ describe('planCardDelete — deleting a card a Blog list renders swaps the card 
   it('two cards deleted together: one never replaces the other — both lists fall back to BlogCard, one batch', () => {
     const files = { 'src/pages/index.astro': TWO_SLOTS, 'src/components/FeaturedWork.astro': typed(FEATURED_WORK, 'works'), 'src/components/WorkCard.astro': typed(WORK_CARD, 'works') };
     const w = planCardDelete(files, ['src/components/WorkCard.astro', 'src/components/FeaturedWork.astro'], assignments({ 'src/components/FeaturedWork.astro': ['works'], 'src/components/WorkCard.astro': ['works'] }), () => []);
-    expect(w['src/components/WorkCard.astro']).toBeNull();
-    expect(w['src/components/FeaturedWork.astro']).toBeNull();
+    expect(Object.keys(w)).not.toContain('src/components/WorkCard.astro');
+    expect(Object.keys(w)).not.toContain('src/components/FeaturedWork.astro');
     expect(w['src/pages/index.astro']).not.toMatch(/WorkCard|FeaturedWork/);
     expect(w['src/pages/index.astro'].match(/<BlogCard post=\{post\} \/>/g)).toHaveLength(2);
   });
 
-  it('a card no list renders is just deleted', () => {
+  it('a list never switches to a deleted card, nor to a deleted BlogCard', () => {
+    const files = { 'src/pages/index.astro': TWO_SLOTS, 'src/components/FeaturedWork.astro': withDeletedMark(typed(FEATURED_WORK, 'works'), null),
+      'src/components/WorkCard.astro': typed(WORK_CARD, 'works'), 'src/components/BlogCard.astro': withDeletedMark(DEFAULT_CARD, null) };
+    const w = planCardDelete(files, ['src/components/WorkCard.astro'], assignments({ 'src/components/FeaturedWork.astro': ['works'], 'src/components/WorkCard.astro': ['works'] }), () => []);
+    expect(w['src/pages/index.astro']).not.toContain('<WorkCard');
+    expect(w['src/pages/index.astro'].match(/<FeaturedWork/g)).toHaveLength(1); // the list that already renders it
+    expect(w['src/pages/index.astro'].match(/<BlogCard2 post=\{post\} \/>/g)).toHaveLength(1);
+    expect(w['src/components/BlogCard2.astro']).toContain('@name BlogCard2');
+    expect(Object.keys(w)).not.toContain('src/components/BlogCard.astro');
+  });
+
+  const [mine, basic, second] = ['src/components/WorkCard.astro', 'src/components/BlogCard.astro', 'src/components/BlogCard2.astro'];
+  const lost = (files: Record<string, string>, ...cards: string[]) =>
+    planCardDelete({ 'src/pages/blog.astro': BLOG_PAGE, [mine]: WORK_CARD, [basic]: withDeletedMark(DEFAULT_CARD, null), ...files }, cards, assignments({ [mine]: ['blog'] }), () => []);
+
+  it('the next name belongs to something that is no card: it is passed over', () => {
+    const w = lost({ [second]: '<p>Mine</p>\n' }, mine);
+    expect(w['src/pages/blog.astro']).toContain('<BlogCard3 post={post} />');
+    expect(w['src/components/BlogCard3.astro']).toContain('@name BlogCard3');
+    expect(Object.keys(w)).not.toContain(second);
+  });
+
+  it('the next name is a card already: it is used as it is', () => {
+    const w = lost({ [second]: DEFAULT_CARD }, mine);
+    expect(w['src/pages/blog.astro']).toContain('<BlogCard2 post={post} />');
+    expect(w[second] ?? DEFAULT_CARD).toContain('post.data');
+    expect(Object.keys(w)).not.toContain('src/components/BlogCard3.astro');
+  });
+
+  it('the stand-in is deleted itself: the list never gets the card that goes', () => {
+    const w = lost({ 'src/pages/blog.astro': BLOG_PAGE.replaceAll('WorkCard', 'BlogCard2').replace('work={', 'post={'), [second]: DEFAULT_CARD }, second, mine);
+    expect(Object.keys(w)).not.toContain(second);
+    expect(w['src/pages/blog.astro']).toContain('<BlogCard3 post={post} />');
+  });
+
+  it('a card no list renders changes no page', () => {
     const w = planCardDelete({ 'src/components/WorkCard.astro': WORK_CARD }, ['src/components/WorkCard.astro'], assignments({}), () => []);
-    expect(w).toEqual({ 'src/components/WorkCard.astro': null });
+    expect(w).toEqual({});
   });
 });
 

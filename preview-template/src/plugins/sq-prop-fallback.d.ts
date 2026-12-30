@@ -1,5 +1,6 @@
 export function literalValue(expr: string | undefined): string | null;
 export function parseValueForm(text: string | null | undefined): { prop: string; fallback: string | undefined; literal: string | null } | null;
+export function literalFallback(text: string | null | undefined): string | null;
 export function parseMarkupForm(text: string | null | undefined): { prop: string; markup: string } | null;
 export function valueExpr(prop: string, fallback?: string): string;
 export function markupForm(prop: string, markup: string): string;

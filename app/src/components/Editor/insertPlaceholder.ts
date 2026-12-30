@@ -19,7 +19,7 @@ export const GIVE_UP_MS = 60000; // a backstop only (failures clear at once): Lo
 
 type Anchor = Pick<ShowInsertPlaceholderPayload, 'key' | 'position'>;
 
-const sameLoc = (a?: SourceLocation, b?: SourceLocation): boolean =>
+export const sameLoc = (a?: SourceLocation, b?: SourceLocation): boolean =>
   !!a && !!b && a.file === b.file && a.line === b.line && a.column === b.column;
 
 /**

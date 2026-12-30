@@ -6,7 +6,7 @@ import { PROPERTY_NAME, isReservedPropertyName } from './componentPropertyName';
 import { isHidden } from '@/core/manifest/parseManifest';
 import { maskSourceText } from '@/core/manifest/sourceText';
 import { isComponentFile } from '@/utils/componentPages';
-import { resolveImportPath } from '@/utils/blogBinding';
+import { importedNames, importTarget } from './templateScope';
 import {
   applySplices as apply, isRawText, jsStringValue, removeAttr, scanTemplate, splitFrontmatter, splitTopLevel,
   type Splice as Edit, type Tag,
@@ -20,6 +20,8 @@ import type { PropertyPlanInput, SetGestureArgs, SetPlan } from './componentSetP
 import { acceptFileChanges, finishAcceptedFiles } from './fileAcceptance';
 import { projectedSourceFiles, readProjectedSourceState } from './projectedSource';
 import { prepareSourceGesture } from './sourceGesture';
+import { withIdentityMaps } from './sourceIdentity';
+import { laneMemo } from './store';
 
 const insert = (at: number, text: string): Edit => ({ start: at, end: at, text });
 const cut = (start: number, end: number): Edit => ({ start, end, text: '' });
@@ -244,7 +246,7 @@ export function planUnbindBoolean(input: PropertyPlanInput, location: SourceLoca
 
 // Text defaults are JS strings. Detaching emits escaped Astro text, never
 // executable markup. Track an adopted empty default until its final detach.
-const textLiteral = (value: string) => escapeAstroBraces(encodeInnerHtmlEntities(value));
+export const textLiteral = (value: string) => escapeAstroBraces(encodeInnerHtmlEntities(value));
 const textName = (content: string) => /^\{\s*([A-Za-z][A-Za-z0-9]*)\s*\}$/.exec(content)?.[1] ?? null;
 function contentOf(source: string, location: SourceLocation, file?: string) {
   const layer = selected(source, location, file);
@@ -333,55 +335,6 @@ function bindingEdits(source: string, property: ComponentProperty, rename?: stri
   return edits;
 }
 
-// A detached layer no longer has the component's Astro.props in scope.
-// Keep the original file intact for other instances and resolve only the copy.
-export function inlineComponentBindings(source: string, usage: Tag): string {
-  const fields = properties(source);
-  const { head, entries, line } = header(source);
-  const unsupported = new Error('This component gets its properties from code. Detach it in the Source tab');
-  // The property list used by the panel silently skips nonliteral defaults.
-  // Detach discards the entire header, so account for every declaration first.
-  const known = new Set(fields.map(f => f.entry.start));
-  if (known.size !== fields.length || entries.some(e => !known.has(e.start) && !/^class\s*:\s*className$/.test(e.raw))) {
-    throw unsupported;
-  }
-  const declarations = fields.map(f => f.declaration);
-  if (line) {
-    const end = line.index + line[0].length;
-    declarations.push(cut(line.index, end + (head[end] === ';' ? 1 : 0)));
-  }
-  if (head) {
-    const remaining = splitFrontmatter(apply(head, declarations))?.code
-      .replace(/^[ \t]*\/\/ @sq-(?:props(?: standalone)?|text-default)\r?$/gm, '').trim();
-    if (remaining === undefined || (remaining && !/^interface\s+Props\s*\{\s*(?:class\??:\s*string;\s*)?\}$/.test(remaining))) {
-      throw unsupported;
-    }
-  }
-
-  const names = new Set(fields.map(f => f.property.name));
-  if (!usage.selfClosing || new Set(usage.attrs.map(a => a.name)).size !== usage.attrs.length
-    || usage.attrs.some(a => a.name === 'class' ? a.kind !== 'quoted' : !names.has(a.name))) throw unsupported;
-  const edits = fields.flatMap(({ property }) => {
-    const attr = usage.attrs.find(a => a.name === property.name);
-    let value: string | boolean | null = property.defaultValue;
-    if (attr) {
-      if (attr.kind === 'quoted') value = new TextNode(attr.value).text;
-      else if (attr.kind === 'empty') value = true;
-      else if (attr.kind === 'expression') {
-        const expression = attr.value.trim();
-        value = /^(true|false)$/.test(expression) ? expression === 'true' : jsStringValue(expression);
-      } else throw unsupported;
-    }
-    if (typeof value !== typeof property.defaultValue) throw unsupported;
-    if (property.kind === 'text' && typeof value === 'string') {
-      return bindingEdits(source, { ...property, defaultValue: value });
-    }
-    // A false guard must stay hidden even after the declaration is gone.
-    return bindingEdits(source, property, value === false ? 'false' : undefined);
-  });
-  return apply(source, edits);
-}
-
 /** A path may be used by a second alias, side-effect import, dynamic import
  * or query even if there is no corresponding component tag. Err on the side
  * of retaining a file for an ambiguous path in the page or projected edits. */
@@ -393,23 +346,11 @@ export function mayReferenceComponent(source: string, component: string) {
   return false;
 }
 
-/** Identify editable default bindings in Astro frontmatter. Mask comments
- * without shifting offsets and reject matches inside strings or examples.
- * Leave mixed declarations intact so editUsages refuses the whole edit. */
-export function componentBindings(source: string, file: string, component: string) {
-  const fm = splitFrontmatter(source);
-  if (!fm) return [];
-  const code = maskSourceText(fm.code, true);
-  const bindings = [];
-  for (const m of maskSourceText(fm.code).matchAll(/\bimport\s+([\w$]+)\s+from\s*(['"])([^'"\r\n]+)\2/g)) {
-    if (!code.startsWith('import', m.index)) continue;
-    const spec = m[3];
-    const path = spec.startsWith('.') ? resolveImportPath(file, spec) : spec.replace(/^[@~]\//, 'src/').replace(/^\//, '');
-    if (path !== component) continue;
-    const start = fm.codeStart + m.index!;
-    bindings.push({ name: m[1], start, end: start + m[0].length });
-  }
-  return bindings;
+/** Identify editable default bindings in Astro frontmatter. Leave mixed
+ * declarations intact so editUsages refuses the whole edit. */
+function componentBindings(source: string, file: string, component: string) {
+  return importedNames(source).filter(i => i.only && i.clause === i.name && importTarget(file, i.spec) === component)
+    .map(i => ({ name: i.name, ...i.statement }));
 }
 
 function editUsages(source: string, file: string, component: string, name: string, rename?: string) {
@@ -511,7 +452,7 @@ export async function componentImporters(projectPath: string, file: string): Pro
 
 /** Called inside the acceptance slot, where pending writes overlay disk. */
 export async function projectedComponentImporters({ projectId, projectPath, componentPath }: SetGestureArgs) {
-  const files = new Set(await componentImporters(projectPath, componentPath));
+  const files = new Set(await laneMemo(projectId, `importers:${componentPath}`, () => componentImporters(projectPath, componentPath)));
   for (const { file, afterSource, encoding } of projectedSourceFiles(projectId)) {
     if (afterSource === null) files.delete(file);
     else if (/\.(astro|mdx?|[cm]?[jt]sx?|vue|svelte)$/i.test(file)) {
@@ -538,8 +479,8 @@ async function run(args: SetGestureArgs, includeUsages: boolean, planner: (input
       const importers = includeUsages ? await readImporters(args) : [];
       const result = await planner({ componentPath, componentSource: source, importers });
       if (result.reason) throw new Error(result.reason);
-      return result.files;
-    }, undefined, () => {}, snapshot);
+      return withIdentityMaps(result.files);
+    }, undefined, () => {}, snapshot, { shifts: 'gesture' });
     void finishAcceptedFiles(accepted);
     return { ok: true };
   } catch (error) {

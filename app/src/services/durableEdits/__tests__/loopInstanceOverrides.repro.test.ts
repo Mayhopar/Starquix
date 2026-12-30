@@ -2,13 +2,11 @@
  * REPRO (investigation 2026-11-23, docs/plans/instance-override-architecture.md):
  * one usage tag that renders several copies (a `.map` loop — the blog list).
  *
- * `sharedChain` (utils/propOverrides.ts) makes `capturePropOverride` refuse a
- * loop usage: "one usage tag cannot carry a per-copy value". The refusal also
- * runs inside Reset and Push (`dropPropOverrides` → `captureForKey`), so for a
- * loop they drop NOTHING from the page — and the props the editor wrote while
- * the usage still rendered ONE copy stay in the page file and keep beating the
- * master. The editor entries are cleared anyway, so the editor reports a clean
- * instance while the canvas renders the override.
+ * One usage tag cannot carry a per-copy value, so SETTING one on it is refused
+ * (`sharedChain`, `capturePropOverride`). DROPPING one is not: Reset and Push
+ * take the value off the tag, once, for every copy. Until 2026-12-28 they
+ * skipped such a tag, cleared the editor's entries, and the value stayed in the
+ * page and kept beating the master.
  *
  * `it.fails` = the assertion states the DESIRED behaviour and fails today.
  * Harness: the in-memory file system of propOverrideMigration.test.ts.
@@ -19,6 +17,7 @@ import * as Y from 'yjs';
 const files: Record<string, string> = {};
 vi.mock('@/services/pendingProjectMutations', async (orig) => ({ ...(await orig<object>()), getActiveSaveProjectId: () => 'browser_p' }));
 vi.mock('@/utils/localWriteScope', async (orig) => ({ ...(await orig<object>()), captureLocalWriteOrigin: () => ({ armed: true, pageFile: 'src/pages/blog.astro' }) }));
+vi.mock('@/utils/propOverrides', async (orig) => { const real = await orig<typeof import('@/utils/propOverrides')>(); return { ...real, planOverride: vi.fn(real.planOverride) }; });
 vi.mock('../projectedSource', () => ({
   readProjectedSourceState: async (_p: string, f: string) => files[f] ?? null,
   withProjectedSource: async (_p: string, _r: number, run: () => Promise<unknown>) => run(),
@@ -34,7 +33,7 @@ const writeClassUpdate = vi.fn();
 vi.mock('@/services/ViteClassWriter', () => ({ viteClassWriter: { writeClassUpdate: (...a: unknown[]) => writeClassUpdate(...a) } }));
 
 import { migrateEditorOverrides, capturePropOverride } from '../propOverrideCommands';
-import { noteScan } from '@/utils/propOverrides';
+import { noteScan, planOverride } from '@/utils/propOverrides';
 import { applyCommand } from '@/store/commands';
 import { handleElementsScanned } from '@/components/Canvas/viewportMessages/scanning';
 import { makeFakeCtx, makeFakeIframe } from '@/components/Canvas/viewportMessages/__tests__/fakeContext';
@@ -88,26 +87,39 @@ beforeEach(() => { for (const f of Object.keys(files)) delete files[f]; localSto
 afterEach(() => { resetClassWriteBaselines(); _resetLocalPageSyncForTests(); });
 
 describe('REPRO: a loop usage (one tag, N copies) — Reset / Push / edit', () => {
-  it.fails('Reset removes the page prop that was written while the usage rendered one copy', async () => {
+  it('Reset removes the page prop that was written while the usage rendered one copy', async () => {
     const card = 'src/components/CardReset.astro';
     const t = await editedWithOneCopyThenGrownToFour(card);
     const entries = localOverridesForPlacement(t.doc, card, P);
     expect(entries.length).toBeGreaterThan(0); // `*` is lit, Reset is offered
     await resetLocalOverrides(t.doc, entries);
     expect(localOverridesForPlacement(t.doc, card, P)).toEqual([]); // the editor reports a clean instance…
-    expect(files[PAGE]).toBe(WITHOUT_PROP); // …DESIRED: and the page stopped passing the prop. Today it still does.
+    expect(files[PAGE]).toBe(WITHOUT_PROP); // …and the page stopped passing the prop.
   });
 
-  it.fails('after Reset, an instance that still renders an override is still reported as overridden', async () => {
+  it('after Reset, an instance that still renders an override is still reported as overridden', async () => {
     const card = 'src/components/CardSettle.astro';
     const t = await editedWithOneCopyThenGrownToFour(card);
     await resetLocalOverrides(t.doc, localOverridesForPlacement(t.doc, card, P));
-    // The prop was not dropped, so every later scan renders the override again.
+    // Late scans of the not-yet-reloaded canvas still render the override: they must not bring it back.
     for (let i = 0; i < 3; i++) handleElementsScanned(t.ctx, { elements: t.four });
     const stillInFiles = files[PAGE].includes('h2Class=');
     const editorKnows = localOverridesForPlacement(t.doc, card, P).length > 0;
-    // DESIRED: files and editor agree. Today: the prop is in the file, the editor holds nothing (`*` dark, Reset/Push gone).
+    expect(stillInFiles).toBe(false);
     expect(stillInFiles).toBe(editorKnows);
+  });
+
+  it('four copies with four stored entries of one layer and kind plan one change, and no entry is left', async () => {
+    const card = 'src/components/CardOnce.astro';
+    const t = await editedWithOneCopyThenGrownToFour(card);
+    for (let copy = 0; copy < 4; copy++) t.edit(copy, OVERRIDE);
+    const entries = localOverridesForPlacement(t.doc, card, P);
+    expect(entries.map(e => e.key)).toEqual([0, 1, 2, 3].map(t.key));
+    vi.mocked(planOverride).mockClear();
+    await resetLocalOverrides(t.doc, entries);
+    expect(planOverride).toHaveBeenCalledTimes(1);
+    expect(files[PAGE]).toBe(WITHOUT_PROP);
+    expect(localOverridesForPlacement(t.doc, card, P)).toEqual([]);
   });
 
   const pushWritesMaster = () => writeClassUpdate.mockImplementation(async (loc: { file: string }, classes: string) => {
@@ -115,14 +127,27 @@ describe('REPRO: a loop usage (one tag, N copies) — Reset / Push / edit', () =
     return true;
   });
 
-  it.fails('Push bakes the value into the master AND removes the page prop', async () => {
+  it('Push bakes the value into the master AND removes the page prop', async () => {
     const card = 'src/components/CardPush.astro';
     const t = await editedWithOneCopyThenGrownToFour(card);
     pushWritesMaster();
     const result = await pushLocalOverridesToMaster(t.doc, card, P);
     expect(result.failed).toBe(0);
     expect(files[card]).toBe('<h2 class={Astro.props.h2Class ?? "text-xl italic"}>Card title</h2>\n');
-    expect(files[PAGE]).toBe(WITHOUT_PROP); // DESIRED. Today the prop stays and keeps beating whatever the master says next.
+    expect(files[PAGE]).toBe(WITHOUT_PROP); // else it keeps beating whatever the master says next
+  });
+
+  it('Push keeps the value each row passes: the cards do not all turn into the last one', async () => {
+    const card = 'src/components/CardRows.astro';
+    const t = arrange(card);
+    files[card] = '<h2 class={Astro.props.h2Class ?? "text-xl"}>Card title</h2>\n';
+    files[PAGE] = `${LOOP}<Card h2Class={post.look} />)}\n`;
+    const rows = t.scan(2, MASTER, MASTER).map((e, i) => ({ ...e, classes: `text-xl row-${i}` }));
+    noteScan(rows);
+    handleElementsScanned(t.ctx, { elements: rows });
+    pushWritesMaster();
+    expect((await pushLocalOverridesToMaster(t.doc, card, P)).pushed).toBe(2);
+    expect(files[PAGE]).toBe(`${LOOP}<Card h2Class={post.look} />)}\n`);
   });
 
   it.fails('Push writes one source element once, not once per rendered copy', async () => {

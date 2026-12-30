@@ -22,6 +22,7 @@ import 'fake-indexeddb/auto'; // before any module that constructs the Dexie db
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
+import * as Y from 'yjs';
 import type { ScannedElement } from '@/context/SelectionContext';
 
 /** Per-test fault injection for the pure structural transform. */
@@ -46,6 +47,12 @@ import toast from 'react-hot-toast';
 import { insertLocalComponent, materializeLibraryComponent } from '../localComponentInsert';
 import { clearSnapshotCache } from '@/services/snapshotLoader';
 import { listUnmaterialized } from '@/services/durableEdits/store';
+import { emitBlogBinding, parseBlogBindings, UNBOUND } from '@/utils/blogBinding';
+import { DEFAULT_CARD } from '@/utils/cardFields';
+import { bindLocalBlogSlot } from '../localBlogBind';
+import { withDeletedMark } from '@/services/durableEdits/deletedMark';
+import { acceptStructuralReplay } from '@/services/durableEdits/structuralReplayAcceptance';
+import type { StructuralUndoRecord } from '@/store/structuralUndo';
 import type { UsageTargetNode } from '@/utils/localUsageTarget';
 import bundledSnapshot from '../../../../public/astro-snapshot.json';
 import { openDurableInsertProject, type DurableInsertProject } from './localInsertDurableHarness';
@@ -640,5 +647,126 @@ describe('repo mode — library inserts beside the user\'s own components', () =
     expect(page).toContain("import CTA from '../sections/CTA.astro';");
     expect(page).toContain("import CTA2 from '../components/CTA.astro';");
     expect(page).toContain('<CTA2 />');
+  });
+});
+
+describe('inserting a library section the user had deleted brings it back (2026-12-26 design, part 1)', () => {
+  const CTA = 'src/components/CTA.astro', LAB = 'src/component-pages/Lab.astro';
+  const cta = '---\nconst { class: className } = Astro.props;\n---\n<section class:list={["cta", className]}>Mine</section>\n';
+  const MAIN = '<CTA class="absolute left-[80px] top-[60px]" />';
+  const lab = (imports: string, ...layers: string[]) => `---\n${imports}---\n<div class="relative w-full min-h-screen">\n${layers.map(l => `  ${l}\n`).join('')}</div>\n`;
+  const HELD = "import CTA from '../components/CTA.astro';\n// @sq-main CTA\n";
+  const TEXT = '<p class="absolute">Text</p>';
+  const emptied = lab('', TEXT);
+  const marked = withDeletedMark(cta, { page: LAB, markup: MAIN });
+  const builtIn = { ...heroComponent, name: 'CTA', path: 'library/CTA.astro', source: 'built-in' as const };
+
+  /** One batch, no file twice; one undo returns every file, one redo brings it all again. */
+  async function expectOneStep(before: Record<string, string>, after: Record<string, string>, pushUndo: ReturnType<typeof vi.fn>) {
+    const disk = async () => { await project.flush(); return Object.fromEntries(Object.keys(before).map(f => [f, project.read(f)])); };
+    expect(await disk()).toEqual(after);
+    expect(pushUndo).toHaveBeenCalledTimes(1);
+    const { origin, structuralOp } = pushUndo.mock.calls[0][0] as StructuralUndoRecord;
+    const batch = structuralOp.sourceFiles!.map(f => f.file);
+    expect(new Set(batch).size).toBe(batch.length);
+    const doc = new Y.Doc(); doc.getMap('meta').set('projectId', project.projectId);
+    const replay = (direction: 'before' | 'after') =>
+      acceptStructuralReplay(doc, [], structuralOp.sourceFiles, direction, structuralOp.sourceSteps, structuralOp.masterWrite, origin);
+    await replay('before');
+    expect(await disk()).toEqual(before);
+    await replay('after');
+    expect(await disk()).toEqual(after);
+    doc.destroy();
+  }
+
+  it('T6.1 one batch takes the mark off, puts the main back and places the instance; one undo returns all', async () => {
+    await project.close();
+    const before = { [PAGE]: PAGE_SRC, [CTA]: marked, [LAB]: emptied };
+    await open(before);
+    const pushUndo = vi.fn();
+    const r = await insertLocalComponent({
+      component: builtIn, selection: null, scannedElements: [], pageFile: PAGE, localProjectPath: project.folder, pushUndo,
+    });
+    expect(r.ok).toBe(true);
+    expect(await acceptedBatches()).toBe(1);
+    await expectOneStep(before, {
+      [PAGE]: PAGE_SRC.replace("---\n", "---\nimport CTA from '../components/CTA.astro';\n").replace('</main>', '  <CTA />\n</main>'),
+      [CTA]: cta, [LAB]: lab(HELD, TEXT, MAIN),
+    }, pushUndo);
+  });
+
+  it('T6.1 a theme template whose file is marked: the same', async () => {
+    await project.close();
+    const FANCY = 'src/components/FancyHero.astro', body = '<section class="fancy">Mine</section>\n';
+    const before = { [PAGE]: PAGE_SRC, [FANCY]: withDeletedMark(body, null) };
+    await open(before);
+    const pushUndo = vi.fn();
+    const r = await insertLocalComponent({
+      component: { id: 't1', name: 'Fancy Hero', category: 'Hero', image: '', html: '<section class="fancy"></section>', themeId: 'th', componentPath: 'x' },
+      selection: null, scannedElements: [], pageFile: PAGE, localProjectPath: project.folder, pushUndo,
+    });
+    expect(r.ok).toBe(true);
+    expect(await acceptedBatches()).toBe(1);
+    await expectOneStep(before, {
+      [PAGE]: PAGE_SRC.replace("---\n", "---\nimport FancyHero from '../components/FancyHero.astro';\n").replace('</main>', '  <FancyHero />\n</main>'),
+      [FANCY]: body,
+    }, pushUndo);
+  });
+
+  it('T6.1 the main belongs on the page being inserted into: both land in one change of that page', async () => {
+    await project.close();
+    const before = { [PAGE]: PAGE_SRC, [CTA]: marked, [LAB]: emptied };
+    project = await openDurableInsertProject(before, LAB);
+    const text = el({ key: `${LAB}:4:3`, tagName: 'p', sourceLocation: { file: LAB, line: 4, column: 3 } });
+    const pushUndo = vi.fn();
+    // Replace goes through every coordinate of the page: after the text, then the text away.
+    const r = await insertLocalComponent({
+      component: builtIn, selection: text, scannedElements: [text], pageFile: LAB, localProjectPath: project.folder, replaceKey: text.key, pushUndo,
+    });
+    expect(r).toEqual({ ok: true, file: LAB, insertedLine: 6 });
+    expect(await acceptedBatches()).toBe(1);
+    await expectOneStep(before, { [PAGE]: PAGE_SRC, [CTA]: cta, [LAB]: lab(HELD, '<CTA />', MAIN) }, pushUndo);
+  });
+
+  it('changing a setting of a list that uses a deleted pagination part leaves that part deleted', async () => {
+    await project.close();
+    const NAME = 'BlogPaginationLoadMore', MORE = `src/components/${NAME}.astro`, more = '<button>More</button>\n';
+    const binding = { ...UNBOUND, collection: 'works', pagination: { kind: 'load-more' as const, pageSize: 3 } };
+    const bound = emitBlogBinding("---\nimport BlogSlot from '../components/BlogSlot.astro';\n---\n<BlogSlot />\n", binding, { cardImport: '../components/WorksCard.astro' })!;
+    expect(bound).toContain(`import ${NAME} from`);
+    const before: Record<string, string> = { [PAGE]: bound, 'src/components/BlogSlot.astro': '<div><slot name="posts" /></div>\n', 'src/components/WorksCard.astro': DEFAULT_CARD,
+      [LAB]: emptied, [MORE]: withDeletedMark(more, { page: LAB, markup: `<${NAME} class="absolute" />` }),
+      'src/pages/works/[slug].astro': "---\nimport { getCollection } from 'astro:content';\nexport async function getStaticPaths() { return (await getCollection('works')).map(post => ({ params: { slug: post.slug } })); }\n---\n<p />\n" };
+    await open(before);
+    const pushUndo = vi.fn();
+    expect(await bindLocalBlogSlot({ pageFile: PAGE, localProjectPath: project.folder, binding: { ...parseBlogBindings(bound)[0], limit: 5 }, pushUndo,
+      chromeComponent: { ...builtIn, name: NAME, path: `library/${NAME}.astro` } })).toEqual({ ok: true });
+    const page = await onDisk();
+    expect(parseBlogBindings(page)[0].limit).toBe(5);
+    expect(project.read(MORE)).toBe(before[MORE]);
+    expect(project.read(LAB)).toBe(emptied);
+    expect(pushUndo).toHaveBeenCalledTimes(1);
+  });
+
+  it('opening the library section only shows the project\'s copy: it stays deleted', async () => {
+    await project.close();
+    await open({ [CTA]: marked, [LAB]: emptied });
+    expect(await materializeLibraryComponent(builtIn, project.folder)).toMatchObject({ ok: true, path: CTA, reused: true });
+    await project.flush();
+    expect(project.read(CTA)).toBe(marked);
+    expect(project.read(LAB)).toBe(emptied);
+  });
+
+  it('a marked part another section only reuses stays marked', async () => {
+    await project.close();
+    const NAV = 'src/components/GlobalNav.astro', nav = withDeletedMark('<nav>mine</nav>\n', null);
+    await open({ [NAV]: nav });
+    librarySources['library/Header.astro'] = "---\nimport GlobalNav from './navigation/GlobalNav.astro';\n---\n<header><GlobalNav /></header>\n";
+    const r = await insertLocalComponent({
+      component: { ...builtIn, name: 'Header', path: 'library/Header.astro' }, selection: null, scannedElements: [], pageFile: PAGE, localProjectPath: project.folder,
+    });
+    expect(r.ok).toBe(true);
+    await onDisk();
+    expect(project.read(NAV)).toBe(nav);
   });
 });

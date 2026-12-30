@@ -235,28 +235,29 @@ export function clearLocalOverrides(doc: Y.Doc, entries: LocalMasterOverride[], 
  * The override also lives in files as a page prop (utils/propOverrides.ts):
  * Push and Reset drop it there, awaited, so the canvas reload after them shows
  * the files' final state and the caller's undo step can carry the bytes.
- * Never throws — a drop that fails leaves the prop, which the next scan
- * re-seeds as an override (visible, Reset-able), never a silent divergence.
+ * A drop that fails leaves the prop and throws; a later scan may store it again.
  */
-async function dropFileOverrides(entries: LocalMasterOverride[]): Promise<DurableFileChange[]> {
-  if (!entries.length) return [];
+async function droppingFromFiles<T>(entries: LocalMasterOverride[], drop: (commands: typeof import('@/services/durableEdits/propOverrideCommands')) => Promise<T>): Promise<T> {
   settleOverrides(entries);
   try {
-    const { dropPropOverrides } = await import('@/services/durableEdits/propOverrideCommands');
-    return await dropPropOverrides(entries);
+    return await drop(await import('@/services/durableEdits/propOverrideCommands'));
   } catch (error) {
     settleOverrides(entries, false); // the prop stayed: the next scan re-seeds it, visible and Reset-able
-    console.error('[overrides] page prop not dropped', error);
-    return [];
+    throw error;
   }
 }
 
-/** Reset: the page stops passing the props, then the editor entries go —
- *  one undo step (`claim`, the caller's claimed snapshot) carrying the files. */
+/** Reset: the page stops passing the props, then the editor entries go, with those of every
+ *  other layer that showed the same value, but not a description the tag keeps — one undo step (`claim`, the caller's claimed
+ *  snapshot) carrying the files.
+ *  Throws when the page cannot be written: the entries stay, the caller says so. */
 export async function resetLocalOverrides(doc: Y.Doc, entries: LocalMasterOverride[],
   claim?: { attachFiles?(files: DurableFileChange[]): void; commit(): void }): Promise<void> {
-  const files = await dropFileOverrides(entries);
-  clearLocalOverrides(doc, entries, 'user');
+  const files = !entries.length ? [] : await droppingFromFiles(entries, async ({ dropForReset, clearShown }) => {
+    const { files, cleared } = await dropForReset(doc, entries);
+    doc.transact(() => clearShown(doc, cleared, clearLocalOverrides), 'user');
+    return files;
+  });
   if (!claim) return;
   if (files.length) claim.attachFiles?.(files);
   claim.commit();
@@ -398,7 +399,11 @@ export async function pushLocalOverridesToMaster(
     if (ok) done.push(entry);
     else failed += 1;
   }
-  const droppedFiles = await dropFileOverrides(done);
+  // What Push wrote is in the component already: a prop that stays is stored again by the next scan (visible, Reset-able).
+  const droppedFiles = await droppingFromFiles(done, m => m.dropPropOverrides(done)).catch((error: unknown): DurableFileChange[] => {
+    console.error('[overrides] page prop not dropped', error);
+    return [];
+  });
   clearLocalOverrides(doc, [...done, ...supersededMasterOverrides(doc, file, placement, done)]);
   return { pushed: done.length, failed, values: done.flatMap(overrideValues), reasons, landedKeys: done.map(e => e.key), droppedFiles };
 }
