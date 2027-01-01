@@ -2,7 +2,9 @@
 // callers serialize ops through the project's lane (projects.serial).
 import fs from 'node:fs';
 import fsp from 'node:fs/promises';
+import os from 'node:os';
 import path from 'node:path';
+import { exec } from 'dugite';
 import git from 'isomorphic-git';
 // `node_modules` without a slash: projects symlink it to the app's shared runtime deps, and a
 // dir-only pattern would not match the symlink. Astro's cache and macOS's .DS_Store rewrite themselves: kept in a
@@ -18,6 +20,28 @@ const INTO = 'sq-into';
 const INTO_REF = 'refs/sq/into';
 /** Errors carry a `code` the IPC layer forwards (`<code>: <message>`). */
 const fail = (code, message) => Object.assign(new Error(message), { code });
+
+// Windows' certificate store, as dugite's own system config asks (GIT_CONFIG_NOSYSTEM hides that file).
+const TLS = process.platform === 'win32' ? ['-c', 'http.sslBackend=schannel'] : [];
+/** Network reads (fetch, ls-remote) run the real git bundled by dugite, never isomorphic-git: 1.43 drops a REF_DELTA
+ *  whose base comes later in the pack and stores thin packs as they come; GitHub sends both, and both leave a history
+ *  some object of which no git can read (docs/decisions.md, "Why Two Git Engines?"). Push stays isomorphic-git. The
+ *  user's own git config and credential helpers never take part; the GitHub token (onAuth) goes to github.com only,
+ *  through env config (never argv). Errors carry the codes isomorphic-git's did (ops.encodeError). */
+async function netGit(dir, onAuth, args, ref) {
+  const env = { GIT_TERMINAL_PROMPT: '0', GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: os.devNull, LC_ALL: 'C' };
+  const auth = onAuth && await onAuth();
+  if (auth?.username) Object.assign(env, { GIT_CONFIG_COUNT: '1', GIT_CONFIG_KEY_0: 'http.https://github.com/.extraHeader',
+    GIT_CONFIG_VALUE_0: `Authorization: Basic ${Buffer.from(`${auth.username}:${auth.password ?? ''}`).toString('base64')}` });
+  const { exitCode, stdout, stderr } = await exec(['-c', 'credential.helper=', '-c', 'gc.auto=0', '-c', 'maintenance.auto=false', ...TLS, ...args], dir, { env });
+  if (exitCode === 0) return stdout;
+  const last = stderr.trim().split('\n').pop() || `git ${args[0]} failed`;
+  if (/could not resolve host|failed to connect|couldn't connect|connection refused|timed out|network is unreachable|connection reset|recv failure|ssl_error_syscall/i.test(stderr)) throw fail('offline', 'You are offline');
+  if (/terminal prompts disabled|could not read username|authentication failed|invalid username or|error: 40[13]/i.test(stderr)) throw fail('signed-out', last);
+  if (/repository not found|error: 404|repository '.*' not found/i.test(stderr)) throw fail('repo-gone', last);
+  if (/couldn't find remote ref/i.test(stderr)) throw fail('NotFoundError', `Could not find ${ref}.`); // isomorphic-git's code + text
+  throw fail('error', last);
+}
 /** A branch name git accepts (Versions' New branch, Publish into's branch) — or `invalid`. */
 export function branchName(ref) {
   if (typeof ref !== 'string' || ref.length > 100 || !/^[\w.-]+(\/[\w.-]+)*$/.test(ref) || ref.includes('..') || ref.startsWith('-')
@@ -167,7 +191,7 @@ export function createEngine(dir, { http, onAuth } = {}) {
   }
   async function fetchRemote() {
     const ref = await git.currentBranch(base);
-    await git.fetch({ ...base, http, onAuth, remote: 'origin', ref, singleBranch: true, tags: false });
+    await netGit(dir, onAuth, ['fetch', '--no-tags', '--quiet', 'origin', `+refs/heads/${ref}:refs/remotes/origin/${ref}`], ref);
   }
   // ponytail: O(history) per call; switch to a depth-limited walk if repos get large
   async function counts() {
@@ -266,19 +290,20 @@ export function createEngine(dir, { http, onAuth } = {}) {
     await init();
     shallowBefore = await fsp.readFile(SHALLOW).catch(() => null);
     try {
-      await git.addRemote({ ...base, remote: INTO, url, force: true }); // fetch needs the remote's refspec in .git/config
-      const { fetchHead } = await git.fetch({ ...base, http, onAuth, remote: INTO, ref: branch, singleBranch: true, depth: 1, tags: false });
-      if (!fetchHead) return null;
+      const tipRef = `refs/remotes/${INTO}/${branch}`;
+      try { await netGit(dir, onAuth, ['fetch', '--no-tags', '--quiet', '--depth=1', url, `+refs/heads/${branch}:${tipRef}`], branch); }
+      catch (e) { // an empty repo has no branch to find: null, as isomorphic-git's fetch answered (case 14)
+        if (e.code === 'NotFoundError' && !(await netGit(dir, onAuth, ['ls-remote', '--heads', url])).trim()) return null;
+        throw e;
+      }
+      const fetchHead = await git.resolveRef({ ...base, ref: tipRef });
       const entries = await git.walk({ ...base, trees: [git.TREE({ ref: fetchHead })], map: async (filepath, [e]) => {
         const type = filepath === '.' ? 'tree' : await e.type();
         if (type !== 'tree') return { path: filepath, mode: (await e.mode()).toString(8), type, oid: await e.oid() };
       } });
       return { oid: fetchHead, entries };
     } catch (e) { await dropTip(); throw e; }
-    finally {
-      await git.deleteRemote({ ...base, remote: INTO }).catch(() => {});
-      await git.deleteRef({ ...base, ref: `refs/remotes/${INTO}/${branch}` }).catch(() => {});
-    }
+    finally { await git.deleteRef({ ...base, ref: `refs/remotes/${INTO}/${branch}` }).catch(() => {}); }
   }
   /** `treeOid` with `entries` (flat paths) set; subtrees are rewritten, the rest is shared. */
   async function withEntries(treeOid, entries) {

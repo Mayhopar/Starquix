@@ -17,7 +17,7 @@
     "test:electron": "playwright test",
     "editor": "VITE_API_URL= npm --prefix ../app run build",
     "dist": "npm ci && npm run editor && npm run deps && npm run mcp && npm run agent && electron-builder --mac --arm64",
-    "dist:x64": "npm ci && npm run editor && npm run deps -- --arch x64 && npm run mcp && npm run agent && electron-builder --mac --x64",
+    "dist:x64": "npm ci && npm_config_arch=x64 node node_modules/dugite/script/download-git.js && npm run editor && npm run deps -- --arch x64 && npm run mcp && npm run agent && electron-builder --mac --x64",
     "mcp": "node scripts/build-mcp.mjs",
     "postinstall": "node -e \"for (const a of ['arm64', 'x64']) try { require('fs').chmodSync('node_modules/node-pty/prebuilds/darwin-' + a + '/spawn-helper', 0o755) } catch {}\"",
     "agent": "npm --prefix ../studio ci --no-audit --no-fund && cd ../studio && npx wrangler deploy --dry-run --outdir ../desktop/agent"
@@ -37,7 +37,12 @@
       "package.json",
       "src/**",
       "!node_modules/@anthropic-ai/claude-agent-sdk-*{,/**}",
-      "!node_modules/@openai/codex-*{,/**}"
+      "!node_modules/@openai/codex-*{,/**}",
+      "!node_modules/dugite/git/libexec/git-core/{*.dll,*.dylib,*.so,*.json,createdump,NOTICE,git-credential-manager*,git-lfs}",
+      "!node_modules/dugite/git/libexec/git-core/{cs,de,es,fr,it,ja,ko,pl,pt-BR,ru,tr,zh-Hans,zh-Hant}/**",
+      "!node_modules/dugite/git/share/locale/**",
+      "!node_modules/dugite/git/ucrt64/bin/{Atlassian*,Avalonia*,GitHub.dll,GitLab.dll,HarfBuzzSharp.dll,MicroCom*,Microsoft*,SkiaSharp.dll,System.*,av_libglesv2.dll,gcmcore.dll,git-credential-manager*,git-credential-helper-selector.exe,libHarfBuzzSharp.dll,libSkiaSharp.dll,msalruntime.dll}",
+      "!node_modules/dugite/git/ucrt64/libexec/git-core/git-lfs.exe"
     ],
     "asar": false,
     "extraResources": [
@@ -104,6 +109,11 @@
       "maintainer": "Starquix <8853120+Mayhopar@users.noreply.github.com>",
       "artifactName": "${productName}-${version}-${arch}.${ext}"
     },
+    "deb": {
+      "fpm": [
+        "--depends=libcurl4"
+      ]
+    },
     "toolsets": {
       "appimage": "1.0.3"
     },
@@ -122,6 +132,7 @@
     "@duckduckgo/autoconsent": "18.10.0",
     "@xterm/addon-serialize": "0.14.0",
     "@xterm/headless": "6.0.0",
+    "dugite": "^3.3.4",
     "isomorphic-git": "^1.43.1",
     "node-pty": "1.1.0"
   }

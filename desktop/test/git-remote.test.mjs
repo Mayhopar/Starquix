@@ -1,6 +1,7 @@
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import fs from 'node:fs';
 import fsp from 'node:fs/promises';
+import http1 from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import git from 'isomorphic-git';
@@ -235,4 +236,16 @@ it('R11. removeRemote also drops the old repository\'s tracking refs: every bran
   expect(await git.listBranches({ fs, dir, remote: 'origin' })).toEqual([]);
   await E.setRemote(remoteUrl());
   expect(await E.counts()).toEqual({ ahead: 2, behind: 0 });
+});
+
+it('a failed download keeps its reason: signed out (401, 403), repository gone (404), offline', async () => {
+  let status; const answering = http1.createServer((_req, res) => { res.statusCode = status; if (status === 401) res.setHeader('WWW-Authenticate', 'Basic realm="x"'); res.end(); });
+  await new Promise(r => { answering.listen(0, '127.0.0.1', r); });
+  const e = createEngine(await tmp(), { http }); await e.save('one', author);
+  await e.setRemote(`http://127.0.0.1:${answering.address().port}/a/b.git`);
+  for (const [answer, code] of [[401, 'signed-out'], [403, 'signed-out'], [404, 'repo-gone']]) {
+    status = answer; await expect(e.fetchRemote()).rejects.toMatchObject({ code });
+  }
+  await new Promise(r => { answering.close(r); });
+  await expect(e.fetchRemote()).rejects.toMatchObject({ code: 'offline' });
 });

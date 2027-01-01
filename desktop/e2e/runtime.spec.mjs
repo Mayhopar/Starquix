@@ -2,6 +2,7 @@ import { test, expect } from '@playwright/test';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { BOOT, preview, alive, survivors, importFixture, fail, select, logs, launch, exportZip, running, setupEnv, fixture } from './helpers.mjs';
 test.afterEach(async ({}, info) => { await fs.writeFile(info.outputPath('console.log'), logs.splice(0).join('\n')); });
 
@@ -116,6 +117,21 @@ test('uploaded image reaches immediate ZIP and survives app reopen', async ({}, 
     await app.close(); ({ app, page } = await launch(env));
     await page.goto(editorUrl);
     await expect(preview(page).getByRole('img', { name: 'Release image', exact: true })).toHaveAttribute('src', imagePath, { timeout: BOOT });
+  } catch (error) { await fail(app, temp, info, error); }
+  finally { await app?.close(); await fs.rm(temp, { recursive: true, force: true, maxRetries: 10 }); }
+});
+
+// The packaged app ships a trimmed git (desktop/package.json build.files): a file it still needs shows up only here.
+test('the bundled git reads a repository from GitHub over HTTPS', async ({}, info) => {
+  const temp = await fs.mkdtemp(path.join(os.tmpdir(), 'sq-electron-git-'));
+  let app;
+  try {
+    ({ app } = await launch(setupEnv(temp)));
+    const appPath = await app.evaluate(({ app }) => app.getAppPath());
+    const { createEngine } = await import(pathToFileURL(path.join(appPath, 'src/git/engine.mjs')));
+    const dir = path.join(temp, 'repo'); await fs.mkdir(dir);
+    const tip = await createEngine(dir).fetchTip('https://github.com/octocat/Hello-World.git', 'master');
+    expect(tip.entries.map(e => e.path)).toEqual(['README']);
   } catch (error) { await fail(app, temp, info, error); }
   finally { await app?.close(); await fs.rm(temp, { recursive: true, force: true, maxRetries: 10 }); }
 });

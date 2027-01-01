@@ -43,3 +43,7 @@ The style names refer to the products and companies they describe. Those names a
 ## libvips (desktop app only)
 
 The desktop app bundles `sharp` and its prebuilt libvips (`@img/sharp-libvips-*`), licensed under the GNU Lesser General Public License v3.0 or later, unmodified. Source: https://github.com/lovell/sharp-libvips. Licence text: https://www.gnu.org/licenses/lgpl-3.0.txt
+
+## Git (desktop app only)
+
+The desktop app bundles a build of Git from [dugite-native](https://github.com/desktop/dugite-native), licensed under the GNU General Public License v2.0, with its credential manager, Git LFS and translations left out. It runs as a separate program. Source and build scripts: https://github.com/desktop/dugite-native and https://github.com/git/git. Licence text: https://www.gnu.org/licenses/old-licenses/gpl-2.0.txt
