@@ -8,7 +8,8 @@ npm run dist        # arm64: npm ci + editor build (dev .env's VITE_API_URL igno
 npm run dist:x64    # Intel: same, with x64 natives (esbuild, rollup)
 ```
 
-`npm run dist:x64` replaces `runtime-deps/` with x64 natives; run `npm run deps` before unpacked e2e afterwards.
+`npm run dist:x64` replaces `runtime-deps/` and the bundled git (`node_modules/dugite/git`) with x64 natives; run `npm ci && npm run deps`
+before unpacked e2e or an arm64 build afterwards.
 
 Usage counts (`TELEMETRY.md`): a build sends them only when `VITE_SQ_NUMBERS_URL` is set at build time. Tagged CI
 builds set it. A Mac build made by hand for users needs it too: `VITE_SQ_NUMBERS_URL=https://numbers.starquix.app/e npm run dist`

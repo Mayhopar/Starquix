@@ -103,6 +103,16 @@ Why we made certain choices in Starquix V2.
 
 ---
 
+## Why Two Git Engines?
+
+**Decision:** Versions use isomorphic-git for everything local (save, restore, branches, merge) and for push. Downloads from GitHub (Pull, Check GitHub, Publish into an existing repository) run the real git bundled by [dugite](https://github.com/desktop/dugite) (`netGit` in `desktop/src/git/engine.mjs`).
+
+**Reasons:**
+- **isomorphic-git 1.43 can store a broken history.** It resolves a pack's deltas in one pass, so a delta whose base comes later in the pack is left out of the index. It also stores thin packs without completing them. The Pull succeeds, then a restore, a merge or any `git` command in the folder fails later. Seen on large fetches from GitHub; small ones were fine.
+- **Real git handles both.** `desktop/test/git-fetch-integrity.test.mjs` serves the two pack shapes.
+
+**Trade-off:** A git binary in every installer. The credential manager, git-lfs and translations are left out (`build.files` in `desktop/package.json`). On Linux it needs the system's libcurl 4, which the `.deb` declares. Projects already damaged by an older version are not repaired; `git index-pack --fix-thin` over the pack does that.
+
 ## Questions for Future Decisions
 
 <!-- Add decisions as they come up -->
