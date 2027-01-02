@@ -114,6 +114,7 @@ jobs:
       - name: E2E — every spec (dev editor + unpacked app)
         # shortcut: 5 of 30 specs fail on CI (first run 2026-11-19); advisory until fixed, the installed-app spec above gates.
         continue-on-error: true
+        timeout-minutes: 90 # past the job's own 120, GitHub cancels the whole job and a release publishes nothing (2027-01-02)
         if: ${{ !cancelled() && steps.editor.outcome == 'success' && steps.deps.outcome == 'success' }}
         working-directory: desktop
         run: npx playwright test --output test-results/all
