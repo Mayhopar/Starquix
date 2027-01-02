@@ -25,10 +25,12 @@ it('returns clean, unsupported, parse and usage statuses', async () => {
 });
 it('packed CLI is standalone outside checkout, byte fresh, and never writes inputs', async () => {
   const root = resolve(import.meta.dirname, '..');
-  const temp = await mkdtemp(join(tmpdir(), 'sq-check-package-'));
+  const temp = await mkdtemp(join(tmpdir(), 'sq check-package-'));
   try {
-    execFileSync('npm', ['pack', '--pack-destination', temp], { cwd: root, stdio: 'pipe' });
-    execFileSync('npm', ['install', '--ignore-scripts', '--no-audit', '--no-fund', join(temp, 'starquix-mcp-0.1.0.tgz')], { cwd: temp, stdio: 'pipe' });
+    // Windows runs npm through a shell, which splits an argument at a space: the temp path goes in env and cwd instead.
+    const shell = process.platform === 'win32';
+    execFileSync('npm', ['pack'], { cwd: root, stdio: 'pipe', shell, env: { ...process.env, npm_config_pack_destination: temp } });
+    execFileSync('npm', ['install', '--ignore-scripts', '--no-audit', '--no-fund', './starquix-mcp-0.1.0.tgz'], { cwd: temp, stdio: 'pipe', shell });
     const installed = join(temp, 'node_modules/starquix-mcp');
     for (const name of ['sq-editable-scan', 'sq-editable-catalog', 'sq-editable-capabilities', 'sq-class-ownership', 'sq-prop-fallback']) {
       for (const [extension, folder] of [['js', 'dist'], ['d.ts', 'src']]) {

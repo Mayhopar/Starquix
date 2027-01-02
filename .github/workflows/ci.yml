@@ -46,6 +46,10 @@ jobs:
         run: npm run build --workspace=app
       - name: App unit, integration and lint gates
         run: npm run test:run --workspace=app
+      - name: Relay and Agent bot bundles (the desktop app ships both)
+        run: |
+          npm run mcp --prefix desktop
+          npm run agent --prefix desktop
       - name: Desktop runtime deps + unit tests
         run: |
           npm run deps --prefix desktop

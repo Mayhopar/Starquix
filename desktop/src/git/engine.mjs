@@ -2,7 +2,6 @@
 // callers serialize ops through the project's lane (projects.serial).
 import fs from 'node:fs';
 import fsp from 'node:fs/promises';
-import os from 'node:os';
 import path from 'node:path';
 import { exec } from 'dugite';
 import git from 'isomorphic-git';
@@ -27,9 +26,9 @@ const TLS = process.platform === 'win32' ? ['-c', 'http.sslBackend=schannel'] : 
  *  whose base comes later in the pack and stores thin packs as they come; GitHub sends both, and both leave a history
  *  some object of which no git can read (docs/decisions.md, "Why Two Git Engines?"). Push stays isomorphic-git. The
  *  user's own git config and credential helpers never take part; the GitHub token (onAuth) goes to github.com only,
- *  through env config (never argv). Errors carry the codes isomorphic-git's did (ops.encodeError). */
+ *  through env config (never argv). '/dev/null' on Windows too: git reads it there, and refuses os.devNull (\\.\nul). Errors carry the codes isomorphic-git's did (ops.encodeError). */
 async function netGit(dir, onAuth, args, ref) {
-  const env = { GIT_TERMINAL_PROMPT: '0', GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: os.devNull, LC_ALL: 'C' };
+  const env = { GIT_TERMINAL_PROMPT: '0', GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: '/dev/null', LC_ALL: 'C' };
   const auth = onAuth && await onAuth();
   if (auth?.username) Object.assign(env, { GIT_CONFIG_COUNT: '1', GIT_CONFIG_KEY_0: 'http.https://github.com/.extraHeader',
     GIT_CONFIG_VALUE_0: `Authorization: Basic ${Buffer.from(`${auth.username}:${auth.password ?? ''}`).toString('base64')}` });

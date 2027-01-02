@@ -1,14 +1,20 @@
 // Agent install (prototype, owner 2026-11-30; plan M4.2–M4.4, spike J-S4): the bot uploaded with Starquix's own Cloudflare
 // sign-in, the Telegram bot pointed at it, the owner's one-time code.
-import { describe, expect, it, vi } from 'vitest';
-import { AGENT_WORKER, createAgent } from '../src/agent.mjs';
+import { createHash } from 'node:crypto';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { AGENT_WORKER, createAgent, readAgentBundle } from '../src/agent.mjs';
 
 const TOKEN = '7731906145:AAFk2Jx9QwErTyUiOpAsDfGhJkLzXcVbNm1';
 const URL_ = `https://${AGENT_WORKER}.oleg.workers.dev`;
+const JS = 'application/javascript+module';
+const js = code => [{ name: 'worker.js', type: JS, data: Buffer.from(code) }];
 const res = (body, status = 200) => ({ ok: status < 400, status, json: async () => body, text: async () => (typeof body === 'string' ? body : JSON.stringify(body)) });
 
 /** Telegram answers getMe/setWebhook; the Worker answers its own 404 after `warmup` Cloudflare pages. */
-function world({ me = { ok: true, result: { username: 'acme_bot' } }, warmup = 1, migrationTag = null, saved = null, sub = 'oleg', bundle = async () => 'export default {}' } = {}) {
+function world({ me = { ok: true, result: { username: 'acme_bot' } }, warmup = 1, migrationTag = null, saved = null, sub = 'oleg', bundle = async () => js('export default {}') } = {}) {
   const calls = []; let pages = warmup; let blob = saved && JSON.stringify(saved);
   // The bot on Cloudflare: each upload gives it a new etag (Cloudflare's hash of its code)
   let live = migrationTag ? { id: AGENT_WORKER, migration_tag: migrationTag, etag: 'theirs' } : null; let uploads = 0;
@@ -142,7 +148,7 @@ describe('agent update: this app\'s bot onto an existing install', () => {
 
   it('a newer bot in the app, or another upload to Cloudflare, makes it outdated again', async () => {
     let code = 'export default { v: 1 }';
-    const w = world({ migrationTag: 'v1', saved: INSTALLED, bundle: async () => code });
+    const w = world({ migrationTag: 'v1', saved: INSTALLED, bundle: async () => js(code) });
     await w.agent.update('a1');
     code = 'export default { v: 2 }'; // the app was updated
     expect(await w.agent.update('a1')).toEqual({ outdated: true });
@@ -169,5 +175,91 @@ describe('agent update: this app\'s bot onto an existing install', () => {
     const w = world({ migrationTag: 'v1', saved: INSTALLED });
     expect(await Promise.all([w.agent.update('a1'), w.agent.update('a1')])).toEqual([{ outdated: true }, { outdated: true }]);
     expect(puts(w)).toHaveLength(1);
+  });
+});
+
+describe('the bot\'s modules: worker.js and what it imports', () => {
+  const WASM = '1495ce4f-astro.wasm';
+  const BYTES = Buffer.from([0, 0x61, 0x73, 0x6d, 1, 0, 0, 0, 0xff, 0xfe, 0x80, 0xc3, 0x28, 0x0d, 0x0a]); // not valid UTF-8: a string would damage it
+  const CODE = `import { inherits } from "node:util";\n/** @type {import('./get')} */\nvar doc = \`\nimport x from "./text.js";\n\`;\nimport wasm from "./${WASM}";\n// import old from "./old.wasm";\nexport { wasm as default };\n`;
+  const INSTALLED = { token: TOKEN, bot: 'acme_bot', admin: 'A', webhook: 'W', url: URL_ };
+  const dirs = [];
+  const folder = async files => {
+    const dir = await mkdtemp(path.join(tmpdir(), 'sq-agent-')); dirs.push(dir);
+    for (const [name, data] of Object.entries(files)) await writeFile(path.join(dir, name), data);
+    return dir;
+  };
+  afterEach(async () => { for (const dir of dirs.splice(0)) await rm(dir, { recursive: true, force: true }); });
+  const puts = w => w.calls.filter(c => c.init.method === 'PUT');
+  const parts = async put => Promise.all([...put.init.body].filter(([name]) => name !== 'metadata')
+    .map(async ([name, f]) => ({ name, file: f.name, type: f.type, data: Buffer.from(await f.arrayBuffer()) })));
+  const BOTH = [{ name: 'worker.js', file: 'worker.js', type: JS, data: Buffer.from(CODE) }, { name: WASM, file: WASM, type: 'application/wasm', data: BYTES }];
+  const install = w => w.agent.deploy('a1', TOKEN);
+  const update = w => w.agent.update('a1');
+
+  it('reads worker.js first, then each ./ import once: not comments, text, packages or files nothing imports', async () => {
+    const dir = await folder({ 'worker.js': CODE, [WASM]: BYTES, 'stale.wasm': 'x', 'README.md': 'x', 'worker.js.map': '{}' });
+    expect(await readAgentBundle(dir)).toEqual([{ name: 'worker.js', type: JS, data: Buffer.from(CODE) }, { name: WASM, type: 'application/wasm', data: BYTES }]);
+  });
+
+  it('reads every import form: two wasm modules, a side effect, a re-export, minified', async () => {
+    const dir = await folder({ 'worker.js': 'import a from"./a.wasm";import b from\'./b.wasm\';import again from"./a.wasm";import"./side.js";export*from"./more.js";export default a',
+      'a.wasm': 'a', 'b.wasm': 'b', 'side.js': '', 'more.js': '' });
+    expect((await readAgentBundle(dir)).map(m => [m.name, m.type])).toEqual([['worker.js', JS], ['a.wasm', 'application/wasm'],
+      ['b.wasm', 'application/wasm'], ['side.js', JS], ['more.js', JS]]);
+  });
+
+  it('a module of a kind it has no upload type for is refused, not guessed', async () => {
+    await expect(readAgentBundle(await folder({ 'worker.js': 'import t from "./a.txt"', 'a.txt': 'x' }))).rejects.toThrow('a.txt');
+  });
+
+  it.each([['install', install, {}], ['update', update, { migrationTag: 'v1', saved: INSTALLED }]])('%s uploads every module in one request, byte for byte', async (_, run, state) => {
+    const dir = await folder({ 'worker.js': CODE, [WASM]: BYTES, 'stale.wasm': 'x' });
+    const w = world({ ...state, bundle: () => readAgentBundle(dir) });
+    await run(w);
+    expect(puts(w)).toHaveLength(1);
+    expect((await metadata(puts(w)[0])).main_module).toBe('worker.js');
+    expect(await parts(puts(w)[0])).toEqual(BOTH);
+  });
+
+  it.each([['install', install, {}], ['update', update, { migrationTag: 'v1', saved: INSTALLED }]])('%s with any module missing says so and uploads nothing', async (_, run, state) => {
+    for (const files of [{ 'worker.js': CODE }, { [WASM]: BYTES }, {}]) {
+      const dir = await folder(files);
+      const w = world({ ...state, bundle: () => readAgentBundle(dir) });
+      await expect(run(w)).rejects.toMatchObject({ code: 'not-configured', message: "This build doesn't include the bot" });
+      expect(puts(w)).toHaveLength(0);
+    }
+  });
+
+  it('a change in only the wasm, its bytes or its name, makes an install outdated', async () => {
+    let bundle = [...js(CODE), { name: WASM, type: 'application/wasm', data: BYTES }];
+    const w = world({ bundle: async () => bundle });
+    await install(w);
+    expect(await w.agent.update('a1', true)).toEqual({ outdated: false });
+    bundle = [bundle[0], { ...bundle[1], data: Buffer.from([...BYTES, 0]) }];
+    expect(await w.agent.update('a1')).toEqual({ outdated: true });
+    expect((await parts(puts(w)[1]))[1].data).toEqual(bundle[1].data);
+    expect(await w.agent.update('a1', true)).toEqual({ outdated: false });
+    bundle = [bundle[0], { ...bundle[1], name: 'other.wasm' }];
+    expect(await w.agent.update('a1', true)).toEqual({ outdated: true });
+  });
+
+  it('an install recorded by an older app (the hash of worker.js alone) is updated once', async () => {
+    const code = createHash('sha256').update(CODE).digest('hex');
+    const dir = await folder({ 'worker.js': CODE, [WASM]: BYTES });
+    const w = world({ migrationTag: 'v1', saved: { ...INSTALLED, shipped: { code, etag: 'theirs' } }, bundle: () => readAgentBundle(dir) });
+    expect(await update(w)).toEqual({ outdated: true });
+    expect(await parts(puts(w)[0])).toEqual(BOTH);
+    expect(await update(w)).toEqual({ outdated: false });
+  });
+
+  it('the package carries each kind of module, without the README and the source map; the app reads that folder', async () => {
+    const pkg = JSON.parse(await readFile(new URL('../package.json', import.meta.url), 'utf8'));
+    const { from, to, filter } = pkg.build.extraResources.find(r => r.to === 'agent');
+    expect([from, to]).toEqual(['agent', 'agent']);
+    const ships = name => filter.some(f => path.matchesGlob(name, f));
+    expect(['worker.js', WASM, 'chunk.js', 'README.md', 'worker.js.map'].map(ships)).toEqual([true, true, true, false, false]);
+    const main = await readFile(new URL('../src/main.mjs', import.meta.url), 'utf8');
+    expect(main).toContain("readAgentBundle(app.isPackaged ? path.join(resources, 'agent') : path.resolve(here, '../agent'))");
   });
 });
