@@ -50,6 +50,9 @@ export default defineConfig(({ mode }) => {
       alias: {
         '@': resolve(__dirname, './src'),
       },
+      // One compiler for the whole editor: preview-template (sq-editable-scan.js) has its own version, and each browser
+      // copy defines globalThis.fs, so in a production build the second one threw and canvas text edits were not saved.
+      dedupe: ['@astrojs/compiler'],
     },
     server: {
       fs: { allow: [searchForWorkspaceRoot(process.cwd()), ...nodeModulesAllow] },

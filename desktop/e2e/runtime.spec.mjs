@@ -3,7 +3,7 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { BOOT, preview, alive, survivors, importFixture, fail, select, logs, launch, exportZip, running, setupEnv, fixture } from './helpers.mjs';
+import { BOOT, preview, alive, survivors, importProjectFixture, openedProject, reopenedProject, fail, select, logs, launch, exportZip, running, setupEnv, fixture } from './helpers.mjs';
 test.afterEach(async ({}, info) => { await fs.writeFile(info.outputPath('console.log'), logs.splice(0).join('\n')); });
 
 
@@ -17,7 +17,7 @@ test('Electron edits real source, survives child crash, quit and reopen', async 
     const versions = await app.evaluate(() => process.versions);
     expect(versions.electron).toBeTruthy();
     await info.attach('versions.json', { body: JSON.stringify(versions), contentType: 'application/json' });
-    const id = await importFixture(page, 'Desktop edit fixture'); const editorUrl = page.url();
+    const imported = await importProjectFixture(page, 'Desktop edit fixture'); page = imported.page; const id = imported.id; const editorUrl = page.url();
     const heading = preview(page).getByRole('heading', { name: 'Release fixture', exact: true });
     await expect(heading).toBeVisible({ timeout: BOOT }); await select(page, heading);
     await expect(page.getByTestId('design-bar').getByText('H1', { exact: true })).toBeVisible();
@@ -48,7 +48,7 @@ test('Electron edits real source, survives child crash, quit and reopen', async 
     await expect.poll(() => alive(finalPid), { timeout: 10_000 }).toBe(false);
     expect(await survivors(temp)).toEqual([]);
     ({ app, page } = await launch(env));
-    await page.goto(editorUrl);
+    page = await reopenedProject(app, page, editorUrl, 'Desktop edit fixture');
     const reopened = preview(page).getByRole('heading', { name: 'Desktop durable source' });
     await expect(reopened).toBeVisible({ timeout: BOOT });
     await expect(reopened).toHaveCSS('text-align', 'center');
@@ -64,9 +64,9 @@ test('new project: library insert reaches disk and the immediate ZIP', async ({}
   try {
     let page; ({ app, page } = await launch(env));
     await page.getByRole('button', { name: 'New Project', exact: true }).click();
-    await page.getByRole('link').filter({ hasText: 'New Project' }).first().click();
+    const opened = await openedProject(page, () => page.getByRole('link').filter({ hasText: 'New Project' }).first().click());
+    page = opened.page; const id = opened.id;
     await expect(page).toHaveURL(/\/editor\/browser_/, { timeout: BOOT }); // a cold dev editor compiles the route first
-    const id = new URL(page.url()).pathname.split('/').pop();
     // Empty scaffold: the frame stays transparent until it has content; wait for the first scan.
     await expect(page.getByText('No elements on page', { exact: true })).toBeVisible({ timeout: BOOT });
     // A new project starts on the Starquix theme (⌘K theme picker); its Hero heading:
@@ -97,7 +97,7 @@ test('uploaded image reaches immediate ZIP and survives app reopen', async ({}, 
   let app;
   try {
     let page; ({ app, page } = await launch(env));
-    const id = await importFixture(page, 'Desktop media fixture'); const editorUrl = page.url();
+    const imported = await importProjectFixture(page, 'Desktop media fixture'); page = imported.page; const id = imported.id; const editorUrl = page.url();
     const target = preview(page).getByRole('img', { name: 'Release image', exact: true });
     await expect(target).toBeVisible({ timeout: BOOT }); await select(page, target);
     // Electron opens a native dialog for <input type=file> (no Playwright filechooser):
@@ -115,7 +115,7 @@ test('uploaded image reaches immediate ZIP and survives app reopen', async ({}, 
     expect(await zip.file(`public${imagePath}`).async('nodebuffer')).toEqual(original);
     expect(await fs.readFile(path.join(temp, 'projects', id, `public${imagePath}`))).toEqual(original);
     await app.close(); ({ app, page } = await launch(env));
-    await page.goto(editorUrl);
+    page = await reopenedProject(app, page, editorUrl, 'Desktop media fixture');
     await expect(preview(page).getByRole('img', { name: 'Release image', exact: true })).toHaveAttribute('src', imagePath, { timeout: BOOT });
   } catch (error) { await fail(app, temp, info, error); }
   finally { await app?.close(); await fs.rm(temp, { recursive: true, force: true, maxRetries: 10 }); }

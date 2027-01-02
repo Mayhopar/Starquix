@@ -2,39 +2,62 @@
 // owner's Cloudflare with Starquix's own sign-in (spike J-S4: the current scopes are enough), points their Telegram bot
 // at it, and makes the one-time code that registers them as its owner. One bot per account.
 import { createHash, randomBytes } from 'node:crypto';
+import { readFile } from 'node:fs/promises';
+import path from 'node:path';
+import { parse } from '@babel/parser';
 import { COMPATIBILITY_DATE, siteSlug } from './cloudflare.mjs';
 
 export const AGENT_WORKER = 'starquix-agent';
 const fail = (code, message) => Object.assign(new Error(message), { code });
 const secret = () => randomBytes(32).toString('base64url');
-const hash = code => createHash('sha256').update(code).digest('hex');
-/** An upload's form: Cloudflare's `meta` and the bot's one module. */
-function form(meta, code) {
+const sha256 = data => createHash('sha256').update(data).digest('hex');
+/** The bot's identity: the name and bytes of every module. */
+const hash = modules => sha256(JSON.stringify(modules.map(m => [m.name, sha256(m.data)])));
+
+const MAIN = 'worker.js';
+const TYPES = { '.js': 'application/javascript+module', '.wasm': 'application/wasm' };
+/** The bot in `dir` (studio's wrangler bundle): worker.js, then every module it statically imports by a `./` name.
+ *  Rejects when one is missing. Parsed, not searched: the bundle has `import('./get')` in a comment. */
+export async function readAgentBundle(dir) {
+  const read = async name => {
+    const type = TYPES[path.extname(name)];
+    if (!type) throw new Error(`${name}: no upload type for this module`);
+    return { name, type, data: await readFile(path.join(dir, name)) };
+  };
+  const main = await read(MAIN);
+  const imports = parse(main.data.toString('utf8'), { sourceType: 'module' }).program.body.map(n => n.source?.value);
+  const names = new Set(imports.filter(s => s?.startsWith('./')).map(s => s.slice(2)));
+  names.delete(MAIN);
+  return [main, ...await Promise.all([...names].map(read))];
+}
+
+/** An upload's form: Cloudflare's `meta` and the bot's modules, each part named as worker.js imports it. */
+function form(meta, modules) {
   const f = new FormData();
   f.append('metadata', new Blob([JSON.stringify(meta)], { type: 'application/json' }));
-  f.append('worker.js', new Blob([code], { type: 'application/javascript+module' }), 'worker.js');
+  for (const { name, type, data } of modules) f.append(name, new Blob([data], { type }), name);
   return f;
 }
 /** After an upload, workers.dev serves Cloudflare's own 404 page for a few seconds (J-S4: 7 s) before the bot answers. */
 const WAIT_TRIES = 45; const WAIT_MS = 2000;
 const timeout = ms => ({ signal: AbortSignal.timeout(ms) }); // a hung connection must not hold Set up Agent forever
 
-/** store/crypto: like the sign-ins (keychain-encrypted file in userData). bundle: the bot's module (studio's wrangler bundle). */
+/** store/crypto: like the sign-ins (keychain-encrypted file in userData). bundle: the bot's modules (readAgentBundle). */
 export function createAgent({ cloudflare, store, crypto, bundle, fetch = globalThis.fetch, wait = ms => new Promise(r => setTimeout(r, ms)) }) {
   const load = async () => { const b = await store.read(); try { return b ? JSON.parse(crypto.decrypt(b)) : null; } catch { return null; } };
   const save = s => store.write(crypto.encrypt(JSON.stringify(s)));
   const scripts = a => cloudflare.call(`/accounts/${a}/workers/scripts`);
   const code = () => bundle().catch(() => { throw fail('not-configured', "This build doesn't include the bot"); });
   /** What this app put on Cloudflare: its bot's hash and the etag Cloudflare gave that upload (Cloudflare's hash of it). */
-  const shipped = async (a, js) => ({ code: hash(js), etag: (await scripts(a)).body.result?.find(w => w.id === AGENT_WORKER)?.etag ?? null });
-  /** `{ js }` = this app's bot, when the bot on account `a` is another one (an older app's, another build's, an upload by
+  const shipped = async (a, modules) => ({ code: hash(modules), etag: (await scripts(a)).body.result?.find(w => w.id === AGENT_WORKER)?.etag ?? null });
+  /** `{ modules }` = this app's bot, when the bot on account `a` is another one (an older app's, another build's, an upload by
    *  hand); null when it is this app's, or there is none here (not installed, or on another account). */
   async function stale(a) {
     const s = await load();
     if (!s) return null;
-    const [{ body }, js] = await Promise.all([scripts(a), code()]);
+    const [{ body }, modules] = await Promise.all([scripts(a), code()]);
     const live = body.result?.find(w => w.id === AGENT_WORKER);
-    return live && (s.shipped?.code !== hash(js) || s.shipped.etag !== (live.etag ?? null)) ? { js } : null;
+    return live && (s.shipped?.code !== hash(modules) || s.shipped.etag !== (live.etag ?? null)) ? { modules } : null;
   }
   let updating = null;
   async function telegram(token, method, body) {
@@ -62,12 +85,12 @@ export function createAgent({ cloudflare, store, crypto, bundle, fetch = globalT
     /** The Cloudflare step on account `a`: upload the bot (its secrets kept across re-installs), turn on workers.dev, wait. */
     async deploy(a, token) {
       const me = await telegram(token, 'getMe');
-      const [prev, list, js, existingSub] = await Promise.all([load(), scripts(a), code(), cloudflare.subdomain(a)]);
+      const [prev, list, modules, existingSub] = await Promise.all([load(), scripts(a), code(), cloudflare.subdomain(a)]);
       // 19: an account without a workers.dev address gets one, as a first publish does
       const sub = existingSub ?? await cloudflare.createSubdomain(a, siteSlug(me.username));
       const admin = prev?.admin ?? secret(); const webhook = prev?.webhook ?? secret();
       const existing = list.body.result?.find(w => w.id === AGENT_WORKER);
-      const meta = { main_module: 'worker.js', compatibility_date: COMPATIBILITY_DATE, compatibility_flags: ['nodejs_compat', 'global_fetch_strictly_public'],
+      const meta = { main_module: MAIN, compatibility_date: COMPATIBILITY_DATE, compatibility_flags: ['nodejs_compat', 'global_fetch_strictly_public'],
         limits: { cpu_ms: 300000 }, observability: { enabled: true },
         ...(existing?.migration_tag ? {} : { migrations: { new_tag: 'v1', new_sqlite_classes: ['Site', 'Directory'] } }),
         // shortcut: studio/wrangler.jsonc by hand, without its Artifacts binding (sites move to GitHub with plan M2)
@@ -78,7 +101,7 @@ export function createAgent({ cloudflare, store, crypto, bundle, fetch = globalT
           { type: 'secret_text', name: 'BOT_TOKEN', text: token }, { type: 'secret_text', name: 'WEBHOOK_SECRET', text: webhook },
           { type: 'secret_text', name: 'ADMIN_SECRET', text: admin },
           { type: 'plain_text', name: 'MODEL', text: '@cf/zai-org/glm-5.3' }, { type: 'plain_text', name: 'DAILY_TOKENS', text: '2000000' }] };
-      await cloudflare.call(`/accounts/${a}/workers/scripts/${AGENT_WORKER}`, { method: 'PUT', body: form(meta, js) });
+      await cloudflare.call(`/accounts/${a}/workers/scripts/${AGENT_WORKER}`, { method: 'PUT', body: form(meta, modules) });
       await cloudflare.enableWorkersDev(a, AGENT_WORKER);
       const url = `https://${AGENT_WORKER}.${sub}.workers.dev`;
       for (let i = 0; ; i++) {
@@ -88,7 +111,7 @@ export function createAgent({ cloudflare, store, crypto, bundle, fetch = globalT
         if (i >= WAIT_TRIES) throw fail('not-answering', "The bot was uploaded but doesn't answer yet. Try again in a minute.");
         await wait(WAIT_MS);
       }
-      await save({ token, bot: me.username, admin, webhook, url, shipped: await shipped(a, js) });
+      await save({ token, bot: me.username, admin, webhook, url, shipped: await shipped(a, modules) });
       return { bot: me.username };
     },
 
@@ -99,8 +122,8 @@ export function createAgent({ cloudflare, store, crypto, bundle, fetch = globalT
       if (check) return stale(a).then(o => ({ outdated: !!o }));
       return updating ??= stale(a).then(async o => {
         if (!o) return { outdated: false };
-        await cloudflare.call(`/accounts/${a}/workers/scripts/${AGENT_WORKER}/content`, { method: 'PUT', body: form({ main_module: 'worker.js' }, o.js) });
-        await save({ ...(await load()), shipped: await shipped(a, o.js) });
+        await cloudflare.call(`/accounts/${a}/workers/scripts/${AGENT_WORKER}/content`, { method: 'PUT', body: form({ main_module: MAIN }, o.modules) });
+        await save({ ...(await load()), shipped: await shipped(a, o.modules) });
         return { outdated: true };
       }).finally(() => { updating = null; });
     },

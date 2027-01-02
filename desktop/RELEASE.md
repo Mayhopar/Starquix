@@ -77,6 +77,9 @@ npx playwright test                                                  # same spec
 cd ../app && npm run test:run
 ```
 
+A locally built, ad-hoc signed app is new to macOS, which asks for the login password for the keychain item "Starquix Safe Storage";
+until someone answers, pages never load and no error shows. Answer it, or start the app with `--use-mock-keychain` for a test run.
+
 Then by hand on a Mac without Node/npm: open the dmg, drag to Applications, launch, New Project → edit → quit → relaunch → edit persists; Import a folder; Export ZIP lands in Downloads.
 
 ## Publish

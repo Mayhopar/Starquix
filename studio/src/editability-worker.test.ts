@@ -21,7 +21,8 @@ it('precompiled compiler runs real agent writes in Workers, accepting supported 
     const config = join(temp, 'wrangler.json');
     await writeFile(config, JSON.stringify({ name: 'sq-editability-test', main: join(root, 'src/test/editability-worker.ts'),
       compatibility_date: '2026-09-01', compatibility_flags: ['nodejs_compat'],
-      alias: { '#editable-checker': join(root, 'src/editability-worker.ts') } }));
+      alias: { '#editable-checker': join(root, 'src/editability-worker.ts'),
+        '@astrojs/compiler/astro.wasm?url': join(root, 'src/no-wasm.ts') } }));
     const out = join(temp, 'dist');
     execFileSync(process.execPath, [join(root, 'node_modules/wrangler/bin/wrangler.js'), 'deploy', '--dry-run', '--config', config, '--outdir', out],
       { cwd: root, stdio: 'pipe', env: { ...process.env, WRANGLER_SEND_METRICS: 'false' } });

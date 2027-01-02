@@ -41,31 +41,38 @@ export async function importFixture(page, name, dir = fixture) {
   await expect(page).toHaveURL(/\/editor\/browser_/, { timeout: 30_000 });
   return new URL(page.url()).pathname.split('/').pop();
 }
-/** Project tabs have their own Page; Home remains at / after import. */
-export async function importProjectFixture(home, name, dir = fixture) {
-  const before = new Set(home.context().pages());
-  await submitImport(home, name, dir);
+/** Observe child state through the real preload (not a test-only endpoint). */
+async function observeStates(page) {
+  await page.addInitScript(() => {
+    window.__desktopStates = [];
+    window.addEventListener('DOMContentLoaded', () => window.sqDesktop?.onState(s => window.__desktopStates.push(s)), { once: true });
+  });
+  // …and in the document already loaded (addInitScript covers only later navigations).
+  await page.waitForLoadState('domcontentloaded');
+  await page.evaluate(() => { if (!window.__desktopStates) { window.__desktopStates = []; window.sqDesktop?.onState(s => window.__desktopStates.push(s)); } });
+}
+/** Wait for a project's tab, then log its console and observe its child state, as launch() does for Home. */
+async function followTab(find) {
   let page;
-  await expect.poll(() => {
-    page = home.context().pages().find(p => !before.has(p) && /\/editor\/browser_/.test(p.url()));
-    return !!page;
-  }, { timeout: BOOT }).toBe(true);
+  await expect.poll(() => { page = find(); return !!page; }, { timeout: BOOT }).toBe(true);
   page.on('console', m => logs.push(`[${m.type()}] ${m.text()}`));
   page.on('pageerror', e => logs.push('[pageerror] ' + e.stack));
+  await observeStates(page);
+  return page;
+}
+/** Project tabs have their own Page; Home remains at /. Runs `open` on Home, then follows the project tab it opens. */
+export async function openedProject(home, open) {
+  const before = new Set(home.context().pages());
+  await open();
+  const page = await followTab(() => home.context().pages().find(p => !before.has(p) && /\/editor\/browser_/.test(p.url())));
   return { page, id: new URL(page.url()).pathname.split('/').pop() };
 }
+export const importProjectFixture = (home, name, dir = fixture) => openedProject(home, () => submitImport(home, name, dir));
 
 /** Reopen the project from Home, then follow its newly opened tab. */
 export async function reopenedProject(app, home, editorUrl, name) {
   await home.getByText(name, { exact: true }).click();
-  let page;
-  await expect.poll(() => {
-    page = app.windows().find(p => p.url() === editorUrl);
-    return !!page;
-  }, { timeout: BOOT }).toBe(true);
-  page.on('console', m => logs.push(`[${m.type()}] ${m.text()}`));
-  page.on('pageerror', e => logs.push('[pageerror] ' + e.stack));
-  return page;
+  return followTab(() => app.windows().find(p => p.url() === editorUrl));
 }
 
 /** AI → + → kind: a blank tab of the AI tab, then its launcher's button. The AI click repeats until the strip shows: an
@@ -102,14 +109,7 @@ export async function launch(env) {
   const page = await app.firstWindow();
   page.on('console', m => logs.push(`[${m.type()}] ${m.text()}`));
   page.on('pageerror', e => logs.push('[pageerror] ' + e.stack));
-  // Observe child state through the real preload (not a test-only endpoint).
-  await page.addInitScript(() => {
-    window.__desktopStates = [];
-    window.addEventListener('DOMContentLoaded', () => window.sqDesktop?.onState(s => window.__desktopStates.push(s)), { once: true });
-  });
-  // …and in the document already loaded (addInitScript covers only later navigations).
-  await page.waitForLoadState('domcontentloaded');
-  await page.evaluate(() => { if (!window.__desktopStates) { window.__desktopStates = []; window.sqDesktop?.onState(s => window.__desktopStates.push(s)); } });
+  await observeStates(page);
   return { app, page };
 }
 /** Export through the real UI; main saves the blob download into SQ_DOWNLOADS. */

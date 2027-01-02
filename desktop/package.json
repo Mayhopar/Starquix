@@ -78,7 +78,8 @@
         "from": "agent",
         "to": "agent",
         "filter": [
-          "worker.js"
+          "*.js",
+          "*.wasm"
         ]
       }
     ],

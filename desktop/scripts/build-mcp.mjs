@@ -15,7 +15,8 @@ console.log('mcp/starquix-mcp.mjs built');
 // Keep the compiler's runtime and WASM together: it resolves astro.wasm
 // relative to its own node entry point, so flattening it into a bundle breaks it.
 const { execFileSync } = await import('node:child_process');
-execFileSync(process.platform === 'win32' ? 'npm.cmd' : 'npm', ['run', 'build'], { cwd: path.resolve(here, '../../mcp'), stdio: 'inherit' });
+// Windows: npm is a .cmd file, which Node only starts through a shell.
+execFileSync('npm', ['run', 'build'], { cwd: path.resolve(here, '../../mcp'), stdio: 'inherit', shell: process.platform === 'win32' });
 const { cp, mkdir } = await import('node:fs/promises');
 const { createRequire } = await import('node:module');
 const compilerRequire = createRequire(path.resolve(here, '../../mcp/package.json'));
